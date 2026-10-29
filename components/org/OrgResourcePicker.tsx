@@ -11,6 +11,7 @@ import Link from "next/link";
 import { X } from "lucide-react";
 import type { OrgResourceKind } from "@prisma/client";
 import { KindIcon } from "@/components/org/resource-kind-icon";
+import { SelectField } from "@/components/ui/SelectField";
 import {
   adminPlatformScopeHeader,
   pathnameIsAdminPlatformSurface,
@@ -113,11 +114,13 @@ export function OrgResourcePicker({
           .
         </p>
       ) : (
-        <select
+        // Action picker: value="" always, so the trigger snaps back to the
+        // placeholder after each pick appends a resource.
+        <SelectField
           value=""
           disabled={disabled || available.length === 0}
-          onChange={(e) => {
-            if (e.target.value) onChange([...selectedIds, e.target.value]);
+          onValueChange={(v) => {
+            if (v) onChange([...selectedIds, v]);
           }}
           aria-label={
             available.length === 0
@@ -126,17 +129,14 @@ export function OrgResourcePicker({
                 ? "Attach another resource"
                 : "Attach a resource"
           }
-          className="w-full rounded-lg border border-themed bg-transparent px-3 py-2 text-sm text-themed focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          <option value="">
-            {available.length > 0 ? "Attach a resource…" : "No more resources to attach"}
-          </option>
-          {available.map((r) => (
-            <option key={r.id} value={r.id}>
-              [{r.kind}] {r.title}
-            </option>
-          ))}
-        </select>
+          placeholder={
+            available.length > 0 ? "Attach a resource…" : "No more resources to attach"
+          }
+          options={available.map((r) => ({
+            value: r.id,
+            label: `[${r.kind}] ${r.title}`,
+          }))}
+        />
       )}
     </div>
   );

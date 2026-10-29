@@ -12,6 +12,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { Clock, ChevronDown, ChevronUp } from "lucide-react";
+import { SelectField } from "@/components/ui/SelectField";
 import { TimeField } from "@/components/ui/TimeField";
 
 interface WorkingHours {
@@ -100,7 +101,9 @@ export function VaShiftEditor({
       }
       const profile = (data as ProfileResponse).profile;
       const wh = profile?.workingHours ?? null;
-      setTimezone(profile?.timezone ?? DEFAULT_TZ);
+      // `||`, not `??`: a stored "" would render a blank trigger and a blank
+      // first row, and the PUT schema refuses "" anyway (min(1)).
+      setTimezone(profile?.timezone || DEFAULT_TZ);
       if (wh) {
         setUseDefault(false);
         setStart(wh.start);
@@ -229,17 +232,20 @@ export function VaShiftEditor({
               <div className="grid gap-2 sm:grid-cols-3">
                 <label className="block space-y-1">
                   <span className={labelCls}>Timezone</span>
-                  <select
+                  {/* ~400 zones: Radix typeahead + scrolling viewport. A
+                      saved zone the runtime does not list (e.g. "UTC") is
+                      kept as an option so the trigger still shows it. */}
+                  <SelectField
                     value={timezone}
-                    onChange={(e) => setTimezone(e.target.value)}
-                    className={inputCls}
-                  >
-                    {tzOptions.map((tz) => (
-                      <option key={tz} value={tz}>
-                        {tz}
-                      </option>
-                    ))}
-                  </select>
+                    onValueChange={setTimezone}
+                    aria-label="Timezone"
+                    options={(tzOptions.includes(timezone)
+                      ? tzOptions
+                      : [timezone, ...tzOptions]
+                    ).map((tz) => ({ value: tz, label: tz }))}
+                    className="px-2.5"
+                    contentClassName="max-h-72"
+                  />
                 </label>
                 <label className="block space-y-1">
                   <span className="text-[10px] font-medium uppercase tracking-wide text-[var(--glass-text-muted)]">

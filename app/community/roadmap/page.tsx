@@ -39,6 +39,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Map as MapIcon, Plus, Trash2, Eye, EyeOff, Pencil, GripVertical, X } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { SelectField } from "@/components/ui/SelectField";
 import { formatDayRange, startOffsetOf } from "@/lib/community/roadmap-dates";
 import {
   DndContext,
@@ -576,15 +577,17 @@ export default function RoadmapBuilderPage() {
       {/* Add step */}
       <div className={`mb-8 space-y-4 ${CARD} p-5`}>
         <div className="flex flex-wrap items-center gap-2">
-          <select
+          <SelectField
             value={kind}
-            onChange={(e) => setKind(e.target.value as "LESSON" | "TODO" | "MODULE")}
-            className={INPUT}
-          >
-            <option value="TODO">To-do</option>
-            <option value="LESSON">Watch lesson(s)</option>
-            <option value="MODULE">Complete a module</option>
-          </select>
+            onValueChange={(v) => setKind(v as "LESSON" | "TODO" | "MODULE")}
+            aria-label="Step kind"
+            options={[
+              { value: "TODO", label: "To-do" },
+              { value: "LESSON", label: "Watch lesson(s)" },
+              { value: "MODULE", label: "Complete a module" },
+            ]}
+            className="w-auto min-w-[11rem]"
+          />
           <input
             value={title}
             onChange={(e) => setTitle(e.target.value)}
@@ -655,18 +658,18 @@ export default function RoadmapBuilderPage() {
           </div>
         </div>
         {kind === "MODULE" && (
-          <select
+          <SelectField
             value={moduleId}
-            onChange={(e) => setModuleId(e.target.value)}
-            className={`w-full ${INPUT}`}
-          >
-            <option value="">Pick a module…</option>
-            {modules.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.courseTitle} · {m.title}
-              </option>
-            ))}
-          </select>
+            onValueChange={setModuleId}
+            aria-label="Module"
+            options={[
+              { value: "", label: "Pick a module…" },
+              ...modules.map((m) => ({
+                value: m.id,
+                label: `${m.courseTitle} · ${m.title}`,
+              })),
+            ]}
+          />
         )}
         <label className={`flex items-center gap-2 ${HELP}`}>
           <input
@@ -813,10 +816,12 @@ function LessonPicker({
           ))}
         </ul>
       )}
-      <select
+      {/* Action picker: value="" always, so the trigger snaps back to the
+          placeholder after each pick appends a lesson. */}
+      <SelectField
         value=""
-        onChange={(e) => {
-          if (e.target.value) onChange([...selectedIds, e.target.value]);
+        onValueChange={(v) => {
+          if (v) onChange([...selectedIds, v]);
         }}
         // NIT fix: with nothing left to add, this must be genuinely disabled
         // (not just labeled that way) — otherwise it opens to an empty menu.
@@ -828,17 +833,9 @@ function LessonPicker({
               ? "Add another lesson"
               : "Add a lesson"
         }
-        className={`w-full ${INPUT} disabled:cursor-not-allowed disabled:opacity-50`}
-      >
-        <option value="">
-          {available.length > 0 ? "Add a lesson…" : "No more linkable lessons"}
-        </option>
-        {available.map((l) => (
-          <option key={l.id} value={l.id}>
-            {l.title}
-          </option>
-        ))}
-      </select>
+        placeholder={available.length > 0 ? "Add a lesson…" : "No more linkable lessons"}
+        options={available.map((l) => ({ value: l.id, label: l.title }))}
+      />
     </div>
   );
 }
@@ -1192,26 +1189,20 @@ function StepRow({
                   aria-label="Field label"
                   className={`min-w-[9rem] flex-1 ${INPUT}`}
                 />
-                <select
+                <SelectField
                   value={f.type}
-                  onChange={(e) => updateField(i, { type: e.target.value as FieldType })}
+                  onValueChange={(v) => updateField(i, { type: v as FieldType })}
                   aria-label="Field type"
-                  className={INPUT}
-                >
-                  {FIELD_TYPE_OPTIONS.map((o) => (
-                    <option key={o.value} value={o.value}>{o.label}</option>
-                  ))}
-                </select>
-                <select
+                  options={FIELD_TYPE_OPTIONS}
+                  className="w-auto min-w-[8rem]"
+                />
+                <SelectField
                   value={f.mapping}
-                  onChange={(e) => updateField(i, { mapping: e.target.value as FieldMapping })}
+                  onValueChange={(v) => updateField(i, { mapping: v as FieldMapping })}
                   aria-label="Auto-fill mapping"
-                  className={INPUT}
-                >
-                  {MAPPING_OPTIONS_BY_TYPE[f.type].map((o) => (
-                    <option key={o.value} value={o.value}>{o.label}</option>
-                  ))}
-                </select>
+                  options={MAPPING_OPTIONS_BY_TYPE[f.type]}
+                  className="w-auto min-w-[10rem]"
+                />
                 <label className={`flex items-center gap-1.5 ${MICRO}`}>
                   <input
                     type="checkbox"

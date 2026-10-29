@@ -29,7 +29,9 @@
  * request.
  */
 import { useEffect, useState } from "react";
-import { ChevronDown, Link2, Mail, Plus, X } from "lucide-react";
+import { Link2, Mail, Plus, X } from "lucide-react";
+import { DirectionProvider } from "@radix-ui/react-direction";
+import { SelectField, type SelectFieldOption } from "@/components/ui/SelectField";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/Button";
 import { AuthError } from "@/components/auth/AuthShell";
@@ -47,7 +49,7 @@ import {
 import { EDIT_REQUEST_DELIVERY_WINDOW_HOURS } from "@/lib/editor/windows";
 import { COUNTRY_LIST, type CountryCode } from "@/lib/i18n/locales";
 import { EDITOR_COUNTRY_KEYS } from "@/lib/editor/application";
-import { useEditorT } from "@/lib/i18n/useEditorLocale";
+import { useEditorLocale, useEditorT } from "@/lib/i18n/useEditorLocale";
 
 type Errors = Partial<Record<keyof EditorApplicationAnswers, string>>;
 
@@ -109,40 +111,43 @@ function Question({
   );
 }
 
-/** Native `<select>` on the shared input edge, with our own chevron. */
+/**
+ * The app's standard dropdown (owner 2026-10-29: "the ui need to match") at
+ * this form's h-11 field scale.
+ *
+ * ⚠️ RADIX DOES NOT INHERIT `dir`. With no DirectionProvider it writes an
+ * explicit `dir="ltr"` on the trigger AND the portalled menu, overriding both
+ * the RTL wrapper and `<html dir>` that EditorDirection sets for Urdu (the old
+ * native <select> inherited it). The provider hands Radix the locale's dir.
+ */
 function Select({
   id,
   value,
   onChange,
   invalid,
-  children,
+  placeholder,
+  options,
 }: {
   id: string;
   value: string;
   onChange: (next: string) => void;
   invalid?: boolean;
-  children: React.ReactNode;
+  placeholder: string;
+  options: SelectFieldOption[];
 }) {
+  const { dir } = useEditorLocale();
   return (
-    <div className="relative">
-      <select
+    <DirectionProvider dir={dir}>
+      <SelectField
         id={id}
         value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className={cn(
-          "glass-input h-11 w-full appearance-none px-3 pe-9 text-sm",
-          invalid &&
-            "border-[color-mix(in_srgb,var(--color-danger)_60%,transparent)]",
-        )}
-      >
-        {children}
-      </select>
-      <ChevronDown
-        size={16}
-        aria-hidden
-        className="pointer-events-none absolute end-3 top-1/2 -translate-y-1/2 text-themed-muted"
+        onValueChange={onChange}
+        placeholder={placeholder}
+        options={options}
+        aria-invalid={invalid || undefined}
+        className="h-11 text-sm"
       />
-    </div>
+    </DirectionProvider>
   );
 }
 
@@ -297,18 +302,16 @@ export function EditorApplicationForm({
           value={country}
           onChange={setCountry}
           invalid={Boolean(errors.country)}
-        >
-          <option value="">{t("application.country.placeholder")}</option>
-          {/* ⚠️ `c.name` IS THE ADMIN'S ENGLISH, NOT THE APPLICANT'S. This is
-              the one list on the form where the reader is choosing THEMSELVES
-              out of five options, so "Pakistan" in Latin script inside an
-              otherwise-Urdu form is the string most likely to stop them. */}
-          {COUNTRY_LIST.map((c) => (
-            <option key={c.code} value={c.code}>
-              {t(EDITOR_COUNTRY_KEYS[c.code])}
-            </option>
-          ))}
-        </Select>
+          placeholder={t("application.country.placeholder")}
+          // ⚠️ `c.name` IS THE ADMIN'S ENGLISH, NOT THE APPLICANT'S. This is
+          // the one list on the form where the reader is choosing THEMSELVES
+          // out of five options, so "Pakistan" in Latin script inside an
+          // otherwise-Urdu form is the string most likely to stop them.
+          options={COUNTRY_LIST.map((c) => ({
+            value: c.code,
+            label: t(EDITOR_COUNTRY_KEYS[c.code]),
+          }))}
+        />
       </Question>
 
       <Question
@@ -394,14 +397,14 @@ export function EditorApplicationForm({
         htmlFor="ea-years"
         error={errors.yearsEditing}
       >
-        <Select id="ea-years" value={years} onChange={setYears} invalid={!!errors.yearsEditing}>
-          <option value="">{t("application.selectPrompt")}</option>
-          {EDITOR_YEARS_OPTIONS.map((o) => (
-            <option key={o.value} value={o.value}>
-              {t(o.key)}
-            </option>
-          ))}
-        </Select>
+        <Select
+          id="ea-years"
+          value={years}
+          onChange={setYears}
+          invalid={!!errors.yearsEditing}
+          placeholder={t("application.selectPrompt")}
+          options={EDITOR_YEARS_OPTIONS.map((o) => ({ value: o.value, label: t(o.key) }))}
+        />
       </Question>
 
       <Question
@@ -469,14 +472,12 @@ export function EditorApplicationForm({
           value={capacity}
           onChange={setCapacity}
           invalid={!!errors.weeklyVideoCapacity}
-        >
-          <option value="">{t("application.selectPrompt")}</option>
-          {EDITOR_WEEKLY_CAPACITY_OPTIONS.map((n) => (
-            <option key={n} value={String(n)}>
-              {t("application.capacity.option", { count: n })}
-            </option>
-          ))}
-        </Select>
+          placeholder={t("application.selectPrompt")}
+          options={EDITOR_WEEKLY_CAPACITY_OPTIONS.map((n) => ({
+            value: String(n),
+            label: t("application.capacity.option", { count: n }),
+          }))}
+        />
       </Question>
 
       <Question
@@ -494,14 +495,9 @@ export function EditorApplicationForm({
           value={turnaround}
           onChange={setTurnaround}
           invalid={!!errors.turnaround}
-        >
-          <option value="">{t("application.selectPrompt")}</option>
-          {EDITOR_TURNAROUND_OPTIONS.map((o) => (
-            <option key={o.value} value={o.value}>
-              {t(o.key)}
-            </option>
-          ))}
-        </Select>
+          placeholder={t("application.selectPrompt")}
+          options={EDITOR_TURNAROUND_OPTIONS.map((o) => ({ value: o.value, label: t(o.key) }))}
+        />
       </Question>
 
       <Question
