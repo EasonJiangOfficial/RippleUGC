@@ -11,6 +11,22 @@ export function driveFolderQueueWhere(folder: { id: string; postToAccountIds: st
   ] };
 }
 
+/** Delete one folder and hand its unfilled rows back to the deal's queue, in the
+ * import / daily-row lock order (User -> Campaign -> Folder). The row's folder id is
+ * a bare column with no FK: left behind, no queue ever claims that id again, and a
+ * sole surviving or replacement folder claims only NULL. On a deal that keeps 2+
+ * folders, ensureDailyRows deals the freed untouched shells out again. */
+export async function deleteWatchFolderInTx(tx: Prisma.TransactionClient, folder: { id: string; userId: string; campaignId: string }) {
+  await tx.$queryRaw`SELECT id FROM "User" WHERE id=${folder.userId} FOR UPDATE`;
+  await tx.$queryRaw`SELECT id FROM "Campaign" WHERE id=${folder.campaignId} FOR UPDATE`;
+  await tx.$queryRaw`SELECT id FROM "DriveWatchFolder" WHERE id=${folder.id} FOR UPDATE`;
+  await tx.scheduledPost.updateMany({
+    where: { userId: folder.userId, campaignId: folder.campaignId, driveWatchFolderId: folder.id, videoId: null, status: "SCHEDULED" },
+    data: { driveWatchFolderId: null },
+  });
+  return tx.driveWatchFolder.delete({ where: { id: folder.id, campaignId: folder.campaignId } });
+}
+
 /** Re-evaluate topology only after the same User lock as consolidation/import.
  * A stale pre-I/O candidate scan can never claim a newly arrived sibling row. */
 export async function claimDriveSlotInTx(tx: Prisma.TransactionClient, folder: Parameters<typeof lockDriveImportSettingsInTx>[1], claim: Prisma.ScheduledPostUpdateManyArgs) {
