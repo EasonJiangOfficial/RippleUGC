@@ -65,6 +65,7 @@ export function DealOptionRow({
   meta,
   compact = false,
   trailing,
+  label,
 }: {
   /** `null` renders the "No UGC deal" answer, which is a real choice. */
   readonly campaign: DealOptionCampaign | null;
@@ -77,6 +78,8 @@ export function DealOptionRow({
    *  `SelectItem` without the list becoming a page of cards. */
   readonly compact?: boolean;
   readonly trailing?: ReactNode;
+  /** Row text in place of the deal's name (the tile still shows the deal). */
+  readonly label?: string;
 }) {
   // ⚠️ THROUGH THE HELPER, NEVER `campaign.color` RAW: an unclamped stored
   // colour can drop under 3:1 on one of the two grounds, and this is the only
@@ -133,7 +136,7 @@ export function DealOptionRow({
               campaign ? "text-themed" : "text-themed-muted"
             }`}
           >
-            {campaign?.name ?? NO_DEAL_LABEL}
+            {label ?? campaign?.name ?? NO_DEAL_LABEL}
           </span>
         </span>
         {!compact && secondLine && (

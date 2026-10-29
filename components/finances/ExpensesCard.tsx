@@ -85,7 +85,7 @@ export function ExpensesCard({
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const dealName = (id: string | null) =>
-    id ? campaigns.find((c) => c.id === id)?.name ?? "Deleted deal" : NO_DEAL_LABEL;
+    id ? campaigns.find((c) => c.id === id)?.name ?? "Deleted deal" : "General";
 
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setDraft((d) => ({ ...d, [k]: v }));
 

@@ -1145,6 +1145,19 @@ export default function AdminCreatorRoadmapTab() {
   );
 }
 
+/** A truncating Add-a-video row; the full label stays in `title` and typeahead. */
+function lessonOption(value: string, text: string) {
+  return {
+    value,
+    textValue: text,
+    label: (
+      <span className="block truncate" title={text}>
+        {text}
+      </span>
+    ),
+  };
+}
+
 /**
  * ═══ MATERIAL, UPLOADED RIGHT HERE ══════════════════════════════════════════
  *
@@ -1719,6 +1732,9 @@ function StepMaterial({
                   aria-label="Add material to this step"
                   value=""
                   placeholder="Add a video…"
+                  // Desktop cap for the long course · module · title labels;
+                  // each row truncates and keeps its full label in `title`.
+                  contentClassName="sm:max-w-[min(36rem,var(--radix-popper-available-width))]"
                   onValueChange={(v) => {
                     if (v === "") return;
                     attachLesson(v);
@@ -1726,10 +1742,9 @@ function StepMaterial({
                   options={[
                     ...lessons
                       .filter((l) => l.isPlatformOrg)
-                      .map((l) => ({
-                        value: l.id,
-                        label: `${l.courseTitle} · ${l.moduleTitle} · ${l.title} - ${l.summary}`,
-                      })),
+                      .map((l) =>
+                        lessonOption(l.id, `${l.courseTitle} · ${l.moduleTitle} · ${l.title} - ${l.summary}`),
+                      ),
                     // LISTED, NOT SELECTABLE. A lesson outside the platform org
                     // is refused by `resolveCreatorStepMedia`, so attaching one
                     // would put a video on the step that renders as nothing at
@@ -1743,9 +1758,8 @@ function StepMaterial({
                             options: lessons
                               .filter((l) => !l.isPlatformOrg)
                               .map((l) => ({
-                                value: l.id,
+                                ...lessonOption(l.id, `${l.orgName} · ${l.courseTitle} · ${l.title} - ${l.summary}`),
                                 disabled: true,
-                                label: `${l.orgName} · ${l.courseTitle} · ${l.title} - ${l.summary}`,
                               })),
                           },
                         ]

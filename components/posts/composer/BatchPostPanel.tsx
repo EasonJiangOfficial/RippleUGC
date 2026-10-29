@@ -181,6 +181,28 @@ const dealOption = (c: ComposerCampaign): SelectFieldOption => ({
   ),
   textValue: c.name,
 });
+/** A row's default, "Same as the batch: X", drawn as the batch deal's own row. */
+const followBatchOption = (batchDeal: ComposerCampaign | undefined): SelectFieldOption => {
+  const text = `Same as the batch: ${batchDeal?.name ?? NO_DEAL_LABEL}`;
+  return {
+    value: FOLLOW_BATCH,
+    label: (
+      <DealOptionRow
+        compact
+        campaign={batchDeal ?? null}
+        label={text}
+        trailing={
+          batchDeal && (
+            <span data-deal-edge className="hidden">
+              <DealEdge />
+            </span>
+          )
+        }
+      />
+    ),
+    textValue: text,
+  };
+};
 
 // ─── Component ──────────────────────────────────────────────────────────────
 
@@ -1175,13 +1197,7 @@ export function BatchPostPanel({
                       data-testid={`batch-post-row-deal-${item.ref}`}
                       className={`mt-2 ${DEAL_TRIGGER}`}
                       options={[
-                        {
-                          value: FOLLOW_BATCH,
-                          label: `Same as the batch: ${
-                            campaigns.find((c) => c.id === campaignId)?.name ??
-                            NO_DEAL_LABEL
-                          }`,
-                        },
+                        followBatchOption(campaigns.find((c) => c.id === campaignId)),
                         NO_DEAL_OPTION,
                         ...campaigns.map(dealOption),
                       ]}
