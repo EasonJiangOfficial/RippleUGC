@@ -52,7 +52,6 @@ vi.mock("framer-motion", () => {
 });
 
 vi.mock("@/components/posts/VideoThumbnail", () => ({ VideoThumbnail: () => null }));
-vi.mock("@/components/posts/ReferenceVideoCell", () => ({ ReferenceVideoCell: () => null }));
 
 function todayAt(hour: number): string {
   const now = new Date();

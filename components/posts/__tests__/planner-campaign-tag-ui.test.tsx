@@ -53,9 +53,6 @@ vi.mock("@/lib/toast-context", () => ({
 vi.mock("@/components/posts/VideoThumbnail", () => ({
   VideoThumbnail: () => null,
 }));
-vi.mock("@/components/posts/ReferenceVideoCell", () => ({
-  ReferenceVideoCell: () => null,
-}));
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 

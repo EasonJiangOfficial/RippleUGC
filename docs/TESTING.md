@@ -83,7 +83,6 @@ npm run test:component
 | Component                              | Test                                                   |
 |----------------------------------------|--------------------------------------------------------|
 | `StatusPicker` (creative-phase picker) | `__tests__/components/StatusPicker.component.test.tsx` |
-| `ReferenceVideoCell` (link / unlink)   | `__tests__/components/ReferenceVideoCell.component.test.tsx` |
 | `SlideoutPanel` (primitive)            | `__tests__/components/SlideoutPanel.component.test.tsx` |
 | `KeepLiveForm` (mock-Stripe checkout)  | `__tests__/components/KeepLiveForm.component.test.tsx` |
 | `NicheFilterChips` (inspiration page)  | `__tests__/components/NicheFilterChips.component.test.tsx` |

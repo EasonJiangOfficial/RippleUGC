@@ -11,6 +11,8 @@
  * Wire:
  *   * GET  /api/inspiration/videos?cursor=&limit=&type= — Pro-gated.
  *   * PATCH /api/posts/[id]/reference-video — Pro-gated, links / unlinks.
+ *   * POST  /api/posts/[id]/reference-video/from-url — Pro-gated, 10/min;
+ *     the paste row and the "This UGC deal" tab attach through it.
  *
  * UX:
  *   * Tabs: All | Trending, preceded by the two campaign-scoped tabs —
@@ -37,6 +39,9 @@
  *     one prolific creator can't own the first page; "Trending" is ranked by
  *     engagement velocity, not recency. Both live in
  *     lib/inspiration/videos-list.ts.
+ *   * Paste-a-link row (`ReferenceFromUrlInput`) directly under the tab row,
+ *     on every tab and notice, in attach AND pick-only mode — so every surface
+ *     that opens this picker can take a pasted link (owner, 2026-10-28).
  *   * Search field — client-side substring filter over what's loaded
  *     (server-side search is a follow-up).
  *   * Infinite scroll via IntersectionObserver on a sentinel at the
@@ -200,8 +205,8 @@ export interface InspirationPickerPanelProps {
   /**
    * Pick-only mode. When present the panel attaches NOTHING and reports the
    * choice instead, for the caller to replay once a post exists. `postId` is
-   * null in this mode and the paste-a-link input is not rendered: it scrapes
-   * server-side onto a post, so there is nothing for it to scrape onto yet.
+   * null in this mode. A pasted link is reported too (`kind: "from-url"`),
+   * unscraped: the caller's replay POSTs it to the from-url route.
    */
   readonly onPickOnly?: (picked: PendingReference) => void;
   /**
@@ -1002,6 +1007,19 @@ export function InspirationPickerPanel({
 
   // ─── Render ─────────────────────────────────────────────────────────────
 
+  // The paste row's mode follows the panel's: pick-only hands the link back,
+  // a post id attaches it. With neither there is nowhere for a link to go.
+  const pasteRow = onPickOnly ? (
+    <ReferenceFromUrlInput onPickOnly={onPickOnly} compact />
+  ) : postId ? (
+    <ReferenceFromUrlInput
+      postId={postId}
+      onAttached={handleAttachedFromUrl}
+      onPendingChange={onPendingChange}
+      compact
+    />
+  ) : null;
+
   return (
     <SlideoutPanel
       open={open}
@@ -1086,6 +1104,17 @@ export function InspirationPickerPanel({
           </p>
         </div>
 
+        {/* ⛳ PASTE A LINK — ONE ROW, EVERY TAB, BOTH MODES. Owner, 2026-10-28:
+            *"everywhere you're allowing the user to attach reference videos, I
+            should be able to paste in a link."* It sat inside the grid-only
+            branch behind `postId && !onPickOnly`, so the "This UGC deal" tab
+            (the default whenever a deal is passed), both "No UGC deal picked
+            yet" notices and every pick-only surface (/editing single, the
+            batch cards) had none. Here, above the tab branches, it renders
+            wherever the picker does. Attach mode scrapes onto the post; pick-only
+            hands back a `from-url` PendingReference the caller replays. */}
+        {pasteRow}
+
         {tab === "campaign" ? (
           campaignId ? (
             <CampaignTabContent
@@ -1162,27 +1191,6 @@ export function InspirationPickerPanel({
             className="w-full pl-9 pr-3 py-2 rounded-xl bg-[var(--surface-secondary)] border border-themed text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]"
           />
         </div>
-
-        {/* Paste-a-link — scrape + attach a video that isn't in the library
-         * yet. On success the panel closes via the same onPicked path as
-         * picking an existing card. */}
-        {/* ⚠️ NOT IN PICK-ONLY MODE. This input scrapes a link server-side ONTO
-            a post, and in a batch no post exists yet. Rendering it dead, or
-            rendering it and letting it 404, would both be worse than the tab's
-            own catalogue, which works here. */}
-        {postId && !onPickOnly && (
-          <div>
-            <ReferenceFromUrlInput
-              postId={postId}
-              onAttached={handleAttachedFromUrl}
-              onPendingChange={onPendingChange}
-              compact
-            />
-            <p className="text-[10px] text-themed-dim mt-1">
-              Or paste a link to a video that isn&apos;t listed below.
-            </p>
-          </div>
-        )}
 
         {/* Grid — semantically a list of selectable items, visually a 2-col
          * CSS grid. We use role="list" + role="listitem" on the container

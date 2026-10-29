@@ -5,7 +5,6 @@ import { PostPlannerTable } from "../PostPlannerTable";
 
 vi.mock("@/lib/toast-context", () => ({ useToast: () => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }) }));
 vi.mock("@/components/posts/VideoThumbnail", () => ({ VideoThumbnail: () => null }));
-vi.mock("@/components/posts/ReferenceVideoCell", () => ({ ReferenceVideoCell: () => null }));
 
 const requested = "2026-09-13T00:10:00Z";
 const instagramTime = "2026-09-12T23:47:00Z";

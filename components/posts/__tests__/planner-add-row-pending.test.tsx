@@ -67,9 +67,6 @@ vi.mock("framer-motion", () => {
 vi.mock("@/components/posts/VideoThumbnail", () => ({
   VideoThumbnail: () => null,
 }));
-vi.mock("@/components/posts/ReferenceVideoCell", () => ({
-  ReferenceVideoCell: () => null,
-}));
 
 /** A local-time timestamp `days` from today at `hour`:00. */
 function at(days: number, hour: number): string {

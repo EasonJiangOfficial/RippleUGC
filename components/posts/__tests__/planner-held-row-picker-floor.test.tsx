@@ -14,7 +14,6 @@ import { PostPlannerTable } from "../PostPlannerTable";
 const { toastMock } = vi.hoisted(() => ({ toastMock: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() } }));
 vi.mock("@/lib/toast-context", () => ({ useToast: () => toastMock }));
 vi.mock("@/components/posts/VideoThumbnail", () => ({ VideoThumbnail: () => null }));
-vi.mock("@/components/posts/ReferenceVideoCell", () => ({ ReferenceVideoCell: () => null }));
 
 const MIN = 60_000;
 const own = { id: "own", name: "Own deal", color: "#3366ff", brandId: null, requireApproval: false, approvalMode: "NONE", dailyVideos: 0 };

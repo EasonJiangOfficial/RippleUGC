@@ -10,7 +10,7 @@
 import type { ReferenceVideoSnapshot, ReferenceVideoType } from "./reference-video";
 
 /**
- * The update produced by ReferenceVideoCell / InspirationPickerPanel /
+ * The update produced by InspirationPickerPanel /
  * ReferenceVideoViewer. Either an attach (all fields populated) or a
  * detach (all three fields null).
  */

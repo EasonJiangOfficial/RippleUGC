@@ -65,9 +65,6 @@ vi.mock("framer-motion", () => {
 vi.mock("@/components/posts/VideoThumbnail", () => ({
   VideoThumbnail: () => null,
 }));
-vi.mock("@/components/posts/ReferenceVideoCell", () => ({
-  ReferenceVideoCell: () => null,
-}));
 
 const CAMPAIGNS = [
   {
