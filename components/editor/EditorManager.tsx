@@ -20,6 +20,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Plus, Star, X, UserPlus } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
+import { SelectField } from "@/components/ui/SelectField";
 import { Spinner } from "@/components/ui/Spinner";
 import { useEditorT } from "@/lib/i18n/useEditorLocale";
 
@@ -354,25 +355,22 @@ export function EditorManager({
                 {availableStudents.length > 0 && (
                   <div className="flex items-center gap-2">
                     <Plus className="h-3.5 w-3.5 text-[var(--glass-text-muted)]" />
-                    <select
-                      disabled={busy}
-                      defaultValue=""
-                      onChange={(e) => {
-                        const v = e.target.value;
-                        e.target.value = "";
+                    {/* Action picker: the controlled "" snaps back to the
+                        placeholder after every pick. */}
+                    <SelectField
+                      value=""
+                      onValueChange={(v) => {
                         if (v) void assign(editor.userId, v);
                       }}
-                      className="rounded-lg border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-2 py-1 text-xs text-themed outline-none"
-                    >
-                      <option value="" disabled>
-                        {t("staff.editor.assignPlaceholder")}
-                      </option>
-                      {availableStudents.map((c) => (
-                        <option key={c.userId} value={c.userId}>
-                          {c.name ?? c.email}
-                        </option>
-                      ))}
-                    </select>
+                      disabled={busy}
+                      placeholder={t("staff.editor.assignPlaceholder")}
+                      aria-label={t("staff.editor.assignPlaceholder")}
+                      options={availableStudents.map((c) => ({
+                        value: c.userId,
+                        label: c.name ?? c.email,
+                      }))}
+                      className="w-auto min-w-[12rem]"
+                    />
                   </div>
                 )}
               </GlassCard>

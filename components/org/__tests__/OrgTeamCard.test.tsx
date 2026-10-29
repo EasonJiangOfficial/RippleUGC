@@ -28,6 +28,12 @@ import {
   cleanup,
 } from "@testing-library/react";
 import { ToastProvider } from "@/lib/toast-context";
+import {
+  closeOptions,
+  openOptions,
+  pickOption,
+  selectedText,
+} from "@/__tests__/helpers/select-field";
 
 vi.mock("next-auth/react", () => ({
   useSession: () => ({
@@ -207,26 +213,53 @@ describe.each(ORG_KINDS)("OrgTeamCard (orgKind=%s)", (orgKind) => {
     stubFetch(teamBody());
     renderCard(orgKind);
 
-    const inviteRole = (await screen.findByRole("combobox", {
+    // Owner 2026-10-29 ("the ui need to match"): both role pickers are the
+    // app's Radix dropdown now, so the option list is read from the open menu.
+    const inviteRole = await screen.findByRole("combobox", {
       name: "Invite role",
-    })) as HTMLSelectElement;
-    expect(Array.from(inviteRole.options).map((o) => o.value)).toEqual([
-      "MANAGER",
-      "EDITOR",
-      "HEAD_EDITOR",
+    });
+    expect(selectedText(inviteRole)).toBe("Manager");
+    expect(openOptions(inviteRole).map((o) => o.textContent)).toEqual([
+      "Manager",
+      "Editor",
+      "Head editor",
       "VA",
     ]);
+    closeOptions();
 
     const rowRole = screen.getByRole("combobox", {
       name: "Role for manager@example.com",
-    }) as HTMLSelectElement;
-    expect(Array.from(rowRole.options).map((o) => o.value)).toEqual([
-      "OWNER",
-      "MANAGER",
-      "EDITOR",
-      "HEAD_EDITOR",
+    });
+    expect(openOptions(rowRole).map((o) => o.textContent)).toEqual([
+      "Owner",
+      "Manager",
+      "Editor",
+      "Head editor",
       "VA",
     ]);
+    closeOptions();
+  });
+
+  it("picking a row role PATCHes that role exactly once", async () => {
+    const fetchMock = stubFetch(teamBody());
+    renderCard(orgKind);
+
+    await pickOption(
+      await screen.findByRole("combobox", {
+        name: "Role for manager@example.com",
+      }),
+      "Editor",
+    );
+    await waitFor(() => {
+      const patches = fetchMock.mock.calls.filter(
+        ([, init]) => (init as RequestInit | undefined)?.method === "PATCH",
+      );
+      expect(patches).toHaveLength(1);
+      expect(String(patches[0][0])).toBe(`/api/${orgKind}/team/m2`);
+      expect(JSON.parse(String((patches[0][1] as RequestInit).body))).toEqual({
+        role: "EDITOR",
+      });
+    });
   });
 
   it("removal goes through a confirm DIALOG, not a native confirm()", async () => {
