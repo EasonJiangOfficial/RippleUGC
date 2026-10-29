@@ -16,7 +16,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { Suspense } from "react";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 const state = vi.hoisted(() => ({
   // A STABLE toast object: a fresh one per call breaks loadDetail's
@@ -24,6 +24,7 @@ const state = vi.hoisted(() => ({
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
   impersonation: { readOnly: false },
   props: {} as Record<string, Record<string, unknown> | null>,
+  calendarMounts: 0,
 }));
 
 vi.mock("next/navigation", () => ({
@@ -55,9 +56,19 @@ vi.mock("@/components/org/ProgressLogTimeline", () => ({
 vi.mock("@/components/org/CreatorRemindersCard", () => ({
   CreatorRemindersCard: echo("reminders"),
 }));
-vi.mock("@/components/org/CreatorTargetCalendar", () => ({
-  CreatorTargetCalendar: echo("target-calendar"),
-}));
+vi.mock("@/components/org/CreatorTargetCalendar", async () => {
+  const { useEffect } = await vi.importActual<typeof import("react")>("react");
+  const Echo = echo("target-calendar");
+  return {
+    // Counts mounts: a deal save remounts the calendar so its cells re-read.
+    CreatorTargetCalendar: (props: Record<string, unknown>) => {
+      useEffect(() => {
+        state.calendarMounts += 1;
+      }, []);
+      return <Echo {...props} />;
+    },
+  };
+});
 vi.mock("@/components/org/CreatorVideosCard", async () => {
   const actual = await vi.importActual<typeof import("@/components/org/CreatorVideosCard")>(
     "@/components/org/CreatorVideosCard",
@@ -143,6 +154,54 @@ beforeEach(() => {
   vi.clearAllMocks();
   state.impersonation.readOnly = false;
   state.props = {};
+  state.calendarMounts = 0;
+});
+
+// 2026-10-28 (owner: "Allow me to add a targeted amount of posts for their
+// campaigns"): saving a deal from its chip refetches the payload and remounts
+// the target calendar, so the cells read the new posts per day.
+describe("CommunityCreatorDetailPage — a deal edit", () => {
+  it("a save refetches the payload and remounts the calendar", async () => {
+    const V1 = "2026-10-27T10:00:00.000Z";
+    const terms = { id: "camp-c", name: "Community Program", description: null, dailyVideos: 1, updatedAt: V1 };
+    const calls: { url: string; method: string }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        calls.push({ url, method });
+        if (method === "GET" && url === DETAIL_URL) {
+          return new Response(JSON.stringify({ ...detailPayload(), dealTerms: [terms] }));
+        }
+        if (url.startsWith("/api/org/member-statuses")) return new Response(JSON.stringify({ statuses: [] }));
+        if (method === "PATCH") {
+          return new Response(JSON.stringify({ deal: { ...terms, dailyVideos: 2, updatedAt: "2026-10-28T12:00:00.000Z" } }));
+        }
+        return new Response("{}", { status: 500 });
+      }),
+    );
+    renderPage();
+    const chip = await screen.findByRole("button", { name: "Edit Community Program" });
+    expect(state.calendarMounts).toBe(1);
+    fireEvent.click(chip);
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "More posts per day" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(calls.filter((c) => c.method === "GET" && c.url === DETAIL_URL)).toHaveLength(2));
+    expect(calls.find((c) => c.method === "PATCH")!.url).toBe(
+      `/api/org/members/${CREATOR_ID}/deals/camp-c?orgKind=community`,
+    );
+    await waitFor(() => expect(state.calendarMounts).toBe(2));
+  });
+
+  it("View-as: the deal chip is not a button", async () => {
+    state.impersonation.readOnly = true;
+    installFetch();
+    renderPage();
+    await screen.findByTestId("member-ops");
+    expect(screen.queryByTestId("deal-chip-edit")).toBeNull();
+  });
 });
 
 describe("CommunityCreatorDetailPage — composition", () => {

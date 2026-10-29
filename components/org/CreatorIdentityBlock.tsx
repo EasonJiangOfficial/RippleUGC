@@ -23,6 +23,12 @@
  * The status pill is the roster's own `MemberStatusPicker` (pill-only under
  * View-as). Phase, milestone and bottleneck are read-only here; they are edited
  * in the roster Tracker.
+ *
+ * Deal chips (owner, 2026-10-28: "Allow me to change details about their
+ * campaign from my side"): a chip whose deal is in `dealTerms` (the deals this
+ * coach may edit, lib/org/member-deal-edit.ts) is a button that opens
+ * CreatorDealEditor; every other chip stays a plain span. Never under
+ * View-as, and never on the brand twin, which passes no `dealTerms`.
  */
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
@@ -36,6 +42,7 @@ import {
   Map as MapIcon,
   NotebookPen,
   OctagonAlert,
+  Pencil,
   TriangleAlert,
   type LucideIcon,
 } from "lucide-react";
@@ -50,7 +57,9 @@ import { formatHandle, getPlatformProfileUrl, platformDisplayName } from "@/lib/
 import { formatCompactCount } from "@/lib/format-views";
 import { computeProgressLogFreshness } from "@/lib/org/progress-log";
 import { useToast } from "@/lib/toast-context";
+import { CreatorDealEditor } from "@/components/org/CreatorDealEditor";
 import type { CreatorNowFacts } from "@/lib/org/creator-now";
+import type { DealTerms } from "@/lib/org/member-deal-edit";
 import type { TrackerLight } from "@/lib/org/tracker";
 
 export interface CreatorIdentityAccount {
@@ -79,6 +88,12 @@ export interface CreatorIdentityBlockProps {
   /** Contract E; null on a legacy payload hides line 3. */
   now: CreatorNowFacts | null;
   readOnly: boolean;
+  /** Community only: the deals this coach may edit (a subset of `deals`). */
+  dealTerms?: readonly DealTerms[];
+  /** A deal edit saved: refetch whatever shows its terms. */
+  onDealSaved?: (deal: DealTerms) => void;
+  /** A deal edit hit a 409: refetch so the editor gets the newer version. */
+  onDealsStale?: () => void;
 }
 
 // Mirrors CreatorTracker's LIGHT_META (components/org/CreatorTracker.tsx, which
@@ -160,7 +175,16 @@ export function CreatorIdentityBlock({
   brands = [],
   now,
   readOnly,
+  dealTerms = [],
+  onDealSaved,
+  onDealsStale,
 }: CreatorIdentityBlockProps) {
+  const toast = useToast();
+  const [editing, setEditing] = useState<{ id: string; anchor: HTMLElement } | null>(null);
+  const editable = new Map(
+    orgKind === "community" && !readOnly ? dealTerms.map((d) => [d.id, d] as const) : [],
+  );
+  const editingDeal = editing ? (editable.get(editing.id) ?? null) : null;
   const displayName = name?.trim() || (username ? formatHandle(username) : "Unknown creator");
   const tracker = now?.tracker;
   const phase = tracker?.phase?.label ?? null;
@@ -254,10 +278,27 @@ export function CreatorIdentityBlock({
           ))}
           {deals.map((d) => (
             <li key={d.id} className={CHIP_ITEM}>
-              <span className={CHIP} title={d.name}>
-                <Handshake className="h-3.5 w-3.5 shrink-0 text-themed-dim" aria-hidden />
-                <span className="truncate">{d.name}</span>
-              </span>
+              {editable.has(d.id) ? (
+                <button
+                  type="button"
+                  title={d.name}
+                  aria-label={`Edit ${d.name}`}
+                  aria-haspopup="dialog"
+                  aria-expanded={editing?.id === d.id}
+                  onClick={(e) => setEditing({ id: d.id, anchor: e.currentTarget })}
+                  className={`${CHIP} transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`}
+                  data-testid="deal-chip-edit"
+                >
+                  <Handshake className="h-3.5 w-3.5 shrink-0 text-themed-dim" aria-hidden />
+                  <span className="truncate">{d.name}</span>
+                  <Pencil className="h-3 w-3 shrink-0 text-themed-dim" aria-hidden />
+                </button>
+              ) : (
+                <span className={CHIP} title={d.name}>
+                  <Handshake className="h-3.5 w-3.5 shrink-0 text-themed-dim" aria-hidden />
+                  <span className="truncate">{d.name}</span>
+                </span>
+              )}
             </li>
           ))}
           {brands.map((b) => (
@@ -272,6 +313,21 @@ export function CreatorIdentityBlock({
 
         {now && <NowFacts now={now} orgKind={orgKind} />}
       </div>
+
+      {editing && editingDeal && (
+        <CreatorDealEditor
+          creatorId={creatorId}
+          deal={editingDeal}
+          anchor={editing.anchor}
+          onClose={() => setEditing(null)}
+          onSaved={(deal) => {
+            setEditing(null);
+            toast.success("UGC deal saved");
+            onDealSaved?.(deal);
+          }}
+          onReload={() => onDealsStale?.()}
+        />
+      )}
     </section>
   );
 }

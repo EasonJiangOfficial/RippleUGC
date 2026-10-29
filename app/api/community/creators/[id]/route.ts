@@ -49,6 +49,7 @@ import type { DashboardPlatform } from "@/lib/community/dashboard-types";
 import { routeHandler } from "@/lib/api/json-boundary";
 import { loadCreatorNowFacts } from "@/lib/org/creator-now";
 import { TRACKER_MEMBERSHIP_SELECT } from "@/lib/org/tracker";
+import { coachEditableDeals } from "@/lib/org/member-deal-edit";
 
 interface ViewsOverTimeEntry {
   date: string; // YYYY-MM-DD (UTC)
@@ -292,14 +293,20 @@ export async function GET(
     ).values(),
   ).sort((a, b) => a.name.localeCompare(b.name));
 
-  // "Now" facts (status, tracker, day N, roadmap, MEMBER check-in, 7d videos).
-  const nowFacts = await loadCreatorNowFacts({
-    orgId: communityId,
-    creatorId,
-    membership,
-    orgKind: "COMMUNITY",
-    now,
-  });
+  // "Now" facts (status, tracker, day N, roadmap, MEMBER check-in, 7d videos),
+  // and the deals this coach may edit (lib/org/member-deal-edit.ts: name,
+  // description, posts per day; money-free). `campaignOptions` stays the
+  // filter set; `dealTerms` is the editable subset of it.
+  const [nowFacts, dealTerms] = await Promise.all([
+    loadCreatorNowFacts({
+      orgId: communityId,
+      creatorId,
+      membership,
+      orgKind: "COMMUNITY",
+      now,
+    }),
+    coachEditableDeals({ orgId: communityId, orgKind: "COMMUNITY" }, creatorId),
+  ]);
   const reauthHandles = new Set(
     connectedAccounts
       .filter((a) => a.needsReauthAt)
@@ -351,6 +358,7 @@ export async function GET(
     postFrequency,
     topVideos,
     campaignOptions,
+    dealTerms,
   });
 }
 
