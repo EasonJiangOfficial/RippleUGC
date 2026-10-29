@@ -307,7 +307,7 @@ export function ConnectPayoutsCard() {
             onValueChange={setSelectedCountry}
             disabled={isStarting}
             className="sm:max-w-xs"
-            contentClassName="max-h-80"
+            contentClassName="max-h-[min(20rem,var(--radix-select-content-available-height))]"
             options={SUPPORTED_PAYOUT_COUNTRY_OPTIONS.map((o) => ({
               value: o.code,
               label: o.name,

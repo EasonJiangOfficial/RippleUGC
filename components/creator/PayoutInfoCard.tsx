@@ -532,7 +532,11 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
                             id="wise-payout-currency"
                             value={wiseCurrency}
                             onValueChange={setWiseCurrency}
-                            contentClassName="max-h-80"
+                            // A stored code outside both lists (legacy or
+                            // lowercase) still shows itself, not a blank
+                            // trigger; the warning below explains it.
+                            placeholder={wiseCurrency || "Choose a currency"}
+                            contentClassName="max-h-[min(20rem,var(--radix-select-content-available-height))]"
                             options={[
                               {
                                 group: "Available",

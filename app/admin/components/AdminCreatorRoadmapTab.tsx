@@ -1751,7 +1751,6 @@ function StepMaterial({
                         ]
                       : []),
                   ]}
-                  contentClassName="max-w-[min(36rem,calc(100vw-2rem))]"
                 />
                 <p className={`mt-1 ${HELP}`}>
                   Adds material that already exists, so one video can serve several steps.

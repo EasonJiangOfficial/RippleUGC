@@ -119,7 +119,7 @@ export function CreatorPayoutPrompt() {
             onValueChange={setSelectedCountry}
             disabled={connecting}
             className="w-auto min-w-0 max-w-[12rem]"
-            contentClassName="max-h-80"
+            contentClassName="max-h-[min(20rem,var(--radix-select-content-available-height))]"
             options={SUPPORTED_PAYOUT_COUNTRY_OPTIONS.map((o) => ({
               value: o.code,
               label: o.name,

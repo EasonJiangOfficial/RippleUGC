@@ -63,6 +63,22 @@ import { adminPlanBadgeClass } from "@/app/admin/plan-cycle";
  *  automatically rather than being forgotten in a fourth hand-written list. */
 const SELECTABLE_PLANS: readonly PlanTier[] = PLAN_TIERS;
 
+/**
+ * The badge colours again, under `disabled:`. The shared trigger greys a
+ * disabled control (`disabled:bg-[var(--field-disabled-bg)]`), which would
+ * turn the pill grey while a write is in flight; these win via cn()/twMerge so
+ * busy only dims it. Literals because Tailwind cannot see a prefixed string
+ * built at runtime. `admin-plan-control.test.tsx` pins them to
+ * `adminPlanBadgeClass`, so the two cannot drift.
+ */
+export const DISABLED_BADGE_CLASS: Record<string, string> = {
+  ADMIN: "disabled:bg-[color-mix(in_srgb,var(--color-danger)_14%,transparent)] disabled:text-[var(--color-danger)]",
+  MAX: "disabled:bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)] disabled:text-[var(--color-primary)]",
+  PRO: "disabled:bg-[color-mix(in_srgb,var(--color-warning)_14%,transparent)] disabled:text-[var(--color-warning)]",
+  LITE: "disabled:bg-[color-mix(in_srgb,var(--color-success)_14%,transparent)] disabled:text-[var(--color-success)]",
+  FREE: "disabled:bg-[var(--surface-secondary)] disabled:text-themed-muted",
+};
+
 const BADGE_BASE =
   "px-2 py-0.5 rounded-full text-xs font-medium leading-5 whitespace-nowrap";
 
@@ -178,7 +194,7 @@ export function AdminPlanControl({
           ? `Plan (billing tier). ${lockedReason}`
           : "Plan (billing tier). Choose the tier to move this account to."
       }
-      className={`${BADGE_BASE} ${adminPlanBadgeClass(plan)} h-auto w-auto shrink-0 gap-1 cursor-pointer border-transparent hover:border-themed [&>svg]:h-3 [&>svg]:w-3 [&>svg]:opacity-60`}
+      className={`${BADGE_BASE} ${adminPlanBadgeClass(plan)} ${DISABLED_BADGE_CLASS[plan] ?? DISABLED_BADGE_CLASS.FREE} disabled:opacity-50 h-auto w-auto shrink-0 gap-1 cursor-pointer border-transparent hover:border-themed [&>svg]:h-3 [&>svg]:w-3 [&>svg]:opacity-60`}
       contentClassName="min-w-[10rem]"
       options={options.map((p) => {
         const reason = planOptionDisabledReason(p, plan, hasRealSubscription);

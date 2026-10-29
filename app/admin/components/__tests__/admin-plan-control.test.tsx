@@ -18,7 +18,7 @@
  * These tests assert the RULES the shared control enforces, not its markup.
  */
 import { describe, it, expect, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 
 import {
   AdminPlanControl,
@@ -26,6 +26,7 @@ import {
   planOptionDisabledReason,
 } from "@/app/admin/components/AdminPlanControl";
 import { PLAN_TIERS } from "@/lib/plan-tiers";
+import { adminPlanBadgeClass } from "@/app/admin/plan-cycle";
 import {
   closeOptions,
   openOptions,
@@ -87,6 +88,9 @@ describe("AdminPlanControl — every sold tier is reachable", () => {
     expect(onSelect).toHaveBeenCalledWith("LITE");
   });
 
+  // Behaviour, not layer: Radix's controlled state already drops a pick of the
+  // current value, and AdminPlanControl's `next === plan` guard backs it up.
+  // This pins the observable rule (no write) whichever layer enforces it.
   it("never fires for a no-op re-selection of the current tier", async () => {
     const { onSelect } = renderControl({ plan: "PRO" });
     await pickOption(screen.getByTestId("admin-plan-select-u-1"), "PRO");
@@ -134,6 +138,24 @@ describe("AdminPlanControl — a real Stripe payer's paid tiers are not offered"
     expect(planOptionDisabledReason("MAX", "PRO", true)).toContain("Stripe");
     expect(planOptionDisabledReason("FREE", "PRO", true)).toBeNull();
     expect(planOptionDisabledReason("MAX", "PRO", false)).toBeNull();
+  });
+});
+
+describe("AdminPlanControl busy — dims, never greys out the tier colour", () => {
+  it("keeps the badge colours on the disabled trigger, for every tier", () => {
+    // The shared trigger greys any disabled control; a pill mid-write must
+    // stay its tier colour (only dimmed). Also pins DISABLED_BADGE_CLASS to
+    // adminPlanBadgeClass so the two literal lists cannot drift.
+    for (const plan of [...PLAN_TIERS, "ULTRA"]) {
+      renderControl({ plan, busy: true });
+      const cls = screen.getByTestId("admin-plan-select-u-1").className.split(/\s+/);
+      for (const c of adminPlanBadgeClass(plan).split(" ")) {
+        expect(cls).toContain(`disabled:${c}`);
+      }
+      expect(cls.join(" ")).not.toContain("field-disabled-bg");
+      expect(cls.join(" ")).not.toContain("text-faint");
+      cleanup();
+    }
   });
 });
 
