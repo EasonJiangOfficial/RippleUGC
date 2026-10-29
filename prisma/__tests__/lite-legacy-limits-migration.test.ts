@@ -25,7 +25,7 @@ describe("lite_legacy_limits — shape", () => {
     const statements = SQL.split(";").map((s) => s.trim()).filter(Boolean);
     expect(statements).toEqual([
       'ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "liteLegacyLimits" BOOLEAN NOT NULL DEFAULT false',
-      'UPDATE "User" SET "liteLegacyLimits" = true WHERE "plan" = \'LITE\' AND "stripeSubscriptionId" LIKE \'sub\\_%\' AND "liteLegacyLimits" = false',
+      'UPDATE "User" SET "liteLegacyLimits" = true WHERE "plan" = \'LITE\' AND "stripeSubscriptionId" IS NOT NULL AND "liteLegacyLimits" = false',
     ]);
     const upper = SQL.toUpperCase();
     for (const verb of ["DELETE ", "DROP ", "TRUNCATE", "INSERT ", "COMMIT", "ROLLBACK"]) {

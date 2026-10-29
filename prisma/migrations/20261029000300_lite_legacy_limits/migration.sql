@@ -6,15 +6,14 @@
 -- One additive column and one flag write:
 --   1. User.liteLegacyLimits BOOLEAN NOT NULL DEFAULT false. The DEFAULT fills
 --      every existing row with false, so nobody is grandfathered by the DDL.
---   2. true for every user on LITE with a REAL Stripe subscription id
---      ('sub_...', the same test as lib/plan.ts `isRealStripeSubscriptionId`).
---      Before this change only the old Lite prices were sold, so a real Lite
---      subscription here is on an old Lite price id. Read-only production
---      count, 2026-10-23: 22 users on LITE with any subscription id; the comp
---      sentinels among them were not counted apart. Comp sentinels
---      ('admin-override', 'dual-account-max') are NOT subscribers and are NOT
---      flagged (2026-10-28 ruling: the legacy predicate never catches a comp
---      sentinel). After this file the flag follows the price
+--   2. true for every user on LITE with a subscription id. That is the real
+--      Stripe subscribers (on an old Lite price, the only Lite price sold
+--      before this change) AND the admin-comped rows ('admin-override'): the
+--      owner's "1. A" answered for the 22 users on LITE with a subscription id, and that
+--      2026-10-23 count included the comped rows. Read-only production count,
+--      2026-10-28: 3 real 'sub_' rows + 16 'admin-override' rows (1 of them has
+--      2 UGC deals, 1 posted 6 in a day, so the new 1 / 5 caps would bite).
+--      After this file the flag follows the price
 --      (lib/stripe/lite-legacy.ts): the app clears it when a subscriber leaves
 --      the old Lite price and never sets it for a new Lite price, so a Lite
 --      subscriber who joins later never has it.
@@ -30,5 +29,5 @@ ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "liteLegacyLimits" BOOLEAN NOT NULL 
 UPDATE "User"
    SET "liteLegacyLimits" = true
  WHERE "plan" = 'LITE'
-   AND "stripeSubscriptionId" LIKE 'sub\_%'
+   AND "stripeSubscriptionId" IS NOT NULL
    AND "liteLegacyLimits" = false;
