@@ -156,10 +156,16 @@ it("deals the deal's (master-synced) target across two folders, re-runs stably, 
   expect(await folderOf(secondShell.id)).toBe(second.id);
 });
 
-it("repairs today-and-later unassigned open shells across the ACTIVE folders and leaves every other row alone", async () => {
+it("repairs today-and-later untouched auto shells across the ACTIVE folders and leaves every other row alone", async () => {
   const second = await addFolder("second");
   const paused = await addFolder("paused", { isActive: false });
-  const today = await shell(`${day}T10:00:00Z`, { description: "Typed caption" });
+  const today = await shell(`${day}T10:00:00Z`);
+  // Rows the creator wrote on are never dealt a folder: Drive fills them by
+  // caption, inside one folder's scope, so a guessed folder is a wrong pin
+  // for good. A dangling one only loses the dead id.
+  const typed = await shell(`${day}T11:00:00Z`, { description: "Typed caption" });
+  const typedDangling = await shell("2030-06-02T15:00:00Z", { description: "Plan two", driveWatchFolderId: "deleted-folder" });
+  const filming = await shell("2030-06-02T16:00:00Z", { creativePhase: "FILMING" });
   const tomorrow1 = await shell("2030-06-02T09:00:00Z");
   const tomorrow2 = await shell("2030-06-02T13:00:00Z", { driveWatchFolderId: "deleted-folder" });
   const past = await shell("2030-05-31T09:00:00Z");
@@ -169,15 +175,48 @@ it("repairs today-and-later unassigned open shells across the ACTIVE folders and
   await db.postTarget.create({ data: { scheduledPostId: targeted.id, connectedAccountId: second.postToAccountIds[0] } });
   const video = await db.video.create({ data: { userId, filename: "clip.mp4", storagePath: `${userId}/clip.mp4`, sizeBytes: 1, mimeType: "video/mp4" } });
   const withVideo = await shell("2030-06-03T12:00:00Z", { videoId: video.id });
-  // dailyVideos 1, and today already holds the typed row: nothing to create.
+  // dailyVideos 1, and today already holds two rows: nothing to create.
   expect(await generate()).toEqual({ created: 0 });
   expect(await folderOf(today.id)).toBe(folder.id);
   expect([await folderOf(tomorrow1.id), await folderOf(tomorrow2.id)]).toEqual([folder.id, second.id]);
-  for (const row of [past, cancelled, targeted, withVideo]) expect(await folderOf(row.id)).toBeNull();
+  for (const row of [typed, typedDangling, filming, past, cancelled, targeted, withVideo]) expect(await folderOf(row.id)).toBeNull();
   expect(await folderOf(onPaused.id)).toBe(paused.id);
   // The repaired today row now sits in its folder's queue and fills by caption.
   const fill = await db.$transaction(tx => claimDriveSlotInTx(tx, folder, { where: { id: today.id, videoId: null }, data: { hashtags: "#filled" } }));
   expect(fill.count).toBe(1);
+});
+
+it("a folder deleted after it was dealt shells: the deal's sole folder can claim them again", async () => {
+  const second = await addFolder("second");
+  await db.campaign.update({ where: { id: campaignId }, data: { dailyVideos: 2 } });
+  expect(await generate()).toEqual({ created: 2 });
+  expect(await split()).toEqual({ [folder.id]: 1, [second.id]: 1 });
+  // A future row the creator captioned on the second folder's share.
+  const planned = await shell("2030-06-03T09:00:00Z", { description: "Plan two", driveWatchFolderId: second.id });
+  // Exactly what DELETE /api/campaigns/[id]/drive-watch does: the folder row only.
+  await db.driveWatchFolder.delete({ where: { id: second.id } });
+  expect(await generate()).toEqual({ created: 0 });
+  expect(await split()).toEqual({ [folder.id]: 1, null: 2 });
+  const sole = await db.driveWatchFolder.findUniqueOrThrow({ where: { id: folder.id } });
+  const orphaned = await db.scheduledPost.findMany({ where: { campaignId, driveWatchFolderId: null }, select: { id: true } });
+  expect(orphaned.map(r => r.id)).toContain(planned.id);
+  for (const { id } of orphaned) {
+    const claim = await db.$transaction(tx => claimDriveSlotInTx(tx, sole, { where: { id, videoId: null }, data: { hashtags: "#filled" } }));
+    expect(claim.count).toBe(1);
+  }
+});
+
+it("a sole folder deleted and replaced: the new folder can claim the old folder's open rows", async () => {
+  expect(await generate()).toEqual({ created: 1 });
+  const planned = await shell("2030-06-03T09:00:00Z", { description: "Plan", driveWatchFolderId: folder.id });
+  await db.driveWatchFolder.delete({ where: { id: folder.id } });
+  expect(await generate()).toEqual({ created: 0 });
+  expect(await split()).toEqual({ null: 2 });
+  const replacement = await addFolder("replacement");
+  for (const id of [planned.id, (await db.scheduledPost.findFirstOrThrow({ where: { campaignId, scheduledAt: { lt: new Date("2030-06-02T00:00:00Z") } } })).id]) {
+    const claim = await db.$transaction(tx => claimDriveSlotInTx(tx, replacement, { where: { id, videoId: null }, data: { hashtags: "#filled" } }));
+    expect(claim.count).toBe(1);
+  }
 });
 
 it("reads the folder set only after the owner lock: a folder added and a folder paused while it waits both count", async () => {
@@ -236,12 +275,12 @@ it("buckets repaired shells by the caller's New York day on the fall-back Sunday
   // 2030-11-03 is the America/New_York fall-back Sunday; after 02:00 the
   // browser reports offset 300 (EST). 04:30Z on Nov 4 is 23:30 Nov 3 local,
   // 05:30Z is 00:30 Nov 4 local: two different days, one UTC date.
-  const lateTonight = await shell("2030-11-04T04:30:00Z", { description: "Late" });
-  const afterMidnight = await shell("2030-11-04T05:30:00Z", { description: "Early" });
+  const lateTonight = await shell("2030-11-04T04:30:00Z");
+  const afterMidnight = await shell("2030-11-04T05:30:00Z");
   expect(await ensureDailyRows({ userId, today: "2030-11-03", tzOffsetMinutes: 300 })).toEqual({ created: 1 });
   expect(await folderOf(lateTonight.id)).toBe(folder.id);
   expect(await folderOf(afterMidnight.id)).toBe(folder.id);
-  const created = await db.scheduledPost.findFirstOrThrow({ where: { campaignId, description: "" } });
+  const created = await db.scheduledPost.findFirstOrThrow({ where: { campaignId, id: { notIn: [lateTonight.id, afterMidnight.id] } } });
   expect(created.driveWatchFolderId).toBe(second.id);
   expect(created.scheduledAt.toISOString()).toBe("2030-11-03T20:00:00.000Z"); // slot 1 of 2 = 15:00 EST
   // Spring forward (offset 240, EDT): the day's shells still land inside the

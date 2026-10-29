@@ -55,8 +55,11 @@
  * folder's queue never claims a NULL-provenance targetless row. So every shell
  * on such a deal is born with a folder: the day's target (still PER DEAL, never
  * multiplied) is dealt round-robin across the ACTIVE folders, oldest first
- * (`assignShellFolders`). Today-and-later shells that still have no folder, or
- * one that is not this deal's, are repaired the same way under the same locks.
+ * (`assignShellFolders`). Today-and-later untouched shells (description "",
+ * NOT_STARTED) that still have no folder are repaired the same way under the
+ * same locks; a row the creator wrote on is never dealt one. On every deal, an
+ * open row whose folder is no longer this deal's (deleted or moved) loses that
+ * dead id, so the deal's queue can claim it again.
  * An import still never guesses: provenance is decided here, not at import.
  */
 import { Prisma } from "@prisma/client";
@@ -434,18 +437,33 @@ export async function ensureDailyRows(
         for (const id of picks) if (id) countRow(day, id);
         return picks;
       };
+      // Today-and-later open, videoless, targetless rows. Past rows are left alone.
+      const open: Prisma.ScheduledPostWhereInput = {
+        userId, campaignId: campaign.id, scheduledAt: { gte: window.startUtc },
+        videoId: null, targets: { none: {} }, status: "SCHEDULED",
+      };
+      // A folder deleted from this deal (or moved off it) leaves its id on the
+      // rows it held: a bare column, no FK, and no queue ever claims that id
+      // again. Clear it on EVERY deal: NULL is what a sole folder's queue
+      // claims, and what the multi-folder repair below deals out.
+      const ownedIds = owned.map((f) => f.id);
+      await tx.scheduledPost.updateMany({
+        where: { ...open, driveWatchFolderId: { not: null, ...(ownedIds.length ? { notIn: ownedIds } : {}) } },
+        data: { driveWatchFolderId: null },
+      });
       const activeIds = owned.filter((f) => f.isActive).map((f) => f.id);
       if (owned.length > 1 && activeIds.length > 0) {
         for (const row of await tx.scheduledPost.findMany({
           where: { userId, campaignId: campaign.id, scheduledAt: { gte: window.startUtc }, driveWatchFolderId: { in: activeIds } },
           select: { scheduledAt: true, driveWatchFolderId: true },
         })) countRow(dayOf(row.scheduledAt), row.driveWatchFolderId!);
-        // Repair: today-and-later open shells with no folder of this deal.
-        // Past rows are left alone. The write re-checks the shell shape.
+        // Repair: UNTOUCHED auto shells with no folder (pre-F1 shells, other
+        // writers' empty rows, the dangling ones just cleared). A row the
+        // creator wrote on keeps NULL: Drive fills it by caption inside ONE
+        // folder's scope, so a guessed folder would be a wrong pin for good.
+        // The write re-checks the shell shape.
         const unassigned: Prisma.ScheduledPostWhereInput = {
-          userId, campaignId: campaign.id, scheduledAt: { gte: window.startUtc },
-          videoId: null, targets: { none: {} }, status: "SCHEDULED",
-          OR: [{ driveWatchFolderId: null }, { driveWatchFolderId: { notIn: owned.map((f) => f.id) } }],
+          ...open, description: "", creativePhase: "NOT_STARTED", driveWatchFolderId: null,
         };
         const shells = await tx.scheduledPost.findMany({
           where: unassigned, select: { id: true, scheduledAt: true },
