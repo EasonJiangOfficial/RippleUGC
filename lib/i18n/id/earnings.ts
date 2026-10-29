@@ -23,11 +23,9 @@ export const earnings = {
   "withdraw.loadFailed":
     "Tidak bisa memuat penghasilan Anda. Muat ulang untuk mencoba lagi.",
   "withdraw.available.title": "Tersedia untuk ditarik",
-  // ⚠️ BOTH UNITS, ALWAYS. An editor earns credits but is paid dollars.
-  "withdraw.available.rate": "{credits} kredit · 1 kredit = $1.00",
   "withdraw.minimum.shortfall": "Minimum ${minimum}. Kurang ${shortfall} lagi.",
   "withdraw.minimum.met": "Sudah melewati minimum ${minimum}.",
-  "withdraw.amount.label": "Berapa banyak (kredit)",
+  "withdraw.amount.label": "Berapa banyak ($)",
   "withdraw.amount.hint.floor": "Minimal ${minimum} untuk mengajukan.",
   "withdraw.amount.hint.range":
     "${minimum} sampai ${available}, maksimal dua desimal.",
@@ -235,8 +233,7 @@ export const earnings = {
 
   "orgCharge.title": "Tagihan organisasi",
   "orgCharge.blurb":
-    "Ripple tidak membayar kredit kepada Anda untuk kerja organisasi. Atur tarif default, lalu ubah video yang lebih mudah atau lebih berat. Total memakai tarif masing-masing video.",
-  "orgCharge.creditsPerVideo": "Kredit default",
+    "Ripple tidak membayar Anda untuk kerja organisasi. Atur tarif default, lalu ubah video yang lebih mudah atau lebih berat. Total memakai tarif masing-masing video.",
   "orgCharge.usdPerVideo": "USD default",
   "orgCharge.save": "Simpan tarif",
   "orgCharge.saving": "Menyimpan",
@@ -246,11 +243,10 @@ export const earnings = {
   "orgCharge.error.network": "masalah jaringan, tidak ada yang disimpan.",
   "orgCharge.creator": "Kreator",
   "orgCharge.videos": "Video yang diedit",
-  "orgCharge.creditsDue": "Kredit",
   "orgCharge.usdDue": "USD",
   "orgCharge.emptyCreators": "Belum ada video selesai untuk organisasi ini.",
   "orgCharge.totals": "Total",
-  "orgCharge.rateHint": "1 kredit = $1.00. Default dipakai setiap video selesai sampai Anda mengatur tarif berbeda pada video itu.",
+  "orgCharge.rateHint": "Default dipakai setiap video selesai sampai Anda mengatur tarif berbeda pada video itu.",
 
   "orgCharge.defaultTitle": "Tarif default per video",
   "orgCharge.perVideoTitle": "Per video",

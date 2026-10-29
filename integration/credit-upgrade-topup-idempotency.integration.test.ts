@@ -28,6 +28,13 @@ import { makeTestPrisma } from "./db";
  * This file asserts the constraints THEMSELVES, against real Postgres, by trying
  * the exact duplicate a redelivered `customer.subscription.updated` would attempt.
  *
+ * ⚠️ 2026-10-23 (owner: "Don't offer any credits"): the webhook and the live
+ * plan change no longer call the activation grant, so neither posts this
+ * top-up any more (pinned in app/api/stripe/webhook/__tests__/upgrade-credit-delta
+ * and lib/stripe/__tests__/price-restore-no-second-grant). The two constraints
+ * are still asserted: they are schema facts, and the nightly cycle driver still
+ * writes `CreditCycleEvent` GRANT rows that the second one guards.
+ *
  * ⚠️ DOES NOT TRUNCATE. It creates uniquely-named rows and deletes exactly those
  * in `afterAll`, so it is safe against a warm shared test database (same reason
  * as editor-payout-idempotency.integration.test.ts).

@@ -4020,6 +4020,66 @@ const SURFACES: Surface[] = [
     path: "/review/harness/view-as-leftovers",
     settleMs: 600,
   },
+  // ── Lite / Pro / Max plan cards, no typeform (owner, 2026-10-23) ──────────
+  // /pricing/decide through the live-subscriber harness (it stubs the one
+  // GET /api/user/plan payload and mounts the REAL page). The trial offer
+  // shows its buttons directly; "Choose a paid plan instead" opens the three
+  // cards. Nothing here clicks a checkout.
+  {
+    slug: "pricing-decide-plans",
+    path: "/review/harness/pricing-decide-live-subscriber?subscribed=0",
+    settleMs: 800,
+  },
+  {
+    slug: "pricing-decide-trial-new",
+    path: "/review/harness/pricing-decide-live-subscriber?subscribed=0&offer=1",
+    settleMs: 800,
+  },
+  {
+    slug: "pricing-decide-trial-continuing",
+    path: "/review/harness/pricing-decide-live-subscriber?subscribed=0&offer=1&continuing=1",
+    settleMs: 800,
+  },
+  {
+    slug: "pricing-decide-trial-then-plans",
+    path: "/review/harness/pricing-decide-live-subscriber?subscribed=0&offer=1",
+    settleMs: 800,
+    action: async (page) => {
+      await page.getByRole("button", { name: "Choose a paid plan instead" }).click();
+      await page.waitForTimeout(500);
+    },
+  },
+  // ── EDITING IS PART OF PRO AND MAX (2026-10-23) ──────────────────────────
+  // A credit figure appears only on a send button past the month's included
+  // edits; the buy action appears only on the over-limit refusal.
+  {
+    // PRO, in the allowance: "Send to editors", no figure, no balance readout.
+    slug: "planner-edit-request-pro-in-limit",
+    path: "/review/harness/planner-edit-request?case=assembling",
+  },
+  {
+    // PRO, 3 videos with 2 included: ONE paid, so "Send to editors · 4 credits".
+    slug: "planner-edit-request-pro-over-limit-credits",
+    path: "/review/harness/planner-edit-request?case=multi-composing",
+  },
+  ...(["pool-in-limit", "pool-over-limit", "pool-no-credits", "assigned"] as const).map(
+    (kase) => ({
+      slug: `edit-batch-send-${kase}`,
+      path: `/review/harness/planner-edit-request/batch-send?case=${kase}`,
+      settleMs: 500,
+      action: async (page: Page) => {
+        await fillHandOffBoard(page, 3);
+        await page.waitForTimeout(300);
+      },
+    }),
+  ),
+  {
+    // Uncharged vs charged: the "N credits charged" chip and the cancel
+    // confirmation's refund sentence exist only on the charged card.
+    slug: "edit-awaiting-final-video-charged-vs-not",
+    path: "/review/harness/planner-edit-request/awaiting",
+    settleMs: 400,
+  },
   // ═══ Coach daily video target calendar (2026-10-23, request 3) ═══
   // The REAL CreatorTargetCalendar over a stubbed fetch: an active student's
   // month, the screenshot creator, the day popover and the post slideout.

@@ -32,7 +32,6 @@ const noPublish = {
   // be satisfied here or the case silently becomes a statement about that step
   // instead. No plan argument ⇒ FREE, which skips "credits" anyway; it is set
   // for the same reason `driveLinked` is — the fixture states the whole world.
-  creditsVisited: true,
   financesVisited: true,
 };
 

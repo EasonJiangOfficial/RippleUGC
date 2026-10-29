@@ -68,7 +68,6 @@ const finished = buildCreatorOnboardingRoadmap({
   // above this fixture asks for. "finances" applies to every plan; "credits" is
   // skipped on FREE (unmetered) but is set here so the fixture states the whole
   // world rather than relying on a plan default.
-  creditsVisited: true,
   financesVisited: true,
 });
 
@@ -205,8 +204,7 @@ describe("creatorOnboardingUnfinished reads the predicates, never a flag", () =>
       // ⛳ ADDED 2026-09-05, same upkeep again, for the two steps the owner's
       // videos brought with them (`credits.mp4`, `finances.mp4`). The fixture
       // has to mean "done with everything EXCEPT the step under test".
-      creditsVisited: true,
-      financesVisited: true,
+          financesVisited: true,
       discordJoinConfigured: false,
       discordJoined: false,
     });
@@ -227,8 +225,7 @@ describe("creatorOnboardingUnfinished reads the predicates, never a flag", () =>
       // ⛳ ADDED 2026-09-05, same upkeep again, for the two steps the owner's
       // videos brought with them (`credits.mp4`, `finances.mp4`). The fixture
       // has to mean "done with everything EXCEPT the step under test".
-      creditsVisited: true,
-      financesVisited: true,
+          financesVisited: true,
       discordJoinConfigured: true,
       discordJoined: false,
       discordIndeterminate: true,
@@ -251,8 +248,7 @@ describe("creatorOnboardingUnfinished reads the predicates, never a flag", () =>
       // ⛳ ADDED 2026-09-05, same upkeep again, for the two steps the owner's
       // videos brought with them (`credits.mp4`, `finances.mp4`). The fixture
       // has to mean "done with everything EXCEPT the step under test".
-      creditsVisited: true,
-      financesVisited: true,
+          financesVisited: true,
     });
     expect(r.steps.find((s) => s.id === "publish")!.completed).toBe(false);
     expect(creatorOnboardingUnfinished(r)).toBe(false);

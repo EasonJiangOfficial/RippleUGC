@@ -4,7 +4,6 @@ import { join } from "path";
 // Both PURE leaves (no Prisma, no Next) — safe to import in a unit test the
 // same way the page itself imports lib/editor/windows.ts.
 import { formatCredits } from "@/lib/credits/cash-value";
-import { priceCredits } from "@/lib/credits/rates";
 // The page's copy lives in the catalogue now, so the copy assertions below
 // read it from there. Pure data, no React and no Prisma.
 import { en } from "@/lib/i18n/en";
@@ -50,28 +49,15 @@ describe("/editors landing — figures match the enforcing constants", () => {
     expect(pageConst("PAY_PER_EDIT_CREDITS")).toBe(formatCredits(rateCents));
   });
 
-  it("credit value matches CREDIT_CENTS (1 credit = $1.00)", () => {
-    const creditCents = sourceInt("lib/credits/cash-value.ts", "CREDIT_CENTS");
-    expect(pageConst("CREDIT_VALUE_USD")).toBe(
-      `$${(creditCents / 100).toFixed(2)}`,
-    );
-  });
-
-  it("creator charge matches priceCredits(\"EDIT\")", () => {
-    expect(pageConst("CREATOR_PAYS_CREDITS")).toBe(
-      `${priceCredits("EDIT", 1)}.00`,
-    );
-  });
-
-  it("Ripple's keep is the difference, never an independent number", () => {
-    const rateCents = sourceInt(
-      "lib/editor/pay-rate-constants.ts",
-      "EDITOR_PAY_RATE_CENTS_V3",
-    );
-    const chargedCents = priceCredits("EDIT", 1) * 100;
-    expect(pageConst("RIPPLE_KEEPS_CREDITS")).toBe(
-      formatCredits(chargedCents - rateCents),
-    );
+  // 2026-10-23 ruling: editor pay is shown in dollars, and the credit-value,
+  // creator-pays and Ripple-keeps rows are gone from the page. Pin that they
+  // stay gone, and that the page shows pay in dollars.
+  it("shows pay in dollars, with no credit-value / creator-pays / Ripple-keeps rows", () => {
+    for (const gone of ["CREDIT_VALUE_USD", "CREATOR_PAYS_CREDITS", "RIPPLE_KEEPS_CREDITS"]) {
+      expect(pageSource, gone).not.toContain(`const ${gone} =`);
+    }
+    expect(pageSource).toContain("const PAY_PER_EDIT_USD = `$${PAY_PER_EDIT_CREDITS}`;");
+    expect(pageSource).not.toMatch(/ CR"/);
   });
 
   it("claim cap matches EDITOR_MAX_ACTIVE_CLAIMS", () => {
@@ -150,10 +136,13 @@ describe("/editors landing — advertised withdrawal rail matches what editors c
     expect(paragraph).toMatch(/not instant/);
     expect(paragraph).toMatch(/No auto-pay, no SLA/);
     expect(paragraph).not.toMatch(/payouts go out/);
-    // The floor is a TOKEN in the copy and the CONSTANT at the call site.
-    expect(paragraph).toContain("{minimum} credits");
-    expect(paragraph).not.toMatch(/\d+ credits/);
-    expect(pageSource).toContain("minimum: WITHDRAWAL_MINIMUM_CREDITS,");
+    // The floor is a TOKEN in the copy and the CONSTANT at the call site. The
+    // value carries its own `$` (2026-10-23 ruling: editor pay in dollars).
+    expect(paragraph).toContain("The minimum is {minimum}.");
+    expect(paragraph).not.toMatch(/credits?/);
+    expect(paragraph).not.toMatch(/\$\d/);
+    expect(pageSource).toContain("minimum: WITHDRAWAL_MINIMUM_USD,");
+    expect(pageSource).toContain("const WITHDRAWAL_MINIMUM_USD = `$${WITHDRAWAL_MINIMUM_CREDITS}`;");
   });
 
   it("the accrual kill flag stays off — recruiting copy must not enable payouts", () => {

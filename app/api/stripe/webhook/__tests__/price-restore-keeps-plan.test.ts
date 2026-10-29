@@ -2,9 +2,8 @@
  * The P6 price restore (lib/stripe/subscription-price-restore.ts) swaps a live
  * subscription's item from a retired V2 price to the restored one, and Stripe
  * answers with `customer.subscription.updated`. That event must be a no-op for
- * the PLAN: PRO stays PRO, MAX stays MAX, and the at-activation credit grant
- * is called the one time it always is (the grant itself collapses a same-cycle
- * repeat — see lib/stripe/__tests__/price-restore-no-second-grant.test.ts).
+ * the PLAN: PRO stays PRO, MAX stays MAX, and no credit grant is called (owner,
+ * 2026-10-23: "Don't offer any credits" — activation grants are gone).
  *
  * `planForPriceId` is the REAL one, reading the restored ids from env, so this
  * also proves the restored $69 / $948 ids map to their tiers.
@@ -114,10 +113,9 @@ describe("customer.subscription.updated after the price restore swap", () => {
         stripePriceInterval: interval,
       }),
     });
-    // Never the LITE persistence path, and the grant is the usual single call.
+    // Never the LITE persistence path, and never a credit grant.
     expect(mockPersistLite).not.toHaveBeenCalled();
-    expect(mockGrant).toHaveBeenCalledTimes(1);
-    expect(mockGrant).toHaveBeenCalledWith("user_1");
+    expect(mockGrant).not.toHaveBeenCalled();
   });
 
   it("a not-yet-swapped subscriber on the retired V2 price still resolves to PRO (legacy mapping)", async () => {

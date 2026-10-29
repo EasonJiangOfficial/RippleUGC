@@ -15,7 +15,7 @@ export function renderLegacyResubscribeEmail() {
     html: emailShell([
       emailHeading("Your prepaid Ripple period has ended"),
       emailParagraph("Choose a current plan to keep using Ripple. Pro is $69/month or $588/year. Max is $99/month or $948/year."),
-      emailParagraph("You will see the price before you confirm. Your existing content and purchased credits stay in your account."),
+      emailParagraph("You will see the price before you confirm. Your existing content stays in your account."),
       emailButton(escapeHtml(`${appUrl()}/pricing/decide`), "Choose a plan"),
     ].join("")),
   };

@@ -112,12 +112,13 @@ describe("admin revenue MRR calculation", () => {
   // introduced BY the V2 restructure, so no LITE row can predate V2 and none
   // may ever collect the legacy price.
   it("LITE can never be legacy — it still falls back to a LABELLED list-price estimate", () => {
+    // Lite's list price is $29 since 2026-10-23 (owner: "there should be a lite
+    // plan for $29"); it was $49, the same figure as the legacy price.
     expect(monthlyRevenueDetail({ plan: "LITE", stripePriceId: null })).toEqual({
-      amount: 49,
+      amount: 29,
       basis: "list-price-estimate",
     });
-    // The AMOUNT coinciding with the legacy price is a coincidence of the V2
-    // table, not a shared derivation — assert the BASIS, which is the claim.
+    // The BASIS is the claim: never the legacy price.
     expect(monthlyRevenueDetail({ plan: "LITE", stripePriceId: null }).basis).not.toBe(
       "legacy-price",
     );

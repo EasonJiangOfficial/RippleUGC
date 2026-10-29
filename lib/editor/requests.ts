@@ -24,10 +24,12 @@
  * impossible rather than merely unlikely.
  *
  * ═══ MONEY ═════════════════════════════════════════════════════════════════
- * 4 credits (`EDIT` at `CREDIT_RATE_VERSION` 1) are charged at REQUEST
+ * 2026-10-23: Pro and Max INCLUDE an admin-set number of edits per billing
+ * period (lib/editor/monthly-edit-budget.ts). Only the videos OVER it are
+ * charged, 4 credits each (`EDIT`), from purchased credits, at REQUEST
  * SUBMISSION, in the SAME transaction that creates the request — so "charged"
  * and "requested" commit together and a crash between them cannot bill for a
- * request that was never created.
+ * request that was never created. The trial and admins are never charged.
  *
  * ⚠️ LITE NEVER REACHES A CREDIT CHECK. LITE is refused by the PLAN GATE below,
  * before any credit code is entered at all — a strictly earlier and stronger
@@ -108,6 +110,13 @@ import {
   acquireTrialSubsidyLock,
   assertTrialEditBudget,
 } from "@/lib/editor/trial-subsidy";
+import { remainingMonthlyEdits } from "@/lib/editor/monthly-edit-budget";
+import {
+  MONTHLY_EDIT_LIMIT_MESSAGE,
+  MONTHLY_EDITING_PAUSED_MESSAGE,
+  paidEditUnits,
+} from "@/lib/editor/ingredients";
+import { isCreditExemptUser } from "@/lib/credits/plans";
 // Imported as well as re-exported below: `export … from` publishes a binding
 // without introducing one, and both windows are USED in this file.
 import {
@@ -657,6 +666,9 @@ export type CreateEditRequestResult =
          */
         | "EDITING_DISABLED"
         | "TRIAL_EDIT_LIMIT"
+        /** The month's included edits are used and the purchased credits do
+         *  not cover the videos over the limit (402). */
+        | "MONTHLY_EDIT_LIMIT"
         | "INSUFFICIENT_CREDITS"
         | "CREDITS_HALTED"
         | "ACCOUNT_FROZEN"
@@ -1138,6 +1150,11 @@ export async function createEditRequest(
           creatorTrialAcceptedAt: true, creatorTrialCompletedAt: true, trialEndsAt: true,
           plan: true,
           autoEditingEnabled: true,
+          //  · `adminRole` / `createdAt` — step (4): a full admin is never
+          //    limited, and `createdAt` anchors the billing period the monthly
+          //    edits are counted in.
+          adminRole: true,
+          createdAt: true,
         },
       });
 
@@ -1192,33 +1209,72 @@ export async function createEditRequest(
         message: "Your uploads could not be confirmed. Re-upload any missing files before retrying.",
       };
 
-      // ── (4) CHARGE, in the SAME transaction as the create. ──────────────
-      const debit = await debitCreditsInTx(tx, {
-        userId: input.creatorUserId,
-        plan: input.plan,
-        action: "EDIT",
-        unitCount: videoCount,
-        refType: EDIT_REQUEST_REF_TYPE,
-        refId: editRequestId,
-        idempotencyKey: editRequestChargeKey(editRequestId),
-        memo: "Edit request submitted",
-      });
+      // ── (4) CHARGE ONLY WHAT THE PLAN DOES NOT INCLUDE (2026-10-23). ────
+      // Owner: *"Just offer editing services for Pro and Max. Don't offer any
+      // credits."* / *"I want the credit packs live so people can buy editing
+      // if they want"*.
+      //
+      //   · TRIAL (`budget.subsidised`) — never debited. The trial grant is
+      //     gone, so a debit here would refuse every trial edit; the five-edit
+      //     cap above is the trial's whole bound.
+      //   · ADMIN plan / full admin — no limit and no debit.
+      //   · PRO / MAX — the month's included edits are free; only the videos
+      //     over them are debited, from purchased credits.
+      //
+      // ⚠️ THE COUNT IS READ HERE, UNDER THE ADVISORY LOCK TAKEN ABOVE, so two
+      // submits at limit - 1 serialise and exactly one gets the last free edit.
+      let creditsCharged = 0;
+      const exempt =
+        budget.subsidised || input.plan === "ADMIN" || isCreditExemptUser(creator ?? {});
+      if (!exempt) {
+        const included = creator
+          ? await remainingMonthlyEdits(
+              tx,
+              { id: input.creatorUserId, createdAt: creator.createdAt, adminRole: creator.adminRole },
+              input.plan,
+              now,
+            )
+          : 0;
+        // Limit 0 = editing paused: refused before any debit, and not a 402,
+        // so no client offers a pack that would not unblock it.
+        if (included === "PAUSED") {
+          return {
+            ok: false as const,
+            status: 403 as const,
+            reason: "EDITING_DISABLED" as const,
+            message: MONTHLY_EDITING_PAUSED_MESSAGE,
+          };
+        }
+        const paidUnits = paidEditUnits(videoCount, included);
+        if (paidUnits > 0) {
+          const debit = await debitCreditsInTx(tx, {
+            userId: input.creatorUserId,
+            plan: input.plan,
+            action: "EDIT",
+            unitCount: paidUnits,
+            refType: EDIT_REQUEST_REF_TYPE,
+            refId: editRequestId,
+            idempotencyKey: editRequestChargeKey(editRequestId),
+            memo: "Edit request submitted",
+          });
 
-      if (!debit.ok) {
-        // A refusal must NOT create the request. Returning (rather than
-        // throwing) leaves nothing written because no write has happened yet.
-        return {
-          ok: false as const,
-          status: 402 as const,
-          reason: debit.reason,
-          message: debit.message,
-          requiredCredits: debit.requiredCredits,
-          balanceCredits: debit.balanceCredits,
-          shortfallCredits: debit.shortfallCredits,
-        };
+          if (!debit.ok) {
+            // A refusal must NOT create the request. Returning (rather than
+            // throwing) leaves nothing written because no write has happened yet.
+            const overLimit = debit.reason === "INSUFFICIENT_CREDITS";
+            return {
+              ok: false as const,
+              status: 402 as const,
+              reason: overLimit ? ("MONTHLY_EDIT_LIMIT" as const) : debit.reason,
+              message: overLimit ? MONTHLY_EDIT_LIMIT_MESSAGE : debit.message,
+              requiredCredits: debit.requiredCredits,
+              balanceCredits: debit.balanceCredits,
+              shortfallCredits: debit.shortfallCredits,
+            };
+          }
+          creditsCharged = debit.metered ? debit.chargedCredits : 0;
+        }
       }
-
-      const creditsCharged = debit.metered ? debit.chargedCredits : 0;
 
       try {
       await tx.editRequest.create({
@@ -2954,7 +3010,7 @@ export function withdrawRefusalMessage(status: string): string {
     case EDIT_REQUEST_STATUS.DELIVERED:
       return "The editor has already delivered this cut, so it can no longer be withdrawn. Ask for changes on the delivered video instead.";
     case EDIT_REQUEST_STATUS.CANCELLED:
-      return "This request has already been withdrawn and your credits are back.";
+      return "This request has already been withdrawn.";
     default:
       return "This request can no longer be withdrawn.";
   }

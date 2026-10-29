@@ -11,19 +11,15 @@
  * rock: same ground as the footer, so FAQ and footer read as one floor with
  * no seam between them (the footer's own rule: space separates, never a line).
  *
- * The one transition is where the pricing stage's water meets the rock, and
+ * The one transition is where the pricing band's water meets the rock, and
  * it is the page's own liquid edge: the SAME maths the testimonial band uses
  * (`testimonials-liquid.ts`, resting wave that breathes, swells with scroll
  * speed, settles on a spring), not a second water. It sits inside this
- * section's own top padding and overlaps nothing, because the stage's
- * Back/Next bar lives in its last 60px and a crest must never cover it.
+ * section's own top padding and overlaps nothing.
  *
- * ⚠️ THE SHORE PLATE FOLLOWS THE STAGE'S GROUND. The typeform re-grounds
- * itself per question (Klein, midnight, pale blue, white; the reveal is
- * Klein). The strip above the curve has to be whatever colour the stage is
- * RIGHT NOW or a band of the wrong water appears under it, so `--faq-shore`
- * is chosen with `:has([data-flow-ground=…])` against the same tokens
- * app/globals.css paints each ground with.
+ * The shore plate above the curve is the pricing band's one ground, Klein
+ * blue (`--landing-blue`). The band no longer changes colour: the typeform
+ * that re-grounded it per question is gone (owner, 2026-10-23).
  *
  * ═══ THE ACCORDION ═══════════════════════════════════════════════════════
  * Buttons with `aria-expanded` + `aria-controls`, any number open at once.
@@ -220,13 +216,10 @@ export default function LandingFaq() {
         </div>
       </div>
 
-      {/* Component-owned CSS, the Testimonials pattern: `:has()` and the
-          panel's row transition cannot be inline styles. */}
+      {/* Component-owned CSS, the Testimonials pattern: the panel's row
+          transition cannot be an inline style. */}
       <style>{`
         .landing-faq { --faq-shore: var(--landing-blue); }
-        body:has([data-flow-ground="1"]) .landing-faq { --faq-shore: var(--accent-midnight); }
-        body:has([data-flow-ground="2"]) .landing-faq { --faq-shore: var(--landing-ink-on-blue-muted); }
-        body:has([data-flow-ground="3"]) .landing-faq { --faq-shore: #ffffff; }
         .landing-faq-shore {
           background: var(--faq-shore);
           transition: background-color var(--duration-state) ease;

@@ -155,10 +155,13 @@ describe("S3 — the chosen tier is carried through registration", () => {
     );
   });
 
-  it("a ?plan=lite link from an old page is not carried — Lite is off sale", async () => {
+  // SPEC CHANGE 2026-10-23 (owner: "make sure lite plan is still a thing"):
+  // this said a ?plan=lite link is not carried because Lite was off sale
+  // (2026-10-21). Lite is a sold tier again, so "Choose Lite" names Lite.
+  it("a ?plan=lite link is carried — Lite is a sold tier again", async () => {
     window.history.replaceState({}, "", "/register?plan=lite");
     render(<RegisterPage />);
-    expect(screen.queryByText(/Lite it is/i)).toBeNull();
+    expect(screen.getByText(/Lite it is/i)).toBeInTheDocument();
   });
 
   it("a plain /register signup still goes to /dashboard", async () => {

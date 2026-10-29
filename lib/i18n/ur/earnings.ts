@@ -20,11 +20,9 @@ export const earnings = {
   "withdraw.loading": "آپ کی کمائی لوڈ ہو رہی ہے",
   "withdraw.loadFailed": "آپ کی کمائی لوڈ نہیں ہو سکی۔ دوبارہ کوشش کے لیے ریفریش کریں۔",
   "withdraw.available.title": "نکالنے کے لیے دستیاب",
-  // Both units, always: an editor earns credits but is paid dollars.
-  "withdraw.available.rate": "{credits} کریڈٹس · 1 کریڈٹ = $1.00",
   "withdraw.minimum.shortfall": "کم از کم ${minimum}۔ ${shortfall} اور چاہیے۔",
   "withdraw.minimum.met": "${minimum} کی کم از کم حد سے اوپر۔",
-  "withdraw.amount.label": "کتنے (کریڈٹس)",
+  "withdraw.amount.label": "کتنے ($)",
   "withdraw.amount.hint.floor": "درخواست کے لیے کم از کم ${minimum} چاہیے۔",
   "withdraw.amount.hint.range": "${minimum} سے ${available} تک، زیادہ سے زیادہ دو اعشاریے۔",
   "withdraw.cta": "${amount} کی درخواست کریں",
@@ -213,8 +211,7 @@ export const earnings = {
 
   "orgCharge.title": "تنظیم کا چارج",
   "orgCharge.blurb":
-    "تنظیم کے کام پر Ripple آپ کو کریڈٹ نہیں دیتا۔ ایک ڈیفالٹ ریٹ سیٹ کریں، پھر جس ویڈیو میں محنت کم یا زیادہ ہو اسے بدل دیں۔ کل ہر ویڈیو کے اپنے ریٹ سے بنتا ہے۔",
-  "orgCharge.creditsPerVideo": "ڈیفالٹ کریڈٹ",
+    "تنظیم کے کام کی ادائیگی Ripple نہیں کرتا۔ ایک ڈیفالٹ ریٹ سیٹ کریں، پھر جس ویڈیو میں محنت کم یا زیادہ ہو اسے بدل دیں۔ کل ہر ویڈیو کے اپنے ریٹ سے بنتا ہے۔",
   "orgCharge.usdPerVideo": "ڈیفالٹ USD",
   "orgCharge.save": "ریٹس محفوظ کریں",
   "orgCharge.saving": "محفوظ ہو رہا ہے",
@@ -224,11 +221,10 @@ export const earnings = {
   "orgCharge.error.network": "نیٹ ورک میں مسئلہ، کچھ محفوظ نہیں ہوا۔",
   "orgCharge.creator": "کریئیٹر",
   "orgCharge.videos": "ایڈٹ شدہ ویڈیوز",
-  "orgCharge.creditsDue": "کریڈٹ",
   "orgCharge.usdDue": "USD",
   "orgCharge.emptyCreators": "اس تنظیم کے لیے ابھی کوئی مکمل ویڈیو نہیں۔",
   "orgCharge.totals": "کل",
-  "orgCharge.rateHint": "1 کریڈٹ = $1.00۔ ڈیفالٹ ہر مکمل ویڈیو پر لگتا ہے جب تک آپ اس ویڈیو پر الگ ریٹ نہ سیٹ کریں۔",
+  "orgCharge.rateHint": "ڈیفالٹ ہر مکمل ویڈیو پر لگتا ہے جب تک آپ اس ویڈیو پر الگ ریٹ نہ سیٹ کریں۔",
 
   "orgCharge.defaultTitle": "ڈیفالٹ فی ویڈیو",
   "orgCharge.perVideoTitle": "ہر ویڈیو",

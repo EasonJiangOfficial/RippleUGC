@@ -1,12 +1,18 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const { prismaMock } = vi.hoisted(() => ({
+const { prismaMock, grantTrialCredits } = vi.hoisted(() => ({
   prismaMock: {
     user: { findUnique: vi.fn(), update: vi.fn() },
     socialAccountFingerprint: { upsert: vi.fn() },
+    // Tripwires: a restored trial writes NO credit row (2026-10-23).
+    creditAccount: { create: vi.fn(), upsert: vi.fn(), findUnique: vi.fn() },
+    creditLedgerEntry: { create: vi.fn(), upsert: vi.fn() },
+    $transaction: vi.fn(),
   },
+  grantTrialCredits: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
+vi.mock("@/lib/credits", () => ({ grantTrialCredits }));
 // Inline literal — vi.mock factories are hoisted above any const declaration.
 vi.mock("@/lib/stripe", () => ({ TRIAL_DURATION_MS: 7 * 24 * 60 * 60 * 1000 }));
 const TRIAL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -136,6 +142,19 @@ describe("restoreTrialAndClearFingerprints (admin trial-recycle override)", () =
     expect(prismaMock.user.update).not.toHaveBeenCalled();
     expect(prismaMock.socialAccountFingerprint.upsert).toHaveBeenCalledTimes(2);
     expect(res).toEqual({ fingerprintsRepointed: 2, trialRestored: false });
+  });
+
+  // SPEC CHANGED 2026-10-23 (owner: "Don't offer any credits."): the restore
+  // used to fund the trial through grantTrialCredits. It now writes 0 GRANT rows.
+  it("writes no credit GRANT when it restores a trial", async () => {
+    const res = await restoreTrialAndClearFingerprints("u1", NOW);
+    expect(res.trialRestored).toBe(true);
+    expect(grantTrialCredits).not.toHaveBeenCalled();
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+    expect(prismaMock.creditAccount.create).not.toHaveBeenCalled();
+    expect(prismaMock.creditAccount.upsert).not.toHaveBeenCalled();
+    expect(prismaMock.creditLedgerEntry.create).not.toHaveBeenCalled();
+    expect(prismaMock.creditLedgerEntry.upsert).not.toHaveBeenCalled();
   });
 
   it("FREE user with zero connected accounts — trial still restored, 0 re-points", async () => {

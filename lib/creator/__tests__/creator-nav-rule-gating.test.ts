@@ -243,12 +243,9 @@ describe("escape hatches can never be gated", () => {
     expect(creatorOnboardingBounce(CREATOR_ROADMAP_PATH, unfinished)).toBeNull();
   });
 
-  it("moving the credits step gates NOTHING, and adds no cycle", () => {
-    // Owner, 2026-09-05: *"Move this step above the campaign creation thing."*
-    // Moving a step is only safe while no route waits on it — otherwise a page
-    // whose prerequisite now comes LATER becomes unreachable at the moment the
-    // step that opens it does. Measured rather than assumed: "credits" is in no
-    // rule's value list, and "/credits" is in no rule's key set.
+  it("the retired credits step gates NOTHING, and the table has no cycle", () => {
+    // Owner, 2026-10-23: the credits step is gone. "credits" is in no rule's
+    // value list, and "/credits" is in no rule's key set.
     const r = buildCreatorOnboardingRoadmap(newCreator, "PRO");
     for (const [route, need] of Object.entries(defaultCreatorNavRules())) {
       expect(need, route).not.toContain("credits");
@@ -259,8 +256,7 @@ describe("escape hatches can never be gated", () => {
     // table with no violations is a table with no cycle, and a cycle would come
     // back as `reason: "cycle"` with the whole admin table discarded.
     expect(resolveCreatorNavRules(defaultCreatorNavRules(), r.steps).violations).toEqual([]);
-    const ids = r.steps.map((st) => st.id);
-    expect(ids.indexOf("credits")).toBe(ids.indexOf("campaign") - 1);
+    expect(r.steps.some((st) => (st.id as string) === "credits")).toBe(false);
   });
 
   it("settings stays reachable, and it is where two steps send people", () => {

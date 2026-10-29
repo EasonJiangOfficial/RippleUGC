@@ -19,12 +19,6 @@ import {
   isLiteEditingLocked,
   LITE_EDITING_NAV_HREF,
 } from "@/lib/editor/lite-editing-lock";
-// THE SAME RULE, FROM THE SAME PLACE, for the credits step. `lib/credits/plans.ts`
-// is the one module that answers "is this plan inside the credit system", and it
-// is client-safe by construction (its only imports are `import type`). Writing
-// `plan === "PRO" || plan === "MAX"` here instead would be a second opinion that
-// silently disagrees the day a tier is added or ULTRA is migrated.
-import { isCreditMeteredPlan } from "@/lib/credits/plans";
 // Pure leaf (no Prisma, no next/*). The Benson booking link is Pro and Max only.
 import { isProTierPlan } from "@/lib/plan-entitlement";
 // TYPE-ONLY, and it has to stay that way: the overrides module imports
@@ -131,25 +125,11 @@ export type CreatorOnboardingStepId =
   // deployment with a bot token and a guild id configure the REAL gate, where
   // `isDiscordJoinConfigured()` returns true and this step applies.
   | "discord"
-  // Owner, 2026-09-05, handing the seven step videos over: *"these are the
-  // videos you need to attach to the onboarding items, use the names of the
-  // files to figure out what to attach, you might need to make more steps on
-  // onboarding for some of these"*. `credits.mp4` was one of the files and had
-  // no step to hang on, so this is that step.
-  //
-  // ⛳ SECOND IN THE UNION SINCE 2026-09-05, AND THE MOVE IS THE RULING.
-  // Owner moved it above the campaign step that day. It stood between
-  // `editing` and `finances` until then. Its boosted-versus-normal half went
-  // with boosted posting on 2026-10-21; credits now pay for editing only.
-  //
-  // It applies to every plan and only its COMPLETION predicate is plan-keyed:
-  // see the draft in `buildCreatorOnboardingRoadmap`.
-  //
-  // ⛳ IT GATES NO ROUTE. `NAV_RULES` names only "discord", "campaign" and
-  // "accounts", and "/credits" is not a key in it, so moving this step could
-  // not strand a page behind a prerequisite that now comes later. Pinned by a
-  // case in onboarding-roadmap-shared.test.ts rather than by this sentence.
-  | "credits"
+  // ⛔ TOMBSTONE — "credits" ("See how credits work") was a step here from
+  // 2026-09-05 until 2026-10-23. Credits are a store for Pro and Max only now
+  // (owner: "Just offer editing services for Pro and Max. Don't offer any
+  // credits."), so there is nothing to teach on every plan. `/credits` is not
+  // in `NAV_RULES`, so removing the step strands no page.
   | "campaign"
   // ⛔ TOMBSTONE — "partner-call" ("Book your partner call") was a step here
   // from 2026-08-08 until 2026-09-01.
@@ -681,13 +661,6 @@ export interface CreatorOnboardingSignals {
    */
   hasAssignedEditor?: boolean;
   /**
-   * Has the creator OPENED `/credits` at least once? Derived from
-   * `User.creditsVisitedAt`, stamped first-wins by `markCreditsVisited` from
-   * the `/credits` server layout. Absent ⇒ not yet, the same fail-open
-   * direction as its two siblings: a read error must never tick a step.
-   */
-  creditsVisited?: boolean;
-  /**
    * Has the creator OPENED `/finances` at least once? Derived from
    * `User.financesVisitedAt`, stamped first-wins by `markFinancesVisited`.
    * Absent ⇒ not yet.
@@ -914,36 +887,6 @@ export function buildCreatorOnboardingRoadmap(
       optional: signals.discordIndeterminate === true,
     },
     {
-      id: "credits",
-      // ⛳ MOVED ABOVE THE DEAL STEP 2026-09-05 (owner). The boosted half of
-      // this lesson went with boosted posting on 2026-10-21 (owner: *"disable
-      // the credits system except for editing"*): credits now pay for editing
-      // only, so the step teaches that and nothing else.
-      title: "See how credits work",
-      description: "Credits pay for edits from Ripple editors. Posting is free.",
-      href: "/credits",
-      // ⛳ PLAN-KEYED COMPLETION, NOT PLAN-KEYED PRESENCE (2026-09-05). This
-      // step used to be `skipped: !isCreditMeteredPlan(effectivePlan)` — owner
-      // spec Q8, *"LITE isn't credit-metered at all"* — which was right while
-      // the step was only about credits: pointing a required row at a page
-      // whose nav link a creator cannot see is a dead end.
-      //
-      // The step applies to every plan and the credit-metered half lives in
-      // the PREDICATE:
-      //   · metered (PRO, MAX, and a TRIAL, which resolves to MAX here) — the
-      //     creator must open /credits, exactly as before;
-      //   · not metered (LITE, FREE, ADMIN, ULTRA) — there is nothing on
-      //     /credits for them to see.
-      //     It completes immediately, which is the honest answer for a step
-      //     that has nothing left to ask of them.
-      //
-      // Either way it is "just going and looking", never a balance and never a
-      // purchase: a step that waited on money changing hands would be a
-      // checklist item a creator cannot finish without paying.
-      completed: !isCreditMeteredPlan(effectivePlan) || signals.creditsVisited === true,
-      skipped: false,
-    },
-    {
       id: "campaign",
       title: "Set up your UGC deal",
       description: "Create a UGC deal or join your brand's program.",
@@ -1151,8 +1094,8 @@ export function buildCreatorOnboardingRoadmap(
     // `blocked ? "locked" : finished ? "done" : "current"` re-locked work a
     // creator had genuinely completed whenever a step ABOVE them re-opened. The
     // case that forced the decision is a LITE creator who finished everything
-    // and then PAID to upgrade to PRO: `credits` is plan-keyed in its PREDICATE
-    // (`completed: !isCreditMeteredPlan(plan) || creditsVisited`), so it sits at
+    // and then PAID to upgrade to PRO: `credits` (a step since retired) was
+    // plan-keyed in its PREDICATE, so it sat at
     // position two on both plans and silently goes back to incomplete on the
     // upgrade. Measured on `ef3af9c97`, same signals, only the plan changed:
     //     LITE  pct=100  done=6/6  next=null     finances=done

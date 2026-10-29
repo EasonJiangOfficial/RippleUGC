@@ -32,6 +32,13 @@
  * ⚠️ Both halves are asserted here on purpose. Pinning only the client would let the
  * route drop `reason` and silently restore the dead end; pinning only the route would
  * let the client keep ignoring it.
+ *
+ * ═══ SPEC CHANGED 2026-10-23 (packs: "pro and max") ════════════════════════════════
+ * A Max trial is a BUYER now: `requireCreatorWithPlan` resolves it as credit-metered,
+ * and `GET /api/credits/packs` answers `purchasable: true`, so the drained trial's
+ * "Buy top-up credits" opens checkout instead of a refusal. The route no longer
+ * produces `reason: "TRIAL"`; the client half below still handles that token for a
+ * stale server, and LITE keeps its sentence.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { Plan } from "@prisma/client";
@@ -40,7 +47,8 @@ import { TRIAL_UPGRADE_HREF } from "@/app/trial-copy";
 // ── The route half ────────────────────────────────────────────────────────────
 const session = vi.hoisted(() => ({
   plan: "MAX" as Plan,
-  creditMetered: false,
+  // What requireCreatorWithPlan resolves for a Max trial (isCreditMeteredUser).
+  creditMetered: true,
   trialFunded: true,
 }));
 vi.mock("@/lib/editor/creator-session", () => ({
@@ -52,6 +60,9 @@ vi.mock("@/lib/editor/creator-session", () => ({
     error: null,
   })),
 }));
+
+// The pack list's Stripe amounts are not under test here; never reach Stripe.
+vi.mock("@/lib/stripe/pack-prices", () => ({ packPriceCents: async () => new Map() }));
 
 // ── The client half ───────────────────────────────────────────────────────────
 const fetchMock = vi.fn();
@@ -67,20 +78,20 @@ beforeEach(() => {
   fetchMock.mockReset();
   location.href = "";
   session.plan = "MAX";
-  session.creditMetered = false;
+  session.creditMetered = true;
   session.trialFunded = true;
 });
 
 describe("credits-plans-billing-03: the credits upsell must not tell a metered trial it has no credits", () => {
-  it("GET /api/credits/packs names the TRIAL refusal, and still sends no figures (Q8)", async () => {
+  it("GET /api/credits/packs sells a metered Max trial packs — no refusal at all", async () => {
     const body = await (await GET()).json();
-    expect(body.purchasable).toBe(false);
-    expect(body.reason).toBe("TRIAL");
-    expect(body.packs).toEqual([]);
+    expect(body.purchasable).toBe(true);
+    expect(body.reason).toBeUndefined();
   });
 
   it("a NON-metered plan is still named PLAN_NOT_METERED — the fix must not blur the two", async () => {
     session.plan = "LITE";
+    session.creditMetered = false;
     session.trialFunded = false;
     const body = await (await GET()).json();
     expect(body.purchasable).toBe(false);
@@ -108,9 +119,11 @@ describe("credits-plans-billing-03: the credits upsell must not tell a metered t
       json: async () => ({ purchasable: false, reason: "PLAN_NOT_METERED", packs: [] }),
     });
 
+    // 2026-10-23 ruling: packs are sold to Pro and Max only, in the top-up
+    // route's own words.
     expect(await startCreditTopup("create")).toEqual({
       ok: false,
-      error: "Your plan doesn't use credits.",
+      error: "Credit packs come with Pro and Max.",
     });
     expect(location.href).toBe("");
   });

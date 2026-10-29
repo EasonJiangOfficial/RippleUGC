@@ -30,6 +30,14 @@ vi.mock("@/lib/prisma", () => ({
 // fake, while `reset()` keeps the same client identity.
 const fakeRef = fake;
 
+// Included monthly edits (owner, 2026-10-23). `remaining: 0` = every video is
+// over the limit and paid, which is the money this suite asserts. The real
+// count runs on Postgres in lib/editor/__tests__/monthly-edit-budget.db.test.ts.
+const monthlyEdits = vi.hoisted(() => ({ remaining: 0 as number | null | "PAUSED" }));
+vi.mock("@/lib/editor/monthly-edit-budget", () => ({
+  remainingMonthlyEdits: vi.fn(async () => monthlyEdits.remaining),
+}));
+
 // Notifications are best-effort side effects, not the contract under test.
 vi.mock("@/lib/notification-service", () => ({
   createNotification: vi.fn(async () => ({ ok: true, notificationId: "n1" })),
@@ -100,6 +108,7 @@ async function submitRequest(
 beforeEach(() => {
   fake.reset();
   vi.clearAllMocks();
+  monthlyEdits.remaining = 0;
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -457,7 +466,12 @@ describe("Q13 — delivery records earnings, and money is OFF", () => {
     const result = await submitRequest({ videoCount: 20 });
     expect(result).toMatchObject({ ok: true, creditsCharged: 80 });
     const second = await submitRequest({ videoCount: 20 });
-    expect(second).toMatchObject({ ok: false, reason: "INSUFFICIENT_CREDITS" });
+    expect(second).toMatchObject({
+      ok: false,
+      status: 402,
+      reason: "MONTHLY_EDIT_LIMIT",
+      message: "This month's edits are used. Buy a credit pack for more.",
+    });
     expect(fake.editRequests.size).toBe(1);
   });
 
@@ -1118,5 +1132,143 @@ describe("clientKey submit idempotency — same key must not double-charge", () 
     expect(again.editRequestId).toBe(first.editRequestId);
     expect(fake.editRequests.size).toBe(1);
     expect(debitTotal()).toBe(4);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// INCLUDED MONTHLY EDITS (owner, 2026-10-23): "Just offer editing services for
+// Pro and Max. Don't offer any credits." / "I want the credit packs live so
+// people can buy editing if they want". Only the videos over the month's
+// included edits are debited. `monthlyEdits.remaining` stands in for the count
+// `remainingMonthlyEdits` takes under the lock (proven on Postgres in
+// monthly-edit-budget.db.test.ts); the debit below is the REAL credit engine.
+describe("included monthly edits: only the videos over the limit are paid", () => {
+  const LIMIT_MESSAGE = "This month's edits are used. Buy a credit pack for more.";
+  const debits = () => [...fake.credits.ledgerEntries.values()].filter((e) => e.type === "DEBIT");
+
+  it("an edit inside the limit writes no ledger row and charges 0", async () => {
+    await seedFundedCreator("PRO");
+    monthlyEdits.remaining = 7;
+    const res = await submitRequest({ plan: "PRO" });
+    expect(res).toMatchObject({ ok: true, creditsCharged: 0, duplicate: false });
+    expect(fake.credits.ledgerEntries.size).toBe(0);
+    expect(fake.editRequests.size).toBe(1);
+  });
+
+  it("the first edit over the limit debits exactly 4 (EDIT, unitCount 1)", async () => {
+    await seedFundedCreator("PRO");
+    monthlyEdits.remaining = 0;
+    const res = await submitRequest({ plan: "PRO" });
+    expect(res).toMatchObject({ ok: true, creditsCharged: 4 });
+    expect(debits()).toHaveLength(1);
+    expect(debits()[0]).toMatchObject({ amountCredits: -4, action: "EDIT", unitCount: 1 });
+  });
+
+  it("a 3-video request with 2 included left debits exactly one video", async () => {
+    await seedFundedCreator("PRO");
+    monthlyEdits.remaining = 2;
+    const res = await submitRequest({ plan: "PRO", videoCount: 3 });
+    expect(res).toMatchObject({ ok: true, creditsCharged: 4 });
+    expect(debits()).toHaveLength(1);
+    expect(debits()[0]).toMatchObject({ amountCredits: -4, unitCount: 1 });
+    expect(fake.editRequests.get((res as { editRequestId: string }).editRequestId)?.videoCount).toBe(3);
+  });
+
+  it("over the limit with too few credits: 402 MONTHLY_EDIT_LIMIT, nothing written", async () => {
+    fake.seedUser({ id: CREATOR, plan: "PRO", brandId: ORG_A });
+    await fake.seedCredits(CREATOR, 3);
+    monthlyEdits.remaining = 0;
+    const res = await submitRequest({ plan: "PRO" });
+    expect(res).toMatchObject({
+      ok: false, status: 402, reason: "MONTHLY_EDIT_LIMIT", message: LIMIT_MESSAGE,
+      requiredCredits: 4, balanceCredits: 3, shortfallCredits: 1,
+    });
+    expect(fake.editRequests.size).toBe(0);
+    expect(fake.credits.ledgerEntries.size).toBe(0);
+  });
+
+  // billing-F3 / ui-F2: "null = unlimited, 0 = editing paused". Purchased
+  // credits do not unblock a paused plan, and nothing is debited or created.
+  it("a paused plan (limit 0) is refused 403 before any debit, credits on hand or not", async () => {
+    await seedFundedCreator("PRO");
+    monthlyEdits.remaining = "PAUSED";
+    const res = await submitRequest({ plan: "PRO" });
+    expect(res).toMatchObject({
+      ok: false, status: 403, reason: "EDITING_DISABLED", message: "Editing is paused right now.",
+    });
+    expect(fake.editRequests.size).toBe(0);
+    expect(fake.credits.ledgerEntries.size).toBe(0);
+  });
+
+  it("null (unlimited) never debits, whatever the video count", async () => {
+    await seedFundedCreator("MAX");
+    monthlyEdits.remaining = null;
+    const res = await submitRequest({ videoCount: 20 });
+    expect(res).toMatchObject({ ok: true, creditsCharged: 0 });
+    expect(fake.credits.ledgerEntries.size).toBe(0);
+  });
+
+  it("the kill switch: an in-limit edit still succeeds, an over-limit edit gets CREDITS_HALTED", async () => {
+    await seedFundedCreator("PRO");
+    fake.credits.setKillSwitch({ engaged: true, reason: "incident" });
+    monthlyEdits.remaining = 3;
+    expect(await submitRequest({ plan: "PRO" })).toMatchObject({ ok: true, creditsCharged: 0 });
+    monthlyEdits.remaining = 0;
+    expect(await submitRequest({ plan: "PRO" })).toMatchObject({ ok: false, status: 402, reason: "CREDITS_HALTED" });
+    expect(fake.editRequests.size).toBe(1);
+    expect(fake.credits.ledgerEntries.size).toBe(0);
+  });
+
+  it("the ADMIN plan and a full admin are never limited and never debited", async () => {
+    const { remainingMonthlyEdits } = await import("@/lib/editor/monthly-edit-budget");
+    fake.seedUser({ id: CREATOR, plan: "ADMIN", brandId: ORG_A });
+    await fake.seedCredits(CREATOR, 0);
+    monthlyEdits.remaining = 0;
+    expect(await submitRequest({ plan: "ADMIN" })).toMatchObject({ ok: true, creditsCharged: 0 });
+
+    fake.reset();
+    fake.seedUser({ id: CREATOR, plan: "MAX", adminRole: "ADMIN", brandId: ORG_A });
+    await fake.seedCredits(CREATOR, 0);
+    expect(await submitRequest({ plan: "MAX" })).toMatchObject({ ok: true, creditsCharged: 0 });
+
+    expect(remainingMonthlyEdits).not.toHaveBeenCalled();
+    expect(fake.credits.ledgerEntries.size).toBe(0);
+  });
+
+  it("a trial with a 0 balance: five edits with no ledger row, the sixth is TRIAL_EDIT_LIMIT 403", async () => {
+    fake.seedUser({ id: CREATOR, plan: "MAX", brandId: ORG_A, stripeSubscriptionId: null,
+      trialEndsAt: new Date(Date.now() + 3 * 86_400_000) });
+    await fake.seedCredits(CREATOR, 0);
+    monthlyEdits.remaining = 0;
+    for (let i = 0; i < 5; i += 1) {
+      expect(await submitRequest()).toMatchObject({ ok: true, creditsCharged: 0 });
+    }
+    expect(await submitRequest()).toMatchObject({ ok: false, status: 403, reason: "TRIAL_EDIT_LIMIT" });
+    expect(fake.editRequests.size).toBe(5);
+    expect(fake.credits.ledgerEntries.size).toBe(0);
+  });
+
+  it("a LITE creator is refused PLAN_NOT_ELIGIBLE before anything is counted", async () => {
+    const { remainingMonthlyEdits } = await import("@/lib/editor/monthly-edit-budget");
+    fake.seedUser({ id: CREATOR, plan: "LITE", brandId: ORG_A });
+    expect(await submitRequest({ plan: "LITE" })).toMatchObject({ ok: false, status: 403, reason: "PLAN_NOT_ELIGIBLE" });
+    expect(remainingMonthlyEdits).not.toHaveBeenCalled();
+    expect(fake.editRequests.size).toBe(0);
+  });
+
+  it("a paid over-limit request that times out is refunded its 4; an included one refunds nothing", async () => {
+    await seedFundedCreator("PRO");
+    monthlyEdits.remaining = 0;
+    const paid = await submitRequest({ plan: "PRO" });
+    monthlyEdits.remaining = 5;
+    const included = await submitRequest({ plan: "PRO" });
+    if (!paid.ok || !included.ok) throw new Error("setup failed");
+
+    await sweepEditRequestTimeouts(new Date(Date.now() + EDIT_REQUEST_CLAIM_WINDOW_MS + 1000));
+
+    const refunds = (id: string) => fake.ledgerFor(EDIT_REQUEST_REF_TYPE, id).filter((e) => e.type === "REFUND");
+    expect(refunds(paid.editRequestId).map((e) => e.amountCredits)).toEqual([4]);
+    expect(refunds(included.editRequestId)).toHaveLength(0);
+    expect([...fake.credits.accounts.values()][0].balanceCredits).toBe(100);
   });
 });

@@ -66,10 +66,10 @@ describe("ADMIN_TABS allowlist", () => {
     expect(isAdminTab("creator-roadmap")).toBe(true);
   });
 
-  it("keeps both finance tools as real admin tabs", () => {
-    expect(ADMIN_TABS).toContain("credit-calculator");
+  it("keeps escrow as a real admin tab and drops the credit calculator", () => {
+    // 2026-10-23 ruling: plans grant no credits, so the calculator tab is gone.
+    expect(ADMIN_TABS).not.toContain("credit-calculator");
     expect(ADMIN_TABS).toContain("escrow");
-    expect(resolveAdminTab("credit-calculator")).toBe("credit-calculator");
     expect(resolveAdminTab("escrow")).toBe("escrow");
   });
 

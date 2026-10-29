@@ -36,21 +36,22 @@ export async function ProductJsonLd() {
             "Schedule videos, auto-post to Instagram, TikTok, YouTube & Facebook, track views & earnings, and manage UGC deals.",
           // ⚠️ READ FROM `PRICING`, NEVER HAND-TYPED. A stale figure here is
           // a price we publish to search engines and never charge. The tiers
-          // on sale are Pro and Max (owner, 2026-10-21: *"Old plans
-          // exactly"*); Lite is off sale and is not offered.
+          // on sale are Lite, Pro and Max (owner, 2026-10-23: Lite is a sold
+          // plan again).
           //
-          // AggregateOffer, not Offer: two sold tiers cannot honestly
+          // AggregateOffer, not Offer: three sold tiers cannot honestly
           // collapse into one `price`, and low/high is the schema.org way to
           // say "a range" without inventing a figure.
           offers: {
             "@type": "AggregateOffer",
             priceCurrency: "USD",
-            lowPrice: String(PRICING.pro.monthly),
+            lowPrice: String(PRICING.lite.monthly),
             highPrice: String(PRICING.max.monthly),
-            offerCount: 2,
+            offerCount: 3,
             description:
-              `Free trial available. Monthly plans: Pro $${PRICING.pro.monthly}, ` +
-              `Max $${PRICING.max.monthly}. Billed yearly: Pro $${PRICING.pro.yearlyMonthly}/mo, ` +
+              `Free trial available. Monthly plans: Lite $${PRICING.lite.monthly}, ` +
+              `Pro $${PRICING.pro.monthly}, Max $${PRICING.max.monthly}. Billed yearly: ` +
+              `Lite $${PRICING.lite.yearlyMonthly}/mo, Pro $${PRICING.pro.yearlyMonthly}/mo, ` +
               `Max $${PRICING.max.yearlyMonthly}/mo.`,
           },
           publisher: {

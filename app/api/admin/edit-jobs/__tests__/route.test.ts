@@ -207,7 +207,8 @@ describe("GET /api/admin/edit-jobs", () => {
     ]);
     const body = await (await GET(makeReq())).json();
     const byId = Object.fromEntries(body.jobs.map((j: { id: string }) => [j.id, j]));
-    expect(byId["er-live"].heldReason).toContain("paid edit");
+    // 2026-10-23 ruling: an included edit is not "paid", so the hold names "an edit".
+    expect(byId["er-live"].heldReason).toContain("an edit for this post is still with Ripple editors");
     expect(byId["er-done"].heldReason).toContain("not been chosen yet");
     expect(byId["er-cancel"].heldReason).toBeNull();
     expect(byId["er-alone"].heldReason).toBeNull();

@@ -59,6 +59,8 @@ const ELIGIBLE: EditRequestGateDto = {
   balanceCredits: 50,
   requiredCredits: 4,
   accountStatus: "ACTIVE",
+  // Included edits left this month: editing is part of Pro and Max.
+  monthlyEditsRemaining: 5,
 };
 
 const A_CLIP = {
@@ -173,11 +175,16 @@ describe("the editor toggle comes FIRST", () => {
     expect(text).toMatch(/have an editor edit this for me/i);
   });
 
-  it("discloses the credit cost ON the toggle, at the moment of the decision", () => {
-    // The toggle now decides whether credits are spent AT ALL. A price
-    // disclosed after the decision is not a disclosure.
-    renderStep({ assets: [] });
-    expect(screen.getByText(/Costs 4 credits/i)).toBeTruthy();
+  it("carries NO price line on the toggle (2026-10-23): editing is included in Pro and Max", () => {
+    // Was "discloses the credit cost ON the toggle". Editing is now part of the
+    // plan, so a standing "Costs 4 credits" sentence would be false for an
+    // in-limit send. The claim-window fact stays, without its refund clause.
+    const { container } = renderStep({ assets: [] });
+    expect(screen.queryByText(/Costs 4 credits/i)).toBeNull();
+    expect(container.textContent).not.toMatch(/credit/i);
+    expect(
+      screen.getByText("If no editor takes it within 24 hours, it is cancelled."),
+    ).toBeTruthy();
   });
 
   it("shows NO credit figure to a plan that is not metered", () => {
@@ -376,13 +383,25 @@ describe("the step refuses honestly instead of offering a doomed uploader", () =
     renderStep({
       gate: { ...ELIGIBLE, planEligible: false, plan: "LITE", creditMetered: false },
     });
-    expect(screen.getByText("Editing requests are on Pro and Max")).toBeTruthy();
+    expect(screen.getByText("Editing comes with Pro and Max.")).toBeTruthy();
     expect(screen.queryByText(/more credit/i)).toBeNull();
   });
 
-  it("explains a shortfall with the real number", () => {
-    renderStep({ gate: { ...ELIGIBLE, balanceCredits: 1, requiredCredits: 4 } });
-    expect(screen.getByText("You need 3 more credits")).toBeTruthy();
+  it("past the month's included edits with too few credits: the pinned refusal, not a shortfall count", () => {
+    renderStep({
+      gate: { ...ELIGIBLE, balanceCredits: 1, requiredCredits: 4, monthlyEditsRemaining: 0 },
+    });
+    expect(
+      screen.getByText("This month's edits are used. Buy a credit pack for more."),
+    ).toBeTruthy();
+    expect(screen.queryByText(/You need \d+ more credit/)).toBeNull();
+  });
+
+  it("inside the month's included edits there is no refusal, whatever the balance", () => {
+    renderStep({
+      gate: { ...ELIGIBLE, balanceCredits: 0, requiredCredits: 4, monthlyEditsRemaining: 5 },
+    });
+    expect(screen.queryByTestId("composer-assets-refusal")).toBeNull();
   });
 
   it("⛳ DISABLES the toggle whenever the step is refusing — it is never hidden", () => {

@@ -66,16 +66,20 @@ describe("remainingPostsToday", () => {
     expect(batchWhere).toEqual(gateWhere);
   });
 
-  it("⛳ agrees with canCreatePost at the boundary, in both directions", async () => {
-    prismaMock.user.findUnique.mockResolvedValue({ plan: "LITE", trialEndsAt: null });
+  // 2026-10-23 ruling: a new Lite posts 5 a day; a legacy-flagged Lite keeps 40.
+  it.each([
+    ["a new Lite subscriber", { plan: "LITE", trialEndsAt: null }, 5],
+    ["a legacy Lite subscriber", { plan: "LITE", trialEndsAt: null, liteLegacyLimits: true }, 40],
+  ] as const)("⛳ agrees with canCreatePost at the boundary, in both directions: %s", async (_who, row, cap) => {
+    prismaMock.user.findUnique.mockResolvedValue(row);
 
     // One short of the cap: allowed, and exactly one slot left.
-    prismaMock.scheduledPost.count.mockResolvedValue(39);
+    prismaMock.scheduledPost.count.mockResolvedValue(cap - 1);
     expect((await canCreatePost("u1")).allowed).toBe(true);
     expect((await remainingPostsToday("u1")).remaining).toBe(1);
 
     // At the cap: refused, and zero left.
-    prismaMock.scheduledPost.count.mockResolvedValue(40);
+    prismaMock.scheduledPost.count.mockResolvedValue(cap);
     expect((await canCreatePost("u1")).allowed).toBe(false);
     expect((await remainingPostsToday("u1")).remaining).toBe(0);
   });

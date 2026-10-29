@@ -12,6 +12,11 @@ import { SendClipsToEditorButton } from "@/components/posts/SendClipsToEditorBut
 import { SendClipsAccessProvider } from "@/components/posts/SendClipsAccess";
 import { ToastProvider } from "@/lib/toast-context";
 
+const startCreditTopup = vi.fn(async () => ({ ok: true as const }));
+vi.mock("@/components/credits/start-topup", () => ({
+  startCreditTopup: (...a: unknown[]) => (startCreditTopup as (...x: unknown[]) => unknown)(...a),
+}));
+
 vi.mock("@/components/ImpersonationBanner", () => ({
   useImpersonation: () => ({ readOnly: false }),
 }));
@@ -128,5 +133,55 @@ describe("SendClipsToEditorButton", () => {
     await userEvent.click(screen.getByRole("button", { name: "Choose a reference video" }));
     expect(onChooseReference).toHaveBeenCalledOnce();
     expect(screen.getByTestId("send-clips-to-editor")).toBeDisabled();
+  });
+
+  describe("pool send (2026-10-23): editing is included, so no standing price", () => {
+    const POOL_ACCESS = {
+      orgs: [],
+      sendClips: { allowed: true, hasAssignedEditor: false, editorName: null, label: "Send to Ripple editors", poolEligible: true },
+    };
+
+    function serve(handOff: { ok: boolean; status?: number; body: unknown }) {
+      vi.stubGlobal("fetch", vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+        const u = String(url);
+        if (u.includes("/api/creator/editors")) return { ok: true, json: async () => POOL_ACCESS };
+        if (u.includes("/api/posts/") && init?.method === "PATCH") {
+          return { ok: handOff.ok, status: handOff.status ?? 200, json: async () => handOff.body };
+        }
+        // A metered balance on the wire must NOT leak a price onto the button.
+        return { ok: true, json: async () => ({ metered: true, editCostCredits: 4, balanceCredits: 48 }) };
+      }));
+    }
+
+    it("the pool button carries no credit suffix and there is no cost note", async () => {
+      serve({ ok: true, body: { creativePhase: "NOT_STARTED" } });
+      render(wrap(<SendClipsToEditorButton referenceVideoId="ref-1" postId="p1" creativePhase="FILMING" hasVideo size="panel" />));
+      const button = await screen.findByTestId("send-clips-to-editor");
+      expect(button.textContent).toBe("Send clips to Ripple editors");
+      expect(screen.queryByTestId("send-clips-cost")).toBeNull();
+      expect(screen.queryByTestId("send-clips-buy-credits")).toBeNull();
+    });
+
+    it("a MONTHLY_EDIT_LIMIT refusal shows the server's sentence and the buy button", async () => {
+      serve({
+        ok: false,
+        status: 402,
+        body: { reason: "MONTHLY_EDIT_LIMIT", error: "This month's edits are used. Buy a credit pack for more." },
+      });
+      render(wrap(<SendClipsToEditorButton referenceVideoId="ref-1" postId="p1" creativePhase="FILMING" hasVideo size="panel" />));
+      await userEvent.click(await screen.findByTestId("send-clips-to-editor"));
+      expect(await screen.findByText("This month's edits are used. Buy a credit pack for more.")).toBeTruthy();
+      startCreditTopup.mockClear();
+      await userEvent.click(screen.getByTestId("send-clips-buy-credits"));
+      expect(startCreditTopup).toHaveBeenCalledWith("create");
+    });
+
+    it("any other refusal has no buy button", async () => {
+      serve({ ok: false, status: 400, body: { error: "Couldn't send clips." } });
+      render(wrap(<SendClipsToEditorButton referenceVideoId="ref-1" postId="p1" creativePhase="FILMING" hasVideo size="panel" />));
+      await userEvent.click(await screen.findByTestId("send-clips-to-editor"));
+      expect(await screen.findByText("Couldn't send clips.")).toBeTruthy();
+      expect(screen.queryByTestId("send-clips-buy-credits")).toBeNull();
+    });
   });
 });

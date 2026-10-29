@@ -445,9 +445,6 @@ export const ALERT_CODES = {
   STRIPE_MULTIPLE_USERS_PER_CUSTOMER: "STRIPE_MULTIPLE_USERS_PER_CUSTOMER",
   STRIPE_INVOICE_PAID_NO_SUBSCRIPTION: "STRIPE_INVOICE_PAID_NO_SUBSCRIPTION",
   STRIPE_UNMAPPED_PRICE_ID: "STRIPE_UNMAPPED_PRICE_ID",
-  // Lite is off sale (2026-10-21): a subscription moved ONTO Lite from another
-  // plan, which only the Customer Portal's catalog can still do.
-  STRIPE_LITE_OFF_SALE_SWITCH: "STRIPE_LITE_OFF_SALE_SWITCH",
   // The 2026-10-21 price restore found a subscription on a RETIRED V2 price
   // that it will never move by itself (it has a subscription schedule).
   STRIPE_PRICE_RESTORE_NEEDS_MANUAL: "STRIPE_PRICE_RESTORE_NEEDS_MANUAL",
@@ -663,10 +660,8 @@ export const ALERT_CODES = {
   STRIPE_CHECKOUT_FAILED: "STRIPE_CHECKOUT_FAILED",
   STRIPE_CHECKOUT_PRICE_NOT_CONFIGURED: "STRIPE_CHECKOUT_PRICE_NOT_CONFIGURED",
   // Hyper Credits — money paths that must never fail silently.
-  // The at-activation grant threw. The plan activation itself already
-  // committed, so the creator is subscribed with no credits until the nightly
-  // cron re-grants the same (user, cycle) idempotently. Degraded, not lost.
-  CREDIT_ACTIVATION_GRANT_FAILED: "CREDIT_ACTIVATION_GRANT_FAILED",
+  // TOMBSTONE (2026-10-23): CREDIT_ACTIVATION_GRANT_FAILED is retired. Plans
+  // grant no credits ("Don't offer any credits"), so nothing can emit it.
   // A creator PAID for a credit pack and was not credited. Always CRITICAL —
   // it needs a hand-posted ADJUSTMENT, not a retry.
   CREDIT_TOPUP_UNCREDITED: "CREDIT_TOPUP_UNCREDITED",

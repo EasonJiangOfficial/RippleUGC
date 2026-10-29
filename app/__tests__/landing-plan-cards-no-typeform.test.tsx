@@ -19,9 +19,7 @@ import { render, screen, cleanup } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { ANSWERS_KEY } from "@/components/pricing/flow/storage";
 import { FLOW_DEFAULTS } from "@/lib/landing/earnings-flow";
-import { NEED_DEFAULTS } from "@/components/pricing/flow/recommend";
 import { PRICING } from "@/lib/pricing-display";
 
 /* ── The decorative half of the page, stubbed ──────────────────────────── */
@@ -88,7 +86,12 @@ vi.mock("framer-motion", async () => {
   };
 });
 
-/** The plan cards' own text, and only theirs (`id="plan-pro"`, `id="plan-max"`). */
+// 2026-10-23 ruling: the questionnaire's storage and recommender modules are
+// deleted, so the key and the needs shape they wrote are spelled out here.
+const ANSWERS_KEY = "ripple.earnings.answers";
+const NEED_DEFAULTS = { posted: 150, edited: 0, boosted: 0, deals: 2 };
+
+/** The plan cards' own text, and only theirs (`id="plan-lite"`, `-pro`, `-max`). */
 const planCards = () =>
   Array.from(document.querySelectorAll('[id^="plan-"]'))
     .map((el) => el.textContent ?? "")
@@ -144,27 +147,30 @@ afterEach(() => {
 });
 
 describe("the landing shows the plan cards directly (no questionnaire)", () => {
-  it("a first-time visitor sees both cards with their prices, and no question", async () => {
+  // 2026-10-23 ruling: Lite is a card again, so there are three.
+  it("a first-time visitor sees all three cards with their prices, and no question", async () => {
     await renderLanding();
 
-    expect(screen.getAllByTestId("plan-card")).toHaveLength(2);
+    expect(screen.getAllByTestId("plan-card")).toHaveLength(3);
+    expect(planCards()).toContain(`$${PRICING.lite.monthly}`);
     expect(planCards()).toContain(`$${PRICING.pro.monthly}`);
     expect(planCards()).toContain(`$${PRICING.max.monthly}`);
+    expect(screen.getByText("Choose Lite")).toBeTruthy();
     expect(screen.getByText("Choose Pro")).toBeTruthy();
     // No questionnaire screen, no question, no earnings badge.
     expect(document.querySelector("[data-flow-screen]")).toBeNull();
     expect(screen.queryByText("How many videos do you make in a day?")).toBeNull();
     expect(document.body.textContent).not.toMatch(/You'd make|Make up to/);
-    // Kept from the gated era: no inheritance preamble, no Lite card.
+    // Kept from the gated era: no inheritance preamble. No credits on a card.
     expect(document.body.textContent).not.toMatch(/Everything in (Lite|Pro)/);
-    expect(document.body.textContent).not.toMatch(/Choose Lite/);
+    expect(planCards()).not.toMatch(/credits/i);
   });
 
   it("answers saved before 2026-10-23 change nothing: no recommendation, no badge, no question", async () => {
     window.localStorage.setItem(ANSWERS_KEY, savedAnswers(new Date().toISOString()));
     await renderLanding();
 
-    expect(screen.getAllByTestId("plan-card")).toHaveLength(2);
+    expect(screen.getAllByTestId("plan-card")).toHaveLength(3);
     expect(screen.queryByTestId("plan-recommended")).toBeNull();
     expect(document.querySelector("[data-flow-screen]")).toBeNull();
     expect(screen.queryByRole("button", { name: /Start over/i })).toBeNull();
@@ -176,7 +182,7 @@ describe("the landing shows the plan cards directly (no questionnaire)", () => {
     window.localStorage.setItem(ANSWERS_KEY, savedAnswers(longAgo.toISOString()));
     await renderLanding();
 
-    expect(screen.getAllByTestId("plan-card")).toHaveLength(2);
+    expect(screen.getAllByTestId("plan-card")).toHaveLength(3);
     expect(document.querySelector("[data-flow-screen]")).toBeNull();
   });
 });
@@ -186,18 +192,22 @@ describe("the landing shows the plan cards directly (no questionnaire)", () => {
 describe("the landing keeps no questionnaire leftovers", () => {
   const source = readFileSync(join(process.cwd(), "app/LandingClient.tsx"), "utf8");
 
-  it("does not import the questionnaire module (CreditsTip comes from its own file)", () => {
+  // 2026-10-23 ruling: plans carry no credits, so the credits tip is gone too.
+  it("does not import the questionnaire module or the credits tip", () => {
     expect(source).not.toMatch(/from "@\/components\/pricing\/EarningsFlow"/);
-    expect(source).toContain('from "@/components/pricing/CreditsTip"');
+    expect(source).not.toContain("CreditsTip");
   });
 
   it("computes no earnings figure it never shows", () => {
     expect(source).not.toMatch(/computePlanEarnings|maxEarnings/);
   });
 
-  it("the billing toggle sits on the band's own top padding, with no extra margin", async () => {
+  // The band opens with the section eyebrow, so the toggle's margin is the gap
+  // under that heading, never a second gap stacked on the band's padding.
+  it("the billing toggle's only margin is the gap under the section eyebrow", async () => {
     await renderLanding();
     const row = screen.getByText("Monthly").parentElement as HTMLElement;
-    expect(row.className).not.toMatch(/(^|\s)mt-/);
+    expect(row.previousElementSibling?.tagName).toBe("H2");
+    expect(row.previousElementSibling?.className).toMatch(/landing-eyebrow/);
   });
 });

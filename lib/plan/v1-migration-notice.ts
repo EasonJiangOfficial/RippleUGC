@@ -147,8 +147,8 @@ const usd = (amount: number) => `$${amount.toLocaleString("en-US")}`;
 /**
  * Shared lineup. Both decks quote these exact strings. Derived from the ONE
  * display price source (lib/pricing-display.ts), so the notice can never quote
- * a price /pricing does not show: the tiers on sale (Pro and Max since owner
- * 2026-10-21, "Old plans exactly"; Lite is off sale) at their restored prices.
+ * a price /pricing does not show: the tiers on sale (`SOLD_TIERS`: Lite, Pro
+ * and Max since owner 2026-10-23) at their listed prices.
  */
 export const V1_MIGRATION_PLANS: readonly V1MigrationPlanPrice[] = SOLD_TIERS.map((tier) => ({
   name: TIER_SHORT_NAME[tier],
@@ -198,24 +198,16 @@ export const V1_MIGRATION_COPY: V1MigrationCopyDeck = {
     "We rebuilt Ripple. Your account moved automatically. Some things you had before are gone, and we would rather tell you plainly than let you find out.",
 
   /**
-   * ⚠️ THE LOSSES. Verified against this branch, not assumed:
-   *   · CREDITS — `isCreditMeteredUser` (lib/credits/plans.ts) returns FALSE for
-   *     a trial-funded account, and `CREDIT_METERED_PLANS` is Pro and Max only.
-   *     A LITE-or-below account must never hold a `CreditAccount` "under any
-   *     circumstance". So this line is exactly true, in both states.
+   * ⚠️ THE LOSSES. Owner, 2026-10-23: "Just offer editing services for Pro and
+   * Max." Editing is the one thing that moved behind a tier, so it is the one
+   * line here. Credits are not named: they are a store for the creators who
+   * can buy packs, not something anyone held.
    *
-   *   Editing and refreshes are deliberately NOT in this list. They used to be,
-   *   and both lines became false:
-   *   · EDITING — `EDITING_SURFACE_HIDDEN_PLANS` is now `[]`
-   *     (lib/editor/editing-surface.ts). The self-serve editing UI is on the
-   *     plan they land on.
-   *   · REFRESHES — `PLAN_LIMITS.lite.refreshesPerDay` is 1, not 0
-   *     (lib/plan-features.ts, raised 2026-08-15). "Refreshes are gone" is a lie.
+   *   Refreshes are deliberately NOT in this list: `PLAN_LIMITS.lite.
+   *   refreshesPerDay` is 1, not 0, so "Refreshes are gone" is a lie.
    */
   lossesHeading: "What you lost",
-  losses: [
-    "Credits are now Pro and Max only. On your current plan you cannot hold or spend credits.",
-  ],
+  losses: ["Editing is now Pro and Max only."],
 
   keepsHeading: "What you keep",
   keeps: ["Your account, your UGC deals and your posts."],
@@ -252,7 +244,9 @@ export const V1_MIGRATION_COPY: V1MigrationCopyDeck = {
 
   plansHeading: "Plans",
   plans: V1_MIGRATION_PLANS,
-  plansFootnote: "Credits come with Pro and Max only.",
+  // `plansFootnote` is required by the deck shape and read by the email, so it
+  // stays a true, credit-free line rather than going missing.
+  plansFootnote: "You can change or cancel your plan any time.",
 
   seePlansLabel: "See plans",
   dismissLabel: "Dismiss",
@@ -265,7 +259,7 @@ export const V1_MIGRATION_COPY: V1MigrationCopyDeck = {
  *
  * `trialHeading` / `trial` are absent: they received no trial.
  * `lossesHeading` / `losses` are absent: they lost nothing.
- * `keeps` names the paid plan they already have, never Lite.
+ * `keeps` names the paid plan they already have, without naming a tier.
  * `plans` stays: the new lineup, if they ever want to move.
  */
 export const V1_MIGRATION_PAYER_COPY: V1MigrationCopyDeck = {
@@ -278,7 +272,7 @@ export const V1_MIGRATION_PAYER_COPY: V1MigrationCopyDeck = {
 
   changedHeading: "What changed around you",
   changed: [
-    "The product around you is now V2. New tools, and credits for Ripple editors for people who want them.",
+    "The product around you is now V2. New tools, and Ripple editors on Pro and Max.",
   ],
 
   keepsHeading: "What you keep",
@@ -325,7 +319,7 @@ export function v1MigrationCopyStrings(copy: V1MigrationCopyDeck): string[] {
   ].filter((value): value is string => value != null);
 }
 
-/** "Lite: $49 per month, or $528 per year." One renderer, both surfaces. */
+/** "Lite: $29 per month, or $288 per year." One renderer, both surfaces. */
 export function formatV1MigrationPlanLine(plan: V1MigrationPlanPrice): string {
   return `${plan.name}: ${plan.monthly}, or ${plan.yearly}.`;
 }

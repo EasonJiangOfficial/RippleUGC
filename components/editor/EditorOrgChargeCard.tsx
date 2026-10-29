@@ -3,7 +3,8 @@
 /**
  * Organization charging card — default rate plus a per-video override.
  *
- * Ripple does not pay these figures. They never enter EditorEarning. Hidden
+ * USD only (owner 2026-10-23: no credits). Ripple does not pay these figures.
+ * They never enter EditorEarning. Hidden
  * when the editor holds no non-platform editor seat, so a freelance editor's
  * earnings page is unchanged.
  */
@@ -16,7 +17,6 @@ interface OrgEditorVideoRow {
   scheduledPostId: string;
   title: string;
   scheduledAt: string | null;
-  creditsLabel: string;
   usdLabel: string;
   usesDefault: boolean;
 }
@@ -25,7 +25,6 @@ interface OrgEditorCreatorRow {
   creatorUserId: string;
   creatorName: string;
   videosEdited: number;
-  creditsLabel: string;
   usdLabel: string;
   videos: OrgEditorVideoRow[];
 }
@@ -33,12 +32,10 @@ interface OrgEditorCreatorRow {
 interface OrgEditorChargeOrgRow {
   brandId: string;
   orgName: string;
-  creditsPerVideoLabel: string;
   usdPerVideoLabel: string;
   creators: OrgEditorCreatorRow[];
   totals: {
     videosEdited: number;
-    creditsLabel: string;
     usdLabel: string;
   };
 }
@@ -52,12 +49,10 @@ export function EditorOrgChargeCard({
   const [orgs, setOrgs] = useState<OrgEditorChargeOrgRow[] | null>(null);
   const [savingBrandId, setSavingBrandId] = useState<string | null>(null);
   const [savingVideoId, setSavingVideoId] = useState<string | null>(null);
-  const [drafts, setDrafts] = useState<
-    Record<string, { credits: string; usd: string }>
-  >({});
-  const [videoDrafts, setVideoDrafts] = useState<
-    Record<string, { credits: string; usd: string }>
-  >({});
+  const [drafts, setDrafts] = useState<Record<string, { usd: string }>>({});
+  const [videoDrafts, setVideoDrafts] = useState<Record<string, { usd: string }>>(
+    {},
+  );
   const loadToken = useRef(0);
   useEffect(
     () => () => {
@@ -72,7 +67,7 @@ export function EditorOrgChargeCard({
       Object.fromEntries(
         next.map((org) => [
           org.brandId,
-          { credits: org.creditsPerVideoLabel, usd: org.usdPerVideoLabel },
+          { usd: org.usdPerVideoLabel },
         ]),
       ),
     );
@@ -82,7 +77,7 @@ export function EditorOrgChargeCard({
           org.creators.flatMap((creator) =>
             creator.videos.map((video) => [
               video.scheduledPostId,
-              { credits: video.creditsLabel, usd: video.usdLabel },
+              { usd: video.usdLabel },
             ]),
           ),
         ),
@@ -125,7 +120,6 @@ export function EditorOrgChargeCard({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           brandId,
-          creditsPerVideo: draft.credits,
           usdPerVideo: draft.usd,
         }),
       });
@@ -160,7 +154,6 @@ export function EditorOrgChargeCard({
             ? { scheduledPostId, clear: true }
             : {
                 scheduledPostId,
-                creditsPerVideo: draft.credits,
                 usdPerVideo: draft.usd,
               },
         ),
@@ -187,10 +180,7 @@ export function EditorOrgChargeCard({
   return (
     <div className="space-y-4" data-testid="editor-org-charge">
       {orgs.map((org) => {
-        const draft = drafts[org.brandId] ?? {
-          credits: org.creditsPerVideoLabel,
-          usd: org.usdPerVideoLabel,
-        };
+        const draft = drafts[org.brandId] ?? { usd: org.usdPerVideoLabel };
         const saving = savingBrandId === org.brandId;
         return (
           <Card key={org.brandId} className="space-y-4 p-5">
@@ -212,30 +202,7 @@ export function EditorOrgChargeCard({
               <h3 className="text-sm font-medium text-themed">
                 {t("orgCharge.defaultTitle")}
               </h3>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">
-                <div>
-                  <label
-                    htmlFor={`org-charge-credits-${org.brandId}`}
-                    className="mb-1 block text-xs font-medium text-themed-muted"
-                  >
-                    {t("orgCharge.creditsPerVideo")}
-                  </label>
-                  <input
-                    id={`org-charge-credits-${org.brandId}`}
-                    type="text"
-                    inputMode="decimal"
-                    dir="ltr"
-                    value={draft.credits}
-                    disabled={saving}
-                    onChange={(e) =>
-                      setDrafts((prev) => ({
-                        ...prev,
-                        [org.brandId]: { ...draft, credits: e.target.value },
-                      }))
-                    }
-                    className="h-10 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 font-mono text-sm tabular-nums text-themed disabled:cursor-not-allowed disabled:opacity-50"
-                  />
-                </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
                 <div>
                   <label
                     htmlFor={`org-charge-usd-${org.brandId}`}
@@ -300,8 +267,7 @@ export function EditorOrgChargeCard({
                         {creator.creatorName}
                       </p>
                       <p className="font-mono text-xs tabular-nums text-themed-muted">
-                        {creator.videosEdited} · {creator.creditsLabel} · $
-                        {creator.usdLabel}
+                        {creator.videosEdited} · ${creator.usdLabel}
                       </p>
                     </div>
                     {creator.videos.length === 0 ? (
@@ -312,7 +278,6 @@ export function EditorOrgChargeCard({
                       <ul className="space-y-3">
                         {creator.videos.map((video) => {
                           const vDraft = videoDrafts[video.scheduledPostId] ?? {
-                            credits: video.creditsLabel,
                             usd: video.usdLabel,
                           };
                           const videoSaving =
@@ -335,33 +300,7 @@ export function EditorOrgChargeCard({
                                     : t("orgCharge.customRate")}
                                 </p>
                               </div>
-                              <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto_auto] sm:items-end">
-                                <div>
-                                  <label
-                                    htmlFor={`org-charge-video-credits-${video.scheduledPostId}`}
-                                    className="mb-1 block text-xs font-medium text-themed-muted"
-                                  >
-                                    {t("orgCharge.creditsDue")}
-                                  </label>
-                                  <input
-                                    id={`org-charge-video-credits-${video.scheduledPostId}`}
-                                    type="text"
-                                    inputMode="decimal"
-                                    dir="ltr"
-                                    value={vDraft.credits}
-                                    disabled={videoSaving}
-                                    onChange={(e) =>
-                                      setVideoDrafts((prev) => ({
-                                        ...prev,
-                                        [video.scheduledPostId]: {
-                                          ...vDraft,
-                                          credits: e.target.value,
-                                        },
-                                      }))
-                                    }
-                                    className="h-10 w-full rounded-lg border border-themed bg-[var(--surface)] px-3 font-mono text-sm tabular-nums text-themed disabled:cursor-not-allowed disabled:opacity-50"
-                                  />
-                                </div>
+                              <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-end">
                                 <div>
                                   <label
                                     htmlFor={`org-charge-video-usd-${video.scheduledPostId}`}
@@ -415,8 +354,8 @@ export function EditorOrgChargeCard({
                   </div>
                 ))}
                 <p className="font-mono text-sm tabular-nums text-themed">
-                  {t("orgCharge.totals")} · {org.totals.videosEdited} ·{" "}
-                  {org.totals.creditsLabel} · ${org.totals.usdLabel}
+                  {t("orgCharge.totals")} · {org.totals.videosEdited} · $
+                  {org.totals.usdLabel}
                 </p>
               </div>
             )}

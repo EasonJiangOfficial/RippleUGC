@@ -26,6 +26,7 @@ import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 import { authOptions } from "@/lib/auth";
 import { utcStartOfDay } from "@/lib/date-utc";
 import {
+  LEGACY_LITE_LIMITS,
   PLAN_LIMITS as MARKETED_PLAN_LIMITS,
   type PlanLimit,
 } from "@/lib/plan-features";
@@ -59,6 +60,7 @@ import { hasInspirationAccess } from "@/lib/inspiration/ugm-access";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
 import { planForPriceId, stripe } from "@/lib/stripe";
+import { liteLegacyLimitsWrite } from "@/lib/stripe/lite-legacy";
 import { subscriptionBilledAmount } from "@/lib/stripe-billed-amount";
 import {
   needsTrialDecision,
@@ -178,8 +180,8 @@ const ADMIN_LIMIT: PlanLimit = {
 export const PLAN_LIMITS = {
   FREE: MARKETED_PLAN_LIMITS.free,
   /**
-   * LITE is OFF SALE (owner, 2026-10-21) and keeps its own unchanged row for
-   * existing subscribers; see lib/plan-features.ts.
+   * The NEW Lite caps (owner, 2026-10-23). Lite subscribers from before that
+   * keep LEGACY_LITE_LIMITS through `planLimitsFor`; see lib/plan-features.ts.
    */
   LITE: MARKETED_PLAN_LIMITS.lite,
   PRO: MARKETED_PLAN_LIMITS.pro,
@@ -227,13 +229,37 @@ export {
 export type { EffectivePlanUser };
 
 /**
+ * THE ONE PER-USER LIMITS LOOKUP. `PLAN_LIMITS[plan]`, except a Lite
+ * subscriber from before 2026-10-23 (`User.liteLegacyLimits`, owner "1. A")
+ * keeps the old Lite caps while they stay on LITE AND on the old Lite price
+ * (the billing writes clear the flag when the price moves: see
+ * lib/stripe/lite-legacy.ts). On any other plan the flag does nothing. Every cap below and `lib/campaign-archive.ts` read this.
+ */
+export function planLimitsFor(
+  plan: Plan,
+  liteLegacyLimits: boolean | null | undefined,
+): PlanLimit {
+  return plan === "LITE" && liteLegacyLimits === true
+    ? LEGACY_LITE_LIMITS
+    : PLAN_LIMITS[plan];
+}
+
+/** The columns every cap below reads beyond the plan: the admin role and the legacy Lite flag. */
+interface CapUser {
+  adminRole?: string | null;
+  liteLegacyLimits?: boolean | null;
+}
+
+/**
  * The UGC deal cap for a creator. A real full admin (`adminRole` ADMIN) is
  * never capped: the role resolves to MAX for FEATURES, and MAX's deal cap went
  * back to 10 on 2026-10-21, but staff accounts had unlimited deals before
  * that change and the restore was not meant to take them away.
  */
-function campaignCapFor(plan: Plan, adminRole: string | null | undefined): number {
-  return adminRole === "ADMIN" ? Infinity : PLAN_LIMITS[plan].campaigns;
+function campaignCapFor(plan: Plan, user: CapUser): number {
+  return user.adminRole === "ADMIN"
+    ? Infinity
+    : planLimitsFor(plan, user.liteLegacyLimits).campaigns;
 }
 
 /**
@@ -243,8 +269,10 @@ function campaignCapFor(plan: Plan, adminRole: string | null | undefined): numbe
  * `getPlanStatus` all read this, so the gate, the batch quantity and the
  * displayed cap agree. View refreshes already exempt a full admin at the route.
  */
-function postsCapFor(plan: Plan, adminRole: string | null | undefined): number {
-  return adminRole === "ADMIN" ? Infinity : PLAN_LIMITS[plan].postsPerDay;
+function postsCapFor(plan: Plan, user: CapUser): number {
+  return user.adminRole === "ADMIN"
+    ? Infinity
+    : planLimitsFor(plan, user.liteLegacyLimits).postsPerDay;
 }
 
 /**
@@ -353,7 +381,7 @@ export async function canCreatePost(userId: string): Promise<LimitCheckResult> {
     // org-side seat (never a creator subscription) and `planExpiresAt` is the
     // recorded end of paid access. `EFFECTIVE_PLAN_SELECT` itself is shared by
     // ~30 call sites and stays as it is.
-    select: WIND_DOWN_PLAN_SELECT,
+    select: { ...WIND_DOWN_PLAN_SELECT, liteLegacyLimits: true },
   });
   if (!user) return { allowed: false, reason: "User not found" };
 
@@ -428,7 +456,7 @@ export async function canCreatePost(userId: string): Promise<LimitCheckResult> {
   // question and OR-ing them is what keeps all three contracts intact — the
   // same reasoning written out at the `needsDecision` composition below.
   // ══════════════════════════════════════════════════════════════════════════
-  const limit = postsCapFor(plan, user.adminRole);
+  const limit = postsCapFor(plan, user);
   if (limit === Infinity) return { allowed: true };
 
   const postsToday = await countPostsCreatedToday(userId);
@@ -493,7 +521,7 @@ export async function remainingPostsToday(
 ): Promise<DailyPostAllowance> {
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: WIND_DOWN_PLAN_SELECT,
+    select: { ...WIND_DOWN_PLAN_SELECT, liteLegacyLimits: true },
   });
   if (!user) return { limit: 0, usedToday: 0, remaining: 0 };
 
@@ -504,7 +532,7 @@ export async function remainingPostsToday(
   const plan = effectiveCreatorPlan(user as EffectivePlanUser & { adminRole?: string | null }, {
     communityWoundDown: await communityWoundDownFor(userId, user),
   });
-  const limit = postsCapFor(plan, user.adminRole);
+  const limit = postsCapFor(plan, user);
   if (limit === Infinity) {
     return { limit: Infinity, usedToday: 0, remaining: Infinity };
   }
@@ -537,12 +565,12 @@ export async function canCreateCampaign(
 ): Promise<LimitCheckResult> {
   const user = await db.user.findUnique({
     where: { id: userId },
-    select: { ...EFFECTIVE_PLAN_SELECT, adminRole: true },
+    select: { ...EFFECTIVE_PLAN_SELECT, adminRole: true, liteLegacyLimits: true },
   });
   if (!user) return { allowed: false, reason: "User not found" };
 
   const plan = effectiveCreatorPlan(user);
-  const limit = campaignCapFor(plan, user.adminRole);
+  const limit = campaignCapFor(plan, user);
   if (limit === Infinity) return { allowed: true };
 
   // Only the creator's OWN active campaigns count toward the plan cap. Archived
@@ -635,12 +663,12 @@ export async function getCampaignLimit(
 ): Promise<{ used: number; limit: number | null }> {
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: { ...EFFECTIVE_PLAN_SELECT, adminRole: true },
+    select: { ...EFFECTIVE_PLAN_SELECT, adminRole: true, liteLegacyLimits: true },
   });
   if (!user) return { used: 0, limit: 0 };
 
   const plan = effectiveCreatorPlan(user);
-  const rawLimit = campaignCapFor(plan, user.adminRole);
+  const rawLimit = campaignCapFor(plan, user);
   // Count only the creator's OWN active campaigns — archived ones and joined
   // brand/community program replicas (masterCampaignId set) don't consume a
   // slot toward the personal cap.
@@ -717,6 +745,7 @@ export async function syncPlanFromStripe(userId: string): Promise<SyncPlanResult
       plan: true,
       stripeCustomerId: true,
       stripeSubscriptionId: true,
+      stripePriceId: true,
       trialEndsAt: true,
       creatorTrialAcceptedAt: true,
       creatorTrialCompletedAt: true,
@@ -810,6 +839,7 @@ export async function syncPlanFromStripe(userId: string): Promise<SyncPlanResult
             ? { creatorTrialCompletedAt: new Date() }
             : {}),
           stripePriceId: priceId,
+          ...liteLegacyLimitsWrite(user.stripePriceId, priceId!, plan),
           // Record WHAT IS BILLED, not just which price — the tier alone
           // cannot price a grandfathered subscriber (see lib/pricing-revenue.ts).
           ...(() => {
@@ -906,6 +936,7 @@ export async function syncPlanFromStripe(userId: string): Promise<SyncPlanResult
             plan,
             stripeSubscriptionId: trialingSub.id,
             stripePriceId: priceId,
+            ...liteLegacyLimitsWrite(user.stripePriceId, priceId!, plan),
             // Recorded on a TRIALING sub too: the amount is what they will be
             // billed when the trial converts. Revenue gating is a separate
             // question (costs-per-user zeroes MRR during an active trial).
@@ -966,6 +997,7 @@ export async function syncPlanFromStripe(userId: string): Promise<SyncPlanResult
           stripePriceAmountCents: null,
           stripePriceInterval: null,
           planExpiresAt: null,
+          liteLegacyLimits: false,
         },
       });
       if (count === 0) {
@@ -1303,6 +1335,7 @@ export async function getPlanStatus(userId: string) {
       // to-one relation is present exactly when the creator is on the roster.
       managedByVa: { select: { id: true } },
       adminRole: true,
+      liteLegacyLimits: true,
     },
   });
   if (!user) return null;
@@ -1416,32 +1449,22 @@ export async function getPlanStatus(userId: string) {
   const isPro = plan === "PRO" || plan === "MAX" || isAdmin;
   const isMax = plan === "MAX" || isAdmin;
   const trialUser = isTrialing;
-  // The trial's credit balance — see `creditsRemaining` on the payload below.
-  // Trial accounts only; `null` for everybody else. Dynamic import so the
-  // credit module is not pulled into every plan read.
-  //
-  // ⚠️ FAIL-QUIET, LIKE EVERY OTHER CREDIT READOUT. `SidebarCredits` documents
-  // the rule: a balance that will not load renders NOTHING, never a 0 — the
-  // fail-zero lie tells a funded creator they cannot post. Here the stake is
-  // higher, because this payload also carries `needsDecision`, `plan` and the
-  // whole nav's entitlements: a credit hiccup must never take the plan read
-  // down with it. `null` means "not shown", which the rail already handles.
-  const trialCreditsRemaining = trialUser
-    ? await import("@/lib/credits/account")
-        .then(async (m) => (await m.getCreditBalance(userId)).balanceCredits)
-        .catch(() => null)
-    : null;
+  // ⛔ ALWAYS NULL (owner, 2026-10-23: *"Don't offer any credits."*). A trial
+  // holds no credit balance any more, so the rail has no number to show.
+  // Kept on the payload so its shape does not move.
+  const trialCreditsRemaining: number | null = null;
   // ⛳ THE WIND-DOWN SPLITS THIS OBJECT, AND THE SPLIT IS THE ENFORCEMENT.
   // `postsPerDay` follows the OVERRIDE because `canCreatePost` does (40 for a
   // wound-down member). `campaigns` follows the STORED tier because
   // `canCreateCampaign` / `getCampaignLimit` deliberately do NOT apply the
   // override — see `storedTierPlan`. A payload that disagreed with either gate
   // would render a cap the API does not enforce.
+  // `planLimitsFor`, like the gates: a legacy Lite subscriber sees 3 / 40.
   const limits = {
-    ...PLAN_LIMITS[plan],
-    campaigns: isAdmin ? Infinity : PLAN_LIMITS[storedTierPlan].campaigns,
+    ...planLimitsFor(plan, user.liteLegacyLimits),
+    campaigns: isAdmin ? Infinity : planLimitsFor(storedTierPlan, user.liteLegacyLimits).campaigns,
     // The same exemption `canCreatePost` applies (postsCapFor).
-    postsPerDay: isAdmin ? Infinity : PLAN_LIMITS[plan].postsPerDay,
+    postsPerDay: isAdmin ? Infinity : planLimitsFor(plan, user.liteLegacyLimits).postsPerDay,
   };
   const postsToday = await countPostsCreatedToday(userId);
   // Self-heal joined programs the old downgrade bug wrongly archived, BEFORE we
@@ -1788,6 +1811,9 @@ export async function getPlanStatus(userId: string) {
     // ReconcileGate blocks the app and routes to /reconcile when this is true.
     needsReconcile,
     limits,
+    // A pre-2026-10-23 Lite subscriber on the old Lite caps. /pricing/decide
+    // tells them choosing Lite again moves them to the new Lite (review m4).
+    liteLegacyLimits: plan === "LITE" && user.liteLegacyLimits === true,
     trial: {
       isTrialing,
       // ⚠️ GUARDED ON THE SUBSCRIPTION, NOT ON `!isPro`. The old guard existed to
@@ -1955,6 +1981,8 @@ export function impersonationViewPlanStatus() {
     // consumers; lets new ones branch if needed.
     impersonating: true as const,
     limits,
+    // Shape parity with getPlanStatus.
+    liteLegacyLimits: false,
     trial: {
       isTrialing: false,
       trialExpired: false,

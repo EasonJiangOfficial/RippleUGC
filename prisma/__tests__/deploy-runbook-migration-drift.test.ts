@@ -502,6 +502,27 @@ const RUNBOOK_PATH = fileURLToPath(
 // 198 -> 199 on 2026-10-22: 20261022100000_boosted_retirement_data (data only:
 // Boosted posting ends, owner 2026-10-21). No production read from this branch;
 // listed after boost_unpaid_at, whose column its boostUnpaidAt write needs.
+// 199 -> 200 on 2026-10-22: 20261022120000_discord_trending_feed_one_per_org
+// (community Inspo channel: one nullable column + one unique index on
+// DiscordTrendingFeedConfig.brandId, additive). No production read from this
+// branch; §1 carries the duplicate pre-check to run before deploy.
+// 200 -> 201 on 2026-10-22: 20261022180000_user_daily_target_reminders (two
+// additive User columns, emailOnDailyTarget + timezone, no backfill). No
+// production read from this branch.
+// 201 -> 203 on 2026-10-23: 20261029000100_monthly_edit_limits (two nullable
+// SiteSettings INTEGER columns with DEFAULT 7 / 11, the included monthly edits)
+// and 20261029000200_plan_credits_expiry (data only: plan credits expired,
+// owner chose "expire"). Production counts in §1 are from a 2026-10-23
+// read-only read; no _prisma_migrations read from this branch.
+// Read-only refresh 2026-10-23T20:32:19.457Z (origin/main): all 201 prior local
+// names applied; zero unresolved. That read covers every name listed above.
+// 203 -> 204 on 2026-10-23: forward-merge of origin/main brings
+// 20261022180000_deal_account_sets (#1849, phase 1, pending on production at
+// that read). Pending now: it, then the two credits migrations above.
+// 204 -> 205 on 2026-10-23: 20261029000300_lite_legacy_limits (one additive
+// User column + one flag write for the LITE users with a subscription, 22 on
+// a 2026-10-23 read-only count; owner "1. A"). No _prisma_migrations read from
+// this branch.
 // Read-only refresh 2026-10-23T20:32:19.457Z: all 201 prior local names applied; zero unresolved.
 // 202 -> 203 on 2026-10-23: 20261023120000_user_require_approval_by_default
 // (one defaulted boolean on User, no backfill). Authored after that read, so
@@ -520,11 +541,20 @@ const RUNBOOK_PATH = fileURLToPath(
 // columns on PlatformPost, no backfill; the coach slideout's video mirror,
 // owner 2026-10-25 "Yes, fetch and save") is authored after that build and is
 // the sole pending entry. No production read from this branch.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 206;
+// 206 -> 209 on 2026-10-28: forward-merge of origin/main (#1860-#1865) into
+// feat/remove-credits. The orchestrator reports 20261024000000_post_feedback and
+// 20261025000000_platform_post_video_mirror both applied on production (no
+// production read from this branch). This branch's three credits migrations
+// are renamed 20261029000100 / 000200 / 000300 so they sort after every applied
+// one (migrate deploy applies pending migrations in directory-name order); they
+// are the pending list.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 209;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING: string[] = [
-  "20261025000000_platform_post_video_mirror",
+  "20261029000100_monthly_edit_limits",
+  "20261029000200_plan_credits_expiry",
+  "20261029000300_lite_legacy_limits",
 ];
 
 function migrationDirs(): string[] {

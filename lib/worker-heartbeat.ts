@@ -17,10 +17,13 @@ const HEARTBEAT_TTL_SECONDS = 48 * 60 * 60; // 48 hours
 // 2026-10-21: boosted posting ended (Swello discontinued), so the Swello
 // account sync and the boosted-campaign charge cron no longer run. Their last
 // Redis entries live up to 48h and would otherwise read stale and page.
+// 2026-10-23: no plan grants credits (owner: "Don't offer any credits."), so
+// the credit-cycle-rollover cron no longer runs.
 export const RETIRED_HEARTBEAT_SERVICES: ReadonlySet<string> = new Set([
   "va-trend-alerts",
   "swello-account-sync",
   "boosted-campaign-charges",
+  "credit-cycle-rollover",
 ]);
 
 // Services that report heartbeats
@@ -60,13 +63,6 @@ export type ServiceName =
   | "escrow-disburse"
   | "escrow-wise-reconcile"
   | "clip-retention-sweep"
-  // The daily MONEY cron. It ran with a console digest line and an ERROR
-  // alert and nothing else, so "the role never booted" and "it ran and found
-  // nothing to do" were indistinguishable — and on ~29 days of every 30 it
-  // legitimately writes nothing, which is exactly the state a silent outage
-  // imitates. See worker/index.ts. (Its sibling boosted-campaign-charges was
-  // retired 2026-10-21.)
-  | "credit-cycle-rollover"
   // The THIRD money cron, and the one nobody decided (QA G8).
   // `sweepEditRequestTimeouts` REFUNDS CREDITS to creators whose edit nobody
   // claimed. It had no heartbeat and no ServiceName, so a housekeeping replica
@@ -205,12 +201,6 @@ export const STALE_THRESHOLDS: Record<ServiceName, number> = {
   // This one is DESTRUCTIVE, so a stale heartbeat is the only signal that
   // bytes have stopped being reclaimed — do not widen it further.
   "clip-retention-sweep": 3 * 60 * 60 * 1000,
-  // The daily money crons — 03:00 and 03:20 UTC, both once/24h behind
-  // `safeWithCronLock` across replicas. That is the same shape as
-  // campaign-pace-alerts, so they take the same widened 3h margin from day one
-  // rather than the 25h that left ~1h of slack and tripped the false CRITICALs
-  // health-sweep finding 4 fixed. Do not narrow these to 25h.
-  "credit-cycle-rollover": 27 * 60 * 60 * 1000,
   // The edit-request refund sweep — every 5 min behind
   // `safeWithCronLock("edit-request-timeout-sweep")`. 30 min = the 5-minute
   // cadence plus five missed ticks, which covers a Railway redeploy and lock

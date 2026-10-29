@@ -100,7 +100,6 @@
 
 import { useRef } from "react";
 import { OUTPUT_COUNT_WARNING } from "@/lib/editor/output-count-warning";
-import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import { Coins, Film, Image as ImageIcon, Lock, Music, Scissors, UploadCloud, X } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
@@ -109,6 +108,7 @@ import { planRefusalAction } from "@/lib/plan/refusal-action";
 import {
   INGREDIENT_ACCEPT_ATTRIBUTE,
   MAX_INGREDIENTS_PER_REQUEST,
+  MONTHLY_EDITING_PAUSED_MESSAGE,
   evaluateEditRequestReadiness,
   formatBytes,
   type EditRequestBlocker,
@@ -167,7 +167,7 @@ export interface ComposerAssetsStepProps {
   readonly onNotesChange: (next: string) => void;
   /**
    * ⛳ THE WAY OUT OF THE CREDIT WALL. Rendered ONLY on the
-   * `INSUFFICIENT_CREDITS` refusal, and only when supplied.
+   * `MONTHLY_EDIT_LIMIT` refusal, and only when supplied.
    *
    * ═══ WHY IT IS OPTIONAL, AND WHY THE ROW SLIDEOUT DOES NOT PASS IT ════════
    * This component has two homes. In the guided composer it is the ONLY thing
@@ -227,7 +227,14 @@ export function assetsStepRefusal(input: {
     planEligible: input.gate.planEligible,
     creditMetered: input.gate.creditMetered,
     balanceCredits: input.gate.balanceCredits,
-    requiredCredits: input.gate.requiredCredits * (input.videoCount ?? 1),
+    // ONLY THE PAID UNITS ARE PRICED (2026-10-23): editing is included in Pro
+    // and Max, so inside the month's allowance the cost is 0 and this step can
+    // never refuse for credits. Per-video price + count + allowance: the
+    // predicate derives the paid units, exactly as the server does.
+    requiredCredits: input.gate.requiredCredits,
+    videoCount: input.videoCount ?? 1,
+    monthlyEditsRemaining: input.gate.monthlyEditsRemaining,
+    editingPaused: input.gate.editingPaused,
     // The free trial's subsidised-edit budget. `?? null` because an older
     // bundle can outlive a deploy and parse a gate without the field; null
     // means "do not block", so the refusal below can never be shown to a
@@ -265,9 +272,12 @@ export function assetsStepRefusal(input: {
       // 2026-08-15 ruling is that this flow stays finishable without editing.
       return {
         reason: "PLAN_NOT_ELIGIBLE",
-        title: "Editing requests are on Pro and Max",
-        detail: `Having an editor cut this costs ${input.gate.requiredCredits * (input.videoCount ?? 1)} credits, and your plan doesn't include credits. You can still plan this post — leave editing off and carry on.`,
+        title: "Editing comes with Pro and Max.",
+        detail: "You can still plan this post — leave editing off and carry on.",
       };
+    case "EDITING_PAUSED":
+      // An admin paused editing. No plan change or pack fixes it, so no action.
+      return { reason: "EDITING_PAUSED", title: MONTHLY_EDITING_PAUSED_MESSAGE, detail: "" };
     case "TRIAL_EDIT_LIMIT":
       if ((input.gate.trialEditsRemaining ?? 0) > 0 && (input.videoCount ?? 1) > input.gate.trialEditsRemaining!) {
         return {
@@ -293,7 +303,7 @@ export function assetsStepRefusal(input: {
         detail:
           "You can still plan and post this video. Choose a plan to keep sending material to the editors.",
       };
-    case "INSUFFICIENT_CREDITS":
+    case "MONTHLY_EDIT_LIMIT":
       return {
         // ⛳ THE ONLY BRANCH WITH A WAY OUT — the panel renders "Buy top-up
         // credits" on this token and on no other. Q8 is STRUCTURAL here rather
@@ -302,11 +312,14 @@ export function assetsStepRefusal(input: {
         // (lib/editor/ingredients.ts), so this blocker cannot be raised for a
         // creator outside the credit system and the credit-worded panel cannot
         // be rendered to them.
-        reason: "INSUFFICIENT_CREDITS",
-        title: `You need ${readiness.shortfallCredits} more credit${
-          readiness.shortfallCredits === 1 ? "" : "s"
-        }`,
-        detail: `Having an editor cut this costs ${input.gate.requiredCredits * (input.videoCount ?? 1)} credits. Planning the post itself is free.`,
+        reason: "MONTHLY_EDIT_LIMIT",
+        // The MONTHLY_EDIT_LIMIT wall, in the server's own sentence. Reached
+        // only when this send goes past the included edits AND the balance
+        // cannot cover the overflow.
+        title: "This month's edits are used. Buy a credit pack for more.",
+        // 2026-10-23 ruling (minimal UI, no helper sentences): the refusal
+        // message and the buy action, nothing else.
+        detail: "",
       };
     case "NO_REFERENCE_VIDEO":
       // Q12.3, and it is NOT NULL in the database — a request without one
@@ -344,7 +357,6 @@ export function ComposerAssetsStep({
   onBuyCredits,
   noReferenceDetail,
 }: ComposerAssetsStepProps) {
-  const t = useEditorT("marketplace");
   const inputRef = useRef<HTMLInputElement>(null);
   const refusal = assetsStepRefusal({
     gate,
@@ -388,13 +400,21 @@ export function ComposerAssetsStep({
 
           The credit top-up stays a CHILD action rather than becoming the
           `action`, because it is not a route — it opens the buy sheet in place.
-          Q8 still needs no guard: `INSUFFICIENT_CREDITS` is unreachable for a
+          Q8 still needs no guard: `MONTHLY_EDIT_LIMIT` is unreachable for a
           plan outside the credit system (see `assetsStepRefusal`). */}
       {refusal && (
         <PlanRefusalNotice
           testId="composer-assets-refusal"
           label={
-            refusal.reason === "NO_REFERENCE_VIDEO" ? "One step back" : trialCountTooHigh ? "Adjust video count" : "Plan required"
+            refusal.reason === "NO_REFERENCE_VIDEO"
+              ? "One step back"
+              : trialCountTooHigh
+                ? "Adjust video count"
+                : refusal.reason === "MONTHLY_EDIT_LIMIT"
+                  ? "Monthly edits used"
+                  : refusal.reason === "EDITING_PAUSED"
+                    ? "Editing paused"
+                    : "Plan required"
           }
           title={refusal.title}
           detail={
@@ -409,7 +429,7 @@ export function ComposerAssetsStep({
               : null,
           )}
         >
-          {refusal.reason === "INSUFFICIENT_CREDITS" && onBuyCredits && (
+          {refusal.reason === "MONTHLY_EDIT_LIMIT" && onBuyCredits && (
             <Button
               size="sm"
               variant="secondary"
@@ -526,10 +546,21 @@ export function ComposerAssetsStep({
               <span
                 id="composer-auto-edit-locked-reason"
                 data-testid="assets-auto-edit-locked"
-                className="mt-1.5 block text-control font-medium text-themed"
+                // MONTHLY_EDIT_LIMIT: the refusal notice above already says it
+                // with the buy action, so the reason stays on the control for a
+                // screen reader only (2026-10-23 ruling: no helper sentences).
+                className={
+                  refusal.reason === "MONTHLY_EDIT_LIMIT" || refusal.reason === "EDITING_PAUSED"
+                    ? "sr-only"
+                    : "mt-1.5 block text-control font-medium text-themed"
+                }
               >
                 {refusal.reason === "NO_REFERENCE_VIDEO"
                   ? "Pick a reference video first, then you can turn this on. You can also carry on without an editor."
+                  : refusal.reason === "MONTHLY_EDIT_LIMIT"
+                    ? "Editing is locked until you buy a credit pack."
+                  : refusal.reason === "EDITING_PAUSED"
+                    ? MONTHLY_EDITING_PAUSED_MESSAGE
                   : trialCountTooHigh
                     ? `Reduce the count to ${gate?.trialEditsRemaining} finished video${gate?.trialEditsRemaining === 1 ? "" : "s"} or fewer to use your remaining trial allowance.`
                     : "Not included in your plan yet, so this stays off. You can still finish this post without an editor — just press Continue."}
@@ -556,17 +587,13 @@ export function ComposerAssetsStep({
                 ? "Once an editor takes your job, your finished videos come back within 24 hours."
                 : EDITOR_DELIVERY_PROMISE}
             </span>
-            {/* ⚠️ Q8 — THE CREDIT SENTENCES ARE METERED-PLANS-ONLY, INCLUDING
-                  THE REFUND ONE. "Your credits come back" is a statement ABOUT
-                  CREDITS, and a plan outside the credit system must never be
-                  shown one: they are not at a zero balance, they are not
-                  metered at all. The delivery promise above is true for
-                  everyone and is stated for everyone. */}
-            {gate?.creditMetered && (
-              <span className="mt-1 block text-control text-themed-dim">
-                {t(gate.requiredCredits * videoCount === 1 ? "sendCreditPriceOne" : "sendCreditPrice", { credits: gate.requiredCredits * videoCount })} {EDITOR_CLAIM_WINDOW_NOTE}
-              </span>
-            )}
+            {/* NO PRICE LINE (2026-10-23). Editing is included in Pro and Max, so a
+                standing "costs N credits" sentence is false for most sends. The
+                figure appears only on the send button, past the included edits.
+                What is left is the claim-window fact, which is true for all. */}
+            <span className="mt-1 block text-control text-themed-dim">
+              {EDITOR_CLAIM_WINDOW_NOTE}
+            </span>
             {/* A toggle whose OFF state is unexplained reads as broken. The
                 LOCKED explanation moved up to sit under the title — see the
                 block header. Never a tooltip: a hover-only explanation does

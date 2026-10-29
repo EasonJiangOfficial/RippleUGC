@@ -1,33 +1,28 @@
 /**
- * Landing pricing section — the SOLD cards, after the flow.
+ * Landing pricing section — THREE cards, Lite, Pro and Max, and nothing in
+ * front of them.
  *
- * ⛔ INVERTED AGAIN 2026-10-21, AND THIS TIME THE TIER LEFT SALE. Owner:
- * *"revert the prices to the previous versions"*, answered "Old plans
- * exactly": Pro $69 and Max $99 are sold, LITE is off sale (existing LITE
- * subscribers keep it), and boosted deals no longer exist. So the cases that
- * required a Lite card, a three-column grid, a boosted row on every card and
- * "Continue with Lite" on /pricing/decide now require the opposite. The file
- * keeps its name so the history above stays readable as a diff.
+ * ⛔ INVERTED AGAIN 2026-10-23. Owner: *"make sure lite plan is still a thing
+ * and shows up on landing page, also get rid of the typeform thing and just
+ * show the pricing cards"*. So the cases that required two columns, no Lite
+ * card, a credits row with an `i`, and cards that stayed unrendered until a
+ * typeform was finished now require the opposite. The file keeps its name so
+ * the history below stays readable as a diff.
  *
- * ⚠️ THIS FILE INVERTED AGAIN (2026-08-10). It has now asserted, in turn, that
- * the entry tier's card was present (2026-07-31), absent (2026-08-04 — owner:
- * *"don't even mention [it]. It's legacy for legacy people."*) and present
- * (2026-08-10 — owner: *"where is the light plan? Light plan should be a card
- * as well. I already told you all this before."*). The tier itself was never
- * touched through any of it: it stayed priced in lib/pricing-display.ts, sold
- * on /pricing and /pricing/decide, and settable from the admin switcher. Only
- * ACQUISITION flipped, which is why the PRICING assertions at the bottom have
- * outlived all three revisions.
+ * It has asserted, in turn, that the entry tier's card was present
+ * (2026-07-31), absent (2026-08-04 — owner: *"don't even mention [it]. It's
+ * legacy for legacy people."*), present (2026-08-10 — owner: *"where is the
+ * light plan? Light plan should be a card as well. I already told you all
+ * this before."*), absent again (2026-10-21, "Old plans exactly"), and now
+ * present. The tier itself was never touched through any of it: it stayed
+ * priced in lib/pricing-display.ts. Only ACQUISITION flipped, which is why the
+ * PRICING assertions at the bottom have outlived every revision.
  *
- * WHY LITE WAS MISSING, for the record: nothing filtered it and no flag hid
- * it. app/page.tsx simply hand-wrote two cards and never had a third; the grid
- * was pinned to `md:grid-cols-2` to match. It renders from a mapped list now,
- * so a tier cannot be silently dropped from one surface again.
- *
- * `app/page.tsx` is a heavy "use client" component (three.js Brain3D,
- * framer-motion, several `ssr:false` dynamic imports), so a full jsdom render
- * is slow and fragile. This follows the repo's static-source guard convention
- * for that file and pairs it with assertions on the DATA the cards render.
+ * `app/LandingClient.tsx` is a heavy "use client" component (framer-motion,
+ * several `ssr:false` dynamic imports), so a full jsdom render is slow and
+ * fragile. This follows the repo's static-source guard convention for that
+ * file and pairs it with assertions on the DATA the cards render. The rendered
+ * DOM is covered by components/pricing/__tests__/landing-plan-cards.test.tsx.
  *
  * Paths resolve from `process.cwd()`, never `import.meta.url`: this repo's
  * checkout path contains spaces and a file:// URL mangles them.
@@ -42,26 +37,22 @@ import {
   PRICING,
   SOLD_TIERS,
   YEARLY_MONTHLY_PRICE,
-  computePlanEarnings,
-  creditsLineIndex,
 } from "@/lib/pricing-display";
-import { planCreditsLineIndex } from "@/lib/i18n/en/landing/pricing";
+import { CARD_TIERS } from "@/lib/i18n/en/landing/pricing";
 /**
  * ⬅️ 2026-08-31, THE LANDING PAGE WAS TRANSLATED. Every user-visible sentence
- * on app/page.tsx moved into the `landing` catalogue namespace, so a guard that
- * greps the PAGE for an English phrase would now pass vacuously against a
- * `t("…")` call it cannot read. The fix is the repo's own source-guard idiom
- * used one level deeper: assert the CALL SITE in the page source AND the
- * ENGLISH VALUE in the catalogue. Both halves are required — the call proves
- * the card still renders the line, the value proves the line still says what
- * the owner asked for. Nothing here was weakened; each assertion gained a leg.
+ * on the landing page moved into the `landing` catalogue namespace, so a guard
+ * that greps the PAGE for an English phrase would pass vacuously against a
+ * `t("…")` call it cannot read. The repo's own source-guard idiom applies one
+ * level deeper: assert the CALL SITE in the page source AND the ENGLISH VALUE
+ * in the catalogue. Both halves are required.
  */
 import { landing } from "@/lib/i18n/en/landing";
 
 const source = readFileSync(join(process.cwd(), "app/LandingClient.tsx"), "utf8");
 
 const pricingSection = source.slice(
-  source.indexOf("{/* ── Pricing ─"),
+  source.indexOf('<section id="pricing" data-landing-anchor>'),
   source.indexOf('{/* (removed: "How we stack up"'),
 );
 
@@ -80,94 +71,79 @@ describe("landing pricing section renders all three SOLD tiers", () => {
     // If the section markers are ever renamed, every other test here would
     // vacuously pass against an empty string. Fail loudly instead.
     expect(pricingSection.length).toBeGreaterThan(1000);
-    /*
-     * ⬅️ THE MARKER MOVED TWICE, AND BOTH MOVES WERE THE OWNER'S.
-     * It was the billing toggle's aria label; the toggle was deleted on
-     * 2026-09-04 when both prices printed on every card. Then it was
-     * `pricing.costEyebrow` — which has now moved INTO the flow, because the
-     * cards became a step of the result chapter and that step carries the
-     * eyebrow (*"a separate step after the conclusion where the pricing cards
-     * reveal themselves"*). Printing it here as well would be two copies of
-     * "And what it costs" a few pixels apart.
-     *
-     * The fixed marker is the toggle again, because it is back: *"Also I don't
-     * see the yearly toggle to get to the yearly prices."*
-     */
     expect(pricingSection).toContain('t("flow.cards.monthly")');
     expect(pricingSection).toContain('t("flow.cards.yearly")');
-    expect(pricingSection).not.toContain('t("pricing.costEyebrow")');
+    // The eyebrow is the section's heading again, now that no flow carries it.
+    expect(pricingSection).toContain('t("pricing.costEyebrow")');
     expect(landing["pricing.costEyebrow"]).toBe("And what it costs");
   });
 
-  it("sells Pro and Max — Lite is off sale (2026-10-21)", () => {
-    expect(pricingSection).not.toMatch(/name: "Lite"/);
+  it("sells Lite, Pro and Max, in ascending order", () => {
+    expect(pricingSection).toMatch(/name: "Lite"/);
     expect(pricingSection).toMatch(/name: "Pro"/);
     expect(pricingSection).toMatch(/name: "Max"/);
-    expect([...SOLD_TIERS]).toEqual(["pro", "max"]);
+    expect([...SOLD_TIERS]).toEqual(["lite", "pro", "max"]);
+    expect([...CARD_TIERS]).toEqual(["lite", "pro", "max"]);
+    // The cards map the catalogue's own tier list, so a fourth tier cannot be
+    // added to one and forgotten in the other.
+    expect(pricingCode).toContain("CARD_TIERS.map(");
+  });
+
+  it("the Lite card has no badge and is not the featured one", () => {
+    // The pre-#1834 shape: Zap icon, no badge key, not featured.
+    expect(pricingCode).toMatch(
+      /key === "lite"\s*\?\s*\{ key, name: "Lite", Icon: Zap, badgeKey: null, featured: false \}/,
+    );
+    expect(pricingCode).toMatch(/name: "Pro",[^}]*featured: true/);
+    expect(pricingCode).toMatch(/name: "Max",[^}]*featured: false/);
   });
 
   it("Choose Lite / Pro / Max carries the tier — a bare /register used to drop it", () => {
     // The defect: all three cards linked to `/register`, so "Choose Lite"
     // created a MAX trial with no memory of the click. The href is built from
     // the mapped card key so a fourth tier cannot silently go bare.
-    // The trial card ("Claim your 5 free videos") stays a bare /register —
-    // that click is not a tier choice.
     expect(pricingCode).toContain(
       "href={`/register?plan=${card.key}&interval=${yearly ? \"yearly\" : \"monthly\"}`}",
     );
-    // The label is keyed now, and the tier arrives as the `{plan}` token — so
-    // the CTA still names the card it belongs to, in every language.
+    // The label is keyed, and the tier arrives as the `{plan}` token — so the
+    // CTA still names the card it belongs to, in every language.
     expect(pricingCode).toContain('t("pricing.choose", { plan: card.name })');
     expect(landing["pricing.choose"]).toBe("Choose {plan}");
   });
 
-  it("renders TWO cards from one mapped list, and the grid says so", () => {
+  it("renders THREE cards from one mapped list, and the grid says so", () => {
     // A grid whose column count disagrees with the card count is the likely
     // half-done edit (a two-column grid held three cards for six days once).
-    // Two sold tiers since 2026-10-21, so two columns.
-    expect(pricingSection).toContain("md:grid-cols-2");
-    expect(pricingSection).not.toContain("md:grid-cols-3 gap-6");
-    // One card body, mapped — not three hand-written ones that can drift.
-    // ⬅️ The shared record is read through `planLines(t, tier)` now
-    // (2026-09-04 — the short PLAN_CARD_LINES; see the "actual price" test
-    // below for the ruling), which still resolves ONE list per tier from ONE
-    // place. The property this pins is unchanged: a single indexed read,
-    // never a per-tier literal.
+    expect(pricingSection).toContain("md:grid-cols-3");
+    expect(pricingSection).not.toContain("md:grid-cols-2");
+    // One card body, mapped — not three hand-written ones that can drift. The
+    // shared record is read through `planLines(t, tier)`: ONE list per tier
+    // from ONE place, never a per-tier literal.
     expect(pricingCode.match(/planLines\(t, card\.key\)/g)).toHaveLength(1);
-    expect(pricingCode).not.toContain('planLines(t, "pro")');
-    expect(pricingCode).not.toContain('planLines(t, "max")');
-    expect(pricingCode).not.toContain("PLAN_CARD_LINES.pro");
-    expect(pricingCode).not.toContain("PLAN_CARD_LINES.max");
+    for (const tier of ["lite", "pro", "max"]) {
+      expect(pricingCode).not.toContain(`planLines(t, "${tier}")`);
+      expect(pricingCode).not.toContain(`PLAN_CARD_LINES.${tier}`);
+    }
     expect(pricingCode).not.toContain("PLAN_LANDING_INCLUDED");
-    // THE GRID IS AS WIDE AS THE SECTION. Owner: *"make them simpler and
-    // wider"*. Equal columns, 24px gap, and no max-w on the grid — the
-    // width is .landing-container's.
-    const grid = pricingCode.match(/className="[^"]*md:grid-cols-2[^"]*"/)![0];
+    // THE GRID IS AS WIDE AS THE SECTION. Equal columns, 24px gap, and no
+    // max-w on the grid — the width is .landing-container's.
+    const grid = pricingCode.match(/className="[^"]*md:grid-cols-3[^"]*"/)![0];
     expect(grid).toContain("gap-6");
     expect(grid).not.toMatch(/max-w-|mx-auto/);
   });
 
-  it("⬅️ INVERTED 2026-09-04 — no per-card earnings badge; the reveal above says what each plan saves", () => {
-    // ⛳ 2026-09-04, owner: *"For these pricing cards make them simpler and wider
-    // as well. Bro, there's just so much reiteration of everything. There are so
-    // many fucking words. It's so wordy. No one wants to read all this. Honestly
-    // instead of framing it as charging per UGC video, just use the actual price
-    // because if they filled out the form they can see the potential earnings
-    // they have. They can easily just compare the potential earnings to the cost
-    // of the subscription. Get rid of the subtext under the subscription name."*
-    // The reveal's breakdown ("What each plan saves you") carries the
-    // earnings claim now, ABOVE the cards. The card carries the price.
+  it("keeps the section on the Klein-blue ground the --loud labels are legible on", () => {
+    // `.landing-quiz` re-grounds `--loud-*`; `.surface-display` paints the
+    // plate from `--loud`. Without both, the Monthly / Yearly labels vanish.
+    expect(pricingCode).toContain('className="landing-quiz surface-display"');
+  });
+
+  it("has no per-card earnings badge: the card carries the price", () => {
     expect(pricingCode).not.toContain("<PlanEarningsBadge");
     expect(pricingCode).not.toContain("computePersonalizedPlanProjection");
     // The stale headlines must not be anywhere on the page as literals.
     expect(source).not.toContain("$1,500");
     expect(source).not.toContain("$5,000+");
-    for (const tier of SOLD_TIERS) {
-      const figure = computePlanEarnings(tier).monthlyEarnings.toLocaleString(
-        "en-US",
-      );
-      expect(pricingSection).not.toContain(`$${figure}`);
-    }
   });
 
   it("has no orphaned Free / $0 / forever copy left from the old card", () => {
@@ -189,26 +165,12 @@ describe("landing pricing section renders all three SOLD tiers", () => {
 
   it("formats prices through formatPrice so cents never render as '107.5'", () => {
     expect(pricingSection).toContain("formatPrice(");
-    expect(pricingSection).not.toMatch(
-      /\$\{yearly \? PRICING\[card\.key\]\.yearlyMonthly \}/,
-    );
   });
 
-  it("⬅️ INVERTED 2026-08-14 — states the per-tier discount, not a single shared-rule claim", () => {
-    // The old version asserted ANNUAL_MONTHS_FREE / "months free" text: that
-    // was honest when one rule set every tier's discount identically. It no
-    // longer does (discounts are per-tier and ascending), so a single "N
-    // months free" badge above three differently-discounted cards would be a
-    // false claim to whichever tier saves less than N/12 implies. The shared
-    // toggle badge now claims only an "up to" ceiling (true by construction —
-    // it's the max of the three), and each card states its OWN discount next
-    // to its own total.
+  it("states each card's OWN discount next to its own total, and claims no shared ceiling", () => {
     expect(pricingSection).not.toContain("Save up to 29%");
     expect(pricingSection).not.toContain("ANNUAL_MONTHS_FREE");
     expect(pricingSection).not.toContain("months free");
-    // ⬅️ 2026-09-04: the "save up to N%" toggle badge went with the toggle
-    // (owner: *"just use the actual price"*). Every card now states its OWN
-    // discount on its own yearly line, and nothing claims a shared ceiling.
     expect(pricingSection).not.toContain("ANNUAL_DISCOUNT_PERCENT_MAX");
     expect(pricingSection).not.toContain("pricing.saveUpTo");
     expect(pricingSection).toContain("annualDiscountPercent");
@@ -220,89 +182,38 @@ describe("landing pricing section renders all three SOLD tiers", () => {
     expect(pricingSection).not.toContain("Per-seat pricing for your team");
   });
 
-  it("shows Lite's absences, because Lite genuinely has some", () => {
-    // ⬅️ 2026-08-15: the ABSENCES CHANGED, the guard did not. LITE's refresh
-    // cap is no longer 0 and the software features are no longer Pro-gated, so
-    // `PLAN_LANDING_NOT_INCLUDED_LITE` now lists the two real exclusions —
-    // boosted campaigns and credits. What this test pins is that the card keeps
-    // RENDERING the list at all: listing the tier without listing what it lacks
-    // is the dishonest option, whatever the list currently holds.
-    // Asserted on comment-STRIPPED code: the JSX note beside this list names
-    // the old constant, so matching the raw section would pass on prose.
-    // 2026-09-03: every tier prints its own "Not on {plan}" list now (owner:
-    // *"on the screen should be where all the benefits and stuff are on each
-    // plan and then what each plan does not include"*), so the card reads the
-    // per-tier helper; Lite's list is still the non-empty one.
-    // 2026-09-04: two short lines under "Not included" (owner: *"It's so
-    // wordy"*), read through the per-tier helper; Lite's is still non-empty.
+  it("shows the absences Lite and Pro genuinely have", () => {
+    // Listing a tier without listing what it lacks is the dishonest option.
     expect(pricingCode).toContain("planNotLines(t, card.key).map");
     expect(pricingCode).toContain('t("plan.notHeading")');
     expect(PLAN_CARD_LINES.lite.not.length).toBeGreaterThan(0);
+    expect(PLAN_CARD_LINES.pro.not.length).toBeGreaterThan(0);
+    expect(PLAN_CARD_LINES.max.not).toEqual([]);
   });
 
-  it("⛳ THE CREDITS ROW ON A CARD CARRIES THE `i`, AND IT FINDS THAT ROW BY INDEX", () => {
-    /*
-     * Owner, 2026-09-04: *"next to the credits have an i that breaks down how
-     * many videos those credits will get you in terms of videos fully edited
-     * and posted to 3 platforms and warmed up and only warmup and posting to 3
-     * platforms"*.
-     *
-     * ⬅️ ADDED 2026-09-04 AFTER A VERIFIER FOUND THE REQUIREMENT HALF-BUILT.
-     * The first build put `CreditsTip` on the reveal's comparison table only,
-     * so the PLAN CARDS — the surface a visitor buys from — still showed a
-     * bare "90 credits a month" with no icon beside it. Nothing was red,
-     * because no test named the card.
-     *
-     * ⛔ IT MUST NOT BE MATCHED ON THE RENDERED STRING. The boosted `i` next to
-     * it tests `/boosted/i` against TRANSLATED text, which finds nothing in
-     * hi / id / tl / ur — a defect this row is not allowed to repeat. The
-     * index comes from `PLAN_CARD_LINES`, the English source list, in the same
-     * order the card renders.
-     */
-    // ⬅️ 2026-10-21: the card reads the index off the ENGLISH CATALOGUE KEY
-    // that carries `{credits}` (planCreditsLineIndex) — still an index, never
-    // a match on rendered text — and it must agree with PLAN_CARD_LINES.
-    expect(pricingCode).toContain("i === planCreditsLineIndex(card.key)");
-    for (const tier of ["pro", "max"] as const) {
-      expect(planCreditsLineIndex(tier), tier).toBe(creditsLineIndex(tier));
+  it("⛔ prints NO credit count and carries no credits tip or footnote", () => {
+    // Owner, 2026-10-23: "Just offer editing services for Pro and Max. Don't
+    // offer any credits." The credits `i`, its index helper and the posting
+    // rails footnote are gone with the credit lines they sat on.
+    expect(pricingCode).not.toContain("CreditsTip");
+    expect(pricingCode).not.toContain("planCreditsLineIndex");
+    expect(pricingCode).not.toContain("creditsLineIndex");
+    expect(pricingCode).not.toContain("PostingRailsNote");
+    expect(pricingCode).not.toContain("plan.railsSummary");
+    for (const tier of SOLD_TIERS) {
+      expect(PLAN_CARD_LINES[tier].get.join(" | "), tier).not.toMatch(/credit/i);
     }
-    expect(pricingCode).toContain("<CreditsTip");
-    // ⛔ NOT the fragile `/credits/i.test(item)` shape.
-    expect(pricingCode).not.toContain("/credits/i.test(item)");
-
-    // The index is real on both metered tiers and absent on Lite, which is
-    // outside the credit system entirely (lib/credits/plans.ts).
-    expect(creditsLineIndex("pro")).toBeGreaterThanOrEqual(0);
-    expect(creditsLineIndex("max")).toBeGreaterThanOrEqual(0);
-    expect(creditsLineIndex("lite")).toBe(-1);
-    expect(PLAN_CARD_LINES.pro.get[creditsLineIndex("pro")]).toMatch(/credits/i);
-    expect(PLAN_CARD_LINES.max.get[creditsLineIndex("max")]).toMatch(/credits/i);
   });
 });
 
-describe("THE TRIAL IS THE MAX BUTTON — the card above the grid is gone", () => {
+describe("THE TRIAL IS THE MAX BUTTON", () => {
   /*
-   * ⬅️ REWRITTEN 2026-09-01, and rewritten rather than deleted because the
-   * PROPERTIES are the same ones; only the surface that carries them moved.
-   *
    * Owner: *"get rid of this card and change button on max to 7 day free trial
-   * of max"*. What this block used to pin was a bordered START HERE card above
-   * the plan grid ("Your first 5 videos, free", four concierge steps, "Claim
-   * your 5 free videos"). It also carried an assertion that the landing copy
-   * makes NO seven-day claim, sourced from the owner's 2026-08-15 ruling
-   * (*"it's not a seven-day free trial"*).
-   *
-   * ⚠️ THAT RULING IS SUPERSEDED AND THE INVERTED ASSERTION WOULD NOW BE A
-   * BUG. Owner, 2026-08-31: *"it should be 7 days, theres no 5 posts and the
-   * trial is over"*, and lib/trial-gate.ts enforces exactly that — the clock is
-   * the ONLY thing that ends a trial. `TRIAL_FREE_POSTS` is documented there as
-   * a description of the credit grant, explicitly NOT a bound. So the button
-   * must promise DAYS, and a test forbidding the word "7-day" would have
-   * pinned the page to a rule the code stopped following.
-   *
-   * ⛔ Nothing here was weakened to go green: every assertion below is
-   * STRICTER than what it replaced, because the trial now has exactly one
-   * entry point instead of two and that is a property worth pinning.
+   * of max"* (2026-09-01). The trial has exactly one entry point, and these
+   * assertions pin that. The button promises DAYS (lib/trial-gate.ts: the
+   * clock is the ONLY thing that ends a trial), and the caption beneath it is
+   * the one place the duration and the trial's edited videos are stated, both
+   * through tokens.
    */
   it("has deleted the START HERE trial card and every key it owned", () => {
     for (const key of [
@@ -318,37 +229,18 @@ describe("THE TRIAL IS THE MAX BUTTON — the card above the grid is gone", () =
       expect(source).not.toContain(`t("${key}"`);
       expect(landing).not.toHaveProperty(key);
     }
-    // ⚠️ COMMENTS STRIPPED. The tombstone left in app/page.tsx QUOTES the
-    // deleted card's button so a reader knows what went; asserting on the raw
-    // source would forbid the explanation as well as the code.
     expect(stripComments(source)).not.toContain("Claim your");
   });
 
   it("puts the trial on the MAX button, and only there", () => {
     expect(pricingSection).toContain('t("pricing.trialCtaMax", TRIAL_VARS)');
-    /*
-     * ⬅️ TRIMMED TWICE ON 2026-09-02, and the SECOND cut is why this assertion
-     * changed shape. It read "Start your {days} day free trial of Max"; owner
-     * *"cut it at trial its too wordy"* took off "of Max", and then, seeing
-     * that rendered, *"maybe just do start your free trial"* took off the
-     * duration too.
-     *
-     * ⚠️ THE DURATION IS NOT LOST AND THIS PAIR OF ASSERTIONS IS WHAT PROVES
-     * IT. The caption directly beneath the button still interpolates `{days}`,
-     * so the 7 is stated once, beside "No card required" — the button was
-     * printing it immediately above a line that printed it.
-     *
-     * ⛔ SO A HAND-TYPED DIGIT IS STILL BANNED. The button may name no number
-     * at all; the caption may name it only through the token.
-     */
     expect(landing["pricing.trialCtaMax"]).toBe("Start your free trial");
     expect(landing["pricing.trialCtaMax"]).not.toMatch(/\d/);
     expect(landing["pricing.trialCtaMax"]).not.toMatch(/\bvideos?\b/i);
     // The caption is the one place the duration survives, and it is a token.
     expect(landing["pricing.trialFinePrint"]).toContain("{days}");
-    // ONE card branches into it, and it is Max. THREE branches, and each is a
-    // different consequence of the same fact, which is why the count is
-    // pinned: the filled-button treatment, the label itself, and the "no card
+    // Three branches on the Max card, each a different consequence of the same
+    // fact: the filled-button treatment, the label itself, and the "no card
     // required" fine print. A fourth means something new got attached to Max
     // and should be read before it ships.
     expect(pricingCode.match(/card\.key === "max"/g)).toHaveLength(3);
@@ -358,59 +250,31 @@ describe("THE TRIAL IS THE MAX BUTTON — the card above the grid is gone", () =
   });
 
   it("keeps the trial button on registration, NOT on a checkout", () => {
-    /*
-     * ⚠️ THE ASSERTION THIS BLOCK EXISTS FOR. A button reading "free trial"
-     * that opens a card form is the worst outcome available on this page.
-     * Every card, Max included, uses the one templated href, and
-     * app/api/auth/register/route.ts stamps `plan: "MAX"` + `trialEndsAt` on
-     * every registration — so the label is the literal truth about where the
-     * click goes.
-     */
+    // A button reading "free trial" that opens a card form is the worst
+    // outcome available on this page. Every card, Max included, uses the one
+    // templated href.
     expect(pricingCode).toContain(
       "href={`/register?plan=${card.key}&interval=${yearly ? \"yearly\" : \"monthly\"}`}",
     );
-    // Stripped: the comment beside the button explains that this is NOT a
-    // checkout, and must stay free to say the word.
     expect(pricingCode).not.toContain("checkout");
     expect(pricingCode.toLowerCase()).not.toContain("stripe");
   });
 
-  it("keeps 'no card required' — the card's most load-bearing fact", () => {
-    // It was step 1 of the deleted card ("Sign up, no card.") and it is a
-    // PROMISE the register route keeps, not a flourish. Losing it in the
-    // deletion would have been a silent conversion regression.
+  it("says 'No card required. 7 days free, with 5 edited videos.' from tokens, never literals", () => {
     expect(pricingSection).toContain('t("pricing.trialNoCard")');
     expect(landing["pricing.trialNoCard"]).toBe("No card required.");
     expect(pricingSection).toContain('t("pricing.trialFinePrint", TRIAL_VARS)');
-    // ⬅️ 2026-10-21: warm-up ended with boosted posting, and the trial's
-    // credits pay for editing only (20 credits = 5 edits, lib/credits/trial-grant.ts).
+    // SPEC CHANGE 2026-10-23: it read "{days} days free, with credits for
+    // {edits} edited videos." Plans offer editing, not credits.
     expect(landing["pricing.trialFinePrint"]).toBe(
-      "{days} days free, with credits for {edits} edited videos.",
+      "{days} days free, with {edits} edited videos.",
     );
+    expect(landing["pricing.trialFinePrint"]).not.toMatch(/credit|\d/i);
   });
 
   it("has deleted the TRY MAX FREE eyebrow pill, element and key", () => {
-    /*
-     * Owner, 2026-09-02, pointing at the "✨ TRY MAX FREE, POSTED FOR YOU"
-     * chip above the typeform heading: *"remove this"*.
-     *
-     * ⚠️ THE ELEMENT, NOT ONLY THE TEXT. This pill had already been edited
-     * once — it read "Five videos posted for you, free" until 2026-09-01 —
-     * so "changed the string again" was the likely half-measure. Asserting
-     * the key is gone from the catalogue AND that no call site references it
-     * is what makes an emptied-but-present `<motion.div>` fail.
-     */
     expect(source).not.toContain('t("pricing.trialPill")');
     expect(landing).not.toHaveProperty("pricing.trialPill");
-    // ⬅️ THE HEADING AND SUBHEAD BELOW IT USED TO BE PINNED HERE AS "NOT IN
-    // SCOPE, MUST STAY". They are now deleted too, by a later and explicit
-    // ruling — owner, 2026-09-03, pointing at them: *"remove this"*. So the
-    // assertion inverts rather than disappearing: the pill's deletion is still
-    // proved above, and these two must not creep back either.
-    //
-    // ⚠️ KEY AND CALL SITE, BOTH. An emptied-but-present `<motion.h2>` leaves
-    // a margin where a heading was, which is the failure this file's pill
-    // assertion above exists to catch; the same standard applies here.
     for (const key of [
       "pricing.headingLead",
       "pricing.headingAccent",
@@ -422,49 +286,76 @@ describe("THE TRIAL IS THE MAX BUTTON — the card above the grid is gone", () =
   });
 
   it("keeps the per-card '7-day trial starts on Max' footnote deleted", () => {
-    // The OLD footnote, which sat under every card and hand-typed its own
-    // number. Its replacement is one button on one card, reading a token.
     expect(source).not.toContain("trial starts on Max");
     expect(source).not.toContain("Start with a 7-day free trial");
   });
 });
 
-// Ruling 2026-10-23 (owner: "get rid of the typeform thing and just show the
-// pricing cards", then "remove the typeform from everywhere"): the cards are no
-// longer gated behind the questionnaire. This describe used to pin that gate.
-describe("the cards render for every visitor (no questionnaire)", () => {
-  it("mounts no questionnaire and nothing it fed", () => {
-    expect(pricingCode).not.toContain("<EarningsFlow");
-    expect(pricingCode).not.toContain("flowAnswers");
-    expect(pricingCode).not.toContain("recommendedTier");
-    expect(pricingCode).not.toContain("plan-recommended");
-    expect(pricingCode).not.toContain("PlanEarningsBadge");
-    expect(source).not.toContain("useState<EarningsFlowInput");
+describe("⛔ THERE IS NO TYPEFORM IN FRONT OF THE CARDS (owner, 2026-10-23)", () => {
+  // 2026-10-23 ruling: the typeform's code is deleted, so its stylesheet goes
+  // with it. No selector may style the deleted flow, and no comment may name
+  // a deleted file as if it were live.
+  it("app/globals.css carries no typeform styles", () => {
+    const css = readFileSync(join(process.cwd(), "app/globals.css"), "utf8");
+    expect(css).not.toMatch(/\[data-flow-/);
+    expect(css).not.toMatch(/--flow-/);
+    expect(css).not.toMatch(/@keyframes flow-/);
+    expect(css).not.toContain("EarningsFlow");
+    expect(css).not.toContain("components/pricing/flow/");
   });
 
-  it("puts every price, plan name and plan bullet in the section", () => {
-    expect(pricingCode).toContain("md:grid-cols-2");
-    expect(pricingCode).not.toContain('name: "Lite"');
-    expect(pricingCode).toContain('name: "Pro"');
-    expect(pricingCode).toContain('name: "Max"');
-    expect(pricingCode).toContain("PRICING[card.key]");
-    expect(pricingCode).toContain("formatPrice");
-    expect(pricingCode).toContain('t("pricing.perMonthUnit")');
-    expect(pricingCode).toContain('t("pricing.yearlyBilling"');
-    expect(pricingCode).toContain("planLines(t, card.key)");
-    expect(pricingCode).toContain("planNotLines(t, card.key)");
-    expect(pricingCode).toContain('t("pricing.trialCtaMax", TRIAL_VARS)');
-  });
-
-  it("keeps the old gate band's copy deleted", () => {
-    for (const key of [
-      "pricing.lockedHeading",
-      "pricing.lockedHeadingLead",
-      "pricing.lockedHeadingAccent",
-      "pricing.lockedCta",
+  /*
+   * The cards used to be a conditional render behind `flowAnswers`, which was
+   * null until a four-question typeform finished (owner, three times: "I
+   * shouldn't be able to see this unless I finish the typeform"). The owner
+   * then reversed it: "get rid of the typeform thing and just show the pricing
+   * cards". Every property below is the exact inverse of the gate it replaces,
+   * and the typeform's files are asserted gone so it cannot creep back in.
+   */
+  it("the section mounts no flow, holds no answers state and gates nothing", () => {
+    // The deleted component's name is assembled, not written, so a repo-wide
+    // search for it finds only live references.
+    const flow = ["Earnings", "Flow"].join("");
+    for (const gone of [
+      flow,
+      "flowAnswers",
+      "flowNeeds",
+      "flowBoot",
+      "recommendedTier",
+      "recommendPlan",
+      "readAnswers",
+      "isStale",
+      "plan.recommendedForYou",
+      "plan-recommended",
     ]) {
-      expect(landing).not.toHaveProperty(key);
-      expect(source).not.toContain(`t("${key}")`);
+      expect(source, gone).not.toContain(gone);
+    }
+  });
+
+  it("the cards are rendered unconditionally: no `? (` gate wraps the grid", () => {
+    // The grid, the toggle and the cards sit directly in the section's own
+    // markup; nothing before them returns null.
+    const toggle = pricingCode.indexOf("<Toggle");
+    const grid = pricingCode.indexOf("md:grid-cols-3");
+    expect(toggle).toBeGreaterThan(-1);
+    expect(grid).toBeGreaterThan(toggle);
+    const beforeGrid = pricingCode.slice(0, grid);
+    expect(beforeGrid).not.toMatch(/\?\s*\(\s*<(div|motion)/);
+    expect(beforeGrid).not.toMatch(/&&\s*\(/);
+  });
+
+  it("the typeform's components, recommender and graphics are deleted from the tree", () => {
+    for (const file of [
+      `components/pricing/${["Earnings", "Flow"].join("")}.tsx`,
+      "components/pricing/CreditsTip.tsx",
+      "components/pricing/PostingRailsNote.tsx",
+      ["components/pricing/flow", "recommend.ts"].join("/"),
+      ["components/pricing/flow", "graphics.tsx"].join("/"),
+      ["components/pricing/flow", "screens.tsx"].join("/"),
+      "components/pricing/flow/water.ts",
+      "components/pricing/flow/WaterTransition.tsx",
+    ]) {
+      expect(() => readFileSync(join(process.cwd(), file), "utf8"), file).toThrow();
     }
   });
 
@@ -507,7 +398,7 @@ describe("the pricing section order", () => {
   // of the order is the toggle, then the cards, then the trial CTA inside them.
   it("orders the section: toggle, then cards, then the trial CTA", () => {
     const toggle = pricingSection.indexOf('t("flow.cards.monthly")');
-    const cards = pricingSection.indexOf("md:grid-cols-2");
+    const cards = pricingSection.indexOf("md:grid-cols-3");
     expect(toggle).toBeGreaterThan(-1);
     expect(toggle).toBeLessThan(cards);
     expect(pricingSection.indexOf('t("pricing.trialCtaMax"')).toBeGreaterThan(
@@ -526,29 +417,21 @@ describe("the pricing section order", () => {
 });
 
 describe("the numbers those cards will print", () => {
-  it("Lite's monthly is $49; yearly figures match the declared per-tier input", () => {
-    // ⚠️ 2026-08-14: yearly prices are now PER TIER, hand-entered in
-    // YEARLY_MONTHLY_PRICE (see lib/pricing-display.ts) rather than derived
-    // from one shared discount. This asserts self-consistency, not a literal
-    // dollar figure, so it doesn't need editing every time the owner tunes a
-    // yearly price — the module's own drift guard (`annualise()`) is what
-    // pins the discount math.
-    expect(PRICING.lite.monthly).toBe(49);
-    expect(PRICING.lite.yearlyMonthly).toBe(YEARLY_MONTHLY_PRICE.lite);
-    expect(PRICING.lite.yearlyTotal).toBe(YEARLY_MONTHLY_PRICE.lite * 12);
+  // 2026-10-23 ruling: Lite is $29 a month, $24 a month billed yearly.
+  it("monthly $29 / $69 / $99 and yearly $24 / $49 / $79", () => {
+    expect(PRICING.lite.monthly).toBe(29);
+    expect(PRICING.pro.monthly).toBe(69);
+    expect(PRICING.max.monthly).toBe(99);
+    expect(PRICING.lite.yearlyMonthly).toBe(24);
+    expect(PRICING.pro.yearlyMonthly).toBe(49);
+    expect(PRICING.max.yearlyMonthly).toBe(79);
+    for (const tier of SOLD_TIERS) {
+      expect(PRICING[tier].yearlyMonthly).toBe(YEARLY_MONTHLY_PRICE[tier]);
+      expect(PRICING[tier].yearlyTotal).toBe(YEARLY_MONTHLY_PRICE[tier] * 12);
+    }
   });
 
-  it("⬅️ INVERTED 2026-09-04 — the big number is the ACTUAL PRICE, not a count of UGC videos", () => {
-    // ⛳ 2026-09-04, owner: *"For these pricing cards make them simpler and wider
-    // as well. Bro, there's just so much reiteration of everything. There are so
-    // many fucking words. It's so wordy. No one wants to read all this. Honestly
-    // instead of framing it as charging per UGC video, just use the actual price
-    // because if they filled out the form they can see the potential earnings
-    // they have. They can easily just compare the potential earnings to the cost
-    // of the subscription. Get rid of the subtext under the subscription name."*
-    // The "N UGC videos /mo" headline, its "what N videos pay you, not a video
-    // limit" caption and `vidsForPrice` are gone from this page. (The helper
-    // still exists for /pricing, which is untouched.)
+  it("the big number is the ACTUAL PRICE, not a count of UGC videos", () => {
     expect(pricingCode).not.toContain("vidsForPrice");
     expect(pricingCode).not.toContain("pricing.ugcVideos");
     expect(pricingCode).not.toContain("pricing.priceExplainer");
@@ -564,16 +447,8 @@ describe("the numbers those cards will print", () => {
     ]) {
       expect(landing, key).not.toHaveProperty(key);
     }
-    // The monthly list price is the big number, with "/mo" beside it, and the
-    // yearly price is the one line under it — both from PRICING.
-    /*
-     * ⬅️ THE BIG NUMBER FOLLOWS THE TOGGLE NOW (2026-09-04, later the same
-     * day): *"Also I don't see the yearly toggle to get to the yearly
-     * prices."* So it is `yearly ? yearlyMonthly : monthly` rather than a
-     * single expression, and the assertion is the property that mattered all
-     * along — BOTH figures come out of `PRICING` and through `formatPrice`,
-     * and neither is typed.
-     */
+    // The big number follows the toggle: BOTH figures come out of `PRICING`
+    // and through `formatPrice`, and neither is typed.
     expect(pricingCode).toContain("PRICING[card.key].monthly");
     expect(pricingCode).toContain("PRICING[card.key].yearlyMonthly");
     expect(pricingCode).toMatch(/formatPrice\(\s*\n?\s*yearly/);
@@ -585,17 +460,15 @@ describe("the numbers those cards will print", () => {
     // number that already IS the yearly one.
     expect(landing["flow.cards.billedYearly"]).toContain("{total}");
     expect(landing["flow.cards.billedYearly"]).toContain("{percent}");
-    // No sentence under the name: the tagline key is gone with its element.
+    // No sentence under the name, and no "Everything in Lite, plus:" preamble.
     expect(pricingCode).not.toContain("planTagline");
     expect(landing).not.toHaveProperty("plan.tagline.lite");
-    // No "Everything in Lite, plus:" preamble either.
     expect(pricingCode).not.toContain("planInheritLine");
     expect(landing).not.toHaveProperty("plan.inherit");
   });
 
   it("each card's lists are SHORT: at most five noun lines, at most two absences, no sentences", () => {
-    // Owner: *"There are so many fucking words. It's so wordy. No one wants
-    // to read all this."* PLAN_CARD_LINES is what the cards render.
+    // Owner: *"There are so many fucking words. It's so wordy."*
     for (const tier of SOLD_TIERS) {
       const { get, not } = PLAN_CARD_LINES[tier];
       expect(get.length, tier).toBeGreaterThan(0);
@@ -606,87 +479,95 @@ describe("the numbers those cards will print", () => {
         expect(line.length, `${tier}: "${line}"`).toBeLessThanOrEqual(48);
         expect(line.toLowerCase(), `${tier}: "${line}"`).not.toMatch(/ugc video|per video|videos pay/);
       }
-      // ⬅️ WAS "ONE row per card says boosted". Boosted deals no longer exist
-      // (2026-10-21), so NO row may say it.
+      // Boosted deals no longer exist (2026-10-21), so NO row may say it.
       expect(
         [...get, ...not].filter((l) => /boosted|premium/i.test(l)),
         `${tier}: no boosted row`,
       ).toHaveLength(0);
     }
+    // The owner's exact card copy. 2026-10-23 ruling: Lite 1 deal / 5 a day, Pro 20 a day.
+    expect(PLAN_CARD_LINES.lite.get).toEqual([
+      // 2026-10-23 (review UI-2): Lite says "posts a day", the same unit as Pro and Max.
+      "5 posts a day",
+      "1 UGC deal",
+      "Instagram, TikTok, YouTube, Facebook",
+      "1 view refresh a day",
+      "Google Drive batch import",
+    ]);
+    expect(PLAN_CARD_LINES.lite.not).toEqual(["Video editing"]);
+    // 2026-10-23 (review UI-1): Pro and Max state their view refreshes, so the
+    // three aligned cards each carry five lines and Pro no longer reads smaller than Lite.
+    expect(PLAN_CARD_LINES.pro.get).toEqual([
+      "20 posts a day",
+      "3 UGC deals",
+      "3 view refreshes a day",
+      "Video editing done for you",
+      "Inspiration library",
+    ]);
+    expect(PLAN_CARD_LINES.pro.not).toEqual(["AI research agent"]);
+    expect(PLAN_CARD_LINES.max.get).toEqual([
+      "40 posts a day",
+      "10 UGC deals",
+      "5 view refreshes a day",
+      "Video editing done for you",
+      "AI research agent",
+    ]);
     expect(PLAN_CARD_LINES.max.not).toEqual([]);
-    // Lite (off sale, kept for its subscribers) lacks editing.
-    expect(PLAN_CARD_LINES.lite.not.join(" | ").toLowerCase()).toContain("editing");
-    expect(PLAN_CARD_LINES.lite.not.join(" | ").toLowerCase()).not.toContain("boosted");
-    // Planning access is not a tier distinction; the research agent still is.
-    expect(PLAN_CARD_LINES.pro.not.join(" | ").toLowerCase()).toContain("research agent");
-    expect(PLAN_CARD_LINES.pro.not.join(" | ").toLowerCase()).not.toContain("planner");
-    expect(PLAN_CARD_LINES.max.get.join(" | ").toLowerCase()).toContain("research agent");
-    expect(PLAN_CARD_LINES.max.get.join(" | ").toLowerCase()).not.toContain("planner");
   });
 
   it("the Lite bullet list is non-empty, and its absences are the two real ones", () => {
     expect(PLAN_CARD_LINES.lite.get.length).toBeGreaterThan(2);
-    // ⬅️ INVERTED 2026-08-15. The "not included" list used to hold Drive batch
-    // import, the inspiration scraper and the research agent. LITE HAS all
-    // three now (owner: "give LITE everything except boosted"), so listing them
-    // as absences would argue a paying customer out of features they own —
-    // the worst lie a pricing page can tell.
-    //
-    // What replaced them is the honest reason to upgrade, and it is exactly
-    // two things. Pinned by CONTENT, not by length, so a future addition to the
-    // list does not silently smuggle a software feature back into "absent".
+    // LITE HAS Drive batch import and everything else except editing and the
+    // inspiration library, so listing those as absences would argue a paying
+    // customer out of features they own. Pinned by CONTENT, not by length.
     const absences = [...PLAN_LANDING_NOT_INCLUDED_LITE].join(" | ").toLowerCase();
-    // ⬅️ "boosted" left this list 2026-10-21: no tier has boosted deals now,
-    // so it is not a Lite absence.
     expect(absences).not.toContain("boosted");
-    /*
-     * ⬅️ "credit" -> "editing" (2026-09-02). Owner, on the two rows:
-     * *"These are the same features. Why did you list them twice as not having
-     * it in the Lite plan?"*, then *"It should mention how it's not having the
-     * editors, like auto editing."*
-     *
-     * ⚠️ NOT A WEAKENING. The list still has to name the two real absences;
-     * what changed is that the second is named as the CAPABILITY (editing)
-     * instead of the MECHANISM (credits), which is what made the two rows
-     * indistinguishable to a reader. "credits" is banned outright now, so
-     * reverting to the mechanism word fails here rather than quietly landing.
-     */
     expect(absences).toContain("editing");
     expect(absences).not.toContain("credit");
     for (const nowIncluded of ["drive", "research agent"]) {
       expect(absences, `LITE has ${nowIncluded} — it must not be listed as absent`)
         .not.toContain(nowIncluded);
     }
-    // ⬅️ "inspiration" LEFT that list on 2026-09-03. The library is PRO+ now
-    // (owner: *"limit the inspiration page to pro and max plan no lite"*;
-    // PLAN_FEATURES' "Video inspiration scraper" row is `lite: false`), and
-    // the owner then asked every card to say *"what each plan does not
-    // include"* — so Lite's list names it, and this asserts it does.
     expect(absences).toContain("inspiration");
   });
 });
 
 describe("the in-app pricing surfaces match", () => {
-  const decide = readFileSync(
-    join(process.cwd(), "app/pricing/decide/page.tsx"),
-    "utf8",
+  // Comments stripped: the page's docblock names what it no longer does.
+  const decide = stripComments(
+    readFileSync(join(process.cwd(), "app/pricing/decide/page.tsx"), "utf8"),
   );
   const pricing = readFileSync(
     join(process.cwd(), "app/pricing/page.tsx"),
     "utf8",
   );
 
-  it("/pricing/decide no longer sells Lite, and still names its decline history", () => {
-    expect(decide).not.toContain("Continue with Lite");
-    expect(decide).not.toContain('"Choose Lite"');
-    expect(decide).toContain("/api/pricing/decision/free");
+  it("/pricing/decide sells Lite again, and has no typeform", () => {
+    // 2026-10-23 ruling: a trial-ender was never on Lite, so the step down
+    // reads "Downgrade to Lite", like "Downgrade to Pro".
+    expect(decide).toContain('"Downgrade to Lite"');
+    expect(decide).not.toContain('"Continue with Lite"');
+    expect(decide).toContain('"Choose Lite"');
+    expect(decide).toContain('choosePaid("lite")');
+    expect(decide).toContain("md:grid-cols-3");
+    expect(decide).not.toContain(["Earnings", "Flow"].join(""));
+    expect(decide).not.toContain("earningsAnsweredAt");
     expect(decide).not.toContain("$0");
     expect(decide).not.toContain("Downgrade to Free");
   });
 
-  it("/pricing no longer offers the Lite tier (off sale 2026-10-21)", () => {
-    expect(pricing).not.toContain('tier: "LITE"');
-    expect(pricing).not.toContain("Ripple Lite");
+  // 2026-10-23 ruling (three cards side by side): Lite's one-line tagline must
+  // not lift its price and list above Pro and Max, and the CTAs share a foot.
+  it("/pricing/decide reserves two tagline lines and pins each CTA to the card foot", () => {
+    expect(decide).toMatch(/md:min-h-\[2\.9em\]">\s*\{PLAN_CARD_TAGLINES\[c\.key\]\}/);
+    expect(decide).toMatch(/<div aria-hidden className="grow" \/>\s*<button\s+onClick=\{c\.onClick\}/);
+  });
+
+  it("/pricing sells the Lite tier again, as Ripple Lite with a ghost button", () => {
+    expect(pricing).toContain('tier: "LITE"');
+    expect(pricing).toContain("Ripple Lite");
+    expect(pricing).toContain("const CARD_TIERS: readonly SoldTier[] = SOLD_TIERS;");
+    expect(pricing).toContain("sm:grid-cols-3");
     expect(pricing).not.toContain("You drop to the Free plan");
   });
 });

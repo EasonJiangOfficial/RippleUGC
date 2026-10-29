@@ -1,77 +1,22 @@
 "use client";
 
 /**
- * `/credits` — see what you have, see what it costs, buy more.
+ * `/credits` — see what you have, buy more.
  *
- * Owner: *"The 'Get more credits' button should lead you to a page that has the
- * different credit packages and then a slider for usability. The person should
- * choose a package based on how many videos they need edited and auto-posted
- * and auto-warmed up."*
+ * ═══ PRO AND MAX ONLY (owner, 2026-10-23) ═════════════════════════════════
+ * Credits pay for edits from Ripple editors, and only Pro and Max buy them.
+ * `layout.tsx` redirects every other account to `/billing`, so this page never
+ * renders a "your plan has no credits" state. There is no monthly allowance and
+ * no trial grant here: the balance is what the creator bought, the packs are
+ * what they can buy, and the statement is where it went.
  *
- * ═══ ⛔ EDITING ONLY SINCE 2026-10-21 ════════════════════════════════════
- * Owner: *"disable the credits system except for editing, still allow it for
- * that"*. Credits pay for edits from Ripple editors and nothing else; posting
- * is free on every plan. So the page prices edits only, the sizing aid asks
- * only for edits, and no posting or boosted cost appears anywhere on it. Packs
- * stay purchasable. The notes below on warm-up and posting describe the
- * boosted era.
- *
- * ═══ THE 2026-08-31 REDESIGN ═══════════════════════════════════════════════
- * Owner, on a screenshot of the previous layout: *"this page looks awful do a
- * redesign with the new images of the credits and buy buttons"*. Four concrete
- * faults were visible in that shot and each has an answer here:
- *
- *  1. THE PACKS WERE LAST. A heading, an estimator card and a "Packs" heading
- *     read as three unrelated blocks, and the thing the page exists to sell was
- *     below the fold. The packs are now the first section after the balance,
- *     and each carries its own render (`public/credits/pack-*.webp`) so the
- *     ladder — loose coins, a heap, a mound, an overflowing chest — is legible
- *     before a single number is read.
- *  2. THE ESTIMATOR OUT-SHOUTED EVERYTHING. `595 credits / month` in large
- *     mono was the loudest thing on a page whose job is a purchase. It is a
- *     SIZING AID, so it now sits under the packs, sized like the rest of the
- *     page, and its only output is which card wears the badge.
- *  3. IT OPENED AT 386 VIDEOS A MONTH. Not a default — a dragged slider. On a
- *     0-1000 track the range creators live in is the first 3%, so any drag
- *     lands somewhere absurd. The TRACK now stops at `SLIDER_MAX_VIDEOS`
- *     while the number field still accepts the full range, so the drag is
- *     usable and the ceiling is still reachable by typing.
- *  4. AN ADMIN SAW NO PACKS AT ALL. See below.
- *
- * ═══ AN ADMIN CAN BUY (2026-08-31) ════════════════════════════════════════
- * The owner walked here from the sidebar's "Get more credits" link — which is
- * shown to ADMIN on purpose — and was told *"there is nothing here to buy on
- * yours"*. `GET /api/credits/packs` and `POST /api/credits/topup` now admit
- * ADMIN; their docblocks carry the reasoning. This page keeps the honest half:
- * an admin is never charged for posting or editing, and the note says so rather
- * than implying they need credits.
- *
- * ═══ WHY THE SLIDERS ASK FOR VIDEOS, NOT CREDITS ═══════════════════════════
- * A creator knows how many videos a month they publish. Nobody has intuition
- * for what a credit buys. So the input is videos + how many need editing, and
- * `estimateCredits` converts through the SAME frozen rate table the ledger
- * charges against (lib/credits/packs.ts explains why that matters).
- *
- * ═══ WARMUP HAS NO SLIDER, DELIBERATELY ════════════════════════════════════
- * The ask names three things — edited, auto-posted, auto-warmed. Only two are
- * priced: `PREMIUM_POST` is ONE coupled action ("posting + autowarmup … cost 2
- * in total"). A third slider would imply a charge that does not exist and quote
- * everyone high, so warmup is stated as included instead.
- *
- * ═══ EVERY NUMBER ON THIS PAGE IS READ, NEVER TYPED (2026-08-08) ═══════════
- * The header used to say, in prose, *"1 credit is one post plus its warmup …
- * Editing is 4 credits."* Both figures were literals, and the first one was
- * ALREADY WRONG: the v2 rate table prices `PREMIUM_POST` at 2. A page that
- * sells credits was quoting half the real price of the thing credits buy, and
- * nothing could fail — a string does not participate in arithmetic. Prices now
- * come from `priceCredits`, the same versioned table the meter charges from, so
- * appending a rate version moves this copy with it.
+ * ═══ EVERY NUMBER ON THIS PAGE IS READ, NEVER TYPED ════════════════════════
+ * The edit price comes from `priceCredits`, the same versioned table the meter
+ * charges from, so appending a rate version moves this copy with it.
  *
  * ═══ IT SHOWS ONLY PACKS THIS RUNTIME CAN CHARGE FOR ══════════════════════
  * `sellablePacks()` is server-side by nature (it reads `process.env`), so this
- * client page could not ask and rendered all four packs unconditionally — three
- * of whose Buy buttons led to a pack with no Stripe price. `GET
- * /api/credits/packs` is the answer to that; an empty list is a legitimate
+ * client page asks `GET /api/credits/packs`. An empty list is a legitimate
  * reply and gets an honest panel instead of a button that 503s.
  */
 import {
@@ -91,45 +36,19 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/lib/toast-context";
 import { priceCredits } from "@/lib/credits/rates";
+import { MONTHLY_EDITING_PAUSED_MESSAGE } from "@/lib/editor/ingredients";
 import {
-  MAX_VIDEOS_PER_MONTH,
   centsPerCredit,
-  estimateCredits,
   packSavingPercent,
-  recommendPack,
   type CreditPack,
   type PublicCreditPack,
 } from "@/lib/credits/packs";
 import {
-  INCLUDED_FOR_ADMINS,
   credits,
-  isUnlimitedCredits,
   useCreditBalance,
 } from "@/components/credits/use-credit-balance";
 import { CreditStatement } from "@/components/credits/CreditStatement";
 import { rememberTopup } from "@/components/credits/topup-return";
-import type { CreditPacksRefusal } from "@/app/api/credits/packs/route";
-import { TRIAL_UPGRADE_HREF } from "@/app/trial-copy";
-
-const SLIDER = "w-full accent-[var(--link)] cursor-pointer";
-
-/**
- * Where the DRAG stops. `MAX_VIDEOS_PER_MONTH` is 2000 and stays the real
- * ceiling — the number field beside the slider accepts it — but a 0-1000 track
- * puts every realistic value in its first 3%, which is how the owner's
- * screenshot ended up reading 386 videos a month. A track a creator can
- * actually aim with is worth more than a track that reaches a value nobody
- * drags to on purpose.
- *
- * ⬅️ RAISED 60 -> 300 (2026-09-01). Owner: *"I don't think you understand the
- * scale of how many videos UGC creators post. Some posts like 300 videos a
- * month … make sure the sliders go up to 300."* A track that stopped at 60 could
- * not express the heaviest real customer at all: they hit the end of it and had
- * to know to type. 300 is the owner's stated ceiling for the DRAG;
- * `MAX_VIDEOS_PER_MONTH` (2000) is still the real one and the number field
- * beside the slider still accepts it.
- */
-const SLIDER_MAX_VIDEOS = 300;
 
 /**
  * The pack art. Keyed by the pack token the server owns, so a pack this runtime
@@ -242,57 +161,6 @@ function PerCreditNote({
   );
 }
 
-function Row({
-  label,
-  value,
-  max,
-  sliderMax,
-  onChange,
-  hint,
-}: {
-  label: string;
-  value: number;
-  max: number;
-  sliderMax: number;
-  onChange: (n: number) => void;
-  hint: string;
-}) {
-  return (
-    <div>
-      <div className="flex items-baseline justify-between gap-3">
-        <label className="text-body-sm font-medium text-themed">{label}</label>
-        {/* A TYPEABLE number, not a read-only span. The slider track is capped
-            at a range you can aim with (see SLIDER_MAX_VIDEOS); typing is how
-            the full range stays reachable. */}
-        <input
-          type="number"
-          min={0}
-          max={max}
-          value={value}
-          onChange={(e) => onChange(Number(e.target.value))}
-          aria-label={`${label} (exact)`}
-          className="glass-input w-20 px-2 py-1 text-right font-mono text-mono-data nums text-themed"
-        />
-      </div>
-      <input
-        type="range"
-        min={0}
-        max={sliderMax}
-        // step=1, deliberately. A coarser step was tried and was worse: at
-        // step 5 the page's own default of 8 is not on the grid, so arrow keys
-        // jump 5 -> 10 and the value the page loads with cannot be returned to.
-        // Precision comes from the number field above, not from the step.
-        step={1}
-        value={Math.min(value, sliderMax)}
-        onChange={(e) => onChange(Number(e.target.value))}
-        className={SLIDER}
-        aria-label={label}
-      />
-      <p className="mt-1.5 text-label text-themed-muted">{hint}</p>
-    </div>
-  );
-}
-
 /** One figure in the balance strip. Label above, number below, nothing else. */
 function Stat({
   label,
@@ -317,7 +185,6 @@ function CreditsPageInner() {
   const toast = useToast();
   const searchParams = useSearchParams();
   const { balance } = useCreditBalance();
-  const [edited, setEdited] = useState(4);
   const [busyPack, setBusyPack] = useState<CreditPack["id"] | null>(null);
 
   /**
@@ -328,16 +195,7 @@ function CreditsPageInner() {
    */
   const [packs, setPacks] = useState<PublicCreditPack[] | null>(null);
   const [purchasable, setPurchasable] = useState<boolean | null>(null);
-  /**
-   * WHY the packs route said no, when it did. `"TRIAL"` is the cohort this
-   * page was lying to: credit-metered, holding a real balance shown on this
-   * very screen, and refused because of the trial — not because "your plan
-   * doesn't use credits". It is also the only trial signal this page has:
-   * `useCreditBalance`'s view carries no trial flag, and `trialFunded` is
-   * exactly the condition the route answers `"TRIAL"` on.
-   */
-  const [refusal, setRefusal] = useState<CreditPacksRefusal | null>(null);
-
+  const [refusal, setRefusal] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
     void (async () => {
@@ -346,7 +204,7 @@ function CreditsPageInner() {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const body = (await res.json()) as {
           purchasable: boolean;
-          reason?: CreditPacksRefusal;
+          reason?: string;
           packs: PublicCreditPack[];
         };
         if (!live) return;
@@ -361,7 +219,6 @@ function CreditsPageInner() {
         if (live) {
           setPacks([]);
           setPurchasable(null);
-          setRefusal(null);
         }
       }
     })();
@@ -369,15 +226,6 @@ function CreditsPageInner() {
       live = false;
     };
   }, []);
-
-  const estimate = useMemo(() => estimateCredits(edited, edited), [edited]);
-  // Recommend from the packs that can actually be BOUGHT, never from the full
-  // declared table: recommending a pack whose Buy button 503s is worse than
-  // recommending nothing.
-  const recommended = useMemo(
-    () => (packs?.length ? recommendPack(estimate.totalCredits, packs) : null),
-    [estimate.totalCredits, packs],
-  );
 
   /**
    * ═══ FOUR CARDS, NOT FIVE (2026-09-01) ═══════════════════════════════════
@@ -393,11 +241,6 @@ function CreditsPageInner() {
    * "just topping up?" row under the grid, and the four sizes a creator
    * actually chooses between keep full cards.
    *
-   * ⚠️ THE BADGE FOLLOWS IT. `recommendPack` still runs over EVERY sellable
-   * pack, Refill included, so a small month (16 videos = 24 credits) still
-   * recommends Refill — and that row therefore renders the same "covers your
-   * month" marker a card does. Dropping Refill from the recommendation instead
-   * would up-sell a 100-credit pack for a 24-credit month.
    */
   const cardPacks = useMemo(() => packs?.filter((p) => p.id !== "refill") ?? [], [packs]);
   const refillPack = useMemo(() => packs?.find((p) => p.id === "refill") ?? null, [packs]);
@@ -437,13 +280,8 @@ function CreditsPageInner() {
               upgradeHref?: string;
             }
           | null;
-        // ═══ A TRIAL CREATOR IS SENT TO THE UPGRADE FLOW, NOT STOPPED ════════
-        // Owner, 2026-08-31: *"For the trial period allow them to top up if
-        // they decide to choose an upgraded plan."* The server still refuses to
-        // open Checkout for a trial account, and it names where to go instead
-        // (`/pricing/decide`, which runs the typeform or shows the priced plan
-        // cards). Rendering that refusal as a toast left the creator on a page
-        // whose only button had just failed.
+        // The server names where to go when it will not open Checkout for
+        // this account; follow it rather than toasting a dead end.
         if (!res.ok && typeof body?.upgradeHref === "string") {
           window.location.href = body.upgradeHref;
           return;
@@ -474,11 +312,7 @@ function CreditsPageInner() {
     [balance, busyPack, searchParams, toast],
   );
 
-  const unlimited = isUnlimitedCredits(balance);
   const metered = balance !== null && balance.metered;
-  /** LITE/FREE — outside the credit system, spec Q8. Not "short of credits". */
-  const outsideCreditSystem =
-    balance !== null && !balance.metered && !unlimited;
 
   /** What the balance buys: edits, the only thing a credit pays for. */
   const editUnitCredits = metered ? balance.editCostCredits : editCost;
@@ -495,27 +329,23 @@ function CreditsPageInner() {
         </Link>
         <h1 className="mt-3 text-heading-2 text-themed">Credits</h1>
         <p className="mt-2 max-w-2xl text-body-sm text-themed-muted">
-          Credits pay for edits from Ripple editors. One edit costs{" "}
-          {credits(editCost)}. Posting is free on every plan.
+          Credits pay for edits past the ones your plan includes. One edit
+          costs {credits(editCost)}.
         </p>
       </header>
 
       {/* ─── WHAT YOU HAVE, AND WHAT IT BUYS ─────────────────────────────
-          A creator standing on the BUY page could not previously see their own
-          balance: the page fetched it and used it for one boolean. Buying
-          blind is how people buy the wrong size. Q8 keeps this inside the
-          metered branch — a LITE creator is never shown a credit figure.
-
-          THREE TILES, ONE FRAME. Divided by hairlines rather than by gaps, so
-          the strip reads as one instrument rather than three cards competing
-          with the pack cards below it. */}
+          A creator standing on the BUY page must see their own balance:
+          buying blind is how people buy the wrong size. Two tiles, one frame,
+          divided by hairlines. No allowance tile, no trial tile: the balance is
+          what was bought. */}
       {metered && (
         <section
           className="surface-card overflow-hidden"
           data-testid="credits-page-balance"
           aria-label="Your credit balance"
         >
-          <div className="grid divide-y divide-[var(--hairline)] sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+          <div className="grid divide-y divide-[var(--hairline)] sm:grid-cols-2 sm:divide-x sm:divide-y-0">
             <Stat label="Your balance">
               <p
                 className="font-mono text-[32px] leading-none nums text-themed"
@@ -525,9 +355,15 @@ function CreditsPageInner() {
               </p>
             </Stat>
             <Stat label="That buys">
-              {balance.balanceCredits < editUnitCredits ? (
+              {balance.editingPaused ? (
+                <p className="text-body-sm text-themed-muted" data-testid="credits-page-editing-paused">
+                  {MONTHLY_EDITING_PAUSED_MESSAGE}
+                </p>
+              ) : balance.balanceCredits < editUnitCredits ? (
                 <p className="text-body-sm text-themed-muted">
-                  Not enough for another edit. A pack below unblocks you.
+                  {balance.nextEditNeedsCredits === false
+                    ? "Your next edit is included."
+                    : "Not enough for another edit. A pack below unblocks you."}
                 </p>
               ) : (
                 <p className="font-mono text-[22px] leading-none nums text-themed">
@@ -535,83 +371,8 @@ function CreditsPageInner() {
                 </p>
               )}
             </Stat>
-            {/* ⛳ A TRIAL IS FUNDED ONCE, SO IT IS NEVER LABELLED "Every month"
-                (fixed 2026-09-05, QA journey-02). `monthlyAllotmentCredits`
-                carries TRIAL_CREDIT_GRANT for a trialing creator — the balance
-                route sets it deliberately, because MAX's real 190 would be a
-                promise nothing keeps (`rollUserCycle` grants a trial-funded
-                account NOTHING). This label then re-implied the very refill
-                that route was avoiding, and "Added on top of whatever is left"
-                said it a second time, so a creator budgeted a month on a
-                30-credit top-up that never arrives.
-
-                The trial signal is the packs route's `reason` — `"TRIAL"` is
-                exactly `trialFunded`, and it is the only trial fact this page
-                is sent (`useCreditBalance`'s view carries none). */}
-            {refusal === "TRIAL" ? (
-              <Stat label="Trial credits">
-                <p className="font-mono text-[22px] leading-none nums text-themed">
-                  {balance.monthlyAllotmentCredits}
-                </p>
-                <p className="mt-2 text-label text-themed-muted">
-                  Granted once, at the start of your trial. Nothing expires, and
-                  nothing is added next month. A plan is what starts the monthly
-                  credits.
-                </p>
-              </Stat>
-            ) : (
-              <Stat label="Every month">
-                <p className="font-mono text-[22px] leading-none nums text-themed">
-                  + {balance.monthlyAllotmentCredits}
-                </p>
-                <p className="mt-2 text-label text-themed-muted">
-                  Added on top of whatever is left. Nothing expires.
-                </p>
-              </Stat>
-            )}
           </div>
         </section>
-      )}
-
-      {/* ADMIN — the same frame as the metered strip, with a word where the
-          figure would be. No number is invented (the wire sends none), no
-          "That buys" arithmetic, and no low-balance or shortfall copy: this
-          account is never charged. Its own test id on purpose, so
-          `credits-page-balance` still means "a figure is on screen". */}
-      {unlimited && (
-        <section
-          className="surface-card overflow-hidden"
-          data-testid="credits-page-unlimited"
-          aria-label="Your credit balance"
-        >
-          <Stat label="Your balance">
-            <p className="font-mono text-[32px] leading-none text-themed">
-              Unlimited
-            </p>
-            <p className="mt-2 text-label text-themed-muted">
-              {INCLUDED_FOR_ADMINS}. You don&apos;t need credits to edit here. Packs are still yours to buy, and the credits land on this
-              account.
-            </p>
-          </Stat>
-        </section>
-      )}
-
-      {outsideCreditSystem && (
-        <div
-          className="surface-card p-4 shadow-[inset_2px_0_0_var(--color-warning)]"
-          data-testid="credits-page-not-metered"
-        >
-          <p className="text-body-sm text-themed">
-            Posting is free on your plan and never touches credits. Credits
-            pay for edits from Ripple editors, which come with Pro and Max.
-          </p>
-          <Link
-            href="/pricing"
-            className="mt-2 inline-block text-control font-medium text-[var(--link)] hover:underline"
-          >
-            See plans
-          </Link>
-        </div>
       )}
 
       {/* ─── THE PACKS. THE POINT OF THE PAGE, SO THEY COME FIRST. ─────── */}
@@ -619,8 +380,7 @@ function CreditsPageInner() {
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="text-heading-3 text-themed">Buy a pack</h2>
           <p className="text-label text-themed-muted">
-            One payment. Credits never expire and stack on top of your monthly
-            allowance.
+            One payment. Credits never expire.
             {hasVolumeDiscount && " Bigger packs cost less per credit."}
           </p>
         </div>
@@ -647,33 +407,15 @@ function CreditsPageInner() {
             className="mt-4 surface-card p-5"
             data-testid="credit-packs-unavailable"
           >
-            {/* ⛳ THE REFUSAL NAMES ITS REAL REASON, AND THE TRIAL GETS A WAY
-                OUT (fixed 2026-09-05, QA journey-02). `purchasable === false`
-                is TWO refusals, and this sentence only described one of them:
-                a trialing creator IS credit-metered, is looking at their own
-                balance and per-action prices on this same screen, and was told
-                their plan does not use credits. The packs route names which
-                refusal it is now; this reads it rather than guessing. Owner,
-                2026-08-31: *"don't allow them to buy credits on trial. If they
-                try to, tell them to upgrade to one of the plans"* — so the
-                trial branch carries the link that resolves it, the same
-                `/pricing/decide` POST /api/credits/topup's own 403 points at. */}
             <p className="text-body-sm text-themed">
-              {purchasable === false
-                ? refusal === "TRIAL"
-                  ? "Credit top-ups aren't part of the free trial. Your trial credits are yours to spend; pick a plan and top-ups unlock right away."
-                  : "Credit packs are for plans that use credits, so there is nothing here to buy on yours."
+              {purchasable === false && refusal === "TRIAL"
+                ? "Pick a plan to buy credit packs."
+                : purchasable === false && refusal === "EDITING_PAUSED"
+                ? "Editing is paused right now, so credit packs are not on sale."
+                : purchasable === false
+                ? "Credit packs are for plans that use credits, so there is nothing here to buy on yours."
                 : "Credit packs aren't available right now. Please contact support."}
             </p>
-            {purchasable === false && refusal === "TRIAL" && (
-              <Link
-                href={TRIAL_UPGRADE_HREF}
-                className="mt-2 inline-block text-control font-medium text-[var(--link)] hover:underline"
-                data-testid="credit-packs-trial-upgrade"
-              >
-                Pick a plan
-              </Link>
-            )}
           </div>
         ) : (
           <>
@@ -693,16 +435,12 @@ function CreditsPageInner() {
               )}
             >
             {cardPacks.map((pack) => {
-              const isPick = recommended?.id === pack.id;
               const art = PACK_ART[pack.id];
               return (
                 <div
                   key={pack.id}
                   data-testid={`credit-pack-${pack.id}`}
-                  className={cn(
-                    "surface-card flex flex-col overflow-hidden",
-                    isPick && "border-[var(--link)]",
-                  )}
+                  className="surface-card flex flex-col overflow-hidden"
                 >
                   {/* THE ART PLATE. A faint accent wash rather than a second
                       surface rung: the coins carry the Ripple mark and are the
@@ -739,32 +477,6 @@ function CreditsPageInner() {
                   )}
 
                   <div className="flex flex-1 flex-col p-5">
-                    {/* THE BADGE HAS A RESERVED SLOT ON EVERY CARD, NOT JUST
-                        THE PICKED ONE. It used to render only when `isPick`,
-                        which pushed the picked card's title, figure, blurb and
-                        Buy button down by its own height — so in a four-across
-                        row the recommended pack's heading sat below its
-                        neighbours'. The slot is always in flow; only its
-                        CONTENT is conditional. `min-h-*` (not a fixed height)
-                        so a wrapped two-line badge still reserves what it
-                        actually needs. */}
-                    <span
-                      aria-hidden={!isPick}
-                      className={cn(
-                        "mb-2 flex min-h-[1.5em] items-start gap-1 font-mono text-micro uppercase text-[var(--link)]",
-                        !isPick && "invisible",
-                      )}
-                    >
-                      {isPick && (
-                        <>
-                          <Check
-                            className="mt-px h-3 w-3 shrink-0"
-                            aria-hidden="true"
-                          />
-                          Covers your month
-                        </>
-                      )}
-                    </span>
                     <h3 className="text-heading-3 text-themed">{pack.name}</h3>
                     <p className="mt-1 font-mono text-[26px] leading-none nums text-themed">
                       {pack.credits}
@@ -781,11 +493,8 @@ function CreditsPageInner() {
                       onClick={() => void buy(pack)}
                       disabled={busyPack !== null}
                       data-testid={`credit-pack-buy-${pack.id}`}
-                      className={cn(
-                        // h-11 = 44px, the mobile touch-target floor in RIPPLE-LINEAR-SPEC §4.
-                        "mt-4 flex h-11 items-center justify-center gap-1.5 px-3 text-control font-medium transition-colors duration-state ease-state disabled:cursor-not-allowed disabled:opacity-50",
-                        isPick ? "glass-button-primary" : "glass-button",
-                      )}
+                      // h-11 = 44px, the mobile touch-target floor in RIPPLE-LINEAR-SPEC §4.
+                      className="glass-button mt-4 flex h-11 items-center justify-center gap-1.5 px-3 text-control font-medium transition-colors duration-state ease-state disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       {busyPack === pack.id ? (
                         <>
@@ -814,8 +523,7 @@ function CreditsPageInner() {
                 The Refill rung as one row rather than a fifth card — see
                 `cardPacks` above for why it left the grid. It keeps its
                 `credit-pack-refill` / `credit-pack-buy-refill` hooks, so the
-                pack is exactly as buyable as it was, and it carries the same
-                recommendation marker a card does. */}
+                pack is exactly as buyable as it was. */}
             {refillPack && (
               <div
                 className="mt-4 flex flex-wrap items-center justify-between gap-3 surface-card px-5 py-4"
@@ -829,24 +537,13 @@ function CreditsPageInner() {
                   <PerCreditNote pack={refillPack} packs={packs} className="mt-1" />
                 </div>
                 <div className="flex items-center gap-3">
-                  {recommended?.id === refillPack.id && (
-                    <span className="flex items-center gap-1 font-mono text-micro uppercase text-[var(--link)]">
-                      <Check className="h-3 w-3 shrink-0" aria-hidden="true" />
-                      Covers your month
-                    </span>
-                  )}
                   <button
                     type="button"
                     onClick={() => void buy(refillPack)}
                     disabled={busyPack !== null}
                     data-testid={`credit-pack-buy-${refillPack.id}`}
-                    className={cn(
-                      // h-11 = the same 44px touch floor the pack buttons use.
-                      "flex h-11 shrink-0 items-center justify-center gap-1.5 px-4 text-control font-medium transition-colors duration-state ease-state disabled:cursor-not-allowed disabled:opacity-50",
-                      recommended?.id === refillPack.id
-                        ? "glass-button-primary"
-                        : "glass-button",
-                    )}
+                    // h-11 = the same 44px touch floor the pack buttons use.
+                    className="glass-button flex h-11 shrink-0 items-center justify-center gap-1.5 px-4 text-control font-medium transition-colors duration-state ease-state disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     {busyPack === refillPack.id ? (
                       <>
@@ -868,38 +565,6 @@ function CreditsPageInner() {
             )}
           </>
         )}
-      </section>
-
-      {/* ─── THE SIZING AID. UNDER the packs, and quieter than them. ───── */}
-      <section className="surface-card p-5">
-        <h2 className="text-heading-3 text-themed">Not sure which size?</h2>
-        <p className="mt-1 text-body-sm text-themed-muted">
-          Say how many edits you need and the pack that covers them gets the badge.
-        </p>
-        <div className="mt-5 grid gap-6 md:grid-cols-2">
-          <Row
-            label="Edits a month"
-            value={estimate.edited}
-            max={MAX_VIDEOS_PER_MONTH}
-            sliderMax={SLIDER_MAX_VIDEOS}
-            onChange={setEdited}
-            hint="Sent to Ripple's editor pool and returned as a finished cut."
-          />
-        </div>
-
-        <div className="mt-6 flex flex-wrap items-baseline justify-between gap-3 border-t border-themed pt-4">
-          <div className="text-body-sm text-themed-muted">
-            {estimate.edited} edited
-            <span className="text-themed-dim"> · </span>
-            {credits(editCost)} each
-          </div>
-          <div
-            className="font-mono text-body nums text-themed"
-            data-testid="credits-estimate"
-          >
-            {estimate.totalCredits} credits / month
-          </div>
-        </div>
       </section>
 
       {/* ─── WHERE THE CREDITS WENT ──────────────────────────────────────

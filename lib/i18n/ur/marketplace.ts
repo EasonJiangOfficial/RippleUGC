@@ -16,8 +16,6 @@
 import type { Namespace } from "../catalogue";
 
 export const marketplace = {
-  sendCreditPrice: "ایڈیٹرز کو بھیجنے پر {credits} کریڈٹس خرچ ہوتے ہیں۔ صرف منصوبہ بنانا مفت ہے۔",
-  sendCreditPriceOne: "ایڈیٹرز کو بھیجنے پر {credits} کریڈٹس خرچ ہوتے ہیں۔ صرف منصوبہ بنانا مفت ہے۔",
   "creatorRequest.back": "ایڈیٹنگ پر واپس جائیں",
   "creatorRequest.title": "ایڈیٹر کی درخواست",
   "creatorRequest.loading": "آپ کی درخواست لوڈ ہو رہی ہے…",
@@ -96,8 +94,8 @@ export const marketplace = {
   "request.ingredients.none": "کوئی آئٹم منسلک نہیں",
   "request.finishedVideos.one": "{count} مکمل ویڈیو",
   "request.finishedVideos.many": "{count} مکمل ویڈیوز",
-  "request.ripplePayEstimate": "Ripple کی ادائیگی والے کام کے لیے: {credits} کریڈٹس",
-  "request.payEarned": "{credits} کریڈٹس کمائے گئے",
+  "request.ripplePayEstimate": "Ripple کی ادائیگی والے کام کے لیے: {amount}",
+  "request.payEarned": "{amount} کمائے گئے",
 
   // ── The reference video ──────────────────────────────────────────────────
   "reference.title": "ریفرنس ویڈیو",
@@ -129,7 +127,7 @@ export const marketplace = {
   // ── /editor/queue's marketplace section ──────────────────────────────────
   "claimed.heading": "مارکیٹ پلیس جابز",
   "claimed.deadlineNote":
-    "ڈیڈلائن گزرنے پر کریئیٹر فیصلہ کرے گا: کام کسی دوسرے ایڈیٹر کے لیے دوبارہ کھولے یا اسے منسوخ کرے اور اپنے کریڈٹس واپس لے۔ دونوں صورتوں میں آپ کو اس کام کا معاوضہ نہیں ملے گا۔",
+    "ڈیڈلائن گزرنے پر کریئیٹر فیصلہ کرے گا: کام کسی دوسرے ایڈیٹر کے لیے دوبارہ کھولے یا اسے منسوخ کرے۔ دونوں صورتوں میں آپ کو اس کام کا معاوضہ نہیں ملے گا۔",
   "claimed.empty": "آپ نے کوئی مارکیٹ پلیس جاب کلیم نہیں کیا۔",
   "claimed.emptyLink": "کھلا پول دیکھیں",
   "claimed.handBack": "واپس کریں",

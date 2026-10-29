@@ -1,34 +1,21 @@
 /**
- * POST /api/stripe/webhook — PRO → MAX MID-CYCLE GRANTS THE **DIFFERENCE**.
+ * POST /api/stripe/webhook — A PLAN ACTIVATION POSTS NO CREDITS.
  *
- * Owner, 2026-09-03, verbatim: *"make sure that if a person is on pro and
- * upgrades to max the new credits arent just added on top it needs to calculate
- * the difference between max and pro and add the correct amount"*.
+ * Owner, 2026-10-23: "Just offer editing services for Pro and Max. Don't offer
+ * any credits." Until then `activatePro` called `grantCreditsOnPlanActivation`
+ * and this file pinned the 2026-09-03 PRO → MAX rule (grant the DIFFERENCE,
+ * once). That grant is gone, so the same seam now pins its absence: an
+ * activation, an upgrade and a redelivery storm write ZERO ledger rows and ZERO
+ * `CreditCycleEvent` rows, and a balance the creator already holds (bought
+ * top-ups) is never touched. Spec change, not a loosened test.
  *
- * ═══ WHY THIS FILE EXISTS ALONGSIDE THE TWO SUITES THAT ALREADY PASS ═══════
- * The delta arithmetic itself is proved in `lib/credits/__tests__/activation.test.ts`
- * ("tops a PRO cycle up to MAX's allotment"), and the webhook's *dispatch* is
- * proved in `./credit-wiring.test.ts`. Neither proves the SEAM, because
- * credit-wiring MOCKS `grantCreditsOnPlanActivation` — so if the route ever
- * activated the wrong plan, wrote the plan AFTER the grant, or granted twice per
- * event, both suites would stay green.
+ * Here the route runs against the REAL credit modules on the in-memory credit
+ * store, with nothing in lib/credits mocked, so ANY grant writer the route
+ * reaches, directly or through a helper, would show up in the rows asserted.
  *
- * Here the route runs against the REAL activation module on the in-memory credit
- * store, and the route's `user.update` writes the SAME row the grant then sizes
- * itself from. So the number asserted is the number a real
- * `customer.subscription.updated` would post to the ledger:
- *
- *     MAX − PRO, ONCE. Never MAX's full allotment, never MAX + PRO.
- *
- * ═══ THE REDELIVERY CASE IS DELIBERATELY NOT SHORT-CIRCUITED ══════════════
  * The `StripeEvent` upsert is stubbed to report `succeeded: false` on every
  * call, so a replayed event id re-enters `dispatchStripeEvent` instead of being
- * fast-pathed by the event ledger. That is the STRICT reading of "the same event
- * delivered three times grants once": it proves the CREDIT ledger's own
- * idempotency (the `credit-plan-topup:…` key and the `CreditCycleEvent` unique
- * triple), not merely that the webhook remembered the event id. Credits ROLL
- * OVER — a double grant is permanent free money and nothing sweeps it — so the
- * event-ledger dedupe must never be the only thing standing in the way.
+ * fast-pathed by the event ledger.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
@@ -65,7 +52,6 @@ vi.mock("@/lib/portfolio/queue", () => ({ enqueuePortfolioJob: vi.fn() }));
 vi.mock("@/lib/alerts/record", () => ({ recordAlert: vi.fn(async () => {}) }));
 
 import { createFakePrisma } from "@/lib/credits/__tests__/fake-prisma";
-import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
 
 const fp = createFakePrisma();
 
@@ -109,8 +95,8 @@ holder.current = prismaForRoute;
 
 import { POST } from "../route";
 
-const PRO_CREDITS = MONTHLY_CREDIT_ALLOTMENT.PRO;
-const MAX_CREDITS = MONTHLY_CREDIT_ALLOTMENT.MAX;
+/** What the creator already holds — e.g. bought top-ups. Never moved. */
+const HELD = 37.5;
 
 /** Billing anchor day 15 — an ordinary long-standing account. */
 const ANCHOR_15 = new Date("2025-01-15T09:00:00.000Z");
@@ -148,7 +134,7 @@ async function deliver(eventId: string, priceId: string) {
   expect(res.status).toBe(200);
 }
 
-function seed(plan: "PRO" | "MAX") {
+async function seed(plan: "FREE" | "PRO" | "MAX") {
   fp.seedUser({
     id: USER_ID,
     plan,
@@ -158,6 +144,7 @@ function seed(plan: "PRO" | "MAX") {
   // `stripeCustomerId` is not part of `FakeUserRow`; the route's customer
   // lookup is the only thing that reads it.
   (fp.users.get(USER_ID) as unknown as MutableUser).stripeCustomerId = CUSTOMER;
+  await fp.client.creditAccount.create({ data: { userId: USER_ID, balanceCredits: HELD } });
 }
 
 async function balance(): Promise<number> {
@@ -165,61 +152,69 @@ async function balance(): Promise<number> {
   return acct?.balanceCredits.toNumber() ?? 0;
 }
 
-function grantEntries() {
+function ledgerRows() {
   return [...fp.ledgerEntries.values()].filter((e) => e.userId === USER_ID);
 }
 
-beforeEach(() => {
+function cycleRows() {
+  return [...fp.cycleEvents.values()].filter((e) => e.userId === USER_ID);
+}
+
+function plan(): unknown {
+  return (fp.users.get(USER_ID) as unknown as MutableUser).plan;
+}
+
+beforeEach(async () => {
   vi.clearAllMocks();
   process.env.STRIPE_WEBHOOK_SECRET = "whsec_test";
   fp.reset();
-  seed("PRO");
 });
 
-describe("customer.subscription.updated — PRO → MAX", () => {
-  it("grants the DIFFERENCE, not MAX's allotment on top of PRO's", async () => {
+describe("plan activation posts no credits (owner, 2026-10-23)", () => {
+  it.each(["PRO", "MAX"] as const)(
+    "a %s activation with a positive balance writes 0 GRANT ledger rows and 0 CreditCycleEvent GRANT rows",
+    async (target) => {
+      await seed("FREE");
+
+      await deliver(`evt_${target}`, target === "PRO" ? "price_pro" : "price_max");
+
+      expect(plan()).toBe(target);
+      expect(ledgerRows().filter((e) => e.type === "GRANT")).toHaveLength(0);
+      expect(cycleRows().filter((e) => e.kind === "GRANT")).toHaveLength(0);
+      expect(await balance()).toBe(HELD);
+    },
+  );
+
+  it("PRO → MAX mid-cycle writes no PLAN_UPGRADE entry, and no entry at all", async () => {
+    await seed("PRO");
     await deliver("evt_pro", "price_pro");
-    expect(await balance()).toBe(PRO_CREDITS);
 
     // Stripe swaps the item in place (lib/stripe/live-plan-change.ts) and fires
     // `updated` carrying the MAX price.
     await deliver("evt_upgrade", "price_max");
 
-    expect(await balance()).toBe(MAX_CREDITS);
-    const entries = grantEntries();
-    expect(entries).toHaveLength(2);
-    const topup = entries.find((e) => e.refType === "PLAN_UPGRADE")!;
-    // `Number(...)`: the fake's raw row holds a plain number; only rows read back
-    // THROUGH a delegate are wrapped as `Prisma.Decimal`.
-    expect(Number(topup.amountCredits)).toBe(MAX_CREDITS - PRO_CREDITS);
+    expect(plan()).toBe("MAX");
+    expect(ledgerRows().filter((e) => e.refType === "PLAN_UPGRADE")).toHaveLength(0);
+    expect(ledgerRows()).toHaveLength(0);
+    expect(cycleRows()).toHaveLength(0);
+    expect(await balance()).toBe(HELD);
   });
 
-  it("REDELIVERY: the same event id three times grants exactly once", async () => {
-    await deliver("evt_pro", "price_pro");
-
+  it("REDELIVERY: the same upgrade event three times still writes nothing", async () => {
+    await seed("PRO");
     for (let i = 0; i < 3; i++) await deliver("evt_upgrade", "price_max");
 
-    expect(await balance()).toBe(MAX_CREDITS);
-    expect(grantEntries()).toHaveLength(2);
-  });
-
-  it("a SAME-PLAN update (card change, renewal date change) grants nothing", async () => {
-    await deliver("evt_pro", "price_pro");
-    await deliver("evt_noop", "price_pro");
-
-    expect(await balance()).toBe(PRO_CREDITS);
-    expect(grantEntries()).toHaveLength(1);
+    expect(ledgerRows()).toHaveLength(0);
+    expect(cycleRows()).toHaveLength(0);
+    expect(await balance()).toBe(HELD);
   });
 
   it("a DOWNGRADE claws nothing back and the balance survives", async () => {
-    fp.reset();
-    seed("MAX");
-    await deliver("evt_max", "price_max");
-    expect(await balance()).toBe(MAX_CREDITS);
-
+    await seed("MAX");
     await deliver("evt_down", "price_pro");
 
-    expect(await balance()).toBe(MAX_CREDITS);
-    expect(grantEntries()).toHaveLength(1);
+    expect(plan()).toBe("PRO");
+    expect(ledgerRows()).toHaveLength(0);
+    expect(await balance()).toBe(HELD);
   });
 });

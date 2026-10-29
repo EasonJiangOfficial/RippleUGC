@@ -60,6 +60,18 @@ describe("creator withdraw is a third cancel cause, not a timeout reskin", () =>
     expect(notify.calls[0].skipEmail).toBe(true);
   });
 
+  it("a withdrawal that refunded nothing is titled 'Edit request withdrawn' with no credit clause", async () => {
+    await notifyCreatorRequestCancelled("er_1", "u_creator", 0, "CREATOR");
+    expect(notify.calls[0].title).toBe("Edit request withdrawn");
+    expect(notify.calls[0].body).toBe("You withdrew this request before any editor claimed it.");
+    expect(notify.calls[0].body).not.toMatch(/credit/i);
+  });
+
+  it("a withdrawal that refunded credits keeps 'and refunded' in the title", async () => {
+    await notifyCreatorRequestCancelled("er_1", "u_creator", 4, "CREATOR");
+    expect(notify.calls[0].title).toBe("Edit request withdrawn, and refunded");
+  });
+
   it("the CREATOR email is a withdraw receipt, not a missed-claim apology", () => {
     const mail = buildCreatorRequestCancelledEmail({
       creatorName: "Ada",

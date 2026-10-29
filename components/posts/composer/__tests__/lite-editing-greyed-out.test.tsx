@@ -117,24 +117,20 @@ describe("① LITE sees the control, DISABLED — it is never hidden", () => {
 });
 
 describe("② the reason is on the page, with a way to fix it", () => {
-  it("names CREDITS as the reason, in plain words and without a hover", () => {
+  it("says editing comes with Pro and Max, with no credit figure and without a hover", () => {
+    // 2026-10-23: editing is INCLUDED in Pro and Max, so the plan gate no
+    // longer prices an edit or mentions credits.
     renderStep(LITE_GATE);
     const notice = screen.getByTestId("composer-assets-refusal");
-    expect(notice).toHaveTextContent(/Editing requests are on Pro and Max/i);
-    expect(notice).toHaveTextContent(
-      /costs 4 credits, and your plan doesn't include credits/i,
-    );
+    expect(notice).toHaveTextContent("Editing comes with Pro and Max.");
+    expect(notice.textContent).not.toMatch(/credit/i);
     // No `title=` anywhere: a tooltip-only explanation is unreadable on a phone.
     expect(notice.querySelector("[title]")).toBeNull();
   });
 
-  it("⛳ quotes the gate's number rather than a hardcoded 4", () => {
-    // `EDIT` is 4 credits today (lib/credits/rates.ts). A literal here would go
-    // stale silently the first time that table moves.
+  it("⛳ never prints a gate price, whatever the gate carries", () => {
     renderStep({ ...LITE_GATE, requiredCredits: 9 });
-    expect(screen.getByTestId("composer-assets-refusal")).toHaveTextContent(
-      /costs 9 credits/i,
-    );
+    expect(screen.getByTestId("composer-assets-refusal").textContent).not.toMatch(/\d+ credits/);
   });
 
   it("carries a reachable upgrade action", () => {
@@ -206,20 +202,18 @@ describe("④ REGRESSION GUARD — the paying tiers are untouched", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("uses the current gate price and keeps the unclaimed refund window", () => {
+  it("carries no price line, and keeps the unclaimed claim window without its refund clause", () => {
     renderStep({ ...PRO_GATE, requiredCredits: 1 });
     const block = screen.getByTestId("composer-auto-edit-block");
-    expect(block).toHaveTextContent("Sending to editors costs 1 credit. Planning itself is free.");
+    expect(block.textContent).not.toMatch(/credit/i);
     expect(block).not.toHaveTextContent("when the post is scheduled");
-    expect(block).toHaveTextContent("If no editor takes it within 24 hours, it is cancelled and your credits come back.");
+    expect(block).toHaveTextContent("If no editor takes it within 24 hours, it is cancelled.");
   });
 
-  it("MAX sees the send-time credit price, not a scheduling charge", () => {
+  it("MAX gets a live toggle and no standing credit sentence", () => {
     renderStep({ ...PRO_GATE, plan: "MAX" });
     expect(toggle()).toBeEnabled();
-    expect(screen.getByTestId("composer-auto-edit-block")).toHaveTextContent(
-      /Sending to editors costs 4 credits\. Planning itself is free\./i,
-    );
+    expect(screen.getByTestId("composer-auto-edit-block").textContent).not.toMatch(/credit/i);
   });
 });
 

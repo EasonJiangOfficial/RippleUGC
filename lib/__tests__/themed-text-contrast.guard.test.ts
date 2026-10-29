@@ -123,15 +123,8 @@ const KNOWN_UNFIXED: ReadonlyArray<{ file: string; match: string; why: string }>
   // hue change. White on it measures 12.4:1, against the 2.19:1 this entry
   // was recording. The defect is gone rather than re-homed.
   //
-  // ⚠️ THE SECOND ENTRY BELOW IS STILL REAL. Same missing pairing, different
-  // file, and `components/pricing/EarningsFlow.tsx` is a landing surface too —
-  // it is next on the same audit (C3, the quiz's ground) and this entry comes
-  // out when that lands, not before.
-  // TODO(contrast): same defect, and this one is that flow's ONLY forward CTA —
-  // owner-facing symptom: in dark mode the earnings-calculator's single "next"
-  // button goes blank on hover, so a creator hovering it sees an empty blue
-  // slab. Same missing token; file is outside this sweep's ownership.
-  { file: "components/pricing/EarningsFlow.tsx", match: "hover:bg-[var(--color-primary-hover)]", why: "accent-fill hover pairing; needs --accent-fill-hover" },
+  // The second entry (components/pricing/EarningsFlow.tsx) came out with the
+  // file: the typeform is deleted (2026-10-23 ruling).
 ];
 
 /**

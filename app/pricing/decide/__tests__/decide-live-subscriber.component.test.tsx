@@ -2,7 +2,8 @@
 /**
  * ═══ THE MERGE-DAY BLOCKER, ASSERTED FROM THE SCREEN ══════════════════════
  *
- * `/pricing/decide` posts to `/api/pricing/decision/{pro,max}` (Lite is off sale since 2026-10-21). All three
+ * `/pricing/decide` posts to `/api/pricing/decision/{lite,pro,max}` (Lite is
+ * sold again, 2026-10-23 ruling: "make sure lite plan is still a thing"). All three
  * routes used to answer a live subscriber with `409 "Already subscribed"`, and
  * this page turned that into `router.replace("/dashboard")`. So every one of
  * the 38 still-subscribed merge-day users, and the 24 Creator Catalyst members
@@ -34,26 +35,6 @@ vi.mock("next-auth/react", () => ({ signOut: vi.fn() }));
 
 import PricingDecidePage from "@/app/pricing/decide/page";
 
-function seedAnswers() {
-  window.localStorage.setItem(
-    "ripple.earnings.answers",
-    JSON.stringify({
-      // ⬅️ v2 (2026-09-03): the stored answer set carries BOTH halves of the
-      // form now, and `readAnswers()` rejects a payload missing either -
-      // that rejection IS the "has this visitor finished?" predicate this
-      // page gates on, so a v1 fixture correctly means "run the form".
-      v: 2,
-      needs: { posted: 150, edited: 0, boosted: 0, deals: 2 },
-      answers: {
-        videosPerDay: 5,
-        basePayPerVideo: 25,
-        minutesPerLeg: { ideate: 10, film: 10, edit: 15, post: 10 },
-      },
-      answeredAt: new Date().toISOString(),
-    }),
-  );
-}
-
 /** GET /api/user/plan, plus whatever the decision POST should answer. */
 function stubFetch(opts: {
   hasLiveSubscription: boolean;
@@ -81,7 +62,6 @@ beforeEach(() => {
   mockReplace.mockReset();
   searchParamsRef.current = new URLSearchParams("");
   window.localStorage.clear();
-  seedAnswers();
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -118,10 +98,12 @@ describe("/pricing/decide serves a live subscriber instead of bouncing them", ()
     });
     render(<PricingDecidePage />);
 
-    // ⬅️ 2026-10-21: the step down is to Pro now; Lite is off sale.
+    // SPEC CHANGE 2026-10-23 (owner: "make sure lite plan is still a thing"):
+    // this asserted there was NO Lite button, because Lite was off sale
+    // (2026-10-21). The step down to Lite is offered again, as "Downgrade".
     const pro = await screen.findByRole("button", { name: "Downgrade to Pro" });
+    expect(screen.getByRole("button", { name: "Downgrade to Lite" })).toBeTruthy();
     await userEvent.click(pro);
-    expect(screen.queryByRole("button", { name: /lite/i })).toBeNull();
 
     await waitFor(() =>
       expect(screen.getByText(/Changing to a smaller plan happens in billing/)).toBeTruthy(),

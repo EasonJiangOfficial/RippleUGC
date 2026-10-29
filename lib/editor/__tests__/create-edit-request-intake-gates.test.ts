@@ -33,6 +33,12 @@ vi.mock("@/lib/prisma", () => ({
     return fakeRef.client;
   },
 }));
+// Included monthly edits (2026-10-23). 0 left = every video is paid, which is
+// the money this suite asserts. The real count is proven on Postgres in
+// lib/editor/__tests__/monthly-edit-budget.db.test.ts.
+vi.mock("@/lib/editor/monthly-edit-budget", () => ({
+  remainingMonthlyEdits: vi.fn(async () => 0),
+}));
 vi.mock("@/lib/notification-service", () => ({
   createNotification: vi.fn(async () => ({ ok: true, notificationId: "n1" })),
 }));

@@ -214,6 +214,7 @@ describe("worker — no cron is registered inside another cron's callback (#76)"
     // Swello crons, boosted-campaign-charges, partner-analytics-refresh and the
     // four boosted-{youtube,instagram,tiktok,facebook}-refresh crons are gone.
     // 50 -> 51 (owner 2026-10-22): the hourly housekeeping daily-target-reminders sweep.
-    expect(sites.length).toBe(51);
+    // 51 -> 50 (owner 2026-10-23): credit-cycle-rollover unregistered (plans grant no credits).
+    expect(sites.length).toBe(50);
   });
 });

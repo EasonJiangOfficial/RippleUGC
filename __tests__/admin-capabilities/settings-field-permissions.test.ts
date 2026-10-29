@@ -232,6 +232,9 @@ describe("null round-trips on both paths", () => {
     ["brandCalendlyUrl", "settings.security"],
     ["partnerCallBookingUrl", "settings.security"],
     ["opsAlertEmails", "settings.security"],
+    // 2026-10-23: null = unlimited included edits.
+    ["proMonthlyEditLimit", "settings.payouts"],
+    ["maxMonthlyEditLimit", "settings.payouts"],
   ] as const;
 
   it.each(NULLABLE)("%s: a holder writes null, a non-holder has the key REMOVED", async (key, grant) => {

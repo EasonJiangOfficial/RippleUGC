@@ -52,8 +52,12 @@ it("covers every actual active cron registration, including delegated and per-se
   // crons, boosted-campaign-charges, partner-analytics-refresh and the four
   // boosted-{youtube,instagram,tiktok,facebook}-refresh crons are unregistered.
   // 53 -> 54 (owner 2026-10-22): the hourly daily-target-reminders sweep.
-  expect(found).toHaveLength(54);
+  // 54 -> 53 (SPEC CHANGE, owner 2026-10-23: "Don't offer any credits."):
+  // credit-cycle-rollover is unregistered.
+  expect(found).toHaveLength(53);
   expect(found).not.toContain("portfolio-lifecycle-sweep"); // Explicitly unhosted product.
+  expect(found).not.toContain("credit-cycle-rollover");
+  expect(Object.keys(CRON_REGISTRY)).not.toContain("credit-cycle-rollover");
 });
 
 it("delegated fire-and-forget jobs acquire their observation context before yielding", () => {

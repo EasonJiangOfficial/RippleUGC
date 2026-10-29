@@ -20,13 +20,9 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "fs";
 import { join } from "path";
 
-/**
- * Every route under app/api/pricing/decision that touches subscription state.
- * `lite` left this list on 2026-10-21: LITE is off sale and that route now
- * refuses every request before reading any subscription (see
- * app/api/pricing/decision/__tests__/lite.test.ts).
- */
-const DECISION_ROUTES = ["free", "pro", "max"] as const;
+// SPEC CHANGE 2026-10-23: Lite is sold again, so the lite route rejoins the list.
+/** Every route under app/api/pricing/decision that touches subscription state. */
+const DECISION_ROUTES = ["free", "lite", "pro", "max"] as const;
 
 function source(name: string): string {
   return readFileSync(
@@ -42,7 +38,7 @@ function code(src: string): string {
 
 describe("the pricing-decision routes share one subscription check", () => {
   it("covers every decision route on disk", () => {
-    expect(DECISION_ROUTES.length).toBe(3);
+    expect(DECISION_ROUTES.length).toBe(4);
     for (const name of DECISION_ROUTES) {
       expect(source(name).length).toBeGreaterThan(0);
     }

@@ -76,15 +76,16 @@ describe("the pool hold's copy is true on BOTH exits, not just the happy one", (
     }
   });
 
-  it("names the TIMEOUT exit — refund, and the post goes out as it stands", () => {
-    // Both halves, because a creator told only about the refund would still
-    // not know their post is now going out.
+  // 2026-10-23 ruling: Pro and Max include monthly edits, so most held edits
+  // charged nothing and a static "credits come back" would be false. The hold
+  // names the timeout exit (the post goes out as it stands) and no refund.
+  it("names the TIMEOUT exit — the post goes out as it stands, no refund promise", () => {
     for (const copy of [
       EDITOR_HOLD_OPEN_REQUEST_REASON,
       EDITOR_HOLD_OPEN_REQUEST_EXPLANATION,
     ]) {
       expect(copy).toMatch(/if no editor finishes it/);
-      expect(copy).toMatch(/credits come back/);
+      expect(copy).not.toMatch(/credit/i);
       expect(copy).toMatch(/publishes as it (stands|is)/);
     }
   });

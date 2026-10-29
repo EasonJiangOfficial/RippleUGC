@@ -55,7 +55,8 @@ describe("metered (PRO/MAX)", () => {
   it("shows the balance and the top-up action", () => {
     render(<SidebarCredits balance={METERED} />);
     expect(screen.getByTestId("sidebar-credits-amount").textContent).toBe("142 credits");
-    expect(screen.getByTestId("sidebar-credits-topup")).toBeTruthy();
+    // The chip is "Credits {n}" plus "Get more".
+    expect(screen.getByTestId("sidebar-credits-topup").textContent).toBe("Get more");
   });
 
   /**
@@ -96,6 +97,23 @@ describe("metered (PRO/MAX)", () => {
     },
   );
 
+  // ui-F1: a Pro / Max month with included edits left and nothing bought is
+  // not a credit wall: no "0 credits", no Low, no Get more.
+  it("renders nothing at a 0 balance while the plan covers the next edit", () => {
+    const { container } = render(
+      <SidebarCredits balance={{ ...METERED, balanceCredits: 0, nextEditNeedsCredits: false }} />,
+    );
+    expect(container.innerHTML).toBe("");
+  });
+
+  it("still shows a 0 balance once the month's included edits are used", () => {
+    render(
+      <SidebarCredits balance={{ ...METERED, balanceCredits: 0, nextEditNeedsCredits: true, lowBalance: true }} />,
+    );
+    expect(screen.getByTestId("sidebar-credits-amount").textContent).toBe("0 credits");
+    expect(screen.getByTestId("sidebar-credits-status").textContent).toBe("Low");
+  });
+
   it("uses the singular for exactly one credit", () => {
     render(<SidebarCredits balance={{ ...METERED, balanceCredits: 1, lowBalance: true }} />);
     expect(screen.getByTestId("sidebar-credits-amount").textContent).toBe("1 credit");
@@ -112,6 +130,12 @@ describe("metered (PRO/MAX)", () => {
     // work that still could not be scheduled. Same rule as CreditBalanceCard.
     render(<SidebarCredits balance={{ ...METERED, accountStatus: "FROZEN" }} />);
     expect(screen.getByTestId("sidebar-credits-status").textContent).toBe("On hold");
+    expect(screen.queryByTestId("sidebar-credits-topup")).toBeNull();
+  });
+
+  it("a paused plan keeps its balance but is NOT offered more credits", () => {
+    render(<SidebarCredits balance={{ ...METERED, editingPaused: true }} />);
+    expect(screen.getByTestId("sidebar-credits-amount").textContent).toBe("142 credits");
     expect(screen.queryByTestId("sidebar-credits-topup")).toBeNull();
   });
 
@@ -212,22 +236,20 @@ describe("metered (PRO/MAX)", () => {
 describe("unlimited (ADMIN)", () => {
   const UNLIMITED: CreditBalanceView = { metered: false, unlimited: true, plan: "ADMIN" };
 
-  // This used to assert the admin readout "sells nothing". The owner reversed
-  // that: *"there should be a buy credits button that goes to a page where I
-  // can buy credits"* — an admin runs the marketplace and still buys packages,
-  // even though their own posting is never charged. What has NOT changed is
-  // the no-synthesised-number rule: the API sends no numeric field here.
-  it("says Unlimited, invents NO number, and offers a top-up", () => {
+  // ⬅️ REVERSED 2026-10-23 (owner: "Just offer editing services for Pro and
+  // Max. Don't offer any credits."). The admin readout used to say
+  // "Unlimited. Included for admins." with a "Get more credits" link. The
+  // credit chip is for creators who can buy packs, so an admin sees nothing.
+  it("renders nothing: no Unlimited word, no number, no top-up", () => {
     const { container } = render(<SidebarCredits balance={UNLIMITED} />);
-    expect(screen.getByTestId("sidebar-credits-amount").textContent).toBe("Unlimited");
-    expect(container.textContent ?? "").not.toMatch(/\d/);
-    expect(screen.getByTestId("sidebar-credits-topup")).toBeInTheDocument();
-    // ⬅️ 2026-08-31: the decorative full bar is gone too. It existed only to
-    // keep this branch symmetric with the metered meter beside it, and that
-    // meter was removed by the owner's "no ceiling cap" ruling. A lone full bar
-    // under the word "Unlimited" measures nothing.
-    expect(screen.queryByTestId("sidebar-credits-meter")).toBeNull();
-    expect(screen.queryByTestId("sidebar-credits-meter-unlimited")).toBeNull();
+    expect(container).toBeEmptyDOMElement();
+    expect(screen.queryByTestId("sidebar-credits-topup")).toBeNull();
+    expect(container.textContent ?? "").not.toMatch(/unlimited|included for admins/i);
+  });
+
+  it("renders nothing collapsed either", () => {
+    const { container } = render(<SidebarCredits balance={UNLIMITED} collapsed />);
+    expect(container).toBeEmptyDOMElement();
   });
 });
 

@@ -5,6 +5,9 @@
  * that never held money, and blinding for one that just downgraded with a
  * leftover balance. The fix is a notification at the transition — not a LITE
  * credit UI.
+ *
+ * Since 2026-10-23 no plan grants credits, so a held balance is purchased
+ * credits. They spend again on Pro or Max, and the link goes to Billing.
  */
 import { prisma } from "@/lib/prisma";
 import { createNotification } from "@/lib/notification-service";
@@ -27,9 +30,10 @@ export async function notifyHeldCreditsOnUnmeteredPlan(
     type: "CREDITS_HELD",
     title: "Your credits are held",
     body:
-      `${balance} credit${balance === 1 ? "" : "s"} remain on this account but ` +
-      `cannot be spent on ${plan}. See Billing for details or contact support about older credits.`,
-    linkUrl: "/credits",
+      balance === 1
+        ? "1 credit stays on your account. It works again on Pro or Max."
+        : `${balance} credits stay on your account. They work again on Pro or Max.`,
+    linkUrl: "/billing",
     dedupeKey: `credits-held-unmetered:${userId}:${plan}:${cycleKey}`,
   });
 }

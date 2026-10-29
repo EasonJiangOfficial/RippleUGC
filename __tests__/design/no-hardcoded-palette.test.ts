@@ -305,8 +305,6 @@ const NOT_YET_CONVERTED = [
   "components/onboarding/StepCampaign.tsx",
   "components/portfolio/FormSteps.tsx",
   "components/posts/InspirationPickerPanel.tsx",
-  // TODO(contrast): the earnings calculator’s ONLY forward CTA loses its label on hover in Night
-  "components/pricing/EarningsFlow.tsx",
   // TODO(contrast): the brand-colour preview swatch loses its edge when the chosen colour is light
   "components/settings/BrandSettingsSections.tsx",
   // TODO(contrast): mirrored copy of the same swatch defect — fix both together

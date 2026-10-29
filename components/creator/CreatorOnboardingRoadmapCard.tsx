@@ -410,7 +410,7 @@ export function CreatorOnboardingRoadmapCard({
                               the Boosted partner's account-connection call
                               (boosted posting ended 2026-10-21). A creator
                               connects their own accounts from the Start link. */}
-                          {state !== "done" && step.id !== "credits" && !(step.id === "discord" && roadmap.discord) && (
+                          {state !== "done" && !(step.id === "discord" && roadmap.discord) && (
                             <StepActionLink
                               step={step}
                               roadmap={roadmap}

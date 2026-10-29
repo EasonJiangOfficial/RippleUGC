@@ -47,11 +47,13 @@ import { ComposerAssetsStep } from "@/components/posts/composer/ComposerAssetsSt
 import { evaluateEditRequestReadiness } from "@/lib/editor/ingredients";
 import {
   CREATOR_REQUEST_STATE_META,
+  creatorRequestLabel,
   credits,
   isEditRequestLate,
   shortDate,
 } from "@/lib/editor/creator-request-state-meta";
 import { LateChoiceCard } from "@/components/editing/LateChoiceCard";
+import { paidEditCost } from "@/components/editing/edit-request-dto";
 import type {
   CreatorRequestDto,
   CreatorRequestStateDto,
@@ -169,12 +171,21 @@ export function PostEditRequestPanel({
 }: PostEditRequestPanelProps) {
   const [composerOpen, setComposerOpen] = useState(initialComposerOpen);
 
+  const editCost = paidEditCost(gate, videoCount);
   // THE ONE PREDICATE — the same function the create route runs.
   const readiness = evaluateEditRequestReadiness({
     planEligible: gate?.planEligible ?? false,
     creditMetered: gate?.creditMetered ?? false,
     balanceCredits: gate?.balanceCredits ?? 0,
-    requiredCredits: (gate?.requiredCredits ?? 0) * videoCount,
+    // ONLY THE PAID UNITS ARE PRICED (2026-10-23). Editing is included in Pro
+    // and Max, so a send inside the month's allowance costs 0 and cannot be
+    // short of credits; past it, the shortfall is the MONTHLY_EDIT_LIMIT wall.
+    // The predicate takes the PER-VIDEO price plus the count and allowance, and
+    // works out the paid units itself (the server runs the same call).
+    requiredCredits: gate?.requiredCredits ?? 0,
+    videoCount,
+    monthlyEditsRemaining: gate?.monthlyEditsRemaining,
+    editingPaused: gate?.editingPaused,
     // The free trial's subsidised-edit budget. `?? null` covers BOTH "the gate
     // has not landed yet" and "an older bundle parsed a response without the
     // field" — and null means "do not block", so this can never be the reason
@@ -188,7 +199,7 @@ export function PostEditRequestPanel({
     // "on with an empty tray" and "material with it off".
     autoEdit,
   });
-  const blockedOnCredits = readiness.blockers.includes("INSUFFICIENT_CREDITS");
+  const blockedOnCredits = readiness.blockers.includes("MONTHLY_EDIT_LIMIT");
 
   /**
    * ⛳ THE SUBMIT LABEL — IT NAMES THE PRICE (owner, 2026-08-08: *"the button at
@@ -220,9 +231,12 @@ export function PostEditRequestPanel({
    *    the post, this label MUST become the sum; a button that quotes 4 while
    *    debiting 6 is the failure this note exists to prevent.
    */
+  // The price rides the button ONLY when this send goes past the month's
+  // included edits AND the balance covers it. Inside the allowance there is no
+  // figure; short of credits the refusal below carries the wall instead.
   const submitLabel =
-    gate?.creditMetered && gate.requiredCredits > 0
-      ? `Send to editors · ${credits(gate.requiredCredits * videoCount)}`
+    gate?.creditMetered && editCost > 0 && gate.balanceCredits >= editCost
+      ? `Send to editors · ${credits(editCost)}`
       : "Send to editors";
   /**
    * ⚠️ THE ONE RULE THIS SURFACE ADDS ON TOP OF THE SHARED PREDICATE.
@@ -293,7 +307,7 @@ export function PostEditRequestPanel({
               shipped page is wrong. Caught by a screenshot on the sibling copy
               in ComposerAssetsStep; fixed identically here. */}
           <p className="text-body-sm text-themed leading-relaxed">
-            {`Having an editor cut this costs ${gate.requiredCredits} credits, and your plan doesn't include credits. Planning and posting this video yourself carries on as normal.`}
+            {"Editing comes with Pro and Max."}
           </p>
           <a
             href="/pricing"
@@ -406,17 +420,6 @@ export function PostEditRequestPanel({
                 >
                   Cancel
                 </button>
-                {/* The BALANCE context, beside the price ON the button. Owner,
-                    2026-08-08: "the button at the bottom should tell me how much
-                    credits it costs." The cost moved onto the control itself;
-                    what is left here is what a bare number cannot say — how much
-                    is left afterwards. Q8: never rendered for a non-metered
-                    plan, which is why it stays inside the same guard. */}
-                {gate?.creditMetered && (
-                  <span className="ms-auto text-caption text-themed-dim">
-                    {credits(gate.balanceCredits)} left
-                  </span>
-                )}
               </div>
             </div>
           )}
@@ -540,7 +543,7 @@ export function CreatorRequestStatePanel({
       <div className="flex items-center gap-2 mb-1.5">
         <div className={`w-[7px] h-[7px] shrink-0 bg-current ${meta.tone}`} />
         <span className={`text-micro font-mono uppercase ${meta.tone}`}>
-          {meta.label}
+          {creatorRequestLabel(request)}
         </span>
       </div>
       <p className="text-body-sm text-themed leading-relaxed">{meta.note(request)}</p>
@@ -561,7 +564,7 @@ export function CreatorRequestStatePanel({
             Re-offered once after being abandoned
           </span>
         )}
-        {request.refundedAt && (
+        {request.refundedAt && request.creditsCharged > 0 && (
           <span className="inline-flex items-center gap-1 text-[var(--color-success)]">
             <Coins className="w-3 h-3" />
             Refunded
@@ -599,6 +602,7 @@ export function CreatorRequestStatePanel({
         <LateChoiceCard
           requestId={request.id}
           deliveryDeadlineAt={request.deliveryDeadlineAt}
+          creditsCharged={request.creditsCharged}
           disabled={busy}
           onDone={onLateChoiceDone}
         />
@@ -614,7 +618,7 @@ export function CreatorRequestStatePanel({
             className="mt-3 inline-flex items-center gap-1.5 text-caption font-medium text-themed-dim hover:text-[var(--color-danger)] disabled:opacity-50"
           >
             <Trash2 className="w-3.5 h-3.5" />
-            Withdraw and refund
+            {request.creditsCharged > 0 ? "Withdraw and refund" : "Withdraw"}
           </button>
         ) : !canMutate ? (
           <span

@@ -224,7 +224,6 @@ const finishedRoadmap = buildCreatorOnboardingRoadmap({
   // might need to make more steps on onboarding for some of these"* —
   // `credits.mp4`, `finances.mp4`). "Finished" has to keep meaning finished, or
   // the bounce cases below assert nothing.
-  creditsVisited: true,
   financesVisited: true,
 });
 
@@ -427,8 +426,7 @@ describe("AppLayout — onboarding-completion bounce", () => {
       inspirationVisited: true,
       // ⛳ ADDED 2026-09-05, same reason as the line above: the SKIPPED discord
       // step has to be the ONLY thing outstanding.
-      creditsVisited: true,
-      financesVisited: true,
+          financesVisited: true,
       discordJoinConfigured: false,
       discordJoined: false,
     });

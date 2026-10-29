@@ -138,7 +138,6 @@ import {
   type CreatorTrialGrantDecision,
   type CreatorTrialGrantUser,
 } from "@/lib/plan/creator-trial-grant";
-import { grantTrialCredits } from "@/lib/credits";
 import { isV1MigrationPayer } from "@/lib/plan/v1-migration-notice";
 import { TRIAL_DURATION_MS } from "@/lib/stripe";
 
@@ -282,32 +281,11 @@ export interface MigrationSummary {
 /**
  * Run the sweep. `apply: false` (the default everywhere this is called from
  * `main`) reports the plan and writes nothing.
+ *
+ * SPEC CHANGE 2026-10-23: plans and trials grant no credits ("Don't offer any
+ * credits"), so the sweep stamps the trial and funds nothing. The old
+ * fundTrial -> grantTrialCredits leg (owner, 2026-08-31) is retired.
  */
-/**
- * FUND A TRIAL THIS SWEEP JUST STARTED. Owner, 2026-08-31: *"but still issue
- * credits"*.
- *
- * Both write legs below stamp a live `trialEndsAt`, so both of them start a
- * trial and both owe the same 27.5 credits a fresh registration gets — a
- * migrated V1 creator must not land on a MAX entitlement with no money in it.
- *
- * ⚠️ CALLED ONLY AFTER A WRITE ACTUALLY LANDED (`count === 1`). A row that lost
- * the compare-and-set was already funded by whoever won it; granting on a
- * raced row would be the one way this sweep could pay twice for one trial.
- * `grantTrialCredits` is itself idempotent on the credit account for its whole
- * lifetime, so the two guards agree rather than one covering for the other.
- *
- * BEST-EFFORT: a migration that dies on one credit write leaves the cohort
- * half-marked, which is worse than a creator who needs one adjust.
- */
-async function fundTrial(userId: string): Promise<void> {
-  try {
-    await grantTrialCredits(userId);
-  } catch (err) {
-    console.error(`[migrate-trial] credit grant failed for ${userId}:`, err);
-  }
-}
-
 export async function runTrialMigration(
   db: MigrationPrisma,
   { apply, now = new Date() }: { apply: boolean; now?: Date },
@@ -336,10 +314,8 @@ export async function runTrialMigration(
         where: { id: row.candidate.id, creatorTrialGrantedAt: null },
         data: { trialEndsAt: row.decision.trialEndsAt, creatorTrialGrantedAt: now },
       });
-      if (res.count === 1) {
-        written++;
-        await fundTrial(row.candidate.id);
-      } else racedAndSkipped++;
+      if (res.count === 1) written++;
+      else racedAndSkipped++;
     } else if (!isLegacyPayer(row.candidate)) {
       // ─── (2) THE TRIAL FLAG — non-payers keep their existing trialEndsAt ──
       // An existing date is left alone (CAS on the grant column). A NULL
@@ -374,10 +350,7 @@ export async function runTrialMigration(
               data: { creatorTrialGrantedAt: now },
             },
       );
-      if (flag.count === 1) {
-        flagged++;
-        await fundTrial(row.candidate.id);
-      }
+      if (flag.count === 1) flagged++;
     }
 
     // ─── (3) THE COHORT MARKER — for EVERY candidate ────────────────────────
