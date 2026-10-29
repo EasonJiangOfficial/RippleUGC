@@ -21,6 +21,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { NotebookPen } from "lucide-react";
+import { SelectField } from "@/components/ui/SelectField";
 
 interface MemberCommunityOrg {
   orgId: string;
@@ -91,7 +92,12 @@ export function MyProgressLogCard() {
       const res = await fetch("/api/community/member/progress-log", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(communities.length > 1 ? { body, orgId } : { body }),
+        // The picker shows the first community until one is picked, so post to
+        // that one too: an untouched picker used to send orgId "" and the
+        // server refused it ("pick a community") for a member of 2+.
+        body: JSON.stringify(
+          communities.length > 1 ? { body, orgId: orgId || communities[0].orgId } : { body },
+        ),
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({ error: "" }));
@@ -104,7 +110,7 @@ export function MyProgressLogCard() {
     } finally {
       setSaving(false);
     }
-  }, [draft, saving, communities.length, orgId, load]);
+  }, [draft, saving, communities, orgId, load]);
 
   const update = useCallback(async () => {
     if (!todayEntry || saving) return;
@@ -148,19 +154,14 @@ export function MyProgressLogCard() {
             <label htmlFor="progress-log-community" className="text-xs text-themed-dim">
               Community
             </label>
-            <select
+            <SelectField
               id="progress-log-community"
               aria-label="Community"
               value={orgId || communities[0]?.orgId}
-              onChange={(e) => setOrgId(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-themed bg-transparent px-2 py-1.5 text-sm text-themed"
-            >
-              {communities.map((c) => (
-                <option key={c.orgId} value={c.orgId}>
-                  {c.orgName}
-                </option>
-              ))}
-            </select>
+              onValueChange={setOrgId}
+              options={communities.map((c) => ({ value: c.orgId, label: c.orgName }))}
+              className="mt-1"
+            />
           </div>
         )}
 

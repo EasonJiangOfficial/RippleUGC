@@ -19,6 +19,12 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 import { statusDotColors } from "@/lib/org/member-statuses";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import {
+  closeOptions,
+  openOptions,
+  pickOption,
+  selectedText,
+} from "@/__tests__/helpers/select-field";
 
 vi.mock("framer-motion", () => {
   const React = require("react");
@@ -191,14 +197,19 @@ describe("CommunityCreatorsPage · member status in the Tracker's Notes dropdown
     render(<CommunityCreatorsPage />);
     await openTrackerNotes();
 
-    const select = (await screen.findByRole("combobox", {
+    const select = await screen.findByRole("combobox", {
       name: /set status for alice/i,
-    })) as HTMLSelectElement;
+    });
 
-    // Dropdown: No status + the two org definitions, preselected to current.
-    const labels = Array.from(select.options).map((o) => o.textContent);
-    expect(labels).toEqual(["No status", "Onboarding", "Active"]);
-    expect(select.value).toBe("s1");
+    // Dropdown: No status + the two org definitions, preselected to current
+    // (s1). The standard dropdown (owner 2026-10-29): open, then read.
+    expect(selectedText(select)).toBe("Onboarding");
+    const items = openOptions(select);
+    expect(items.map((o) => o.textContent)).toEqual(["No status", "Onboarding", "Active"]);
+    expect(items.find((o) => o.getAttribute("data-state") === "checked")?.textContent).toBe(
+      "Onboarding",
+    );
+    closeOptions();
 
     // Pill: label + colored dot driven by the org-defined hex.
     const pill = screen.getByTitle("Onboarding");
@@ -223,7 +234,7 @@ describe("CommunityCreatorsPage · member status in the Tracker's Notes dropdown
     const select = await screen.findByRole("combobox", {
       name: /set status for alice/i,
     });
-    fireEvent.change(select, { target: { value: "s2" } });
+    await pickOption(select, "Active"); // s2
 
     await waitFor(() => expect(patchCalls).toHaveLength(1));
     expect(patchCalls[0].url).toBe(
@@ -246,7 +257,7 @@ describe("CommunityCreatorsPage · member status in the Tracker's Notes dropdown
     const select = await screen.findByRole("combobox", {
       name: /set status for alice/i,
     });
-    fireEvent.change(select, { target: { value: "" } });
+    await pickOption(select, "No status");
 
     await waitFor(() => expect(patchCalls).toHaveLength(1));
     expect(patchCalls[0].body).toEqual({ statusId: null });
@@ -260,7 +271,7 @@ describe("CommunityCreatorsPage · member status in the Tracker's Notes dropdown
     const select = await screen.findByRole("combobox", {
       name: /set status for alice/i,
     });
-    fireEvent.change(select, { target: { value: "s2" } });
+    await pickOption(select, "Active"); // s2
 
     // Both the toast AND the rollback land from the same catch block, but on
     // a POST-await continuation (not a synchronous event-handler flush like

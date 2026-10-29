@@ -15,6 +15,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor, fireEvent, act } from "@testing-library/react";
 import { ToastProvider, useToastList } from "@/lib/toast-context";
+import { pickOption } from "@/__tests__/helpers/select-field";
 
 // framer-motion → plain elements, CACHED per tag (an uncached Proxy mock
 // returns a new component per render and remounts the whole subtree).
@@ -259,7 +260,7 @@ describe("BrandCreatorsPage · member status tenant context", () => {
     const statusSelect = await screen.findByRole("combobox", {
       name: /set status for casey/i,
     });
-    fireEvent.change(statusSelect, { target: { value: "s1" } });
+    await pickOption(statusSelect, "Active"); // s1
 
     await waitFor(() => {
       expect(

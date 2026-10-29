@@ -45,7 +45,6 @@ import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import {
   BarChart3,
-  ChevronDown,
   DollarSign,
   Eye,
   Link2,
@@ -54,6 +53,7 @@ import {
   Video,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { SelectField } from "@/components/ui/SelectField";
 import { ViewProfileButton } from "@/components/marketplace/ViewProfileButton";
 import { fmtCompact, fmtMoney } from "@/components/leaderboard/format";
 import { cpm as computeCpm, fmtCpm } from "@/lib/brand/cpm";
@@ -342,35 +342,21 @@ export function OrgCreatorsRoster({
           >
             Sort by
           </label>
-          {/* ONE chevron. This carried a decorative ArrowUpDown inside its
-              left padding AND the browser's own dropdown arrow on the right —
-              two glyphs for one control, with `pr-3` leaving the selected
-              label crowding the native arrow. The native arrow is also drawn
-              by the UA, so it did not follow the theme: on Night it sat dark
-              on a dark input. `appearance-none` plus our own token-coloured
-              chevron makes it read the same in both themes. Same recipe as the
-              role select in components/org/OrgTeamCard. */}
-          <div className="relative inline-flex items-center">
-            <select
-              id="creator-sort"
-              value={`${sort.key}:${sort.direction}`}
-              onChange={(e) => {
-                const [key, direction] = e.target.value.split(":") as [
-                  RosterSortKey,
-                  SortDir,
-                ];
-                setSort({ key, direction });
-              }}
-              className="glass-input h-9 max-w-full cursor-pointer appearance-none py-0 pl-3 pr-8 text-body-sm text-themed"
-            >
-              {sortOptions.map((o) => (
-                <option key={o.value} value={o.value}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
-            <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3 w-3 -translate-y-1/2 text-themed-muted" />
-          </div>
+          {/* ONE chevron: the standard dropdown's own (owner 2026-10-29: the
+              popup must match the app's other dropdowns, not the OS one).
+              The old native select needed appearance-none plus a hand-placed
+              chevron so the arrow followed the theme; the trigger's chevron
+              already uses the theme tokens. */}
+          <SelectField
+            id="creator-sort"
+            value={`${sort.key}:${sort.direction}`}
+            onValueChange={(v) => {
+              const [key, direction] = v.split(":") as [RosterSortKey, SortDir];
+              setSort({ key, direction });
+            }}
+            options={sortOptions}
+            className="w-auto max-w-full"
+          />
         </div>
       </div>
 
@@ -473,27 +459,25 @@ function CreatorCard({
    */
   const phaseControl =
     canEditPhase && phaseOptions.length > 0 ? (
-      <select
+      <SelectField
         aria-label={`Set phase for ${label}`}
         value={phase?.id ?? ""}
+        // A phase id missing from phaseOptions reads as "No phase", never a blank pill.
+        placeholder="No phase"
         disabled={phaseSaving}
-        onClick={(e) => e.stopPropagation()}
-        onChange={(e) => onSetPhase(c.id, e.target.value === "" ? null : e.target.value)}
-        // The house inline-picker surface (glass-input — the same class
-        // CreatorTracker's phase select and MemberStatusPicker use, so focus
-        // and both themes come from the shared input tokens), but with the
-        // CHIP geometry of the deals beside it: pill radius and py-0.5, not
-        // the taller rounded-lg py-1 a table cell can afford. Density must not
-        // loosen — this row replaced a row, it must not be heavier than one.
-        className="glass-input max-w-full rounded-full px-2 py-0.5 text-xs font-medium disabled:opacity-60"
-      >
-        <option value="">No phase</option>
-        {phaseOptions.map((p) => (
-          <option key={p.id} value={p.id}>
-            {p.label}
-          </option>
-        ))}
-      </select>
+        // The card itself is a link: clicks, presses and keys on the chip or
+        // its menu must not open it.
+        stopPropagation
+        onValueChange={(v) => onSetPhase(c.id, v === "" ? null : v)}
+        options={[
+          { value: "", label: "No phase" },
+          ...phaseOptions.map((p) => ({ value: p.id, label: p.label })),
+        ]}
+        // The standard trigger with the CHIP geometry of the deals beside it:
+        // pill radius, h-6, text-xs, one small chevron. Density must not
+        // loosen: this row replaced a row, it must not be heavier than one.
+        className="h-6 w-auto max-w-full gap-1 rounded-full px-2 py-0.5 text-xs font-medium [&>svg]:h-3 [&>svg]:w-3"
+      />
     ) : phase ? (
       <span className="surface-secondary inline-flex max-w-full items-center truncate rounded-full px-2 py-0.5 text-xs font-medium text-themed">
         {phase.label}

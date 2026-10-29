@@ -10,6 +10,8 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor, fireEvent, within } from "@testing-library/react";
+import { pickOption, selectedText } from "@/__tests__/helpers/select-field";
+import { CREATOR_SORT_OPTION_LABEL as SORT_LABEL } from "@/lib/org/creator-sort";
 
 vi.mock("framer-motion", () => {
   const React = require("react");
@@ -258,12 +260,10 @@ describe("CommunityCreatorsPage · phase replaces the attached-accounts row", ()
     const fn = mockFetchWithPhases([creatorRow()]);
     render(<CommunityCreatorsPage />);
 
-    const select = (await screen.findByLabelText(
-      "Set phase for Alice",
-    )) as HTMLSelectElement;
-    expect(select.value).toBe("");
+    const select = await screen.findByLabelText("Set phase for Alice");
+    expect(selectedText(select)).toBe("No phase"); // ""
 
-    fireEvent.change(select, { target: { value: "ph2" } });
+    await pickOption(select, "Scaling"); // ph2
 
     await waitFor(() =>
       expect(
@@ -278,10 +278,7 @@ describe("CommunityCreatorsPage · phase replaces the attached-accounts row", ()
     expect(init.method).toBe("PATCH");
     expect(JSON.parse(init.body as string)).toEqual({ phaseId: "ph2" });
     await waitFor(() =>
-      expect(
-        (screen.getByLabelText("Set phase for Alice") as HTMLSelectElement)
-          .value,
-      ).toBe("ph2"),
+      expect(selectedText(screen.getByLabelText("Set phase for Alice"))).toBe("Scaling"),
     );
   });
 
@@ -289,16 +286,11 @@ describe("CommunityCreatorsPage · phase replaces the attached-accounts row", ()
     mockFetchWithPhases([creatorRow()], { ok: false, status: 403 });
     render(<CommunityCreatorsPage />);
 
-    const select = (await screen.findByLabelText(
-      "Set phase for Alice",
-    )) as HTMLSelectElement;
-    fireEvent.change(select, { target: { value: "ph2" } });
+    const select = await screen.findByLabelText("Set phase for Alice");
+    await pickOption(select, "Scaling"); // ph2
 
     await waitFor(() =>
-      expect(
-        (screen.getByLabelText("Set phase for Alice") as HTMLSelectElement)
-          .value,
-      ).toBe(""),
+      expect(selectedText(screen.getByLabelText("Set phase for Alice"))).toBe("No phase"),
     );
   });
 
@@ -555,24 +547,24 @@ describe("CommunityCreatorsPage · the shared sort dimensions re-order the grid"
   it("sorts by connected accounts", async () => {
     mockFetch(rows);
     render(<CommunityCreatorsPage />);
-    const select = (await screen.findByLabelText("Sort by")) as HTMLSelectElement;
+    const select = await screen.findByLabelText("Sort by");
 
-    fireEvent.change(select, { target: { value: "accounts:desc" } });
+    await pickOption(select, SORT_LABEL.accounts.desc);
     expect(order()).toEqual(["View Bob analytics", "View Alice analytics"]);
-    fireEvent.change(select, { target: { value: "accounts:asc" } });
+    await pickOption(select, SORT_LABEL.accounts.asc);
     expect(order()).toEqual(["View Alice analytics", "View Bob analytics"]);
   });
 
   it("sorts by average views per video (not by raw views)", async () => {
     mockFetch(rows);
     render(<CommunityCreatorsPage />);
-    const select = (await screen.findByLabelText("Sort by")) as HTMLSelectElement;
+    const select = await screen.findByLabelText("Sort by");
 
     // Alice has MORE total views but a LOWER average — the two orders differ,
     // which is the whole point of offering both dimensions.
-    fireEvent.change(select, { target: { value: "views:desc" } });
+    await pickOption(select, SORT_LABEL.views.desc);
     expect(order()).toEqual(["View Alice analytics", "View Bob analytics"]);
-    fireEvent.change(select, { target: { value: "avgViews:desc" } });
+    await pickOption(select, SORT_LABEL.avgViews.desc);
     expect(order()).toEqual(["View Bob analytics", "View Alice analytics"]);
   });
 });

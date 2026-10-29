@@ -6,6 +6,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, within, fireEvent, waitFor } from "@testing-library/react";
+import { pickOption, selectedText } from "@/__tests__/helpers/select-field";
 import type { CreatorNowFacts } from "@/lib/org/creator-now";
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }));
@@ -296,8 +297,10 @@ describe("CreatorIdentityBlock — status", () => {
     const calls = installFetch(STATUSES);
     render(<CreatorIdentityBlock {...props({ now: now({ status: STATUSES[0] }) })} />);
     const select = await screen.findByRole("combobox", { name: "Set status for Francis Cedro" });
-    fireEvent.change(select, { target: { value: "s2" } });
-    expect(select).toHaveValue("s2");
+    await pickOption(select, "Needs a call"); // s2
+    // Optimistic: the trigger shows the new status at once. The status
+    // control is the standard dropdown (owner 2026-10-29).
+    expect(selectedText(select)).toBe("Needs a call");
     await waitFor(() => {
       const patch = calls.find((c) => c.method === "PATCH");
       expect(patch?.url).toBe("/api/org/members/c1/status?orgKind=community");
@@ -318,9 +321,9 @@ describe("CreatorIdentityBlock — status", () => {
     );
     render(<CreatorIdentityBlock {...props({ now: now({ status: STATUSES[0] }) })} />);
     const select = await screen.findByRole("combobox", { name: "Set status for Francis Cedro" });
-    fireEvent.change(select, { target: { value: "s2" } });
+    await pickOption(select, "Needs a call"); // s2
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Member not found"));
-    expect(select).toHaveValue("s1");
+    expect(selectedText(select)).toBe("Posting daily"); // s1
   });
 
   it("renders nothing for status when the org has no statuses and none is set", async () => {

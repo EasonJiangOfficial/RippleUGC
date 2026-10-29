@@ -44,6 +44,12 @@ import {
   BRAND_ONLY_MONEY_COLUMNS,
   SHARED_CREATOR_SORT_KEYS,
 } from "@/lib/org/creator-sort";
+import {
+  closeOptions,
+  openOptions,
+  pickOption,
+  selectedText,
+} from "@/__tests__/helpers/select-field";
 
 // next/navigation router stub — the roster calls useRouter() for the
 // whole-card click navigation. `routerPush` is hoisted so tests can assert
@@ -187,8 +193,38 @@ function metricsLine(card: HTMLElement): HTMLElement {
   return within(card).getByText(/videos/).closest("p")!;
 }
 
-function sortSelect(): HTMLSelectElement {
-  return screen.getByLabelText("Sort by") as HTMLSelectElement;
+function sortSelect(): HTMLElement {
+  return screen.getByLabelText("Sort by");
+}
+
+/**
+ * The sort control is the app's standard dropdown (owner 2026-10-29), so its
+ * options carry no `value` attribute in the DOM. Each composite "key:dir"
+ * value maps to exactly one label through the contract's label tables, and a
+ * value list is asserted as that label list.
+ */
+const SORT_LABELS: Record<string, string> = Object.fromEntries(
+  [
+    ...Object.entries(CREATOR_SORT_OPTION_LABEL),
+    ...Object.entries(CREATOR_MONEY_SORT_OPTION_LABEL),
+  ].flatMap(([k, d]) => [
+    [`${k}:desc`, d.desc],
+    [`${k}:asc`, d.asc],
+  ]),
+);
+function labelOf(value: string): string {
+  const label = SORT_LABELS[value];
+  if (!label) throw new Error(`no sort label for ${value}`);
+  return label;
+}
+/** Open the sort menu, read its option labels in order, close it. */
+function sortOptionLabels(): string[] {
+  const labels = openOptions(sortSelect()).map((o) => o.textContent ?? "");
+  closeOptions();
+  return labels;
+}
+function pickSort(value: string): Promise<void> {
+  return pickOption(sortSelect(), labelOf(value));
 }
 
 beforeEach(() => vi.clearAllMocks());
@@ -299,10 +335,9 @@ describe("OrgCreatorsRoster · sorting", () => {
         ? [`${key}:asc`, `${key}:desc`]
         : [`${key}:desc`, `${key}:asc`],
     );
-    expect(Array.from(sortSelect().options).map((o) => o.value)).toEqual(
-      expected,
-    );
-    expect(Array.from(sortSelect().options).map((o) => o.textContent)).toEqual(
+    // Labels are one-to-one with values, so the value order IS this order.
+    expect(new Set(Object.values(SORT_LABELS)).size).toBe(Object.keys(SORT_LABELS).length);
+    expect(sortOptionLabels()).toEqual(
       expected.map((v) => {
         const [k, d] = v.split(":") as [
           (typeof SHARED_CREATOR_SORT_KEYS)[number],
@@ -316,7 +351,7 @@ describe("OrgCreatorsRoster · sorting", () => {
   it("appends the MONEY dimensions — and only those — when showEarnings is on", () => {
     renderRoster({ showEarnings: true });
 
-    const values = Array.from(sortSelect().options).map((o) => o.value);
+    const values = sortOptionLabels();
     const shared = SHARED_CREATOR_SORT_KEYS.flatMap((key) =>
       CREATOR_SORT_PRIMARY_DIR[key] === "asc"
         ? [`${key}:asc`, `${key}:desc`]
@@ -326,7 +361,7 @@ describe("OrgCreatorsRoster · sorting", () => {
       `${k}:desc`,
       `${k}:asc`,
     ]);
-    expect(values).toEqual([...shared, ...money]);
+    expect(values).toEqual([...shared, ...money].map(labelOf));
     // The extra dimensions really are only money, named once in the contract.
     expect(
       BRAND_ONLY_MONEY_SORT_KEYS.map((k) => CREATOR_MONEY_SORT_COLUMN_LABEL[k])
@@ -335,10 +370,10 @@ describe("OrgCreatorsRoster · sorting", () => {
     ).toEqual([...BRAND_ONLY_MONEY_COLUMNS].sort());
   });
 
-  it("re-sorts by Total Paid while the rank badge stays on the canonical ranking", () => {
+  it("re-sorts by Total Paid while the rank badge stays on the canonical ranking", async () => {
     renderRoster();
 
-    fireEvent.change(sortSelect(), { target: { value: "paid:desc" } });
+    await pickSort("paid:desc");
     expect(renderedOrder()).toEqual(["Carol", "Alice", "Bob"]);
 
     // Carol leads the grid but is still canonically rank #3.
@@ -347,33 +382,33 @@ describe("OrgCreatorsRoster · sorting", () => {
     expect(within(first).getByLabelText("rank 3")).toBeTruthy();
   });
 
-  it("reverses when the opposite direction of the same dimension is picked", () => {
+  it("reverses when the opposite direction of the same dimension is picked", async () => {
     renderRoster();
-    fireEvent.change(sortSelect(), { target: { value: "paid:desc" } });
+    await pickSort("paid:desc");
     expect(renderedOrder()).toEqual(["Carol", "Alice", "Bob"]);
-    fireEvent.change(sortSelect(), { target: { value: "paid:asc" } });
+    await pickSort("paid:asc");
     expect(renderedOrder()).toEqual(["Bob", "Alice", "Carol"]);
   });
 
   it("defaults to the canonical ordering (most views), matching the rank badges", () => {
     renderRoster();
-    expect(sortSelect().value).toBe("views:desc");
+    expect(selectedText(sortSelect())).toBe(labelOf("views:desc"));
     expect(renderedOrder()).toEqual(["Alice", "Bob", "Carol"]);
   });
 
-  it("sorts by name, by videos and by accounts", () => {
+  it("sorts by name, by videos and by accounts", async () => {
     renderRoster();
-    fireEvent.change(sortSelect(), { target: { value: "name:asc" } });
+    await pickSort("name:asc");
     expect(renderedOrder()).toEqual(["Alice", "Bob", "Carol"]);
-    fireEvent.change(sortSelect(), { target: { value: "name:desc" } });
+    await pickSort("name:desc");
     expect(renderedOrder()).toEqual(["Carol", "Bob", "Alice"]);
-    fireEvent.change(sortSelect(), { target: { value: "videos:desc" } });
+    await pickSort("videos:desc");
     expect(renderedOrder()).toEqual(["Carol", "Alice", "Bob"]);
-    fireEvent.change(sortSelect(), { target: { value: "accounts:desc" } });
+    await pickSort("accounts:desc");
     expect(renderedOrder()).toEqual(["Alice", "Carol", "Bob"]);
   });
 
-  it("sorts by CPM with no-views rows sinking to the bottom (both directions)", () => {
+  it("sorts by CPM with no-views rows sinking to the bottom (both directions)", async () => {
     renderRoster({
       creators: [
         creator({
@@ -392,9 +427,9 @@ describe("OrgCreatorsRoster · sorting", () => {
       ],
     });
 
-    fireEvent.change(sortSelect(), { target: { value: "cpm:desc" } });
+    await pickSort("cpm:desc");
     expect(renderedOrder()).toEqual(["Pricey", "Cheap", "Nov"]);
-    fireEvent.change(sortSelect(), { target: { value: "cpm:asc" } });
+    await pickSort("cpm:asc");
     // Nulls ALWAYS sink, both directions.
     expect(renderedOrder()).toEqual(["Cheap", "Pricey", "Nov"]);
   });
@@ -422,11 +457,11 @@ describe("OrgCreatorsRoster · money renders ONLY behind showEarnings (CR-8)", (
 
   it("offers no money SORT option on the money-free lens either", () => {
     renderRoster({ showEarnings: false });
-    const values = Array.from(sortSelect().options).map((o) => o.value);
+    const labels = sortOptionLabels();
     for (const key of BRAND_ONLY_MONEY_SORT_KEYS) {
-      expect(values.some((v) => v.startsWith(`${key}:`))).toBe(false);
+      expect(labels).not.toContain(labelOf(`${key}:desc`));
+      expect(labels).not.toContain(labelOf(`${key}:asc`));
     }
-    const labels = Array.from(sortSelect().options).map((o) => o.textContent);
     for (const key of BRAND_ONLY_MONEY_SORT_KEYS) {
       expect(labels).not.toContain(CREATOR_MONEY_SORT_OPTION_LABEL[key].desc);
     }
@@ -726,11 +761,13 @@ describe("OrgCreatorsRoster · the attached-accounts row is gone", () => {
 describe("OrgCreatorsRoster · phase is set by org staff", () => {
   it("renders the phase picker for staff, seeded with the member's phase", () => {
     withPhase({ canEditPhase: true }, PHASES[1]);
-    const select = screen.getByLabelText("Set phase for Alice") as HTMLSelectElement;
-    expect(select.value).toBe("p2");
-    expect(
-      Array.from(select.options).map((o) => o.textContent),
-    ).toEqual(["No phase", "Onboarding", "$0 - $5k/mo"]);
+    const select = screen.getByLabelText("Set phase for Alice");
+    expect(selectedText(select)).toBe("$0 - $5k/mo"); // p2
+    const items = openOptions(select);
+    expect(items.map((o) => o.textContent)).toEqual(["No phase", "Onboarding", "$0 - $5k/mo"]);
+    expect(items.find((o) => o.getAttribute("data-state") === "checked")?.textContent).toBe(
+      "$0 - $5k/mo",
+    );
   });
 
   it("PATCHes the org-session-guarded tracker route on change", async () => {
@@ -741,9 +778,7 @@ describe("OrgCreatorsRoster · phase is set by org staff", () => {
     vi.stubGlobal("fetch", fetchMock);
     withPhase({ canEditPhase: true });
 
-    fireEvent.change(screen.getByLabelText("Set phase for Alice"), {
-      target: { value: "p1" },
-    });
+    await pickOption(screen.getByLabelText("Set phase for Alice"), "Onboarding"); // p1
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     const [url, init] = fetchMock.mock.calls[0] as unknown as [
@@ -754,11 +789,30 @@ describe("OrgCreatorsRoster · phase is set by org staff", () => {
     expect(init.method).toBe("PATCH");
     expect(JSON.parse(init.body as string)).toEqual({ phaseId: "p1" });
     await waitFor(() =>
-      expect(
-        (screen.getByLabelText("Set phase for Alice") as HTMLSelectElement).value,
-      ).toBe("p1"),
+      expect(selectedText(screen.getByLabelText("Set phase for Alice"))).toBe("Onboarding"),
     );
     vi.unstubAllGlobals();
+  });
+
+  it("picking 'No phase' PATCHes { phaseId: null }, never the empty string", async () => {
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ tracker: { phase: null } }),
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    withPhase({ canEditPhase: true }, PHASES[1]);
+
+    await pickOption(screen.getByLabelText("Set phase for Alice"), "No phase");
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(init.body as string)).toEqual({ phaseId: null });
+    vi.unstubAllGlobals();
+  });
+
+  it("a phase id missing from phaseOptions reads 'No phase', not a blank chip", () => {
+    withPhase({ canEditPhase: true }, { id: "gone", label: "Deleted", sortOrder: 9 });
+    expect(selectedText(screen.getByLabelText("Set phase for Alice"))).toBe("No phase");
   });
 
   it("rolls the picker back when the server refuses the write (403)", async () => {
@@ -770,16 +824,12 @@ describe("OrgCreatorsRoster · phase is set by org staff", () => {
     vi.stubGlobal("fetch", fetchMock);
     withPhase({ canEditPhase: true }, PHASES[1]);
 
-    fireEvent.change(screen.getByLabelText("Set phase for Alice"), {
-      target: { value: "p1" },
-    });
+    await pickOption(screen.getByLabelText("Set phase for Alice"), "Onboarding"); // p1
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     // A refused write must never look like it landed.
     await waitFor(() =>
-      expect(
-        (screen.getByLabelText("Set phase for Alice") as HTMLSelectElement).value,
-      ).toBe("p2"),
+      expect(selectedText(screen.getByLabelText("Set phase for Alice"))).toBe("$0 - $5k/mo"),
     );
     vi.unstubAllGlobals();
   });
@@ -802,10 +852,22 @@ describe("OrgCreatorsRoster · phase is set by org staff", () => {
     expect(screen.queryByText(/set up phases/i)).toBeNull();
   });
 
-  it("does not navigate the card when the phase picker is clicked", () => {
+  it("does not navigate the card when the phase picker is clicked", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({ ok: true, json: async () => ({ tracker: { phase: PHASES[0] } }) })),
+    );
     withPhase({ canEditPhase: true });
     fireEvent.click(screen.getByLabelText("Set phase for Alice"));
     expect(routerPush).not.toHaveBeenCalled();
+    // The standard dropdown's trigger, menu and option click all stay inside
+    // the chip: neither the press, the pick nor Enter/Space opens the card.
+    closeOptions();
+    fireEvent.pointerDown(screen.getByLabelText("Set phase for Alice"));
+    await pickOption(screen.getByLabelText("Set phase for Alice"), "Onboarding");
+    fireEvent.keyDown(screen.getByLabelText("Set phase for Alice"), { key: "Enter" });
+    expect(routerPush).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
   });
 
   it("puts the phase and the UGC deals on ONE labelled row", () => {
