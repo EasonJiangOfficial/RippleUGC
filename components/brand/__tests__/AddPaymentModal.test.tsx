@@ -173,6 +173,17 @@ describe("AddPaymentModal", () => {
     ).toHaveLength(1);
   });
 
+  it("Escape closes an open picker menu but keeps the modal open", async () => {
+    const { onClose } = renderModal();
+    openOptions(await findLoadedCreatorTrigger());
+    fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+    expect(onClose).not.toHaveBeenCalled();
+    // With no menu open, Escape still closes the modal.
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it("POSTs the full payload and refreshes the parent list on success", async () => {
     const { onCreated, onClose } = renderModal();
     await fillHappyPath();

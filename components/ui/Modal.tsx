@@ -104,11 +104,13 @@ export const Modal = ({
     };
   }, [isOpen]);
 
-  // Close on Escape key
+  // Close on Escape key. A nested Radix layer (an open SelectField menu, a
+  // popover) sees Escape first, in the capture phase, and calls
+  // preventDefault(): that Escape closes only the menu, not the dialog.
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape" && !e.defaultPrevented) onClose();
     };
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
