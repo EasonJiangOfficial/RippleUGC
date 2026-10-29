@@ -494,6 +494,9 @@ describe("AdminCostsPerUserSection", () => {
       ),
     );
     render(<AdminCostsPerUserSection />);
+    // Before the org list loads the URL filter is not an option yet; the
+    // trigger still names it (a native select showed "All communities" here).
+    expect(selectedText(screen.getByLabelText("Community"))).toBe("Apex Creators");
 
     await waitFor(() => expect(lastRequest()).toContain("sort=posts"));
     expect(lastRequest()).toContain("dir=asc");

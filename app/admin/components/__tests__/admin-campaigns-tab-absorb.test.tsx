@@ -22,7 +22,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 
 import AdminCampaignsTab from "@/app/admin/components/AdminCampaignsTab";
-import { openOptions, pickOption } from "@/__tests__/helpers/select-field";
+import { openOptions, pickOption, selectedText } from "@/__tests__/helpers/select-field";
 
 const fetchMock = vi.fn();
 
@@ -394,6 +394,25 @@ describe("AdminCampaignsTab — absorb flow (brand-linked and standalone targets
     const confirmText = confirmSpy.mock.calls[0][0] as string;
     expect(confirmText).toMatch(/Merge this brand master into/);
     expect(confirmText).toMatch(/same brand/);
+  });
+
+  it("an archived niche (not in the niche list) is named in the editor, never a blank trigger", async () => {
+    const base = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === "/api/admin/campaigns" && (init?.method ?? "GET") === "GET") {
+        return jsonResponse({
+          masters: [{ ...STANDALONE, niche: { id: "n-archived", name: "Old Niche" } }, BRAND_MASTER],
+          ungrouped: [],
+          brands: [],
+        });
+      }
+      return base(input, init);
+    });
+    render(<AdminCampaignsTab />);
+    await waitFor(() => expect(screen.getAllByText("Axle").length).toBeGreaterThan(0));
+    fireEvent.click(screen.getAllByText("Axle")[0]);
+    const niche = await screen.findByLabelText("Niche");
+    expect(selectedText(niche)).toBe("Archived niche (kept on save)");
   });
 });
 

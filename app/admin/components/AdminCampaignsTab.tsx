@@ -956,6 +956,9 @@ export default function AdminCampaignsTab() {
                         aria-label="Niche"
                         value={editor.nicheId}
                         onValueChange={(v) => setEditor({ ...editor, nicheId: v })}
+                        // Shows only when the saved niche is not in the list
+                        // (archived); Save keeps sending it, so say so.
+                        placeholder="Archived niche (kept on save)"
                         options={[
                           { value: "", label: "No niche" },
                           ...niches.map((n) => ({ value: n.id, label: n.name })),
@@ -1443,6 +1446,7 @@ export default function AdminCampaignsTab() {
                 value={groupTargetMasterId}
                 onValueChange={setGroupTargetMasterId}
                 aria-label="Group under master"
+                placeholder="Master no longer listed"
                 className="w-auto min-w-0 max-w-[14rem] truncate sm:max-w-xs"
                 options={[
                   { value: "", label: "New standalone master" },

@@ -277,6 +277,8 @@ export default function AdminCostsPerUserSection() {
               id="cost-dashboard-community"
               value={community}
               onValueChange={handleCommunityChange}
+              // A URL filter not in the list yet (data loading) still names itself.
+              placeholder={community}
               className="w-auto max-w-[10rem]"
               options={[
                 { value: "", label: "All communities" },
@@ -293,6 +295,7 @@ export default function AdminCostsPerUserSection() {
               id="cost-dashboard-brand"
               value={brand}
               onValueChange={handleBrandChange}
+              placeholder={brand}
               className="w-auto max-w-[10rem]"
               options={[
                 { value: "", label: "All brands" },
