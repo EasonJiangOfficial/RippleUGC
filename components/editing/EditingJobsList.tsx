@@ -30,6 +30,7 @@ import { ChevronRight, Clock } from "lucide-react";
 import { ReadOnlyPostDetail } from "@/components/posts/ReadOnlyPostDetail";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/shadcn/avatar";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { SelectField } from "@/components/ui/SelectField";
 import { Countdown } from "@/components/editor/JobCountdown";
 import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import {
@@ -618,21 +619,20 @@ export function EditingJobsList({
           ))}
         </div>
 
-        <label className="flex items-center gap-2 text-caption text-themed-muted">
+        <div className="flex items-center gap-2 text-caption text-themed-muted">
           <span>{t("list.sort.label")}</span>
-          <select
+          <SelectField
             data-testid="editing-jobs-sort"
+            aria-label={t("list.sort.label")}
             value={sort}
-            onChange={(e) => setSort(e.target.value as JobSort)}
-            className="min-h-11 rounded-md border border-themed bg-[var(--surface)] px-2 text-control font-medium text-themed transition-colors duration-state ease-state focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] sm:min-h-8"
-          >
-            {JOB_SORTS.map((key) => (
-              <option key={key} value={key}>
-                {t(JOB_SORT_KEY[key])}
-              </option>
-            ))}
-          </select>
-        </label>
+            onValueChange={(v) => setSort(v as JobSort)}
+            className="h-auto min-h-11 w-auto sm:min-h-8"
+            options={JOB_SORTS.map((key) => ({
+              value: key,
+              label: t(JOB_SORT_KEY[key]),
+            }))}
+          />
+        </div>
       </div>
 
       <p

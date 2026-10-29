@@ -22,6 +22,7 @@ import { AlertCircle } from "lucide-react";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { InlineReconnectButton } from "@/components/accounts/InlineReconnectButton";
 import { Toggle } from "@/components/ui/Toggle";
+import { SelectField } from "@/components/ui/SelectField";
 import { formatHandle } from "@/lib/platform-display";
 
 export type TikTokPrivacyLevel =
@@ -378,10 +379,10 @@ export function TikTokPostSettings({
         <label className="block text-sm font-medium text-themed mb-1">
           Who can view this video <span className="text-[var(--color-danger)]">*</span>
         </label>
-        <select
+        <SelectField
           value={selectedPrivacyValue}
-          onChange={(e) => {
-            const next = e.target.value as TikTokPrivacyLevel | "";
+          onValueChange={(v) => {
+            const next = v as TikTokPrivacyLevel;
             // User picked a new privacy — dismiss the "we just cleared
             // your privacy" banner if it was showing.
             if (privacyClearedByBranded) setPrivacyClearedByBranded(false);
@@ -396,36 +397,34 @@ export function TikTokPostSettings({
               update({ privacyLevel: next });
             }
           }}
-          className="w-full bg-transparent border border-themed rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-[var(--color-primary)]"
+          // No default (CSG): the placeholder stands in for the old disabled
+          // value="" option, so nothing is pre-selected and it is unpickable.
+          placeholder={
+            hasPrivacyOptions
+              ? "Select who can view…"
+              : "No privacy options available"
+          }
           required
           disabled={!hasPrivacyOptions}
+          aria-label="Who can view this video"
           aria-invalid={!hasPrivacyOptions || undefined}
           data-testid={`tiktok-privacy-${accountId}`}
-        >
-          <option value="" disabled>
-            {hasPrivacyOptions
-              ? "Select who can view…"
-              : "No privacy options available"}
-          </option>
-          {info.privacyLevelOptions.map((opt) => {
+          options={info.privacyLevelOptions.map((opt) => {
             const level = opt as TikTokPrivacyLevel;
             const disabled = brandedBlocksPrivate && level === "SELF_ONLY";
-            return (
-              <option
-                key={opt}
-                value={opt}
-                disabled={disabled}
-                // CSG-mandated tooltip text for the disabled state.
-                title={
-                  disabled ? "Branded content visibility cannot be set to private." : undefined
-                }
-              >
-                {PRIVACY_LABEL[level] ?? opt}
-                {disabled ? " (branded content cannot be private)" : ""}
-              </option>
-            );
+            return {
+              value: opt,
+              label: `${PRIVACY_LABEL[level] ?? opt}${
+                disabled ? " (branded content cannot be private)" : ""
+              }`,
+              disabled,
+              // CSG-mandated tooltip text for the disabled state.
+              title: disabled
+                ? "Branded content visibility cannot be set to private."
+                : undefined,
+            };
           })}
-        </select>
+        />
         {!hasPrivacyOptions && (
           <p className="text-xs text-[var(--color-danger)] bg-[color-mix(in_srgb,var(--color-danger)_5%,transparent)] border border-[color-mix(in_srgb,var(--color-danger)_40%,transparent)] rounded-lg p-2 mt-2">
             TikTok did not return any privacy options for this account. Reconnect

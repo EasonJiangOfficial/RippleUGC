@@ -27,6 +27,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { pickOption, selectedText } from "@/__tests__/helpers/select-field";
 
 vi.mock("framer-motion", () => {
   const React = require("react");
@@ -138,10 +139,12 @@ describe("the accounts surface binds the account it connects", () => {
       { id: "camp-2", name: "Productivity", color: null },
     ]);
     render(<AccountsContent hideHeading />);
-    const select = (await screen.findByTestId(
-      "connect-campaign-target",
-    )) as HTMLSelectElement;
-    expect(select.value).toBe("camp-1");
+    // The standard dropdown (owner 2026-10-29) has no `.value`; the closed
+    // trigger shows the selected deal's row instead.
+    const select = await screen.findByTestId("connect-campaign-target");
+    expect(selectedText(select)).toMatch(/Study Content/);
+    expect(selectedText(select)).not.toMatch(/Productivity/);
+    expect(select.querySelector('[data-testid="deal-option-camp-1"]')).not.toBeNull();
   });
 
   it("lets the creator retarget the connect at a different campaign", async () => {
@@ -151,9 +154,9 @@ describe("the accounts surface binds the account it connects", () => {
     ]);
     const user = userEvent.setup();
     render(<AccountsContent hideHeading />);
-    await user.selectOptions(
+    await pickOption(
       await screen.findByTestId("connect-campaign-target"),
-      "camp-2",
+      /Productivity/,
     );
 
     await connect(user, /TikTok/i);
@@ -166,10 +169,10 @@ describe("the accounts surface binds the account it connects", () => {
     installFetch([{ id: "camp-1", name: "Study Content", color: null }]);
     const user = userEvent.setup();
     render(<AccountsContent hideHeading />);
-    await user.selectOptions(
-      await screen.findByTestId("connect-campaign-target"),
-      "",
-    );
+    // "" is a real choice here (account-level connect), offered last.
+    const target = await screen.findByTestId("connect-campaign-target");
+    await pickOption(target, "No UGC deal");
+    expect(selectedText(target)).toBe("No UGC deal");
 
     await connect(user, /Instagram/i);
     expect(launchCalls[0]).toBe("/api/oauth/instagram");

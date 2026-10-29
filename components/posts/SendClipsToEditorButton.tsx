@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Send } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { SelectField } from "@/components/ui/SelectField";
 import { useToast } from "@/lib/toast-context";
 import {
   RIPPLE_POOL_LABEL,
@@ -484,23 +485,18 @@ export function SendClipsToEditorButton({
   // guard above already returned null.
   const picker =
     destinations.length > 1 ? (
-      <label className="flex flex-col gap-1">
-        <span className="sr-only">Choose where these clips go</span>
-        <select
-          value={selectedId ?? ""}
-          disabled={pending}
-          onChange={(e) => setPicked(e.target.value)}
-          onClick={(e) => e.stopPropagation()}
-          data-testid="send-clips-editor-picker"
-          className="min-h-8 rounded-md border border-themed bg-transparent px-2 py-1 text-xs text-themed disabled:opacity-50"
-        >
-          {destinations.map((d) => (
-            <option key={d.id} value={d.id}>
-              {d.label}
-            </option>
-          ))}
-        </select>
-      </label>
+      // Sits inside a clickable row/card: stopPropagation keeps a pick from
+      // opening the parent.
+      <SelectField
+        value={selectedId ?? ""}
+        disabled={pending}
+        onValueChange={setPicked}
+        stopPropagation
+        aria-label="Choose where these clips go"
+        data-testid="send-clips-editor-picker"
+        className="h-auto min-h-8 text-xs"
+        options={destinations.map((d) => ({ value: d.id, label: d.label }))}
+      />
     ) : null;
 
   if (size === "panel") {

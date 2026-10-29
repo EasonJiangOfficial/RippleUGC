@@ -18,6 +18,7 @@ import {
   YOUTUBE_CATEGORIES,
   DEFAULT_YOUTUBE_CATEGORY_ID,
 } from "@/lib/youtube/categories";
+import { SelectField } from "@/components/ui/SelectField";
 
 // Re-export so existing importers of this component keep working.
 export { YOUTUBE_CATEGORIES };
@@ -201,20 +202,16 @@ export function YouTubePostSettings({
         <label className="block text-sm font-medium text-themed mb-1">
           Visibility
         </label>
-        <select
+        <SelectField
           value={settings.privacy}
-          onChange={(e) =>
-            update({ privacy: e.target.value as YouTubePrivacy })
-          }
-          className="w-full bg-transparent border border-themed rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-[var(--color-primary)]"
+          onValueChange={(v) => update({ privacy: v as YouTubePrivacy })}
+          options={(Object.keys(PRIVACY_LABEL) as YouTubePrivacy[]).map((p) => ({
+            value: p,
+            label: PRIVACY_LABEL[p],
+          }))}
+          aria-label="Visibility"
           data-testid={`youtube-privacy-${accountId}`}
-        >
-          {(Object.keys(PRIVACY_LABEL) as YouTubePrivacy[]).map((p) => (
-            <option key={p} value={p}>
-              {PRIVACY_LABEL[p]}
-            </option>
-          ))}
-        </select>
+        />
       </div>
 
       {/* Category — only shown for the direct YouTube Data API path
@@ -227,18 +224,13 @@ export function YouTubePostSettings({
           <label className="block text-sm font-medium text-themed mb-1">
             Category
           </label>
-          <select
+          <SelectField
             value={settings.categoryId}
-            onChange={(e) => update({ categoryId: e.target.value })}
-            className="w-full bg-transparent border border-themed rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-[var(--color-primary)]"
+            onValueChange={(v) => update({ categoryId: v })}
+            options={YOUTUBE_CATEGORIES.map((c) => ({ value: c.id, label: c.label }))}
+            aria-label="Category"
             data-testid={`youtube-category-${accountId}`}
-          >
-            {YOUTUBE_CATEGORIES.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.label}
-              </option>
-            ))}
-          </select>
+          />
         </div>
       )}
 

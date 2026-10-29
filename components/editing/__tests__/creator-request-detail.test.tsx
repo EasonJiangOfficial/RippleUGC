@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { pickOption } from "@/__tests__/helpers/select-field";
 vi.mock("next/link", () => ({ default: ({ children, ...props }: React.ComponentProps<"a">) => <a {...props}>{children}</a> }));
 vi.mock("@/lib/toast-context", () => ({ useToast: () => ({ success: vi.fn(), error: vi.fn() }) }));
 import { CreatorEditRequestDetail } from "../CreatorEditRequestDetail";
@@ -68,7 +69,10 @@ it("opens and adds a selected finished video by delivery index", async () => {
   await screen.findByText("2 finished videos delivered");
   fireEvent.click(screen.getAllByText("Preview / download")[1]);
   await waitFor(() => expect(document.querySelector("video")?.getAttribute("src")).toBe("https://local.invalid/second"));
-  fireEvent.change(screen.getByRole("combobox"), { target: { value: "deal" } });
+  // The standard dropdown (owner 2026-10-29): open it, then pick the deal.
+  await pickOption(screen.getByRole("combobox"), /Deal/);
   fireEvent.click(screen.getAllByText("Add to planner")[1]);
   await waitFor(() => expect(fetchMock.mock.calls.some(([url, init]) => String(url).endsWith("/add-to-planner") && JSON.parse(String(init?.body)).deliveryIndex === 1)).toBe(true));
+  const add = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/add-to-planner"));
+  expect(JSON.parse(String(add?.[1]?.body)).campaignId).toBe("deal");
 });

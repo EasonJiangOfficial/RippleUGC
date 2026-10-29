@@ -73,6 +73,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/shadcn/select";
+import { SelectField } from "@/components/ui/SelectField";
 import {
   DRIVE_CAPTION_CUSTOM_HELP,
   DRIVE_CAPTION_CUSTOM_LABEL,
@@ -2111,37 +2112,29 @@ export function DriveAutoPostSettings({
                           times below are already read in. */}
                       <div className="mb-3 flex items-center gap-2 flex-wrap">
                         <span className="text-sm text-themed">Only post between</span>
-                        <select
-                          value={windowStartHour}
-                          onChange={(e) =>
-                            setWindowStartHour(Number(e.target.value))
-                          }
+                        <SelectField
+                          value={String(windowStartHour)}
+                          onValueChange={(v) => setWindowStartHour(Number(v))}
                           aria-label="First posting hour"
                           data-testid="drive-window-start-hour"
-                          className="bg-[var(--surface-secondary)] border border-themed rounded-lg px-2 py-1 text-sm text-themed focus:outline-none"
-                        >
-                          {HOUR_OPTIONS.map((h) => (
-                            <option key={h} value={h}>
-                              {formatHourOption(h)}
-                            </option>
-                          ))}
-                        </select>
+                          className="w-auto"
+                          options={HOUR_OPTIONS.map((h) => ({
+                            value: String(h),
+                            label: formatHourOption(h),
+                          }))}
+                        />
                         <span className="text-sm text-themed">and</span>
-                        <select
-                          value={windowEndHour}
-                          onChange={(e) =>
-                            setWindowEndHour(Number(e.target.value))
-                          }
+                        <SelectField
+                          value={String(windowEndHour)}
+                          onValueChange={(v) => setWindowEndHour(Number(v))}
                           aria-label="Last posting hour"
                           data-testid="drive-window-end-hour"
-                          className="bg-[var(--surface-secondary)] border border-themed rounded-lg px-2 py-1 text-sm text-themed focus:outline-none"
-                        >
-                          {HOUR_OPTIONS.map((h) => (
-                            <option key={h} value={h}>
-                              {formatHourOption(h)}
-                            </option>
-                          ))}
-                        </select>
+                          className="w-auto"
+                          options={HOUR_OPTIONS.map((h) => ({
+                            value: String(h),
+                            label: formatHourOption(h),
+                          }))}
+                        />
                         <span className="text-xs text-themed-dim">
                           your time{browserTz ? ` (${browserTz})` : ""}
                         </span>
