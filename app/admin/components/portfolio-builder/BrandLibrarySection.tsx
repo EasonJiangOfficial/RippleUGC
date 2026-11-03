@@ -1,5 +1,6 @@
 "use client";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { SelectField } from "@/components/ui/SelectField";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -381,25 +382,23 @@ export default function BrandLibrarySection() {
                       <X className="h-3 w-3" /> Reject
                     </button>
                     <div className="flex items-center gap-1.5">
-                      <select
+                      <SelectField
+                        aria-label={`Merge ${b.name} into`}
                         value={mergeTarget[b.id] ?? ""}
-                        onChange={(e) =>
+                        onValueChange={(v) =>
                           setMergeTarget({
                             ...mergeTarget,
-                            [b.id]: e.target.value,
+                            [b.id]: v,
                           })
                         }
-                        className="rounded-lg border border-themed bg-[var(--surface-secondary)] h-8 px-2 text-xs text-themed"
-                      >
-                        <option value="">Merge into…</option>
-                        {approvedTargets
+                        placeholder="Merge into…"
+                        // Row height: matches the Approve / Reject / Merge
+                        // buttons beside it.
+                        className="h-7 w-auto px-2 text-xs"
+                        options={approvedTargets
                           .filter((t) => t.id !== b.id)
-                          .map((t) => (
-                            <option key={t.id} value={t.id}>
-                              {t.name}
-                            </option>
-                          ))}
-                      </select>
+                          .map((t) => ({ value: t.id, label: t.name }))}
+                      />
                       <button
                         type="button"
                         onClick={() => {

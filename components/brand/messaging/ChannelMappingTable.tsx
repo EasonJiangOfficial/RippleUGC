@@ -3,7 +3,7 @@
 /**
  * ChannelMappingTable — per-creator channel mapping for one platform (R1).
  *
- * Each creator in the brand's roster gets a <select> of the connected
+ * Each creator in the brand's roster gets a dropdown of the connected
  * workspace's channels. Choosing a channel PUTs { creatorUserId, channelId,
  * channelName } to /api/brand/messaging/[platform]/channels; choosing the blank
  * "— No channel —" option DELETEs the mapping (the creator falls back to the
@@ -14,12 +14,12 @@
  * (`pending`), any existing mapping is still shown (and removable), and a hint
  * explains the live list will appear once the integration finishes.
  *
- * Design system: `components/ui/Table` (V2.1 raised frame + hairline rules),
- * themed glass-input selects, dark-mode-correct.
+ * Design system: the app's standard dropdown (`components/ui/SelectField`),
+ * dark-mode-correct.
  */
 
 import { useState } from "react";
-import { Table, type TableColumn } from "@/components/ui/Table";
+import { SelectField } from "@/components/ui/SelectField";
 import { useToast } from "@/lib/toast-context";
 import {
   messagingCreatorName,
@@ -135,39 +135,6 @@ export function ChannelMappingTable({
     );
   }
 
-  const columns: TableColumn<MessagingCreator>[] = [
-    {
-      key: "creator",
-      header: "Creator",
-      render: (creator) => messagingCreatorName(creator),
-    },
-    {
-      key: "channel",
-      header: "Channel",
-      render: (creator) => {
-        const current = mappingFor(creator.id);
-        const options = optionsFor(creator.id);
-        return (
-          <select
-            aria-label={`Channel for ${messagingCreatorName(creator)}`}
-            data-testid={`channel-select-${creator.id}`}
-            value={current?.channelId ?? NO_CHANNEL}
-            disabled={options.length === 0 || savingId === creator.id}
-            onChange={(e) => handleSelect(creator, e.target.value, options)}
-            className="glass-input w-full max-w-xs px-3 py-2 text-body-sm disabled:opacity-50"
-          >
-            <option value={NO_CHANNEL}>No channel</option>
-            {options.map((c) => (
-              <option key={c.id} value={c.id}>
-                {platform === "SLACK" ? `#${c.name}` : c.name}
-              </option>
-            ))}
-          </select>
-        );
-      },
-    },
-  ];
-
   return (
     <div className="space-y-2">
       {pending && (
@@ -177,10 +144,14 @@ export function ChannelMappingTable({
         </p>
       )}
       <div className="rounded-xl border border-themed overflow-hidden">
-        <table className="w-full text-sm">
+        {/* table-fixed: a long channel or creator name must not widen the
+            table past the card on a 390px phone (the card clips it, so the
+            picker's chevron and the creator name went off-screen). The
+            picker truncates instead, and a long creator name wraps. */}
+        <table className="w-full table-fixed text-sm">
           <thead>
             <tr className="border-b border-themed bg-[var(--surface-hover)]">
-              <th className="text-left font-medium text-themed-muted px-4 py-2.5">
+              <th className="w-2/5 text-left font-medium text-themed-muted px-4 py-2.5">
                 Creator
               </th>
               <th className="text-left font-medium text-themed-muted px-4 py-2.5">
@@ -199,27 +170,25 @@ export function ChannelMappingTable({
                   data-testid="channel-mapping-row"
                   className="border-b border-themed last:border-b-0"
                 >
-                  <td className="px-4 py-2.5 text-themed">
+                  <td className="px-4 py-2.5 text-themed [overflow-wrap:anywhere]">
                     {messagingCreatorName(creator)}
                   </td>
                   <td className="px-4 py-2.5">
-                    <select
+                    <SelectField
                       aria-label={`Channel for ${messagingCreatorName(creator)}`}
                       data-testid={`channel-select-${creator.id}`}
                       value={current?.channelId ?? NO_CHANNEL}
                       disabled={disabled || savingId === creator.id}
-                      onChange={(e) =>
-                        handleSelect(creator, e.target.value, options)
-                      }
-                      className="glass-input w-full max-w-xs px-3 py-2 text-sm rounded-lg disabled:opacity-50"
-                    >
-                      <option value={NO_CHANNEL}>No channel</option>
-                      {options.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {platform === "SLACK" ? `#${c.name}` : c.name}
-                        </option>
-                      ))}
-                    </select>
+                      onValueChange={(v) => handleSelect(creator, v, options)}
+                      className="max-w-xs"
+                      options={[
+                        { value: NO_CHANNEL, label: "No channel" },
+                        ...options.map((c) => ({
+                          value: c.id,
+                          label: `#${c.name}`,
+                        })),
+                      ]}
+                    />
                   </td>
                 </tr>
               );

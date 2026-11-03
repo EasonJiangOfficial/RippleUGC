@@ -8,12 +8,12 @@
  */
 import { useState } from "react";
 
+import { inputCls as cicInputCls } from "@/components/community/CreatorInfoCard";
+import { SelectField } from "@/components/ui/SelectField";
 import { TimeField } from "@/components/ui/TimeField";
 
 const vaInputCls =
   "h-9 w-full rounded-lg border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-2.5 text-sm text-themed outline-none focus:border-[var(--color-primary)]";
-const cicInputCls =
-  "w-full rounded-lg border border-themed surface-secondary px-3 py-2 text-sm text-themed placeholder:text-themed-dim focus:border-[var(--color-primary)] focus:outline-none";
 const labelCls =
   "text-[10px] font-medium uppercase tracking-wide text-[var(--glass-text-muted)]";
 
@@ -25,6 +25,7 @@ export function RetiredNativeTimeInputsHarness() {
   const [intervalStart, setIntervalStart] = useState("08:00");
   const [customTimes, setCustomTimes] = useState(["10:00", "14:30", "19:00"]);
   // components/community/CreatorInfoCard.tsx
+  const [meetingDay, setMeetingDay] = useState("");
   const [meeting, setMeeting] = useState("");
 
   return (
@@ -137,10 +138,16 @@ export function RetiredNativeTimeInputsHarness() {
             starting state)
           </h2>
           <div className="flex gap-2">
-            <select className={cicInputCls} defaultValue="">
-              <option value="">No set day</option>
-              <option value="2">Tuesday</option>
-            </select>
+            <SelectField
+              aria-label="Meeting day of week"
+              className="h-auto self-stretch text-body-sm"
+              value={meetingDay}
+              onValueChange={setMeetingDay}
+              options={[
+                { value: "", label: "No set day" },
+                { value: "2", label: "Tuesday" },
+              ]}
+            />
             <TimeField
               ariaLabel="Meeting time"
               value={meeting}

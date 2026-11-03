@@ -22,6 +22,7 @@ import { useState } from "react";
 import { SlidersHorizontal } from "lucide-react";
 import { tabClass } from "@/components/ui/Tabs";
 import { cn } from "@/lib/utils";
+import { SelectField } from "@/components/ui/SelectField";
 
 export interface AlertsFilters {
   status: "unread" | "all";
@@ -115,19 +116,21 @@ export function AlertsFilterBar({
         ]}
         onSelect={(group) => onChange({ ...filters, group })}
       />
-      <select
+      {/* Standard dropdown, sized down to the Segmented controls beside it
+          (26px tall, 12px text) so the bar reads as one row of controls. */}
+      <SelectField
         aria-label="Filter by creator"
         value={filters.creatorId}
-        onChange={(e) => onChange({ ...filters, creatorId: e.target.value })}
-        className="rounded-lg border border-themed bg-transparent px-2.5 py-1.5 text-xs font-medium text-themed-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
-      >
-        <option value="all">All creators</option>
-        {creators.map((c) => (
-          <option key={c.creatorId} value={c.creatorId}>
-            {c.name ?? "Unknown creator"}
-          </option>
-        ))}
-      </select>
+        onValueChange={(creatorId) => onChange({ ...filters, creatorId })}
+        className="h-[26px] w-auto min-w-[140px] px-2.5 py-1 text-xs font-medium"
+        options={[
+          { value: "all", label: "All creators" },
+          ...creators.map((c) => ({
+            value: c.creatorId,
+            label: c.name ?? "Unknown creator",
+          })),
+        ]}
+      />
       {!isDefault && (
         <button
           type="button"

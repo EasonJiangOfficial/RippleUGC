@@ -18,6 +18,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { pickOption, selectedText } from "@/__tests__/helpers/select-field";
 import { EditingQueueView } from "@/components/creator-editing/EditingQueueView";
 import { ToastProvider } from "@/lib/toast-context";
 
@@ -192,10 +193,9 @@ describe("/editing filter chips", () => {
       "1 of 2 jobs is waiting on you.",
     );
 
-    await userEvent.selectOptions(
-      screen.getByTestId("editing-jobs-sort"),
-      "NEWEST",
-    );
+    // The standard dropdown (owner 2026-10-29): open it, then pick.
+    await pickOption(screen.getByTestId("editing-jobs-sort"), "Newest");
+    expect(selectedText(screen.getByTestId("editing-jobs-sort"))).toBe("Newest");
     expect(ids()).toEqual(["newest-idle", "oldest-yours"]);
   });
 });

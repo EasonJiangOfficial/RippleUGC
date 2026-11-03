@@ -13,6 +13,7 @@ import {
   Users,
 } from "lucide-react";
 import { SectionHeader } from "./SectionHeader";
+import { CreatorSortSelect } from "./CreatorSortSelect";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { SkeletonGrid } from "./SkeletonGrid";
 import { ErrorRetry } from "./ErrorRetry";
@@ -335,21 +336,16 @@ export function AllCreatorsSection() {
               />
             </label>
 
-            <label className="flex items-center gap-2 text-xs text-themed-muted">
-              <span className="shrink-0">Sort</span>
-              <select
+            <div className="flex items-center gap-2 text-xs text-themed-muted">
+              <span className="shrink-0" aria-hidden>
+                Sort
+              </span>
+              <CreatorSortSelect
                 value={sort}
-                onChange={(e) => setSort(e.target.value as CreatorSortKey)}
-                title={CREATOR_SORTS.find((s) => s.key === sort)?.hint}
-                className="rounded-xl border border-themed surface-secondary px-2.5 py-2 text-sm text-themed focus:border-[var(--color-primary)] focus:outline-none"
-              >
-                {CREATOR_SORTS.map((option) => (
-                  <option key={option.key} value={option.key}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+                onValueChange={(v) => setSort(v as CreatorSortKey)}
+                sorts={CREATOR_SORTS}
+              />
+            </div>
 
             <button
               type="button"

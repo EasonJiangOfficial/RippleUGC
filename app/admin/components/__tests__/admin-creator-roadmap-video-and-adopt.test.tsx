@@ -34,6 +34,7 @@ vi.mock("framer-motion", () => ({
 }));
 
 import AdminCreatorRoadmapTab from "@/app/admin/components/AdminCreatorRoadmapTab";
+import { openOptions, pickOption, selectedText } from "@/__tests__/helpers/select-field";
 
 const fetchMock = vi.fn();
 
@@ -136,7 +137,8 @@ async function openWelcomePicker() {
   render(<AdminCreatorRoadmapTab />);
   const section = await screen.findByTestId("creator-roadmap-welcome");
   fireEvent.click(within(section).getByRole("button", { name: /from ripple's library/i }));
-  return (await screen.findByTestId("creator-roadmap-welcome-lessonId")) as HTMLSelectElement;
+  // Owner 2026-10-29: the picker is the app's SelectField; the testid is on its trigger.
+  return await screen.findByTestId("creator-roadmap-welcome-lessonId");
 }
 
 describe("the picker reaches every library, but only Ripple's is attachable", () => {
@@ -210,9 +212,12 @@ describe("the one Welcome video section", () => {
   it("attaching a platform-org lesson writes welcomeLessonId; the last pick wins", async () => {
     mockReads();
     const select = await openWelcomePicker();
-    fireEvent.change(select, { target: { value: "clx-ours" } });
+    await pickOption(select, /Connecting your accounts to UGC deals/);
     await screen.findByTestId("creator-roadmap-welcome-lesson-0");
-    fireEvent.change(select, { target: { value: "clx-ours-2" } });
+    // An ADD picker: it snaps back to its placeholder after each pick.
+    expect(selectedText(screen.getByTestId("creator-roadmap-welcome-lessonId"))).toBe("Add a video…");
+    await pickOption(screen.getByTestId("creator-roadmap-welcome-lessonId"), /A second welcome cut/);
+    expect(selectedText(screen.getByTestId("creator-roadmap-welcome-lessonId"))).toBe("Add a video…");
 
     await waitFor(() => {
       const bodies = patchBodies();
@@ -249,15 +254,17 @@ describe("the one Welcome video section", () => {
   it("lists a lesson from another org, and refuses to let it be picked", async () => {
     mockReads();
     const select = await openWelcomePicker();
-    const options = Array.from(select.querySelectorAll("option"));
+    const options = openOptions(select);
 
-    const ours = options.find((o) => o.value === "clx-ours");
-    const theirs = options.find((o) => o.value === "clx-theirs");
+    const ours = options.find((o) => o.textContent?.includes("Connecting your accounts to UGC deals"));
+    const theirs = options.find((o) => o.textContent?.includes("Joining the Ripple Discord"));
 
     // Listed: an admin has to be able to SEE the course they are about to adopt.
     expect(theirs).toBeTruthy();
     expect(theirs?.textContent).toContain("Acme Corp");
-    expect(theirs?.disabled).toBe(true);
-    expect(ours?.disabled).toBe(false);
+    expect(theirs?.getAttribute("aria-disabled")).toBe("true");
+    expect(ours?.getAttribute("aria-disabled")).not.toBe("true");
+    // Under its own "Adopt the course first" group label.
+    expect(screen.getByText("Adopt the course first")).toBeInTheDocument();
   });
 });

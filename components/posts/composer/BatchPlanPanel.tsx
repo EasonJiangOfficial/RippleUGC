@@ -101,6 +101,8 @@ import {
   stageIngredientFiles,
 } from "@/lib/editor/ingredient-upload-client";
 import { MAX_EDITOR_NOTES_LENGTH } from "@/components/posts/composer/ComposerAssetsStep";
+import { DealEdge, DealOptionRow, NO_DEAL_LABEL } from "@/components/posts/composer/DealOptionRow";
+import { SelectField, type SelectFieldOption } from "@/components/ui/SelectField";
 import {
   MAX_MATERIAL_VIDEOS,
   assignMaterial,
@@ -143,6 +145,61 @@ import {
 } from "@/lib/planner/batch-plan-run";
 
 // ─── Props ──────────────────────────────────────────────────────────────────
+
+/**
+ * The deal dropdowns' rows. "" is the STORED "No UGC Deal" answer (an explicit
+ * override on a row), so it is a real option, never the placeholder. Deals draw
+ * as `DealOptionRow`, the same row VideosStep uses; `textValue` keeps typeahead.
+ * The no-deal answer is VideosStep's `DealOptionRow(null)` row too (hollow
+ * tile, "No UGC deal"): owner 2026-10-29, "the ui need to match". The
+ * trigger's 3px deal edge (VideosStep's `DealEdge`) rides in the row, hidden
+ * in the menu and shown only inside a trigger carrying {@link DEAL_TRIGGER}.
+ */
+const DEAL_TRIGGER = "relative overflow-hidden pl-3 [&_[data-deal-edge]]:inline";
+const NO_DEAL_OPTION: SelectFieldOption = {
+  value: "",
+  label: <DealOptionRow compact campaign={null} />,
+  textValue: NO_DEAL_LABEL,
+};
+const dealOption = (c: BatchPlanCampaign): SelectFieldOption => ({
+  value: c.id,
+  label: (
+    <DealOptionRow
+      compact
+      campaign={c}
+      trailing={
+        <span data-deal-edge className="hidden">
+          <DealEdge />
+        </span>
+      }
+    />
+  ),
+  textValue: c.name,
+});
+/** A row's default, "X (same as batch)", drawn as the batch deal's own row.
+ *  The deal name leads so a narrow (390px) trigger still shows it. */
+const followBatchOption = (batchDeal: BatchPlanCampaign | undefined): SelectFieldOption => {
+  const text = `${batchDeal?.name ?? NO_DEAL_LABEL} (same as batch)`;
+  return {
+    value: FOLLOW_BATCH,
+    label: (
+      <DealOptionRow
+        compact
+        campaign={batchDeal ?? null}
+        label={text}
+        testId="deal-option-follow-batch"
+        trailing={
+          batchDeal && (
+            <span data-deal-edge className="hidden">
+              <DealEdge />
+            </span>
+          )
+        }
+      />
+    ),
+    textValue: text,
+  };
+};
 
 export interface BatchPlanCampaign {
   readonly id: string;
@@ -1085,24 +1142,20 @@ function PlanScreen({
       </div>
 
       {campaigns.length > 1 && (
-        <label className="block">
+        <div>
+          {/* A div, not a <label>: a label forwards a click on its text to the
+              dropdown's trigger button, which opens the menu from outside it. */}
           <span className="mb-1.5 block text-control text-themed-muted">
             UGC Deal for all of them
           </span>
-          <select
+          <SelectField
             value={campaignId}
-            onChange={(e) => onCampaign(e.target.value)}
+            onValueChange={onCampaign}
             aria-label="UGC Deal"
-            className="w-full rounded-xl border border-themed bg-transparent px-3 py-2 text-sm text-themed"
-          >
-            <option value="">No UGC Deal</option>
-            {campaigns.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-        </label>
+            className={DEAL_TRIGGER}
+            options={[NO_DEAL_OPTION, ...campaigns.map(dealOption)]}
+          />
+        </div>
       )}
 
       <div className="grid gap-3 sm:grid-cols-2">
@@ -1254,34 +1307,26 @@ function PlanScreen({
                 ever cut, which is the shape `ComposerAssetsStep` refuses in the
                 single-post flow for the same reason. */}
             {/* ⛳ THIS VIDEO'S DEAL. Only when there is a choice to make.
-                "Same as the batch" is a real option and the default one:
+                "X (same as batch)" is a real option and the default one:
                 picking it REMOVES the override, which is what keeps the row
                 tracking the batch select afterwards. */}
             {campaigns.length > 1 && (
-              <select
+              <SelectField
                 value={
                   item.ref in dealByRef
                     ? (dealByRef[item.ref] ?? "")
                     : FOLLOW_BATCH
                 }
-                onChange={(e) => onRowDeal(item.ref, e.target.value)}
+                onValueChange={(v) => onRowDeal(item.ref, v)}
                 aria-label={`UGC Deal for ${item.filename}`}
                 data-testid={`batch-row-deal-${item.ref}`}
-                className="mt-2 w-full rounded-xl border border-themed bg-transparent px-3 py-1.5 text-control text-themed"
-              >
-                <option value={FOLLOW_BATCH}>
-                  {`Same as the batch: ${
-                    campaigns.find((c) => c.id === campaignId)?.name ??
-                    "No UGC Deal"
-                  }`}
-                </option>
-                <option value="">No UGC Deal</option>
-                {campaigns.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
+                className={`mt-2 ${DEAL_TRIGGER}`}
+                options={[
+                  followBatchOption(campaigns.find((c) => c.id === campaignId)),
+                  NO_DEAL_OPTION,
+                  ...campaigns.map(dealOption),
+                ]}
+              />
             )}
             <Input
               value={descByRef[item.ref] ?? ""}

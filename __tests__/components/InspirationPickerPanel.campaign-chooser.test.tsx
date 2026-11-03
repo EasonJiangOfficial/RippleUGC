@@ -38,6 +38,7 @@ vi.mock("@/lib/toast-context", async (importOriginal) => {
 
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { closeOptions, openOptions, pickOption, selectedText } from "../helpers/select-field";
 import { InspirationPickerPanel } from "@/components/posts/InspirationPickerPanel";
 import { ToastProvider } from "@/lib/toast-context";
 import type { ReactNode } from "react";
@@ -117,13 +118,24 @@ describe("InspirationPickerPanel — the no-campaign notice takes the choice", (
 
     const select = await screen.findByTestId("picker-notice-campaign");
     expect(select).toBeInTheDocument();
-    // Every campaign the opener knows about is offered, by name.
+    expect(selectedText(select)).toBe("Select a UGC deal…");
+    // Every campaign the opener knows about is offered, by name. The menu is
+    // the app's standard dropdown (owner 2026-10-29: "the ui need to match"),
+    // so it is opened before its options exist; each row is a DealOptionRow.
+    const options = openOptions(select);
+    expect(options).toHaveLength(CAMPAIGNS.length);
     for (const c of CAMPAIGNS) {
-      expect(screen.getByRole("option", { name: c.name })).toBeInTheDocument();
+      expect(screen.getByRole("option", { name: new RegExp(c.name) })).toBeInTheDocument();
     }
+    closeOptions();
 
-    await user.selectOptions(select, "camp-2");
+    await pickOption(select, /Gym reels/);
+    expect(onCampaignChange).toHaveBeenCalledTimes(1);
     expect(onCampaignChange).toHaveBeenCalledWith("camp-2");
+    // An action picker: the placeholder comes back after the pick.
+    expect(selectedText(screen.getByTestId("picker-notice-campaign"))).toBe(
+      "Select a UGC deal…",
+    );
   });
 
   it("offers the same chooser on the Niche tab", async () => {
@@ -134,10 +146,11 @@ describe("InspirationPickerPanel — the no-campaign notice takes the choice", (
     await user.click(await screen.findByRole("tab", { name: "Niche" }));
     expect(await screen.findByText(/no UGC deal picked yet/i)).toBeInTheDocument();
 
-    await user.selectOptions(
+    await pickOption(
       await screen.findByTestId("picker-notice-campaign"),
-      "camp-3",
+      /Recipe shorts/,
     );
+    expect(onCampaignChange).toHaveBeenCalledTimes(1);
     expect(onCampaignChange).toHaveBeenCalledWith("camp-3");
   });
 

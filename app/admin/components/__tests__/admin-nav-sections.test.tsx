@@ -2,6 +2,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { AdminNav } from "../AdminNav";
+import { closeOptions, openOptions, pickOption, selectedText } from "@/__tests__/helpers/select-field";
 import { visibleAdminSections } from "@/lib/admin/admin-navigation";
 
 afterEach(cleanup);
@@ -31,11 +32,15 @@ it("omits the local strip when a section has one destination", () => {
   expect(screen.queryByRole("tablist", { name: "Overview destinations" })).toBeNull();
 });
 
-it("selects a granted Platform destination from the compact mobile control", () => {
+it("selects a granted Platform destination from the compact mobile control", async () => {
   const onSelect = vi.fn();
   render(<AdminNav sections={visibleAdminSections(["settings", "inspiration-content"], false)} activeTab="settings" onSelect={onSelect} />);
+  // Owner 2026-10-29: the native <select> became the app's SelectField, so options are read by opening it.
   const select = screen.getByRole("combobox", { name: "Platform destination" });
-  expect(Array.from((select as HTMLSelectElement).options).map((option) => option.value)).toEqual(["settings", "inspiration-content"]);
-  fireEvent.change(select, { target: { value: "inspiration-content" } });
+  expect(selectedText(select)).toBe("Settings");
+  expect(openOptions(select).map((option) => option.textContent)).toEqual(["Settings", "Inspiration"]);
+  closeOptions();
+  await pickOption(select, "Inspiration");
+  expect(onSelect).toHaveBeenCalledTimes(1);
   expect(onSelect).toHaveBeenCalledWith("inspiration-content");
 });

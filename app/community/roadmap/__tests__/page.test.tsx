@@ -19,6 +19,12 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
 import RoadmapBuilderPage, { computeStepReorder, reorderPayload, announcementsFor } from "../page";
+import {
+  closeOptions,
+  openOptions,
+  pickOption,
+  selectedText,
+} from "@/__tests__/helpers/select-field";
 
 // ── Pure reorder math ──────────────────────────────────────────────────────
 
@@ -475,11 +481,17 @@ describe("RoadmapBuilderPage · multi-lesson picker", () => {
     // headline. Same assertion — the empty view rendered — new markup.
     await waitFor(() => expect(screen.getByText("No steps yet")).toBeInTheDocument());
 
-    fireEvent.change(screen.getByDisplayValue("To-do"), { target: { value: "LESSON" } });
-    const addSelect = screen.getByLabelText("Add a lesson");
-    expect(screen.queryByText("Empty Lesson")).not.toBeInTheDocument();
-    expect(addSelect).toHaveTextContent("Lesson One");
-    expect(addSelect).toHaveTextContent("Lesson Two");
+    // Owner 2026-10-29 ("the ui need to match"): the step-kind and lesson
+    // pickers are the app's Radix dropdown, driven open-then-click.
+    const kindPicker = screen.getByRole("combobox", { name: "Step kind" });
+    expect(selectedText(kindPicker)).toBe("To-do");
+    await pickOption(kindPicker, "Watch lesson(s)");
+    expect(selectedText(kindPicker)).toBe("Watch lesson(s)");
+    const addSelect = screen.getByRole("combobox", { name: "Add a lesson" });
+    const offered = openOptions(addSelect).map((o) => o.textContent);
+    expect(offered).not.toContain("Empty Lesson");
+    expect(offered).toEqual(["Lesson One", "Lesson Two"]);
+    closeOptions();
   });
 
   it("adding then removing lessons updates the selected list, and Add Step sends full-replace lessonIds", async () => {
@@ -491,14 +503,17 @@ describe("RoadmapBuilderPage · multi-lesson picker", () => {
     // headline. Same assertion — the empty view rendered — new markup.
     await waitFor(() => expect(screen.getByText("No steps yet")).toBeInTheDocument());
 
-    fireEvent.change(screen.getByDisplayValue("To-do"), { target: { value: "LESSON" } });
+    await pickOption(screen.getByRole("combobox", { name: "Step kind" }), "Watch lesson(s)");
     fireEvent.change(screen.getByPlaceholderText("Step title (e.g. Watch: Intro)"), {
       target: { value: "Watch two lessons" },
     });
 
-    fireEvent.change(screen.getByLabelText("Add a lesson"), { target: { value: "l1" } });
+    await pickOption(screen.getByRole("combobox", { name: "Add a lesson" }), "Lesson One");
     await waitFor(() => expect(screen.getByText("Lesson One")).toBeInTheDocument());
-    fireEvent.change(screen.getByLabelText("Add another lesson"), { target: { value: "l2" } });
+    // Action picker: it snaps back to the placeholder after each pick.
+    const addAnother = screen.getByRole("combobox", { name: "Add another lesson" });
+    expect(selectedText(addAnother)).toBe("Add a lesson…");
+    await pickOption(addAnother, "Lesson Two");
     await waitFor(() => expect(screen.getByText("Lesson Two")).toBeInTheDocument());
 
     // Remove Lesson One again — only Lesson Two should remain selected. (Once

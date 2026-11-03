@@ -8,6 +8,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { pickOption, selectedText } from "@/__tests__/helpers/select-field";
 
 vi.mock("framer-motion", () => {
   const React = require("react");
@@ -111,7 +112,9 @@ describe("accounts surface — boost-ended prompt", () => {
     expect(within(notice).queryByText(/Connect account/)).toBeNull();
     expect(screen.getAllByText("Connect account")).toHaveLength(1);
 
-    await user.selectOptions(screen.getByTestId("connect-campaign-target"), "camp-2");
+    // The standard dropdown (owner 2026-10-29): open it, then pick the deal.
+    await pickOption(screen.getByTestId("connect-campaign-target"), /Old Boost/);
+    expect(selectedText(screen.getByTestId("connect-campaign-target"))).toMatch(/Old Boost/);
     await user.click(screen.getByTestId("connect-account-trigger"));
     await user.click(await screen.findByRole("menuitem", { name: /Instagram/i }));
     await user.click(screen.getByRole("button", { name: CONFIRM }));

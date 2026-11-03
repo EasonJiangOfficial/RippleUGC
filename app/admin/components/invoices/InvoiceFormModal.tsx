@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { X, Plus, Trash2 } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
 import { DateField } from "@/components/ui/DateField";
+import { SelectField } from "@/components/ui/SelectField";
 import { toDateInputValue } from "@/lib/date-only";
 import {
   ALL_PAYMENT_METHODS,
@@ -209,19 +210,14 @@ export default function InvoiceFormModal({ brands, initial, onClose, onSaved }: 
         <div className="space-y-4">
           <div>
             <label className="block text-xs font-medium text-themed-muted mb-1">Organization</label>
-            <select
+            <SelectField
+              aria-label="Organization"
               value={brandId}
               disabled={isEdit}
-              onChange={(e) => setBrandId(e.target.value)}
-              className="w-full rounded-lg border border-themed bg-[var(--surface-secondary)] h-9 px-2 text-sm text-themed disabled:opacity-60"
-            >
-              <option value="">Select an organization…</option>
-              {brands.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.brandName ?? b.email}
-                </option>
-              ))}
-            </select>
+              onValueChange={setBrandId}
+              placeholder="Select an organization…"
+              options={brands.map((b) => ({ value: b.id, label: b.brandName ?? b.email }))}
+            />
           </div>
 
           {/* Structure toggle */}

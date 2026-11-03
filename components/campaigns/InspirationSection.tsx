@@ -595,7 +595,7 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                         }
                       }}
                       placeholder="Enter username (e.g. @brandname)"
-                      className="min-w-0 flex-1 basis-full sm:basis-0 surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed placeholder:text-themed/40 focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
+                      className="h-9 min-w-0 flex-1 basis-full sm:basis-0 surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed placeholder:text-themed/40 focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
                     />
                     {/* The app's standard dropdown, like the deal pickers
                         above it (owner, 2026-10-29: *"it should look like the

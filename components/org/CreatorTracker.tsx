@@ -43,6 +43,7 @@ import {
   type MemberStatusOption,
 } from "@/components/org/MemberStatusPicker";
 import { DateField } from "@/components/ui/DateField";
+import { SelectField } from "@/components/ui/SelectField";
 import { toDateInputValue } from "@/lib/date-only";
 import { ProgressLogFreshnessChip } from "@/components/org/ProgressLogFreshnessChip";
 import type { LatestProgressLogEntryPayload } from "@/lib/org/progress-log";
@@ -351,23 +352,19 @@ function TrackerRow({
               Set up phases…
             </Link>
           ) : (
-            <select
+            <SelectField
               aria-label={`Set phase for ${displayName}`}
               value={t.phase?.id ?? ""}
-              onChange={(e) =>
-                onCommit(c.id, {
-                  phaseId: e.target.value === "" ? null : e.target.value,
-                })
-              }
-              className="glass-input rounded-lg py-1 pl-2 pr-6 text-xs text-themed"
-            >
-              <option value="">No phase</option>
-              {phaseOptions.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.label}
-                </option>
-              ))}
-            </select>
+              // A phase id missing from phaseOptions (added in another tab)
+              // keeps its own label, never blank and never "No phase".
+              placeholder={t.phase?.label || "No phase"}
+              onValueChange={(v) => onCommit(c.id, { phaseId: v === "" ? null : v })}
+              options={[
+                { value: "", label: "No phase" },
+                ...phaseOptions.map((p) => ({ value: p.id, label: p.label })),
+              ]}
+              className="w-auto max-w-full"
+            />
           )}
 
           {readOnly ? (
@@ -384,23 +381,19 @@ function TrackerRow({
           ) : (
             <span className="inline-flex items-center gap-1.5">
               {t.light && <LightDot light={t.light} />}
-              <select
+              <SelectField
                 aria-label={`Set tracker light for ${displayName}`}
                 value={t.light ?? ""}
-                onChange={(e) =>
-                  onCommit(c.id, {
-                    light: e.target.value === "" ? null : (e.target.value as TrackerLight),
-                  })
+                placeholder="No light"
+                onValueChange={(v) =>
+                  onCommit(c.id, { light: v === "" ? null : (v as TrackerLight) })
                 }
-                className="glass-input rounded-lg py-1 pl-2 pr-6 text-xs text-themed"
-              >
-                <option value="">No light</option>
-                {LIGHT_ORDER.map((l) => (
-                  <option key={l} value={l}>
-                    {LIGHT_META[l].label}
-                  </option>
-                ))}
-              </select>
+                options={[
+                  { value: "", label: "No light" },
+                  ...LIGHT_ORDER.map((l) => ({ value: l, label: LIGHT_META[l].label })),
+                ]}
+                className="w-auto max-w-full"
+              />
             </span>
           )}
         </div>

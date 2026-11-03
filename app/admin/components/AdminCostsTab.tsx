@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { SelectField } from "@/components/ui/SelectField";
 import AdminCostsPerUserSection from "./costs/AdminCostsPerUserSection";
 import {
   DollarSign,
@@ -303,25 +304,27 @@ export default function AdminCostsTab() {
                 placeholder="$/mo"
                 className="w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
               />
-              <select
+              <SelectField
+                aria-label="Category"
                 value={addForm.category}
-                onChange={(e) => setAddForm({ ...addForm, category: e.target.value })}
-                className="w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
-              >
-                <option value="api">Expense · API</option>
-                <option value="hosting">Expense · Hosting</option>
-                <option value="storage">Expense · Storage</option>
-                <option value="email">Expense · Email</option>
-                <option value="revenue">Revenue</option>
-              </select>
-              <select
+                onValueChange={(v) => setAddForm({ ...addForm, category: v })}
+                options={[
+                  { value: "api", label: "Expense · API" },
+                  { value: "hosting", label: "Expense · Hosting" },
+                  { value: "storage", label: "Expense · Storage" },
+                  { value: "email", label: "Expense · Email" },
+                  { value: "revenue", label: "Revenue" },
+                ]}
+              />
+              <SelectField
+                aria-label="Frequency"
                 value={addForm.frequency}
-                onChange={(e) => setAddForm({ ...addForm, frequency: e.target.value })}
-                className="w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
-              >
-                <option value="monthly">Monthly</option>
-                <option value="oneTime">One-time</option>
-              </select>
+                onValueChange={(v) => setAddForm({ ...addForm, frequency: v })}
+                options={[
+                  { value: "monthly", label: "Monthly" },
+                  { value: "oneTime", label: "One-time" },
+                ]}
+              />
             </div>
             <div className="flex items-center gap-2 pt-2">
               <button

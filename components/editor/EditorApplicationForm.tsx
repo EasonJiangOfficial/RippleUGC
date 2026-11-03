@@ -29,7 +29,8 @@
  * request.
  */
 import { useEffect, useState } from "react";
-import { ChevronDown, Link2, Mail, Plus, X } from "lucide-react";
+import { Link2, Mail, Plus, X } from "lucide-react";
+import { SelectField, type SelectFieldOption } from "@/components/ui/SelectField";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/Button";
 import { AuthError } from "@/components/auth/AuthShell";
@@ -47,9 +48,10 @@ import {
 import { EDIT_REQUEST_DELIVERY_WINDOW_HOURS } from "@/lib/editor/windows";
 import { COUNTRY_LIST, type CountryCode } from "@/lib/i18n/locales";
 import { EDITOR_COUNTRY_KEYS } from "@/lib/editor/application";
+import type { MessageKey } from "@/lib/i18n/catalogue";
 import { useEditorT } from "@/lib/i18n/useEditorLocale";
 
-type Errors = Partial<Record<keyof EditorApplicationAnswers, string>>;
+type ErrorKeys = Partial<Record<keyof EditorApplicationAnswers, MessageKey<"workspace">>>;
 
 const MAX_LINKS = 5;
 
@@ -101,48 +103,45 @@ function Question({
       ) : null}
       {children}
       {error ? (
-        <p role="alert" className="mt-1.5 text-xs font-medium text-[var(--color-danger)]">
-          {error}
+        <p role="alert" className="mt-1.5 text-start text-xs font-medium text-[var(--color-danger)]">
+          {/* bdi: English copy on an RTL page keeps its full stop on the right. */}
+          <bdi>{error}</bdi>
         </p>
       ) : null}
     </div>
   );
 }
 
-/** Native `<select>` on the shared input edge, with our own chevron. */
+/**
+ * The app's standard dropdown (owner 2026-10-29: "the ui need to match") at
+ * this form's h-11 field scale. Its direction comes from the one Radix
+ * DirectionProvider inside EditorDirection (lib/i18n/useEditorLocale.tsx).
+ */
 function Select({
   id,
   value,
   onChange,
   invalid,
-  children,
+  placeholder,
+  options,
 }: {
   id: string;
   value: string;
   onChange: (next: string) => void;
   invalid?: boolean;
-  children: React.ReactNode;
+  placeholder: string;
+  options: SelectFieldOption[];
 }) {
   return (
-    <div className="relative">
-      <select
-        id={id}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className={cn(
-          "glass-input h-11 w-full appearance-none px-3 pe-9 text-sm",
-          invalid &&
-            "border-[color-mix(in_srgb,var(--color-danger)_60%,transparent)]",
-        )}
-      >
-        {children}
-      </select>
-      <ChevronDown
-        size={16}
-        aria-hidden
-        className="pointer-events-none absolute end-3 top-1/2 -translate-y-1/2 text-themed-muted"
-      />
-    </div>
+    <SelectField
+      id={id}
+      value={value}
+      onValueChange={onChange}
+      placeholder={placeholder}
+      options={options}
+      aria-invalid={invalid || undefined}
+      className="h-11 text-sm"
+    />
   );
 }
 
@@ -190,8 +189,15 @@ export function EditorApplicationForm({
    * asked here, once, and never again.
    */
   const [country, setCountry] = useState<string>(initialAnswers?.country ?? "");
-  const [errors, setErrors] = useState<Errors>({});
+  // Message KEYS, translated at render: a string captured at submit time
+  // stays in the language of that moment, so English errors sat on the Urdu
+  // page after the locale changed (and in the harness, which submits on mount
+  // before the stored locale loads).
+  const [errorKeys, setErrors] = useState<ErrorKeys>({});
   const t = useEditorT("workspace");
+  const errors = Object.fromEntries(
+    Object.entries(errorKeys).map(([field, key]) => [field, t(key)]),
+  ) as Partial<Record<keyof EditorApplicationAnswers, string>>;
   const optionalLabel = t("application.question.optional");
   // ⚠️ ASKED FOR WITHOUT VARS ON PURPOSE — see lib/i18n/en/workspace.ts. The
   // address is a styled <span>, so the sentence is split on its own token and
@@ -225,23 +231,23 @@ export function EditorApplicationForm({
     if (working) return;
 
     const cleanedLinks = links.map((l) => l.trim()).filter(Boolean);
-    const next: Errors = {};
+    const next: ErrorKeys = {};
 
     if (cleanedLinks.length === 0) {
-      next.portfolioUrls = t("application.error.portfolioRequired");
+      next.portfolioUrls = "application.error.portfolioRequired";
     } else if (!cleanedLinks.every(isHttpUrl)) {
-      next.portfolioUrls = t("application.error.portfolioScheme");
+      next.portfolioUrls = "application.error.portfolioScheme";
     }
-    if (!country) next.country = t("application.error.countryRequired");
-    if (!years) next.yearsEditing = t("application.error.pickOne");
-    if (software.length === 0) next.software = t("application.error.softwareRequired");
+    if (!country) next.country = "application.error.countryRequired";
+    if (!years) next.yearsEditing = "application.error.pickOne";
+    if (software.length === 0) next.software = "application.error.softwareRequired";
     if (software.includes("OTHER") && !softwareOther.trim()) {
-      next.softwareOther = t("application.error.softwareOther");
+      next.softwareOther = "application.error.softwareOther";
     }
-    if (!capacity) next.weeklyVideoCapacity = t("application.error.pickOne");
-    if (!turnaround) next.turnaround = t("application.error.pickOne");
+    if (!capacity) next.weeklyVideoCapacity = "application.error.pickOne";
+    if (!turnaround) next.turnaround = "application.error.pickOne";
     if (discord.trim().length < 2) {
-      next.discordHandle = t("application.error.discordRequired");
+      next.discordHandle = "application.error.discordRequired";
     }
 
     setErrors(next);
@@ -297,18 +303,16 @@ export function EditorApplicationForm({
           value={country}
           onChange={setCountry}
           invalid={Boolean(errors.country)}
-        >
-          <option value="">{t("application.country.placeholder")}</option>
-          {/* ⚠️ `c.name` IS THE ADMIN'S ENGLISH, NOT THE APPLICANT'S. This is
-              the one list on the form where the reader is choosing THEMSELVES
-              out of five options, so "Pakistan" in Latin script inside an
-              otherwise-Urdu form is the string most likely to stop them. */}
-          {COUNTRY_LIST.map((c) => (
-            <option key={c.code} value={c.code}>
-              {t(EDITOR_COUNTRY_KEYS[c.code])}
-            </option>
-          ))}
-        </Select>
+          placeholder={t("application.country.placeholder")}
+          // ⚠️ `c.name` IS THE ADMIN'S ENGLISH, NOT THE APPLICANT'S. This is
+          // the one list on the form where the reader is choosing THEMSELVES
+          // out of five options, so "Pakistan" in Latin script inside an
+          // otherwise-Urdu form is the string most likely to stop them.
+          options={COUNTRY_LIST.map((c) => ({
+            value: c.code,
+            label: t(EDITOR_COUNTRY_KEYS[c.code]),
+          }))}
+        />
       </Question>
 
       <Question
@@ -394,14 +398,14 @@ export function EditorApplicationForm({
         htmlFor="ea-years"
         error={errors.yearsEditing}
       >
-        <Select id="ea-years" value={years} onChange={setYears} invalid={!!errors.yearsEditing}>
-          <option value="">{t("application.selectPrompt")}</option>
-          {EDITOR_YEARS_OPTIONS.map((o) => (
-            <option key={o.value} value={o.value}>
-              {t(o.key)}
-            </option>
-          ))}
-        </Select>
+        <Select
+          id="ea-years"
+          value={years}
+          onChange={setYears}
+          invalid={!!errors.yearsEditing}
+          placeholder={t("application.selectPrompt")}
+          options={EDITOR_YEARS_OPTIONS.map((o) => ({ value: o.value, label: t(o.key) }))}
+        />
       </Question>
 
       <Question
@@ -450,8 +454,8 @@ export function EditorApplicationForm({
           />
         )}
         {errors.softwareOther ? (
-          <p role="alert" className="mt-1.5 text-xs font-medium text-[var(--color-danger)]">
-            {errors.softwareOther}
+          <p role="alert" className="mt-1.5 text-start text-xs font-medium text-[var(--color-danger)]">
+            <bdi>{errors.softwareOther}</bdi>
           </p>
         ) : null}
       </Question>
@@ -469,14 +473,12 @@ export function EditorApplicationForm({
           value={capacity}
           onChange={setCapacity}
           invalid={!!errors.weeklyVideoCapacity}
-        >
-          <option value="">{t("application.selectPrompt")}</option>
-          {EDITOR_WEEKLY_CAPACITY_OPTIONS.map((n) => (
-            <option key={n} value={String(n)}>
-              {t("application.capacity.option", { count: n })}
-            </option>
-          ))}
-        </Select>
+          placeholder={t("application.selectPrompt")}
+          options={EDITOR_WEEKLY_CAPACITY_OPTIONS.map((n) => ({
+            value: String(n),
+            label: t("application.capacity.option", { count: n }),
+          }))}
+        />
       </Question>
 
       <Question
@@ -494,14 +496,9 @@ export function EditorApplicationForm({
           value={turnaround}
           onChange={setTurnaround}
           invalid={!!errors.turnaround}
-        >
-          <option value="">{t("application.selectPrompt")}</option>
-          {EDITOR_TURNAROUND_OPTIONS.map((o) => (
-            <option key={o.value} value={o.value}>
-              {t(o.key)}
-            </option>
-          ))}
-        </Select>
+          placeholder={t("application.selectPrompt")}
+          options={EDITOR_TURNAROUND_OPTIONS.map((o) => ({ value: o.value, label: t(o.key) }))}
+        />
       </Question>
 
       <Question

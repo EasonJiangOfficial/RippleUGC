@@ -61,6 +61,7 @@ import {
 import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { StatCard } from "@/components/ui/StatCard";
+import { SelectField } from "@/components/ui/SelectField";
 import { chartTooltipStyle } from "./AdminUI";
 import { AdminSubViewTabs, AdminSegmented } from "./AdminPrimitives";
 import type { SubViewItem, SegmentedOption } from "./AdminPrimitives";
@@ -1250,18 +1251,20 @@ export default function AdminSystemHealthTab() {
             );
           })}
 
-          <select
+          <SelectField
+            aria-label="Alert state"
             value={stateFilter}
-            onChange={(e) => {
+            onValueChange={(v) => {
               setOffset(0);
-              setStateFilter(e.target.value as "open" | "resolved" | "all");
+              setStateFilter(v as "open" | "resolved" | "all");
             }}
-            className="text-xs px-2 py-1.5 rounded-md border border-[var(--glass-border)] bg-[var(--surface-secondary)] text-themed"
-          >
-            <option value="open">Open</option>
-            <option value="resolved">Resolved</option>
-            <option value="all">All</option>
-          </select>
+            className="w-auto"
+            options={[
+              { value: "open", label: "Open" },
+              { value: "resolved", label: "Resolved" },
+              { value: "all", label: "All" },
+            ]}
+          />
 
           {/* Grouping toggle. ON collapses every alert sharing a source/code
               into one line, so a multi-entity incident reads as ONE problem. */}

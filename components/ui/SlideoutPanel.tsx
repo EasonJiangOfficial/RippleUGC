@@ -142,8 +142,11 @@ export function SlideoutPanel({
 
   useEffect(() => {
     if (!open) return;
+    // A nested Radix layer (an open SelectField menu, a popover) handles
+    // Escape first, in the capture phase, and calls preventDefault(): that
+    // Escape closes only the menu, never the panel and its unsaved edits.
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape" && !e.defaultPrevented) onClose();
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);

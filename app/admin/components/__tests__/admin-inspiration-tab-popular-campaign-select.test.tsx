@@ -19,6 +19,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor, fireEvent, within } from "@testing-library/react";
 import { ToastProvider } from "@/lib/toast-context";
+import {
+  closeOptions,
+  openOptions,
+  pickOption,
+  selectedText,
+} from "@/__tests__/helpers/select-field";
 
 import AdminInspirationTab from "@/app/admin/components/AdminInspirationTab";
 
@@ -102,11 +108,11 @@ async function openPopularCreatorsTab() {
   });
 }
 
-/** Scope to the creator row's two <select>s: [0] campaign-assign, [1] niche. */
-function rowSelects(): HTMLSelectElement[] {
+/** Scope to the creator row's two SelectField triggers: [0] campaign-assign, [1] niche. */
+function rowSelects(): HTMLElement[] {
   const row = screen.getByText("@testcreator").closest(".surface-card");
   if (!row) throw new Error("creator row not found");
-  return within(row as HTMLElement).getAllByRole("combobox") as HTMLSelectElement[];
+  return within(row as HTMLElement).getAllByRole("combobox") as HTMLElement[];
 }
 
 beforeEach(() => {
@@ -146,7 +152,7 @@ describe("AdminInspirationTab — Popular Creators campaign select persistence",
     await openPopularCreatorsTab();
 
     const [campaignSelect] = rowSelects();
-    expect(campaignSelect.value).toBe("");
+    expect(selectedText(campaignSelect)).toBe("No UGC deal");
   });
 
   it("initial render shows a persisted popularCampaignId from the list payload", async () => {
@@ -155,7 +161,7 @@ describe("AdminInspirationTab — Popular Creators campaign select persistence",
     await openPopularCreatorsTab();
 
     const [campaignSelect] = rowSelects();
-    expect(campaignSelect.value).toBe("camp-food");
+    expect(selectedText(campaignSelect)).toBe("Food Drop");
   });
 
   it("a stored campaign missing from the loaded options renders the placeholder", async () => {
@@ -164,7 +170,7 @@ describe("AdminInspirationTab — Popular Creators campaign select persistence",
     await openPopularCreatorsTab();
 
     const [campaignSelect] = rowSelects();
-    expect(campaignSelect.value).toBe("");
+    expect(selectedText(campaignSelect)).toBe("No UGC deal");
   });
 
   it("selecting a campaign shows that campaign (not the placeholder) once the PATCH resolves", async () => {
@@ -212,12 +218,12 @@ describe("AdminInspirationTab — Popular Creators campaign select persistence",
     await openPopularCreatorsTab();
 
     const [campaignSelect] = rowSelects();
-    expect(campaignSelect.value).toBe("");
+    expect(selectedText(campaignSelect)).toBe("No UGC deal");
 
-    fireEvent.change(campaignSelect, { target: { value: "camp-food" } });
+    await pickOption(campaignSelect, "Food Drop");
 
     await waitFor(() => {
-      expect(rowSelects()[0].value).toBe("camp-food");
+      expect(selectedText(rowSelects()[0])).toBe("Food Drop");
     });
   });
 
@@ -274,15 +280,16 @@ describe("AdminInspirationTab — Popular Creators campaign select persistence",
     await openPopularCreatorsTab();
 
     const [campaignSelect] = rowSelects();
-    expect(campaignSelect.value).toBe("camp-fit");
+    expect(selectedText(campaignSelect)).toBe("Fitness Push");
     expect(
-      within(campaignSelect).getByRole("option", { name: "No UGC deal" }),
-    ).toBeInTheDocument();
+      openOptions(campaignSelect).map((o) => o.textContent),
+    ).toContain("No UGC deal");
+    closeOptions();
 
-    fireEvent.change(campaignSelect, { target: { value: "" } });
+    await pickOption(campaignSelect, "No UGC deal");
 
     await waitFor(() => {
-      expect(rowSelects()[0].value).toBe("");
+      expect(selectedText(rowSelects()[0])).toBe("No UGC deal");
     });
     expect(patchBodies).toHaveLength(1);
   });
@@ -334,13 +341,13 @@ describe("AdminInspirationTab — Popular Creators campaign select persistence",
     await openPopularCreatorsTab();
 
     let [campaignSelect, nicheSelect] = rowSelects();
-    expect(campaignSelect.value).toBe("camp-fit");
+    expect(selectedText(campaignSelect)).toBe("Fitness Push");
 
-    fireEvent.change(nicheSelect, { target: { value: "niche-food" } });
+    await pickOption(nicheSelect, "Food");
 
     await waitFor(() => {
       [campaignSelect] = rowSelects();
-      expect(campaignSelect.value).toBe("");
+      expect(selectedText(campaignSelect)).toBe("No UGC deal");
     });
     expect(patchBodies).toEqual([
       { creatorId: "creator-1", isPopular: true, popularNicheId: "niche-food" },
@@ -409,7 +416,7 @@ describe("AdminInspirationTab — Popular Creators campaign select persistence",
     });
 
     const [campaignSelect] = rowSelects();
-    expect(campaignSelect.value).toBe("");
+    expect(selectedText(campaignSelect)).toBe("No UGC deal");
   });
 });
 
@@ -438,7 +445,7 @@ describe("AdminInspirationTab — Popular Creators campaign select shows the der
     await openPopularCreatorsTab();
 
     const [campaignSelect] = rowSelects();
-    expect(campaignSelect.value).toBe("camp-food");
+    expect(selectedText(campaignSelect)).toBe("Food Drop");
     // RIPPLE x LINEAR redesign: the "auto-derived" edge is a --color-primary
     // color-mix now (Tailwind 3.4 compiles `[var(--x)]/NN` to zero CSS).
     expect(campaignSelect.className).toContain(
@@ -460,7 +467,7 @@ describe("AdminInspirationTab — Popular Creators campaign select shows the der
     await openPopularCreatorsTab();
 
     const [campaignSelect] = rowSelects();
-    expect(campaignSelect.value).toBe("");
+    expect(selectedText(campaignSelect)).toBe("No UGC deal");
   });
 
   it("a persisted value wins over a different derived value, without the derived styling", async () => {
@@ -476,7 +483,7 @@ describe("AdminInspirationTab — Popular Creators campaign select shows the der
     await openPopularCreatorsTab();
 
     const [campaignSelect] = rowSelects();
-    expect(campaignSelect.value).toBe("camp-fit");
+    expect(selectedText(campaignSelect)).toBe("Fitness Push");
     expect(campaignSelect.className).not.toContain(
       "border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)]",
     );
@@ -544,10 +551,11 @@ describe("AdminInspirationTab — closed brand campaigns are assignable", () => 
 
     const campaignSelect = within(
       screen.getByText("@testcreator").closest(".surface-card") as HTMLElement,
-    ).getAllByRole("combobox")[0] as HTMLSelectElement;
-    const optionValues = Array.from(campaignSelect.options).map((o) => o.value);
-    expect(optionValues).toContain("camp-axle");
-    expect(campaignSelect.value).toBe("camp-axle");
+    ).getAllByRole("combobox")[0] as HTMLElement;
+    const optionLabels = openOptions(campaignSelect).map((o) => o.textContent);
+    expect(optionLabels).toContain("Axle Platform");
+    closeOptions();
+    expect(selectedText(campaignSelect)).toBe("Axle Platform");
   });
 });
 
@@ -558,10 +566,10 @@ describe("AdminInspirationTab — bulk-assign derived campaigns", () => {
     return row as HTMLElement;
   }
 
-  function selectsForRow(username: string): HTMLSelectElement[] {
+  function selectsForRow(username: string): HTMLElement[] {
     return within(creatorRow(username)).getAllByRole(
       "combobox",
-    ) as HTMLSelectElement[];
+    ) as HTMLElement[];
   }
 
   function bulkButton(): HTMLElement {
@@ -721,7 +729,7 @@ describe("AdminInspirationTab — bulk-assign derived campaigns", () => {
     fireEvent.click(bulkButton());
 
     await waitFor(() => {
-      expect(selectsForRow("eligible1")[0].value).toBe("camp-food");
+      expect(selectedText(selectsForRow("eligible1")[0])).toBe("Food Drop");
     });
 
     // Exactly one PATCH: the niche-less eligible row. #112 — the
@@ -740,21 +748,21 @@ describe("AdminInspirationTab — bulk-assign derived campaigns", () => {
     // stays disabled. It still DISPLAYS the derived campaign (a display
     // concern, same as the niche select's "Auto: X" default — see
     // campaignSelectState), it just was never written to the DB.
-    expect(selectsForRow("notpromoted1")[0].value).toBe("camp-food");
+    expect(selectedText(selectsForRow("notpromoted1")[0])).toBe("Food Drop");
     expect(selectsForRow("notpromoted1")[0]).toBeDisabled();
     // Manual niche row: skipped by the bulk classifier, so never PATCHed
     // (verified above) and its popularCampaignId stays null — the select
     // still DISPLAYS the derived campaign (same display-only convention as
     // notpromoted1) but it is interactive (isPopular is true), unlike the
     // not-promoted row.
-    expect(selectsForRow("manualniche1")[0].value).toBe("camp-food");
+    expect(selectedText(selectsForRow("manualniche1")[0])).toBe("Food Drop");
     expect(selectsForRow("manualniche1")[0]).not.toBeDisabled();
     // Derived campaign not in the loaded joinable list — coerces to the
     // placeholder for display too (campaignSelectState's own guarantee), and
     // no PATCH was ever a possibility for it.
-    expect(selectsForRow("notjoinable1")[0].value).toBe("");
+    expect(selectedText(selectsForRow("notjoinable1")[0])).toBe("No UGC deal");
     // Already had a popularCampaignId — untouched, still its own value.
-    expect(selectsForRow("already1")[0].value).toBe("camp-fit");
+    expect(selectedText(selectsForRow("already1")[0])).toBe("Fitness Push");
 
     // Nothing left to assign now that the one eligible creator is done.
     await waitFor(() => {

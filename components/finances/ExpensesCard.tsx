@@ -12,6 +12,8 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { DateField, todayLocalISODate } from "@/components/ui/DateField";
 import { Toggle } from "@/components/ui/Toggle";
+import { SelectField } from "@/components/ui/SelectField";
+import { DealOptionRow } from "@/components/posts/composer/DealOptionRow";
 import { MeaningIcon } from "@/components/ui/MeaningIcon";
 import { useToast } from "@/lib/toast-context";
 import { EXPENSE_CATEGORIES, expenseCategoryLabel } from "@/lib/finances/expenses";
@@ -160,35 +162,42 @@ export function ExpensesCard({
           </span>
           <DateField value={draft.spentOn} onChange={(v) => set("spentOn", v)} ariaLabel="Expense date" className="w-full" />
         </div>
-        <label className="block min-w-0">
-          <span className="mb-1.5 block text-sm font-medium text-themed">Category</span>
-          <select
+        {/* h-12 matches this form's Amount input and date fields. */}
+        <div className="min-w-0">
+          <label htmlFor="expense-category" className="mb-1.5 block text-sm font-medium text-themed">
+            Category
+          </label>
+          <SelectField
+            id="expense-category"
             value={draft.category}
-            onChange={(e) => set("category", e.target.value)}
-            className="glass-input h-12 w-full px-4 text-sm text-themed"
-          >
-            {EXPENSE_CATEGORIES.map((c) => (
-              <option key={c.value} value={c.value}>
-                {c.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="block min-w-0">
-          <span className="mb-1.5 block text-sm font-medium text-themed">UGC deal</span>
-          <select
+            onValueChange={(v) => set("category", v)}
+            className="h-12 px-4 text-sm"
+            options={EXPENSE_CATEGORIES.map((c) => ({ value: c.value, label: c.label }))}
+          />
+        </div>
+        <div className="min-w-0">
+          <label htmlFor="expense-deal" className="mb-1.5 block text-sm font-medium text-themed">
+            UGC deal
+          </label>
+          {/* "" is a real answer here: a general expense with no deal. */}
+          <SelectField
+            id="expense-deal"
             value={draft.campaignId}
-            onChange={(e) => set("campaignId", e.target.value)}
-            className="glass-input h-12 w-full px-4 text-sm text-themed"
-          >
-            <option value="">General (no deal)</option>
-            {campaigns.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-        </label>
+            onValueChange={(v) => set("campaignId", v)}
+            placeholder="Deleted deal"
+            className="h-12 px-4 text-sm"
+            options={[
+              // The standard "no deal" row (hollow tile), named "General" as the
+              // saved expense row below names it: one label per concept.
+              { value: "", label: <DealOptionRow compact campaign={null} label="General" />, textValue: "General" },
+              ...campaigns.map((c) => ({
+                value: c.id,
+                label: <DealOptionRow compact campaign={c} />,
+                textValue: c.name,
+              })),
+            ]}
+          />
+        </div>
       </div>
       <Input
         label="Note (optional)"

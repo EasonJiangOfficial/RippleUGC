@@ -17,6 +17,8 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { DateField } from "@/components/ui/DateField";
 import { Modal } from "@/components/ui/Modal";
+import { SelectField } from "@/components/ui/SelectField";
+import { DealOptionRow } from "@/components/posts/composer/DealOptionRow";
 import { useToast } from "@/lib/toast-context";
 
 interface CreatorOption {
@@ -53,16 +55,12 @@ const PAYMENT_METHODS = [
 
 const MAX_NOTE_LENGTH = 500;
 
-/**
- * V2.1 § Space, edge, depth — controls are 36px tall, 1px border, 16px
- * horizontal padding; § Components → Inputs — "Labels are micro-caps mono in
- * `muted`." `.glass-input` (app/globals.css) supplies the raised fill, the
- * load-bearing border and radius 0. Kept local rather than imported from the
- * payments page: this modal must not depend on a route component.
- */
-const SELECT_CLASS = "glass-input h-9 w-full px-4 text-body-sm";
 const FIELD_LABEL_CLASS =
   "mb-1.5 block font-mono text-micro uppercase text-themed-muted";
+
+/** The dropdowns take the height and size of this form's `Input`, so the
+ *  Amount / Method row (and the whole form) has one control height. */
+const FIELD_SELECT_CLASS = "h-12 px-4 text-sm";
 
 export function AddPaymentModal({
   isOpen,
@@ -195,40 +193,37 @@ export function AddPaymentModal({
           <label className={FIELD_LABEL_CLASS}>
             Creator
           </label>
-          <select
+          <SelectField
             value={creatorId}
-            onChange={(e) => setCreatorId(e.target.value)}
-            className={SELECT_CLASS}
+            onValueChange={setCreatorId}
             aria-label="Creator"
-          >
-            <option value="">
-              {creatorsLoading ? "Loading creators..." : "Select creator..."}
-            </option>
-            {creators.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name ?? c.email}
-              </option>
-            ))}
-          </select>
+            className={FIELD_SELECT_CLASS}
+            placeholder={
+              creatorsLoading ? "Loading creators..." : "Select creator..."
+            }
+            options={creators.map((c) => ({
+              value: c.id,
+              label: c.name ?? c.email,
+            }))}
+          />
         </div>
 
         <div>
-          <label className="block text-xs font-medium text-themed-muted mb-1.5">
+          <label className={FIELD_LABEL_CLASS}>
             UGC Deal
           </label>
-          <select
+          <SelectField
             value={campaignId}
-            onChange={(e) => setCampaignId(e.target.value)}
-            className="glass-input w-full px-4 py-2.5 text-sm rounded-xl"
+            onValueChange={setCampaignId}
             aria-label="UGC Deal"
-          >
-            <option value="">Select UGC deal...</option>
-            {campaigns.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
+            className={FIELD_SELECT_CLASS}
+            placeholder="Select UGC deal..."
+            options={campaigns.map((c) => ({
+              value: c.id,
+              label: <DealOptionRow compact campaign={c} />,
+              textValue: c.name,
+            }))}
+          />
         </div>
 
         <div className="grid grid-cols-2 gap-3">
@@ -250,18 +245,16 @@ export function AddPaymentModal({
             <label className={FIELD_LABEL_CLASS}>
               Method
             </label>
-            <select
+            <SelectField
               value={method}
-              onChange={(e) => setMethod(e.target.value)}
-              className={SELECT_CLASS}
+              onValueChange={setMethod}
               aria-label="Payment method"
-            >
-              {PAYMENT_METHODS.map((m) => (
-                <option key={m.value} value={m.value}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
+              className={FIELD_SELECT_CLASS}
+              options={PAYMENT_METHODS.map((m) => ({
+                value: m.value,
+                label: m.label,
+              }))}
+            />
           </div>
         </div>
 

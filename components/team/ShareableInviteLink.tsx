@@ -15,6 +15,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
+import { SelectField } from "@/components/ui/SelectField";
 import { Link2, Copy, Check, Trash2 } from "lucide-react";
 import { useUnmountSafeTimeout } from "@/lib/hooks/useUnmountSafeTimeout";
 import { READ_ONLY_SESSION_CODE } from "@/lib/community/mutation-guard";
@@ -137,16 +138,17 @@ export function ShareableInviteLink({ apiBase }: { apiBase: string }) {
       </div>
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
-        <select
+        <SelectField
           value={role}
-          onChange={(e) => setRole(e.target.value)}
-          className="glass-input h-9 cursor-pointer px-3 text-body"
+          onValueChange={setRole}
+          options={[
+            { value: "MANAGER", label: "Manager" },
+            { value: "EDITOR", label: "Editor" },
+            { value: "VA", label: "VA" },
+          ]}
+          className="w-40"
           aria-label="Invite link role"
-        >
-          <option value="MANAGER">Manager</option>
-          <option value="EDITOR">Editor</option>
-          <option value="VA">VA</option>
-        </select>
+        />
         <Button size="sm" onClick={generate} isLoading={busy} disabled={busy}>
           <Link2 className="mr-1.5 h-4 w-4" aria-hidden="true" />
           Generate link

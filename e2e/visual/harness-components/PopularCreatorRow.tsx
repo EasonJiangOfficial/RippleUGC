@@ -15,10 +15,15 @@
  * (or delete it) once #1090 merges and the real component is reachable some
  * other way.
  *
+ * The two dropdowns were re-synced to the live row's SelectField on
+ * 2026-10-29 (the select sweep), so a review of that conversion through this
+ * harness sees the control that ships.
+ *
  * `popularState` and `formatLastScraped` below are copied verbatim (pure
  * functions, no state) from the same source file.
  */
 import { RefreshCw, Star, Trash2, AlertCircle } from "lucide-react";
+import { SelectField } from "@/components/ui/SelectField";
 import type { HarnessAdminCreator } from "../fixtures/popular-creators";
 
 const POPULAR_VIEW_THRESHOLD_DISPLAY = 10_000;
@@ -131,54 +136,54 @@ export function PopularCreatorRow({
             ) : null}
           </span>
         </div>
+        {/* The dropdowns as the live row now draws them (owner 2026-10-29:
+            native <select>s moved to SelectField; AdminInspirationTab). */}
         {campaigns.length > 0 && (
-          <select
+          <SelectField
             value={
               c.popularCampaignId &&
               campaigns.some((cp) => cp.id === c.popularCampaignId)
                 ? c.popularCampaignId
                 : ""
             }
-            onChange={() => {}}
-            title="Assign to an open campaign — sets the niche from that campaign so its members surface this creator automatically"
-            className="surface-secondary border border-themed rounded-lg px-2 py-1.5 text-xs text-themed disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-blue-600/50"
-          >
-            <option value="">Assign to campaign…</option>
-            {campaigns.map((cp) => (
-              <option key={cp.id} value={cp.id}>
-                {cp.name}
-              </option>
-            ))}
-          </select>
+            onValueChange={() => {}}
+            aria-label="UGC deal"
+            title="Assign a UGC deal (sets niche from it) or No UGC deal to clear: they stay popular under their niche"
+            className="w-auto max-w-[14rem]"
+            options={[
+              { value: "", label: "No UGC deal" },
+              ...campaigns.map((cp) => ({ value: cp.id, label: cp.name })),
+            ]}
+          />
         )}
-        <select
+        <SelectField
           value={c.popularNicheId ?? ""}
-          onChange={() => {}}
+          onValueChange={() => {}}
+          aria-label="Niche"
           title={
             !c.popularNicheId && c.derivedNicheId
-              ? "Niche auto-derived from the campaign this creator inspires. Pick a niche to override."
+              ? "Niche auto-derived from the UGC deal this creator inspires. Pick a niche to override."
               : undefined
           }
-          className={`surface-secondary border rounded-lg px-2 py-1.5 text-xs text-themed disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-blue-600/50 ${
+          className={`w-auto max-w-[14rem] ${
             !c.popularNicheId && c.derivedNicheId
-              ? "border-blue-500/40"
-              : "border-themed"
+              ? "border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)]"
+              : ""
           }`}
-        >
-          <option value="">
-            {!c.popularNicheId && c.derivedNicheId
-              ? `Auto: ${
-                  niches.find((n) => n.id === c.derivedNicheId)?.name ??
-                  "campaign niche"
-                }`
-              : "No niche"}
-          </option>
-          {niches.map((n) => (
-            <option key={n.id} value={n.id}>
-              {n.name}
-            </option>
-          ))}
-        </select>
+          options={[
+            {
+              value: "",
+              label:
+                !c.popularNicheId && c.derivedNicheId
+                  ? `Auto: ${
+                      niches.find((n) => n.id === c.derivedNicheId)?.name ??
+                      "UGC deal niche"
+                    }`
+                  : "No niche",
+            },
+            ...niches.map((n) => ({ value: n.id, label: n.name })),
+          ]}
+        />
         <button
           type="button"
           className="text-themed/40 hover:text-blue-400 disabled:opacity-40"

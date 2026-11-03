@@ -32,6 +32,8 @@ import { Card } from "@/components/shadcn/card";
 import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Badge } from "@/components/shadcn/badge";
+import { SelectField } from "@/components/ui/SelectField";
+import { DealOptionRow, NO_DEAL_LABEL } from "@/components/posts/composer/DealOptionRow";
 import { motion } from "framer-motion";
 import { Instagram, Trash2, ShieldAlert, RefreshCw, FolderOpen, Link2, Pencil, ChevronDown } from "lucide-react";
 import { FacebookIcon, SnapchatIcon, TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
@@ -1227,32 +1229,39 @@ export function AccountsContent({
 
               DESIGN (docs/design/ripple-v2-visual-spec.md): the label is a
               micro mono caps eyebrow (a quiet, non-interactive label — caps
-              are legal here and only here); the select is a control, so it is
-              sentence case at 36px height with a 1px load-bearing border and
-              radius 0. No pill, no fill. */}
+              are legal here and only here); the picker is the app's standard
+              dropdown at 36px, rounded like the Connect button beside it
+              (owner 2026-10-29: "the ui need to match"). */}
           {campaigns.length > 0 && (
-            <label className="flex items-center gap-2">
+            <div className="flex items-center gap-2">
               <span className="text-micro font-mono uppercase text-themed-muted">
                 Posts go to
               </span>
-              <select
+              <SelectField
                 data-testid="connect-campaign-target"
                 aria-label="UGC Deal the next connected account joins"
                 value={connectCampaignId ?? ""}
-                onChange={(e) => setConnectCampaignId(e.target.value)}
-                className="h-9 max-w-[12rem] rounded-none border border-themed bg-transparent px-2 text-sm text-themed focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
-              >
-                {campaigns.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-                {/* Last, not first: binding is the outcome that works, so the
-                    deliberate account-level connect must be a choice the
-                    creator scrolls to rather than the one they land on. */}
-                <option value="">No UGC Deal</option>
-              </select>
-            </label>
+                onValueChange={setConnectCampaignId}
+                className="h-9 w-auto min-w-[9rem] max-w-[12rem]"
+                options={[
+                  ...campaigns.map((c) => ({
+                    value: c.id,
+                    label: <DealOptionRow compact campaign={c} />,
+                    textValue: c.name,
+                  })),
+                  // Last, not first: binding is the outcome that works, so the
+                  // deliberate account-level connect must be a choice the
+                  // creator scrolls to rather than the one they land on. ""
+                  // is a real choice here (account-level connect), not a
+                  // placeholder.
+                  {
+                    value: "",
+                    label: <DealOptionRow compact campaign={null} />,
+                    textValue: NO_DEAL_LABEL,
+                  },
+                ]}
+              />
+            </div>
           )}
           {(
           <DropdownMenu>
@@ -1682,19 +1691,29 @@ export function AccountsContent({
                       {account.campaign?.name ?? "Assigned by the Ripple team"}
                     </p>
                   ) : (
-                    <select
+                    <SelectField
                       aria-label="UGC Deal"
                       value={account.campaignId ?? ""}
-                      onChange={(e) => handleCampaignChange(account.id, e.target.value)}
-                      className="glass-input h-11 w-full px-2.5 text-control focus:outline-none sm:h-9"
-                    >
-                      <option value="">No UGC deal</option>
-                      {campaigns.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name}
-                        </option>
-                      ))}
-                    </select>
+                      onValueChange={(v) => handleCampaignChange(account.id, v)}
+                      className="h-11 sm:h-9"
+                      // Shows only for a bound deal missing from the list
+                      // (archived, or the list still loading): its own name,
+                      // never "No UGC deal" for a bound account.
+                      placeholder={account.campaign?.name ?? "Saved deal (unavailable)"}
+                      options={[
+                        // "" unbinds: a real choice, not a placeholder.
+                        {
+                          value: "",
+                          label: <DealOptionRow compact campaign={null} />,
+                          textValue: NO_DEAL_LABEL,
+                        },
+                        ...campaigns.map((c) => ({
+                          value: c.id,
+                          label: <DealOptionRow compact campaign={c} />,
+                          textValue: c.name,
+                        })),
+                      ]}
+                    />
                   )}
                 </div>
 

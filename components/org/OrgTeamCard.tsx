@@ -35,10 +35,10 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
+import { SelectField } from "@/components/ui/SelectField";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import {
   AlertTriangle,
-  ChevronDown,
   Eye,
   Trash2,
   UserCog,
@@ -449,18 +449,13 @@ export function OrgTeamCard({ orgKind }: { orgKind: OrgTeamKind }) {
               className="glass-input h-9 flex-1 px-3 text-body"
               required
             />
-            <select
+            <SelectField
               value={inviteRole}
-              onChange={(e) => setInviteRole(e.target.value)}
-              className="glass-input h-9 cursor-pointer px-3 text-body sm:w-40"
+              onValueChange={setInviteRole}
+              options={[...STAFF_ROLE_OPTIONS]}
+              className="sm:w-40"
               aria-label="Invite role"
-            >
-              {STAFF_ROLE_OPTIONS.map((r) => (
-                <option key={r.value} value={r.value}>
-                  {r.label}
-                </option>
-              ))}
-            </select>
+            />
             <Button
               type="submit"
               size="sm"
@@ -569,28 +564,20 @@ export function OrgTeamCard({ orgKind }: { orgKind: OrgTeamKind }) {
 
                 {isOwner && !member.isOwner && (
                   <div className="flex items-center gap-2">
-                    <div className="relative">
-                      <select
-                        value={member.role}
-                        onChange={(e) =>
-                          handleChangeRole(member.id, e.target.value)
-                        }
-                        disabled={changingRoleId === member.id}
-                        className="glass-input h-9 cursor-pointer appearance-none px-3 pr-7 text-body-sm disabled:opacity-50"
-                        aria-label={`Role for ${member.email}`}
-                      >
-                        {/* OWNER is a CHANGE-only option (ownership transfer),
-                            never an invite option — hence the extra entry
-                            rather than a second shared list. */}
-                        <option value="OWNER">Owner</option>
-                        {STAFF_ROLE_OPTIONS.map((r) => (
-                          <option key={r.value} value={r.value}>
-                            {r.label}
-                          </option>
-                        ))}
-                      </select>
-                      <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3 w-3 -translate-y-1/2 text-themed-muted" />
-                    </div>
+                    {/* OWNER is a CHANGE-only option (ownership transfer),
+                        never an invite option — hence the extra entry
+                        rather than a second shared list. */}
+                    <SelectField
+                      value={member.role}
+                      onValueChange={(v) => handleChangeRole(member.id, v)}
+                      options={[
+                        { value: "OWNER", label: "Owner" },
+                        ...STAFF_ROLE_OPTIONS,
+                      ]}
+                      disabled={changingRoleId === member.id}
+                      className="w-auto min-w-[8.5rem]"
+                      aria-label={`Role for ${member.email}`}
+                    />
 
                     {member.userId && (
                       <button

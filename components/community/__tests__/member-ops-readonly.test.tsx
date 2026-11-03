@@ -20,7 +20,8 @@
  * unfailable (e.g. by a selector that never matched anything).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { pickOption, selectedText } from "@/__tests__/helpers/select-field";
 
 // The to-do composer's DateField renders DateTimePicker, which calls
 // useToast() — a STABLE hoisted object so the mock never remounts the tree.
@@ -237,6 +238,31 @@ describe.each(PREFIXES)("member-ops panes are read-only under View as [%s]", (ap
       expect(screen.getByLabelText("Meeting day of week")).toBeInTheDocument();
       expect(screen.getByLabelText("Meeting time")).toBeInTheDocument();
       expect(screen.getByLabelText("Portfolio link")).toBeInTheDocument();
+    });
+
+    it("meeting day: the standard dropdown saves a day as a number and 'No set day' as null", async () => {
+      render(<CreatorInfoCard memberId={MEMBER} apiPrefix={apiPrefix} embedded />);
+      expect(await screen.findByText("member@example.com")).toBeInTheDocument();
+      const day = screen.getByLabelText("Meeting day of week");
+      expect(selectedText(day)).toBe("Wednesday"); // stored 3
+
+      const patches = () =>
+        fetchMock.mock.calls
+          .filter(([, init]) => (init as RequestInit | undefined)?.method === "PATCH")
+          .map(([, init]) => JSON.parse((init as RequestInit).body as string));
+
+      await pickOption(day, "Monday");
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(patches()).toHaveLength(1));
+      expect(patches()[0].meetingDayOfWeek).toBe(1);
+
+      await pickOption(screen.getByLabelText("Meeting day of week"), "No set day");
+      expect(selectedText(screen.getByLabelText("Meeting day of week"))).toBe("No set day");
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(patches()).toHaveLength(2));
+      // "" reaches the wire as null, never the dropdown's internal sentinel.
+      expect(patches()[1].meetingDayOfWeek).toBeNull();
+      expect(JSON.stringify(patches())).not.toContain("__select_empty__");
     });
 
     it("readOnly with nothing stored shows an em dash rather than an empty control", async () => {

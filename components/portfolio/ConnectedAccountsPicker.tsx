@@ -8,6 +8,7 @@ import {
   type PortfolioVideoCategory,
 } from "@/lib/portfolio/schema";
 import { formatHandle } from "@/lib/platform-display";
+import { SelectField } from "@/components/ui/SelectField";
 
 /**
  * "Use my connected accounts" — the live Example-UGC affordance.
@@ -58,13 +59,19 @@ interface ConnectedAccountsPickerProps {
   onCategoryChange?: (postId: string, next: PortfolioVideoCategory) => void;
 }
 
-/** Human-facing label per category (mirrors FormSteps). */
+/** Human-facing label per category (the one copy; FormSteps imports the options). */
 const CATEGORY_LABELS: Record<PortfolioVideoCategory, string> = {
   NORMAL: "Normal",
   ENGAGEMENT: "Engagement",
   EXAMPLE: "Example UGC",
   WARMUP: "Warm-up",
 };
+
+/** The category dropdown's options; FormSteps' CategorySelect uses the same list. */
+export const PORTFOLIO_CATEGORY_OPTIONS = PORTFOLIO_VIDEO_CATEGORIES.map((c) => ({
+  value: c,
+  label: CATEGORY_LABELS[c],
+}));
 
 export function ConnectedAccountsPicker({
   selectedIds,
@@ -279,23 +286,15 @@ export function ConnectedAccountsPicker({
                     {item.platform === "INSTAGRAM" ? "Instagram" : "TikTok"}
                   </span>
                   {onCategoryChange && (
-                    <select
+                    <SelectField
                       value={categories?.[item.id] ?? "NORMAL"}
-                      onChange={(e) =>
-                        onCategoryChange(
-                          item.id,
-                          e.target.value as PortfolioVideoCategory,
-                        )
+                      onValueChange={(v) =>
+                        onCategoryChange(item.id, v as PortfolioVideoCategory)
                       }
                       aria-label={`Category for linked video ${item.id}`}
-                      className="glass-input ml-auto px-2 py-1 text-xs"
-                    >
-                      {PORTFOLIO_VIDEO_CATEGORIES.map((c) => (
-                        <option key={c} value={c}>
-                          {CATEGORY_LABELS[c]}
-                        </option>
-                      ))}
-                    </select>
+                      options={PORTFOLIO_CATEGORY_OPTIONS}
+                      className="ml-auto w-auto"
+                    />
                   )}
                 </li>
               ))}

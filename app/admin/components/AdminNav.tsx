@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { cn } from "@/lib/utils";
+import { SelectField } from "@/components/ui/SelectField";
 import type { AdminTab } from "@/lib/admin/admin-tabs";
 import { sectionForTab, type AdminSection } from "@/lib/admin/admin-navigation";
 
@@ -56,10 +57,8 @@ export function AdminNav({ sections, activeTab, onSelect, systemAlertCount, syst
       {selectedSection.id === "platform" && localTabs.length > 1 && (
         <div className="sm:hidden">
           <label htmlFor="admin-platform-destination" className="mb-1 block text-caption text-themed-muted">Platform destination</label>
-          <select id="admin-platform-destination" value={activeTab} onChange={(event) => onSelect(event.target.value as AdminTab)}
-            className="min-h-11 w-full rounded-md border border-themed bg-[var(--surface)] px-3 text-control text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]">
-            {localTabs.map((tab) => <option key={tab.id} value={tab.id}>{tab.label}</option>)}
-          </select>
+          <SelectField id="admin-platform-destination" value={activeTab} onValueChange={(value) => onSelect(value as AdminTab)}
+            className="min-h-11" options={localTabs.map((tab) => ({ value: tab.id, label: tab.label }))} />
         </div>
       )}
       {localTabs.length > 1 && <div id="admin-section-destinations" role="tablist" aria-label={`${selectedSection.label} destinations`}

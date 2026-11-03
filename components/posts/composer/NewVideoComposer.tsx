@@ -152,6 +152,7 @@ import {
 import { useToast } from "@/lib/toast-context";
 import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
 import { Toggle } from "@/components/ui/Toggle";
+import { SelectField } from "@/components/ui/SelectField";
 import { ClipsHandoffPanel } from "@/components/posts/ClipsHandoffPanel";
 import { SendClipsToEditorButton } from "@/components/posts/SendClipsToEditorButton";
 import { AwaitingFinalVideoCard } from "@/components/posts/AwaitingFinalVideoCard";
@@ -4470,19 +4471,18 @@ export function NewVideoComposer({
                         Editor
                       </span>
                       {clipsAccess.editors.length > 1 ? (
-                        <select
+                        <SelectField
                           value={editorId ?? ""}
-                          onChange={(e) => setPickedEditorId(e.target.value)}
+                          onValueChange={setPickedEditorId}
                           aria-label="Choose the editor"
                           data-testid="composer-batch-editor-picker"
-                          className="min-h-8 flex-1 rounded-md border border-themed bg-transparent px-2 py-1 text-xs text-themed"
-                        >
-                          {clipsAccess.editors.map((e) => (
-                            <option key={e.userId} value={e.userId}>
-                              {e.name ?? "Your editor"}
-                            </option>
-                          ))}
-                        </select>
+                          placeholder={editorName ?? "Your editor"}
+                          className="h-8 flex-1 px-2 py-1 text-xs"
+                          options={clipsAccess.editors.map((e) => ({
+                            value: e.userId,
+                            label: e.name ?? "Your editor",
+                          }))}
+                        />
                       ) : (
                         <span
                           className="text-xs text-themed"

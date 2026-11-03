@@ -58,6 +58,8 @@ import { Card } from "@/components/shadcn/card";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import { Input } from "@/components/ui/Input";
 import { Toggle } from "@/components/ui/Toggle";
+import { SelectField, type SelectFieldOption } from "@/components/ui/SelectField";
+import { DealEdge, DealOptionRow, NO_DEAL_LABEL } from "@/components/posts/composer/DealOptionRow";
 import type { ReviewLinkSurface } from "@/lib/review-link/types";
 import {
   BatchSourceScreen,
@@ -149,6 +151,61 @@ interface DayAllowance {
 
 type Screen = "source" | "schedule" | "results";
 
+/**
+ * The deal dropdowns' rows. "" is the STORED "No UGC Deal" answer (null on a
+ * row), so it is a real option, never the placeholder. Deals draw as
+ * `DealOptionRow`, the same row VideosStep uses; `textValue` keeps typeahead.
+ * The no-deal answer is VideosStep's `DealOptionRow(null)` row too (hollow
+ * tile, "No UGC deal"): owner 2026-10-29, "the ui need to match". The
+ * trigger's 3px deal edge (VideosStep's `DealEdge`) rides in the row, hidden
+ * in the menu and shown only inside a trigger carrying {@link DEAL_TRIGGER}.
+ */
+const DEAL_TRIGGER = "relative overflow-hidden pl-3 [&_[data-deal-edge]]:inline";
+const NO_DEAL_OPTION: SelectFieldOption = {
+  value: "",
+  label: <DealOptionRow compact campaign={null} />,
+  textValue: NO_DEAL_LABEL,
+};
+const dealOption = (c: ComposerCampaign): SelectFieldOption => ({
+  value: c.id,
+  label: (
+    <DealOptionRow
+      compact
+      campaign={c}
+      trailing={
+        <span data-deal-edge className="hidden">
+          <DealEdge />
+        </span>
+      }
+    />
+  ),
+  textValue: c.name,
+});
+/** A row's default, "X (same as batch)", drawn as the batch deal's own row.
+ *  The deal name leads so a narrow (390px) trigger still shows it. */
+const followBatchOption = (batchDeal: ComposerCampaign | undefined): SelectFieldOption => {
+  const text = `${batchDeal?.name ?? NO_DEAL_LABEL} (same as batch)`;
+  return {
+    value: FOLLOW_BATCH,
+    label: (
+      <DealOptionRow
+        compact
+        campaign={batchDeal ?? null}
+        label={text}
+        testId="deal-option-follow-batch"
+        trailing={
+          batchDeal && (
+            <span data-deal-edge className="hidden">
+              <DealEdge />
+            </span>
+          )
+        }
+      />
+    ),
+    textValue: text,
+  };
+};
+
 // ─── Component ──────────────────────────────────────────────────────────────
 
 /**
@@ -198,7 +255,7 @@ export function BatchPostPanel({
   // Opt-out default (owner, 2026-08-10): every eligible account of whatever
   // campaign is already picked (the single-campaign case above) starts
   // selected. Empty when there's a real campaign choice still to make — the
-  // `<select>` below seeds this the same way the moment one is picked.
+  // deal dropdown below seeds this the same way the moment one is picked.
   const [accountIds, setAccountIds] = useState<readonly string[]>(() =>
     campaigns.length === 1
       ? eligibleAccounts(campaigns[0].connectedAccounts).map((a) => a.id)
@@ -951,19 +1008,21 @@ export function BatchPostPanel({
             </div>
 
             {campaigns.length > 1 && (
-              <label className="block">
+              <div>
+                {/* A div, not a <label>: a label forwards a click on its text to the
+                    dropdown's trigger button, which opens the menu from outside it. */}
                 <span className="mb-1.5 block text-control text-themed-muted">
                   UGC Deal for all of them
                 </span>
-                <select
+                <SelectField
                   value={campaignId}
-                  onChange={(e) => {
-                    setCampaignId(e.target.value);
+                  onValueChange={(id) => {
+                    setCampaignId(id);
                     // A different campaign means a different account roster —
                     // keeping the old ids would carry a selection the new
                     // campaign may not even own. Opt-out default: seed with
                     // every eligible account of the NEW campaign.
-                    const next = campaigns.find((c) => c.id === e.target.value);
+                    const next = campaigns.find((c) => c.id === id);
                     setAccountIds(
                       eligibleAccounts(next ? next.connectedAccounts : []).map(
                         (a) => a.id,
@@ -971,16 +1030,10 @@ export function BatchPostPanel({
                     );
                   }}
                   aria-label="UGC Deal"
-                  className="glass-input w-full px-3 py-2 text-body-sm"
-                >
-                  <option value="">No UGC Deal</option>
-                  {campaigns.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  className={DEAL_TRIGGER}
+                  options={[NO_DEAL_OPTION, ...campaigns.map(dealOption)]}
+                />
+              </div>
             )}
 
             <PlatformsStep
@@ -1125,14 +1178,13 @@ export function BatchPostPanel({
                       picking it REMOVES the row's override, which is what keeps
                       the row tracking the batch select afterwards. */}
                   {campaigns.length > 1 && (
-                    <select
+                    <SelectField
                       value={
                         item.ref in dealByRef
                           ? (dealByRef[item.ref] ?? "")
                           : FOLLOW_BATCH
                       }
-                      onChange={(e) => {
-                        const v = e.target.value;
+                      onValueChange={(v) => {
                         setDealByRef((prev) => {
                           const next = { ...prev };
                           // `""` is the "No UGC Deal" option; it is STORED, as
@@ -1145,21 +1197,13 @@ export function BatchPostPanel({
                       }}
                       aria-label={`UGC Deal for ${item.filename}`}
                       data-testid={`batch-post-row-deal-${item.ref}`}
-                      className="mt-2 w-full rounded-xl border border-themed bg-transparent px-3 py-1.5 text-control text-themed"
-                    >
-                      <option value={FOLLOW_BATCH}>
-                        {`Same as the batch: ${
-                          campaigns.find((c) => c.id === campaignId)?.name ??
-                          "No UGC Deal"
-                        }`}
-                      </option>
-                      <option value="">No UGC Deal</option>
-                      {campaigns.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name}
-                        </option>
-                      ))}
-                    </select>
+                      className={`mt-2 ${DEAL_TRIGGER}`}
+                      options={[
+                        followBatchOption(campaigns.find((c) => c.id === campaignId)),
+                        NO_DEAL_OPTION,
+                        ...campaigns.map(dealOption),
+                      ]}
+                    />
                   )}
                   <Input
                     value={item.description}

@@ -28,6 +28,7 @@
 // asserts about the step is unchanged.
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { closeOptions, openOptions, pickOption, selectedText } from "@/__tests__/helpers/select-field";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("framer-motion", () => {
@@ -712,17 +713,12 @@ describe("the clips step: the toggle, the editor, and what OFF keeps", () => {
     await toReference(user);
     await pickReferenceFor(user, "video-1");
     await user.click(advance()); // -> clips
-    const picker = screen.getByTestId(
-      "composer-batch-editor-picker",
-    ) as HTMLSelectElement;
-    fireEvent.change(picker, { target: { value: "u-theo" } });
+    await pickOption(screen.getByTestId("composer-batch-editor-picker"), "Theo");
 
     fireEvent.change(screen.getByTestId("batch-organise-input"), {
       target: { files: [videoFile("a.mp4")] },
     });
-    fireEvent.change(screen.getByTestId("batch-assign-staged-1"), {
-      target: { value: "video-1" },
-    });
+    await pickOption(screen.getByTestId("batch-assign-staged-1"), /^Video 1$/);
     await user.click(advance()); // -> caption
     await user.click(advance()); // -> platforms
     await user.click(advance()); // -> schedule
@@ -749,9 +745,7 @@ describe("the clips step: the toggle, the editor, and what OFF keeps", () => {
     fireEvent.change(screen.getByTestId("batch-organise-input"), {
       target: { files: [videoFile("a.mp4")] },
     });
-    fireEvent.change(screen.getByTestId("batch-assign-staged-1"), {
-      target: { value: "video-1" },
-    });
+    await pickOption(screen.getByTestId("batch-assign-staged-1"), /^Video 1$/);
     const note = screen.getByTestId("batch-video-note-video-1");
     expect(screen.getAllByLabelText("Notes for your editor (optional)")).toHaveLength(1);
     await user.type(note, "  Open on the reveal.  ");
@@ -781,9 +775,7 @@ describe("the clips step: the toggle, the editor, and what OFF keeps", () => {
     fireEvent.change(screen.getByTestId("batch-organise-input"), {
       target: { files: [videoFile("a.mp4")] },
     });
-    fireEvent.change(screen.getByTestId("batch-assign-staged-1"), {
-      target: { value: "video-1" },
-    });
+    await pickOption(screen.getByTestId("batch-assign-staged-1"), /^Video 1$/);
     expect(screen.getByTestId("batch-video-note-video-1")).toBeTruthy();
   });
 
@@ -795,9 +787,7 @@ describe("the clips step: the toggle, the editor, and what OFF keeps", () => {
     fireEvent.change(screen.getByTestId("batch-organise-input"), {
       target: { files: [videoFile("a.mp4")] },
     });
-    fireEvent.change(screen.getByTestId("batch-assign-staged-1"), {
-      target: { value: "video-1" },
-    });
+    await pickOption(screen.getByTestId("batch-assign-staged-1"), /^Video 1$/);
     await user.type(screen.getByTestId("batch-video-note-video-1"), "   ");
     await user.click(advance());
     await user.click(advance());
@@ -827,9 +817,7 @@ describe("the clips step: the toggle, the editor, and what OFF keeps", () => {
     fireEvent.change(screen.getByTestId("batch-organise-input"), {
       target: { files: [videoFile("a.mp4")] },
     });
-    fireEvent.change(screen.getByTestId("batch-assign-staged-1"), {
-      target: { value: "video-1" },
-    });
+    await pickOption(screen.getByTestId("batch-assign-staged-1"), /^Video 1$/);
     // Nothing is going to an editor, so the clips step never holds the batch.
     expect(advance()).not.toBeDisabled();
     await user.click(advance()); // -> caption
@@ -881,9 +869,7 @@ describe("a clip that fails to upload", () => {
     fireEvent.change(screen.getByTestId("batch-organise-input"), {
       target: { files: [videoFile("a.mp4")] },
     });
-    fireEvent.change(screen.getByTestId("batch-assign-staged-1"), {
-      target: { value: "video-1" },
-    });
+    await pickOption(screen.getByTestId("batch-assign-staged-1"), /^Video 1$/);
     await user.click(advance()); // -> caption
     // ⛳ THE VIDEO'S OWN CAPTION BOX — a batch has one per video now, and it
     // arrives PREFILLED from that video's reference. Owner: *"use the attached
@@ -940,12 +926,8 @@ describe("a clip that fails to upload", () => {
     fireEvent.change(screen.getByTestId("batch-organise-input"), {
       target: { files: [videoFile("a.mp4"), videoFile("b.mp4")] },
     });
-    fireEvent.change(screen.getByTestId("batch-assign-staged-1"), {
-      target: { value: "video-1" },
-    });
-    fireEvent.change(screen.getByTestId("batch-assign-staged-2"), {
-      target: { value: "video-1" },
-    });
+    await pickOption(screen.getByTestId("batch-assign-staged-1"), /^Video 1$/);
+    await pickOption(screen.getByTestId("batch-assign-staged-2"), /^Video 1$/);
     await user.click(advance()); // -> caption
     await user.clear(screen.getByTestId("composer-caption-video-1"));
     await user.type(
@@ -981,9 +963,7 @@ describe("the reference requirement", () => {
     fireEvent.change(screen.getByTestId("batch-organise-input"), {
       target: { files: [videoFile("a.mp4")] },
     });
-    fireEvent.change(screen.getByTestId("batch-assign-staged-1"), {
-      target: { value: "video-1" },
-    });
+    await pickOption(screen.getByTestId("batch-assign-staged-1"), /^Video 1$/);
 
     expect(advance()).toBeDisabled();
     expect(document.body.textContent).toContain(
@@ -1615,18 +1595,15 @@ describe("the Post batch still publishes", () => {
 
     // …now say a.mp4 is actually the SECOND video. The file already there
     // takes a.mp4's old slot rather than being displaced into nothing.
-    fireEvent.change(screen.getByTestId("batch-queue-assign-video-1"), {
-      target: { value: "video-2" },
-    });
+    await pickOption(screen.getByTestId("batch-queue-assign-video-1"), /^2\. /);
     await waitFor(() =>
       expect(
         screen.getByTestId("batch-queue-when-video-2").textContent,
       ).toContain("Video 2"),
     );
     expect(
-      (screen.getByTestId("batch-queue-assign-video-2") as HTMLSelectElement)
-        .value,
-    ).toBe("video-2");
+      selectedText(screen.getByTestId("batch-queue-assign-video-2")),
+    ).toMatch(/^2\. /);
 
     await user.click(advance()); // -> caption
     await user.click(advance()); // -> platforms
@@ -1675,9 +1652,14 @@ describe("the Post batch still publishes", () => {
       ).toContain("Hook v2"),
     );
     // The assignment picker names it too — that is why naming was asked for.
+    // Its rows only mount while it is open (owner 2026-10-29: the native
+    // <select> became the app's dropdown), so open it and read the rows.
     expect(
-      screen.getByTestId("batch-queue-assign-video-1").textContent,
-    ).toContain("Hook v2");
+      openOptions(screen.getByTestId("batch-queue-assign-video-1")).map(
+        (o) => o.textContent,
+      ),
+    ).toContain("2. Hook v2");
+    closeOptions();
 
     // Two steps back to the list — the reference step sits between them now.
     await user.click(screen.getByRole("button", { name: /^Back/ }));

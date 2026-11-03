@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Send } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { SelectField } from "@/components/ui/SelectField";
 import { useToast } from "@/lib/toast-context";
 import {
   RIPPLE_POOL_LABEL,
@@ -208,10 +209,12 @@ export function SendClipsToEditorButton({
       ? [{ id: RIPPLE_POOL_TARGET, label: RIPPLE_POOL_LABEL }]
       : []),
   ];
+  // Only ids the picker lists: a default editor that left the roster must not
+  // become a hidden target behind a blank trigger.
+  const listed = (id: string | null | undefined) =>
+    id != null && destinations.some((d) => d.id === id) ? id : null;
   const selectedId =
-    picked && destinations.some((d) => d.id === picked)
-      ? picked
-      : (access.defaultEditorUserId ?? destinations[0]?.id ?? null);
+    listed(picked) ?? listed(access.defaultEditorUserId) ?? destinations[0]?.id ?? null;
   const toPool = selectedId === RIPPLE_POOL_TARGET;
   const selected =
     access.editors.find((e) => e.userId === selectedId) ?? null;
@@ -484,23 +487,20 @@ export function SendClipsToEditorButton({
   // guard above already returned null.
   const picker =
     destinations.length > 1 ? (
-      <label className="flex flex-col gap-1">
-        <span className="sr-only">Choose where these clips go</span>
-        <select
-          value={selectedId ?? ""}
-          disabled={pending}
-          onChange={(e) => setPicked(e.target.value)}
-          onClick={(e) => e.stopPropagation()}
-          data-testid="send-clips-editor-picker"
-          className="min-h-8 rounded-md border border-themed bg-transparent px-2 py-1 text-xs text-themed disabled:opacity-50"
-        >
-          {destinations.map((d) => (
-            <option key={d.id} value={d.id}>
-              {d.label}
-            </option>
-          ))}
-        </select>
-      </label>
+      // Sits inside a clickable row/card: stopPropagation keeps a pick from
+      // opening the parent.
+      <SelectField
+        value={selectedId ?? ""}
+        disabled={pending}
+        onValueChange={setPicked}
+        stopPropagation
+        aria-label="Choose where these clips go"
+        data-testid="send-clips-editor-picker"
+        // The panel stacks the picker full width over a full-width h-9 send
+        // button, so it takes the standard trigger; inline it stays compact.
+        className={size === "panel" ? undefined : "h-8 w-auto min-w-0 px-2 py-1 text-xs"}
+        options={destinations.map((d) => ({ value: d.id, label: d.label }))}
+      />
     ) : null;
 
   if (size === "panel") {

@@ -17,9 +17,11 @@
  *   2. `truncate` must never be applied to a flex CONTAINER (text-overflow
  *      does not apply to one — this is why the deal chip clipped instead of
  *      ellipsing), and a truncating flex ITEM must be allowed to shrink;
- *   3. no <select> may fall back to the user agent's own dropdown arrow,
- *      because the UA draws it in the UA's colour and it does not follow the
- *      theme;
+ *   3. no dropdown may fall back to the user agent's own control. The UA
+ *      draws its arrow and its popup in the UA's colours, which do not follow
+ *      the theme, and the popup does not match the app's other dropdowns
+ *      (owner 2026-10-29: "the ui need to match"). Every dropdown here is the
+ *      app's standard one (components/ui/SelectField);
  *   4. the status control must show its label ONCE — the pill and the native
  *      select's own rendering of the selected option were two visible copies
  *      of the same phrase, the second of which is sized to the LONGEST option
@@ -32,6 +34,7 @@
 import React from "react";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, cleanup, within, fireEvent } from "@testing-library/react";
+import { closeOptions, openOptions } from "@/__tests__/helpers/select-field";
 import {
   OrgCreatorsRoster,
   type OrgCreatorsRosterProps,
@@ -367,37 +370,53 @@ describe("OrgCreatorsRoster · the connected-account summary is gone from the ca
 /* -------------------------------------------------------------------------- */
 
 describe("OrgCreatorsRoster · selects own their chevron in both themes", () => {
-  it("suppresses the user-agent dropdown arrow on EVERY select it renders", () => {
-    // No `statusOptions`/`onStatusChange` — the status control (and its own
-    // select) is gone from this card (PR #1309); the sort control below is
-    // the only <select> the roster renders now, and this sweep still covers
-    // whatever the card renders, so a future select is still caught.
-    renderRoster();
-    const selects = Array.from(document.querySelectorAll("select"));
-    expect(selects.length).toBeGreaterThan(0);
-    // Derived over the whole tree, so a select added later is covered too.
-    // The UA arrow is painted in the UA's own colour and does NOT follow the
-    // theme, so on Night it sat dark-on-dark.
-    const leaking = selects
-      .filter((s) => !tokens(s).has("appearance-none"))
-      .map((s) => s.getAttribute("aria-label") ?? s.id);
-    expect(leaking).toEqual([]);
+  /**
+   * REWRITTEN ON PURPOSE, 2026-10-29. Owner, about native <select> dropdowns:
+   * "the selector ui and the popup for selection is defualt, it hsould look
+   * like the other ones across the ui for dropdown", then "the ui need to
+   * match". This block used to pin the opposite: a native <select> with
+   * `appearance-none` and a hand-placed chevron ("Nothing here may become a
+   * <div>"). The arrow is now themed by construction, and the popup too: every
+   * dropdown on the roster is the app's standard Radix one. What the old
+   * guard protected is kept: a focusable, programmatically labelled control
+   * with real options and exactly ONE chevron.
+   */
+  it("renders NO native <select> anywhere on the roster (staff with phases included)", () => {
+    renderRoster({
+      phaseOptions: [{ id: "p1", label: "Onboarding", sortOrder: 0 }],
+      canEditPhase: true,
+    });
+    // Derived over the whole tree, so a native select added later is caught.
+    expect(document.querySelectorAll("select")).toHaveLength(0);
+    // Every dropdown it does render is a labelled combobox trigger.
+    const triggers = screen.getAllByRole("combobox");
+    expect(triggers.length).toBeGreaterThan(1); // sort + a phase chip
+    for (const t of triggers) {
+      expect(t.tagName).toBe("BUTTON");
+      expect(t.getAttribute("aria-label") ?? t.id).toBeTruthy();
+    }
   });
 
-  it("gives the sort control exactly ONE chevron, and keeps it a real labelled select", () => {
+  it("gives the sort control exactly ONE chevron, and keeps it a real labelled control", () => {
     renderRoster();
-    const select = screen.getByLabelText("Sort by");
-    expect(select.tagName).toBe("SELECT");
-    // Still a native control: focusable and operable from the keyboard, with
-    // a programmatic label. Nothing here may become a <div>.
+    const select = screen.getByRole("combobox", { name: "Sort by" });
+    expect(select).toBe(screen.getByLabelText("Sort by"));
+    // Focusable and operable from the keyboard, with a programmatic label.
     expect(select.getAttribute("id")).toBe("creator-sort");
-    expect((select as HTMLSelectElement).options.length).toBeGreaterThan(1);
+    expect(select.tagName).toBe("BUTTON");
 
-    // One glyph in the control, not the old ArrowUpDown + native arrow pair.
-    const shell = select.parentElement!;
-    expect(shell.querySelectorAll("svg")).toHaveLength(1);
-    // Room for it, so the selected label never crowds the chevron.
-    expect(tokens(select).has("pr-8")).toBe(true);
+    // One glyph, INSIDE the control (not the old ArrowUpDown + native arrow
+    // pair, and not a hand-placed sibling chevron).
+    expect(select.querySelectorAll("svg")).toHaveLength(1);
+    expect(select.parentElement!.querySelectorAll("svg")).toHaveLength(1);
+    // Room for it: the trigger spaces label and chevron apart (it replaces the
+    // old pr-8), so the selected label never crowds the chevron.
+    expect(tokens(select).has("justify-between")).toBe(true);
+    expect(tokens(select).has("gap-2")).toBe(true);
+
+    // Real options exist once it opens.
+    expect(openOptions(select).length).toBeGreaterThan(1);
+    closeOptions();
   });
 
   it("labels the sort control through a real <label for>, not a placeholder", () => {

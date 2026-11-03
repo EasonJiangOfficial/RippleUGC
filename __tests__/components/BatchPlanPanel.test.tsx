@@ -11,10 +11,11 @@
  * warning appears BEFORE the button rather than after it.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import userEvent from "@testing-library/user-event";
+import { closeOptions, openOptions, pickOption, selectedText } from "@/__tests__/helpers/select-field";
 
 import { PREMIUM_RAIL_CREDIT_COST, type PremiumRailGate } from "@/lib/plan/premium-rail";
 
@@ -56,6 +57,8 @@ vi.mock("@/lib/toast-context", () => ({
 }));
 
 import { BatchPlanPanel } from "@/components/posts/composer/BatchPlanPanel";
+import { BatchOrganiseScreen } from "@/components/posts/composer/BatchOrganiseScreen";
+import { MAX_MATERIAL_PER_VIDEO } from "@/lib/planner/material-groups";
 
 // ─── Fixtures ───────────────────────────────────────────────────────────────
 
@@ -144,10 +147,7 @@ async function organiseAndContinue(
     await user.click(screen.getByTestId("batch-organise-new-video"));
   }
   for (const [i, name] of filenames.entries()) {
-    await user.selectOptions(
-      screen.getByLabelText(`Which video ${name} belongs to`),
-      `video-${(i % videoCount) + 1}`,
-    );
+    await pickOption(screen.getByLabelText(`Which video ${name} belongs to`), new RegExp(`^Video ${(i % videoCount) + 1}$`));
   }
   await user.click(screen.getByRole("button", { name: /^Continue with /i }));
   await screen.findByRole("heading", { name: /When should these go out\?/i });
@@ -581,20 +581,11 @@ describe("⛳ the organiser sorts material into videos", () => {
     expect(screen.getByTestId("batch-organise-empty")).toBeInTheDocument();
 
     await user.click(screen.getByTestId("batch-organise-new-video"));
-    await user.selectOptions(
-      screen.getByLabelText("Which video a.mp4 belongs to"),
-      "video-1",
-    );
+    await pickOption(screen.getByLabelText("Which video a.mp4 belongs to"), /^Video 1$/);
     expect(screen.getByTestId("batch-unassigned")).toHaveTextContent("2 of 3");
 
-    await user.selectOptions(
-      screen.getByLabelText("Which video b.jpg belongs to"),
-      "video-1",
-    );
-    await user.selectOptions(
-      screen.getByLabelText("Which video c.mp3 belongs to"),
-      "video-1",
-    );
+    await pickOption(screen.getByLabelText("Which video b.jpg belongs to"), /^Video 1$/);
+    await pickOption(screen.getByLabelText("Which video c.mp3 belongs to"), /^Video 1$/);
     expect(screen.getByTestId("batch-unassigned")).toHaveTextContent(
       /Everything is sorted/i,
     );
@@ -617,14 +608,11 @@ describe("⛳ the organiser sorts material into videos", () => {
     await user.click(screen.getByTestId("batch-organise-new-video"));
     const select = screen.getByLabelText("Which video a.mp4 belongs to");
 
-    await user.selectOptions(select, "video-1");
+    await pickOption(select, /^Video 1$/);
     expect(screen.getByTestId("batch-video-video-1")).toHaveTextContent("1/10");
     expect(screen.getByTestId("batch-video-video-2")).toHaveTextContent("0/10");
 
-    await user.selectOptions(
-      screen.getByLabelText("Which video a.mp4 belongs to"),
-      "video-2",
-    );
+    await pickOption(screen.getByLabelText("Which video a.mp4 belongs to"), /^Video 2$/);
     // ⛳ ONE MATERIAL, ONE VIDEO. It moved; it was not copied.
     expect(screen.getByTestId("batch-video-video-1")).toHaveTextContent("0/10");
     expect(screen.getByTestId("batch-video-video-2")).toHaveTextContent("1/10");
@@ -660,10 +648,7 @@ describe("⛳ the organiser sorts material into videos", () => {
       /no material yet/i,
     );
 
-    await user.selectOptions(
-      screen.getByLabelText("Which video a.mp4 belongs to"),
-      "video-1",
-    );
+    await pickOption(screen.getByLabelText("Which video a.mp4 belongs to"), /^Video 1$/);
     expect(screen.getByRole("button", { name: /^Continue with /i })).toBeEnabled();
   });
 
@@ -680,10 +665,7 @@ describe("⛳ the organiser sorts material into videos", () => {
     await waitFor(() => expect(screen.getByText("b.jpg")).toBeInTheDocument());
     await user.click(screen.getByRole("button", { name: /Organise into videos/i }));
     await user.click(screen.getByTestId("batch-organise-new-video"));
-    await user.selectOptions(
-      screen.getByLabelText("Which video a.mp4 belongs to"),
-      "video-1",
-    );
+    await pickOption(screen.getByLabelText("Which video a.mp4 belongs to"), /^Video 1$/);
 
     expect(screen.getByTestId("batch-organise-leftover")).toHaveTextContent(
       /1 file still unassigned/i,
@@ -704,10 +686,7 @@ describe("⛳ the organiser sorts material into videos", () => {
     await waitFor(() => expect(screen.getByText("a.mp4")).toBeInTheDocument());
     await user.click(screen.getByRole("button", { name: /Organise into videos/i }));
     await user.click(screen.getByTestId("batch-organise-new-video"));
-    await user.selectOptions(
-      screen.getByLabelText("Which video a.mp4 belongs to"),
-      "video-1",
-    );
+    await pickOption(screen.getByLabelText("Which video a.mp4 belongs to"), /^Video 1$/);
     expect(screen.getByTestId("batch-unassigned")).toHaveTextContent("0 of 1");
 
     await user.click(screen.getByRole("button", { name: /Delete video 1/i }));
@@ -1137,6 +1116,12 @@ describe("staging survives the input reset (regression: live FileList)", () => {
 // did. Asserted on the WIRE, because the wire is what the route acts on.
 // ═══════════════════════════════════════════════════════════════════════════
 
+/**
+ * A deal row is a DealOptionRow: its logo tile shows the deal's initial when
+ * there is no logo, so the option's accessible name is "G Glow" (textContent "GGlow"). Anchored so
+ * "Same as the batch: Glow" never matches.
+ */
+const DEAL_NAMES = { c1: /^\S?\s?Glow$/, c2: /^\S?\s?Lumen$/ };
 const TWO_DEALS = [
   { id: "c1", name: "Glow", fulfilment: "BOOSTED" as const },
   { id: "c2", name: "Lumen", fulfilment: "BOOSTED" as const },
@@ -1188,14 +1173,11 @@ describe("⛳ the plan flow's UGC Deal is adjustable per video", () => {
     renderPanel({ campaigns: TWO_DEALS });
     await stageAndContinue(user, 2);
 
-    await user.selectOptions(screen.getByLabelText("UGC Deal"), "c1");
-    await user.selectOptions(
-      screen.getByLabelText("UGC Deal for clip-2.mp4"),
-      "c2",
-    );
+    await pickOption(screen.getByLabelText("UGC Deal"), DEAL_NAMES.c1);
+    await pickOption(screen.getByLabelText("UGC Deal for clip-2.mp4"), DEAL_NAMES.c2);
     // The batch moves AFTER the override — clip-1 follows, clip-2 must not.
-    await user.selectOptions(screen.getByLabelText("UGC Deal"), "c2");
-    await user.selectOptions(screen.getByLabelText("UGC Deal"), "c1");
+    await pickOption(screen.getByLabelText("UGC Deal"), DEAL_NAMES.c2);
+    await pickOption(screen.getByLabelText("UGC Deal"), DEAL_NAMES.c1);
 
     await user.click(screen.getByRole("button", { name: /Plan 2 videos/i }));
     await waitFor(() => expect(screen.getByTestId("batch-summary")).toBeTruthy());
@@ -1221,11 +1203,8 @@ describe("⛳ the plan flow's UGC Deal is adjustable per video", () => {
     renderPanel({ campaigns: TWO_DEALS });
     await stageAndContinue(user, 2);
 
-    await user.selectOptions(screen.getByLabelText("UGC Deal"), "c1");
-    await user.selectOptions(
-      screen.getByLabelText("UGC Deal for clip-1.mp4"),
-      "",
-    );
+    await pickOption(screen.getByLabelText("UGC Deal"), DEAL_NAMES.c1);
+    await pickOption(screen.getByLabelText("UGC Deal for clip-1.mp4"), "No UGC deal");
 
     await user.click(screen.getByRole("button", { name: /Plan 2 videos/i }));
     await waitFor(() => expect(screen.getByTestId("batch-summary")).toBeTruthy());
@@ -1238,6 +1217,25 @@ describe("⛳ the plan flow's UGC Deal is adjustable per video", () => {
     expect("campaignId" in body.items[1]).toBe(false);
   });
 
+  it('⛳ the BATCH "No UGC deal" pick clears the batch deal (no sentinel on the wire)', async () => {
+    gateRef.current = gate();
+    stubPlanOk();
+    const user = userEvent.setup();
+    renderPanel({ campaigns: TWO_DEALS });
+    await stageAndContinue(user, 1);
+
+    await pickOption(screen.getByLabelText("UGC Deal"), DEAL_NAMES.c1);
+    await pickOption(screen.getByLabelText("UGC Deal"), "No UGC deal");
+    expect(selectedText(screen.getByLabelText("UGC Deal"))).toBe("No UGC deal");
+
+    await user.click(screen.getByRole("button", { name: /Plan 1 video/i }));
+    await waitFor(() => expect(screen.getByTestId("batch-summary")).toBeTruthy());
+    const body = plannedBody();
+    // "" maps to undefined (no batch deal); never the wrapper's sentinel.
+    expect(body.campaignId).toBeUndefined();
+    expect(JSON.stringify(body)).not.toContain("__select_empty__");
+  });
+
   it("the concept is called a UGC Deal here too", async () => {
     gateRef.current = gate();
     const user = userEvent.setup();
@@ -1245,7 +1243,60 @@ describe("⛳ the plan flow's UGC Deal is adjustable per video", () => {
     await stageAndContinue(user, 1);
 
     expect(screen.getByLabelText("UGC Deal")).toBeInTheDocument();
-    expect(screen.getAllByText("No UGC Deal").length).toBeGreaterThanOrEqual(2);
+    // Both the batch dropdown and the row's carry the renamed answer. Options
+    // only mount while a dropdown is open (owner 2026-10-29: the native
+    // <select> became the app's dropdown), so open each one in turn.
+    for (const label of ["UGC Deal", "UGC Deal for clip-1.mp4"]) {
+      const names = openOptions(screen.getByLabelText(label)).map((o) => o.textContent);
+      expect(names).toContain("No UGC deal");
+      closeOptions();
+    }
     expect(screen.queryByText("No campaign")).toBeNull();
+  });
+});
+
+describe("⛳ the organiser's per-file dropdown: Unassigned and full videos", () => {
+  const file = (n: string) => ({ storagePath: n, filename: n, kind: "VIDEO" as const, sizeBytes: 1 });
+  const fullPaths = Array.from({ length: MAX_MATERIAL_PER_VIDEO }, (_, i) => `f${i}.mp4`);
+  const renderBoard = () => {
+    const onAssign = vi.fn();
+    render(
+      <BatchOrganiseScreen
+        material={[...fullPaths, "a.mp4", "b.mp4"].map(file)}
+        videos={[
+          { id: "video-1", materialPaths: fullPaths },
+          { id: "video-2", materialPaths: ["a.mp4"] },
+        ]}
+        onAssign={onAssign}
+        onNewVideo={() => {}}
+        onRemoveVideo={() => {}}
+      />,
+    );
+    return onAssign;
+  };
+
+  it('picking "Unassigned" sends null, once, never "" or the sentinel', async () => {
+    const onAssign = renderBoard();
+    await pickOption(screen.getByLabelText("Which video a.mp4 belongs to"), /^Unassigned$/);
+    expect(onAssign).toHaveBeenCalledTimes(1);
+    expect(onAssign).toHaveBeenCalledWith("a.mp4", null);
+  });
+
+  it("a full video is listed but disabled, and clicking it assigns nothing", () => {
+    const onAssign = renderBoard();
+    const options = openOptions(screen.getByLabelText("Which video b.mp4 belongs to"));
+    const byName = (n: string) => options.find((o) => o.textContent === n)!;
+    expect(byName("Video 1")).toHaveAttribute("aria-disabled", "true");
+    expect(byName("Video 2")).not.toHaveAttribute("aria-disabled");
+    fireEvent.click(byName("Video 1"));
+    expect(onAssign).not.toHaveBeenCalled();
+    closeOptions();
+  });
+
+  it("a file already IN the full video can still pick that video", () => {
+    renderBoard();
+    const options = openOptions(screen.getByLabelText("Which video f0.mp4 belongs to"));
+    expect(options.find((o) => o.textContent === "Video 1")).not.toHaveAttribute("aria-disabled");
+    closeOptions();
   });
 });

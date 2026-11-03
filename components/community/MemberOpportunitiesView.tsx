@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Modal } from "@/components/ui/Modal";
 import { Spinner } from "@/components/ui/Spinner";
+import { SelectField } from "@/components/ui/SelectField";
 import { useToast } from "@/lib/toast-context";
 import { OpportunityFormModal } from "./OpportunityFormModal";
 import { OpportunityDetailModal } from "./OpportunityDetailModal";
@@ -152,8 +153,11 @@ export function MemberOpportunitiesView({ communityId }: { communityId: string }
   }, [view, loadBrowse, loadMine]);
 
   const allNiches = useMemo(
-    () => Array.from(new Set(opps.flatMap((o) => o.niches))).sort(),
-    [opps],
+    // The active niche stays listed even when the current results no longer
+    // carry it (a search that returns nothing), so the trigger keeps naming
+    // the filter that is still applied.
+    () => Array.from(new Set([...opps.flatMap((o) => o.niches), ...(niche ? [niche] : [])])).sort(),
+    [opps, niche],
   );
 
   async function submitReferral(values: OpportunityFormValues) {
@@ -274,19 +278,16 @@ export function MemberOpportunitiesView({ communityId }: { communityId: string }
               aria-label="Search opportunities"
               className="w-full rounded-full border border-themed surface-card px-4 py-2 text-sm text-themed placeholder:text-themed-dim focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] sm:max-w-xs"
             />
-            <select
+            <SelectField
               value={niche}
-              onChange={(e) => setNiche(e.target.value)}
+              onValueChange={setNiche}
               aria-label="Filter by niche"
-              className="rounded-full border border-themed surface-card px-3 py-2 text-sm text-themed-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
-            >
-              <option value="">All niches</option>
-              {allNiches.map((n) => (
-                <option key={n} value={n}>
-                  {n}
-                </option>
-              ))}
-            </select>
+              options={[
+                { value: "", label: "All niches" },
+                ...allNiches.map((n) => ({ value: n, label: n })),
+              ]}
+              className="w-full sm:w-48"
+            />
             <input
               type="text"
               value={videoType}

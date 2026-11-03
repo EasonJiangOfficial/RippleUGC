@@ -89,9 +89,10 @@ export function PlanUpgradePrompt({
    * earlier in the capture path. Registration order on `document` cannot win:
    * the Sheet mounted first.
    *
-   * `Modal`'s own bubble-phase listener still fires and still calls `onClose`,
-   * so nothing here is load-bearing for closing; it only decides whether the
-   * layer BELOW hears the key too.
+   * ⚠️ The `onClose()` below IS load-bearing: `Modal`'s own bubble-phase
+   * listener skips an Escape that is already defaultPrevented (so an open
+   * select menu can consume it), and this handler prevents it. Drop the call
+   * and Escape closes neither this prompt nor the drawer behind it.
    */
   useEffect(() => {
     if (pageName === null) return;

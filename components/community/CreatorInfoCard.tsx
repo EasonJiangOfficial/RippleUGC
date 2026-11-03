@@ -25,6 +25,7 @@ import { useEffect, useState } from "react";
 import { IdCard, Sparkles, Check } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { TimeField } from "@/components/ui/TimeField";
+import { SelectField } from "@/components/ui/SelectField";
 import type { MemberOpsApiPrefix } from "@/components/community/member-ops-api";
 import { useUnmountSafeTimeout } from "@/lib/hooks/useUnmountSafeTimeout";
 
@@ -49,7 +50,7 @@ const DAYS = [
 // V2.1 field — raised fill, 1px load-bearing `--input-border`, radius 0, and a
 // focus state that is an accent border plus a 1px accent ring. This used to be
 // a hand-rolled copy of all four, repeated verbatim in three sibling editors.
-const inputCls = "glass-input w-full px-3 py-2 text-body-sm";
+export const inputCls = "glass-input w-full px-3 py-2 text-body-sm";
 // Labels are micro-caps mono in `muted` (visual spec § Inputs).
 const labelCls = "mb-1 block font-mono text-micro uppercase text-themed-muted";
 
@@ -205,19 +206,18 @@ export function CreatorInfoCard({
               <div>
                 <span className={labelCls}>Weekly meeting</span>
                 <div className="flex gap-2">
-                  <select
+                  <SelectField
                     aria-label="Meeting day of week"
+                    // h-auto + stretch: same height as the TimeField beside it;
+                    // text-body-sm: same type size as this form's inputs.
+                    className="h-auto self-stretch text-body-sm"
                     value={day}
-                    onChange={(e) => setDay(e.target.value)}
-                    className={inputCls}
-                  >
-                    <option value="">No set day</option>
-                    {DAYS.map((d, i) => (
-                      <option key={i} value={String(i)}>
-                        {d}
-                      </option>
-                    ))}
-                  </select>
+                    onValueChange={setDay}
+                    options={[
+                      { value: "", label: "No set day" },
+                      ...DAYS.map((d, i) => ({ value: String(i), label: d })),
+                    ]}
+                  />
                   <TimeField
                     ariaLabel="Meeting time"
                     value={time}

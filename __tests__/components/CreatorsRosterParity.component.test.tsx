@@ -48,6 +48,7 @@ import {
   BRAND_ONLY_MONEY_COLUMNS,
   BRAND_ONLY_MONEY_SORT_KEYS,
   CREATOR_MONEY_SORT_COLUMN_LABEL,
+  CREATOR_MONEY_SORT_OPTION_LABEL,
   CREATOR_SORT_OPTION_LABEL,
   CREATOR_SORT_PRIMARY_DIR,
   SHARED_CREATOR_SORT_KEYS,
@@ -57,6 +58,38 @@ import {
   BRAND_ONLY_MONEY_FIELDS,
   type OrgRosterCreator,
 } from "@/lib/org/roster-row";
+import { closeOptions, openOptions, pickOption } from "@/__tests__/helpers/select-field";
+
+/**
+ * The sort control is the app's standard dropdown (owner 2026-10-29), whose
+ * options carry no `value` attribute in the DOM. The contract's label tables
+ * are one-to-one with the composite "key:dir" values, so the value list is
+ * read back through them: open, read labels, close, map each to its value.
+ */
+const SORT_VALUE_BY_LABEL = new Map<string, string>(
+  [
+    ...Object.entries(CREATOR_SORT_OPTION_LABEL),
+    ...Object.entries(CREATOR_MONEY_SORT_OPTION_LABEL),
+  ].flatMap(([k, d]) => [
+    [d.desc, `${k}:desc`],
+    [d.asc, `${k}:asc`],
+  ]),
+);
+function sortOptions(trigger: HTMLElement): { values: string[]; labels: string[] } {
+  const labels = openOptions(trigger).map((o) => o.textContent ?? "");
+  closeOptions();
+  const values = labels.map((l) => {
+    const v = SORT_VALUE_BY_LABEL.get(l);
+    if (!v) throw new Error(`sort option "${l}" is not in the contract`);
+    return v;
+  });
+  return { values, labels };
+}
+function sortLabelOf(value: string): string {
+  const hit = [...SORT_VALUE_BY_LABEL].find(([, v]) => v === value);
+  if (!hit) throw new Error(`no sort label for ${value}`);
+  return hit[0];
+}
 
 const REPO_ROOT = path.join(__dirname, "..", "..");
 
@@ -432,8 +465,7 @@ describe("Creator-roster parity · both PAGES render the same roster, money asid
       // …and the org's own detail route out of the hrefs, likewise.
       .map((h) => h.replace(/^\/(brand|community)\//, "/«org»/"))
       .sort();
-    const select = screen.getByLabelText("Sort by") as HTMLSelectElement;
-    const sortValues = Array.from(select.options).map((o) => o.value);
+    const sortValues = sortOptions(screen.getByLabelText("Sort by")).values;
     const text = card.textContent ?? "";
 
     return { card, buttons, links, sortValues, text };
@@ -542,11 +574,7 @@ describe("Creator-roster parity · the two sides offer the SAME sort dimensions"
       stubFetch([row({ id: "alice" }, lens.money), row({ id: "bob" }, lens.money)]);
       render(<lens.Page />);
 
-      const select = (await screen.findByLabelText(
-        "Sort by",
-      )) as HTMLSelectElement;
-      const values = Array.from(select.options).map((o) => o.value);
-      const labels = Array.from(select.options).map((o) => o.textContent);
+      const { values, labels } = sortOptions(await screen.findByLabelText("Sort by"));
 
       const sharedValues = SHARED_CREATOR_SORT_KEYS.flatMap((key) =>
         CREATOR_SORT_PRIMARY_DIR[key] === "asc"
@@ -627,11 +655,9 @@ describe("Creator-roster parity · both rosters show the SAME canonical ranking"
       );
       render(<lens.Page />);
 
-      const select = (await screen.findByLabelText(
-        "Sort by",
-      )) as HTMLSelectElement;
+      const select = await screen.findByLabelText("Sort by");
       // Alphabetical — the exact REVERSE of the canonical ranking.
-      fireEvent.change(select, { target: { value: "name:asc" } });
+      await pickOption(select, sortLabelOf("name:asc"));
 
       await waitFor(() => {
         expect(cards()[0].textContent).toContain("ada");

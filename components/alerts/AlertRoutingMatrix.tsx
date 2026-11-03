@@ -16,6 +16,7 @@ import { Route } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Toggle } from "@/components/ui/Toggle";
 import { Button } from "@/components/ui/Button";
+import { SelectField } from "@/components/ui/SelectField";
 import { useToast } from "@/lib/toast-context";
 import type { AvailableChannel } from "@/lib/approval/messaging-types";
 import {
@@ -47,6 +48,13 @@ interface WinsChannelResponse {
 
 const TARGET_WINS = "wins";
 const TARGET_CREATORS = "creators";
+/** Every routing picker's width (fits a typical "#channel" label). */
+const ROUTING_PICKER_WIDTH = "w-48 max-w-full";
+
+const SENTINEL_LABEL: Record<string, string> = {
+  [TARGET_WINS]: "Wins channel",
+  [TARGET_CREATORS]: "Each creator's channel",
+};
 const WINS_OFF = "";
 
 export function AlertRoutingMatrix() {
@@ -240,29 +248,26 @@ export function AlertRoutingMatrix() {
             <p className="mb-2 text-body-sm text-themed-dim">
               Celebration channel for win-type alerts. Off by default.
             </p>
-            <select
+            <SelectField
               id="wins-channel-select"
               aria-label="Wins channel"
               data-testid="wins-channel-select"
               value={winsChannelId ?? WINS_OFF}
               disabled={winsChannelDisabled}
-              onChange={(e) => void handleWinsChannelSelect(e.target.value)}
-              className="glass-input w-full max-w-xs px-3 py-2 text-body-sm disabled:opacity-50"
-            >
-              <option value={WINS_OFF}>Off (no Wins channel)</option>
-              {winsChannelOptions.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
+              onValueChange={(v) => void handleWinsChannelSelect(v)}
+              className="max-w-xs"
+              options={[
+                { value: WINS_OFF, label: "Off (no Wins channel)" },
+                ...winsChannelOptions.map((c) => ({ value: c.id, label: `#${c.name}` })),
+              ]}
+            />
           </div>
           {WINS_ALERT_TYPES.map((type) => (
             <RoutingRow
               key={type}
               type={type}
               config={routing[type]}
-              channels={channels}
+              channels={winsChannelOptions}
               saving={savingType === type}
               onChange={persist}
             />
@@ -274,7 +279,7 @@ export function AlertRoutingMatrix() {
         heading="Creator alerts"
         types={CREATOR_ALERT_TYPES}
         routing={routing}
-        channels={channels}
+        channels={winsChannelOptions}
         savingType={savingType}
         onChange={persist}
       />
@@ -336,34 +341,45 @@ function RoutingRow({
   onChange,
 }: RoutingRowProps) {
   const isWin = alertGroup(type) === "wins";
+  const listed = [
+    isWin
+      ? { value: TARGET_WINS, label: SENTINEL_LABEL[TARGET_WINS] }
+      : { value: TARGET_CREATORS, label: SENTINEL_LABEL[TARGET_CREATORS] },
+    ...channels.map((c) => ({ value: c.id, label: `#${c.name}` })),
+  ];
+  // A saved target missing from the list (the other group's sentinel, a
+  // failed listing, a deleted channel) still reads as set, never a blank
+  // trigger.
+  const options =
+    config.target && !listed.some((o) => o.value === config.target)
+      ? [
+          ...listed,
+          {
+            value: config.target,
+            label: SENTINEL_LABEL[config.target] ?? "Saved channel (unavailable)",
+          },
+        ]
+      : listed;
+  const selectedLabel = options.find((o) => o.value === config.target)?.label;
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 border border-[var(--hairline)] px-3 py-2">
       <span className="text-body-sm font-medium text-themed">
         {ALERT_TYPE_LABEL[type]}
       </span>
-      <div className="flex items-center gap-3">
-        <select
+      <div className="flex min-w-0 max-w-full items-center gap-3">
+        <SelectField
           aria-label={`${ALERT_TYPE_LABEL[type]} target`}
           data-testid={`routing-target-${type}`}
           value={config.target}
           disabled={saving || !config.autoPing}
-          onChange={(e) =>
-            onChange(type, { ...config, target: e.target.value })
-          }
-          className="glass-input px-2 py-1 text-body-sm disabled:opacity-50"
-        >
-          {isWin ? (
-            <option value={TARGET_WINS}>Wins channel</option>
-          ) : (
-            <option value={TARGET_CREATORS}>Each creator&apos;s channel</option>
-          )}
-          {channels.map((c) => (
-            <option key={c.id} value={c.id}>
-              #{c.name}
-            </option>
-          ))}
-        </select>
+          onValueChange={(v) => onChange(type, { ...config, target: v })}
+          // One fixed width on every row, so the pickers read as one aligned
+          // column; a long label truncates and shows in full on hover.
+          className={ROUTING_PICKER_WIDTH}
+          title={selectedLabel}
+          options={options}
+        />
         {/* The canonical Toggle. This row used to hand-roll its own switch
             (map §3A #13) — same role/aria/testId contract, one implementation. */}
         <Toggle

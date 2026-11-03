@@ -16,10 +16,14 @@ const SelectTrigger = React.forwardRef<
   React.ElementRef<typeof SelectPrimitive.Trigger>,
   React.ComponentPropsWithoutRef<typeof SelectPrimitive.Trigger>
 >(({ className, children, ...props }, ref) => (
+  // Truncation lives on `[&>span]` (the value span Radix renders), not on
+  // SelectValue: Radix 2.3.x drops SelectValue's className, so a class there
+  // never reaches the DOM. `min-w-0` lets the trigger and its span shrink in
+  // a flex row, so a long label ends in an ellipsis instead of a cut letter.
   <SelectPrimitive.Trigger
     ref={ref}
     className={cn(
-      "flex h-9 w-full items-center justify-between gap-2 whitespace-nowrap rounded-md border border-input bg-[var(--input-bg)] px-3 py-2 text-[13px] tracking-[-0.006em] text-[var(--input-text)] transition-[border-color,box-shadow] duration-state ease-state data-[placeholder]:text-[var(--input-placeholder)] focus:outline-none focus:border-[var(--input-focus-border)] focus:ring-1 focus:ring-ring aria-[invalid=true]:border-[var(--color-danger)] disabled:cursor-not-allowed disabled:bg-[var(--field-disabled-bg)] disabled:text-[var(--text-faint)] disabled:opacity-60 [&>span]:line-clamp-1",
+      "flex h-9 w-full items-center justify-between gap-2 whitespace-nowrap rounded-md border border-input bg-[var(--input-bg)] px-3 py-2 text-[13px] tracking-[-0.006em] text-[var(--input-text)] transition-[border-color,box-shadow] duration-state ease-state data-[placeholder]:text-[var(--input-placeholder)] focus:outline-none focus:border-[var(--input-focus-border)] focus:ring-1 focus:ring-ring aria-[invalid=true]:border-[var(--color-danger)] disabled:cursor-not-allowed disabled:bg-[var(--field-disabled-bg)] disabled:text-[var(--text-faint)] disabled:opacity-60 min-w-0 [&>span]:min-w-0 [&>span]:truncate",
       className
     )}
     {...props}
@@ -125,6 +129,9 @@ const SelectContent = React.forwardRef<
         // trigger-width)]` on the Viewport below only sets a FLOOR, not a
         // ceiling. Found via the campaign-picker mobile capture: an
         // unclamped long name overflowed the viewport by ~60px.
+        // The ceiling is also never past max(trigger width, 36rem): one long
+        // option (a PDF title) used to stretch a desktop menu edge to edge
+        // (1420px under a 590px trigger). Past the cap, options wrap.
         //
         // `z-[200]`, NOT `z-50`: incident from the planner campaign-picker
         // dropdown (#1297/#1298). At `z-50`, this content — which portals to
@@ -142,7 +149,7 @@ const SelectContent = React.forwardRef<
         // clears the current z-[120] ceiling with headroom for the next
         // layer someone adds; see `__tests__/select-content-zindex-guard.
         // test.ts` for the guard that pins the ordering.
-        "overlay-shadow relative z-[200] max-h-[--radix-select-content-available-height] max-w-[--radix-popper-available-width] min-w-[8rem] overflow-y-auto overflow-x-hidden rounded-xl border border-[var(--glass-border)] bg-popover text-popover-foreground data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 origin-[--radix-select-content-transform-origin]",
+        "overlay-shadow relative z-[200] max-h-[--radix-select-content-available-height] max-w-[min(var(--radix-popper-available-width),max(var(--radix-select-trigger-width),36rem))] min-w-[8rem] overflow-y-auto overflow-x-hidden rounded-xl border border-[var(--glass-border)] bg-popover text-popover-foreground data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 origin-[--radix-select-content-transform-origin]",
         position === "popper" &&
           "data-[side=bottom]:translate-y-1 data-[side=left]:-translate-x-1 data-[side=right]:translate-x-1 data-[side=top]:-translate-y-1",
         className

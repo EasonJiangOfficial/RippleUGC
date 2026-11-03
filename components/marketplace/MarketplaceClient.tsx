@@ -19,6 +19,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CreatorCard } from "./CreatorCard";
+import { SelectField } from "@/components/ui/SelectField";
 import { PlatformGlyph } from "./PlatformGlyph";
 import type {
   MarketplaceDirectoryCard,
@@ -285,18 +286,13 @@ export function MarketplaceClient({ initial, initialParams }: MarketplaceClientP
               <label htmlFor="mp-sort" className="sr-only">
                 Sort creators
               </label>
-              <select
+              <SelectField
                 id="mp-sort"
                 value={sort}
-                onChange={(e) => setSort(e.target.value as MarketplaceSort)}
-                className="rounded-full border border-themed surface-card px-4 py-2.5 text-sm text-themed-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
-              >
-                {SORTS.map((s) => (
-                  <option key={s.value} value={s.value}>
-                    {s.label}
-                  </option>
-                ))}
-              </select>
+                onValueChange={(v) => setSort(v as MarketplaceSort)}
+                className="h-auto w-auto rounded-full border-themed surface-card px-4 py-2.5 text-sm text-themed-muted"
+                options={SORTS.map((s) => ({ value: s.value, label: s.label }))}
+              />
             </div>
           </div>
 

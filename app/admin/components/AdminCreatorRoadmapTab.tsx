@@ -54,6 +54,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { SelectField } from "@/components/ui/SelectField";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import {
   LessonAttachmentSlot,
@@ -1145,6 +1146,27 @@ export default function AdminCreatorRoadmapTab() {
 }
 
 /**
+ * An Add-a-video row: the lesson title first, on its own line, because it is
+ * what tells two rows apart (the course and module are shared by every row
+ * and used to push it past the truncation point). The context goes on a
+ * quieter second line. Both lines truncate; the full text stays in `title`
+ * and typeahead.
+ */
+function lessonOption(value: string, title: string, context: string) {
+  const text = `${title} · ${context}`;
+  return {
+    value,
+    textValue: text,
+    label: (
+      <span className="block min-w-0" title={text}>
+        <span className="block truncate">{title}</span>
+        <span className="block truncate text-[11px] text-[var(--text-muted)]">{context}</span>
+      </span>
+    ),
+  };
+}
+
+/**
  * ═══ MATERIAL, UPLOADED RIGHT HERE ══════════════════════════════════════════
  *
  * Owner, 2026-08-16: *"for attaching media to roadmap items I should be able to
@@ -1713,42 +1735,46 @@ function StepMaterial({
                     placeholder, because a step carries a list now and a control
                     that showed one selected value would be lying about the
                     other. Removing and reordering live in the list itself. */}
-                <select
+                <SelectField
                   data-testid={`creator-roadmap-${id}-lessonId`}
                   aria-label="Add material to this step"
-                  className={INPUT}
                   value=""
-                  onChange={(e) => {
-                    if (e.target.value === "") return;
-                    attachLesson(e.target.value);
+                  placeholder="Add a video…"
+                  // Long course · module · title labels: the shared
+                  // SelectContent cap (36rem or the trigger, whichever is
+                  // wider) bounds the menu; each row truncates and keeps its
+                  // full label in `title`.
+                  onValueChange={(v) => {
+                    if (v === "") return;
+                    attachLesson(v);
                   }}
-                >
-                  <option value="">Add a video…</option>
-                  {lessons
-                    .filter((l) => l.isPlatformOrg)
-                    .map((l) => (
-                      <option key={l.id} value={l.id}>
-                        {l.courseTitle} · {l.moduleTitle} · {l.title} - {l.summary}
-                      </option>
-                    ))}
-                  {/* LISTED, NOT SELECTABLE. A lesson outside the platform org
-                      is refused by `resolveCreatorStepMedia`, so attaching one
-                      would put a video on the step that renders as nothing at
-                      all. Showing it disabled is how the admin learns the
-                      course has to be adopted first, instead of finding an
-                      empty step later. */}
-                  {lessons.some((l) => !l.isPlatformOrg) && (
-                    <optgroup label="Adopt the course first">
-                      {lessons
-                        .filter((l) => !l.isPlatformOrg)
-                        .map((l) => (
-                          <option key={l.id} value={l.id} disabled>
-                            {l.orgName} · {l.courseTitle} · {l.title} - {l.summary}
-                          </option>
-                        ))}
-                    </optgroup>
-                  )}
-                </select>
+                  options={[
+                    ...lessons
+                      .filter((l) => l.isPlatformOrg)
+                      .map((l) =>
+                        lessonOption(l.id, l.title, [l.courseTitle, l.moduleTitle, l.summary].filter(Boolean).join(" · ")),
+                      ),
+                    // LISTED, NOT SELECTABLE. A lesson outside the platform org
+                    // is refused by `resolveCreatorStepMedia`, so attaching one
+                    // would put a video on the step that renders as nothing at
+                    // all. Showing it disabled is how the admin learns the
+                    // course has to be adopted first, instead of finding an
+                    // empty step later.
+                    ...(lessons.some((l) => !l.isPlatformOrg)
+                      ? [
+                          {
+                            group: "Adopt the course first",
+                            options: lessons
+                              .filter((l) => !l.isPlatformOrg)
+                              .map((l) => ({
+                                ...lessonOption(l.id, l.title, [l.orgName, l.courseTitle, l.summary].filter(Boolean).join(" · ")),
+                                disabled: true,
+                              })),
+                          },
+                        ]
+                      : []),
+                  ]}
+                />
                 <p className={`mt-1 ${HELP}`}>
                   Adds material that already exists, so one video can serve several steps.
                   Removing it from a step never deletes it. Material in another org&apos;s

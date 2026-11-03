@@ -14,23 +14,18 @@
  * - Empty state (org has no definitions yet): a single "Set up statuses…"
  *   link to the settings page instead of a dead dropdown.
  *
- * ONE VISIBLE LABEL (the "two chips" bug). The pill and the <select> used to
- * sit SIDE BY SIDE. A native select paints its OWN selected-option text, so a
- * member whose status was "Posting for deals" got that phrase twice on the
- * card: once as the filled pill, once as an outlined box — and the second copy
- * is intrinsically sized to the LONGEST option in the list, which is why it
- * was the thing hanging off the card edge. It was never a duplicate render of
- * a deal chip and never a "+N more" that lost its label.
- *
- * The control is therefore OVERLAID rather than dropped: the real <select>
- * keeps its focus behaviour, its keyboard handling and its accessible name,
- * and is stretched transparently over the pill, which becomes its visible
- * face. Nothing is re-implemented, so nothing is lost — swapping in a div
- * would have cost the whole native listbox for a cosmetic problem.
+ * ONE VISIBLE LABEL (the "two chips" bug). The pill and a native <select>
+ * once sat side by side, so a set status showed twice on the card (the second
+ * copy sized to the longest option, hanging off the card edge). The fix was a
+ * transparent native select laid over the pill, but its popup was still the
+ * OS one. Owner 2026-10-29: "the ui need to match". So the pill IS now the
+ * trigger of the app's standard dropdown (SelectField): each option's label is
+ * its pill, Radix copies the picked one into the trigger, and there is exactly
+ * one visible label and one chevron.
  */
 import Link from "next/link";
-import { ChevronDown } from "lucide-react";
 
+import { SelectField } from "@/components/ui/SelectField";
 import { statusDotColors } from "@/lib/org/member-statuses";
 
 export interface MemberStatusOption {
@@ -87,6 +82,14 @@ export function MemberStatusPill({ status }: { status: MemberStatusOption }) {
   );
 }
 
+function NoStatusPill() {
+  return (
+    <span className="inline-flex min-w-0 max-w-[10rem] items-center rounded-full border border-themed px-2 py-0.5 text-xs text-themed-muted">
+      <span className="min-w-0 truncate">No status</span>
+    </span>
+  );
+}
+
 export function MemberStatusPicker({
   status,
   options,
@@ -117,43 +120,26 @@ export function MemberStatusPicker({
   }
 
   return (
-    <span
-      className="relative inline-flex min-w-0 max-w-full items-center"
-      onClick={(e) => e.stopPropagation()}
-    >
-      {/* THE control — a real, focusable, screen-reader-labelled <select>,
-          stretched transparently over the face below. `peer` so the face can
-          show the global focus token when this is keyboard-focused (an
-          opacity-0 element cannot paint its own outline). */}
-      <select
-        aria-label={ariaLabel}
-        value={status?.id ?? ""}
-        disabled={disabled}
-        onChange={(e) => onChange(e.target.value === "" ? null : e.target.value)}
-        className="peer absolute inset-0 h-full w-full cursor-pointer appearance-none opacity-0 disabled:cursor-not-allowed"
-      >
-        <option value="">No status</option>
-        {options.map((o) => (
-          <option key={o.id} value={o.id}>
-            {o.label}
-          </option>
-        ))}
-      </select>
-      {/* The visible face. aria-hidden: the select above already announces the
-          same value, and a screen reader must not read the status twice. */}
-      <span
-        aria-hidden
-        className="pointer-events-none inline-flex min-w-0 max-w-full items-center gap-1 peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-[var(--focus)] peer-disabled:opacity-50"
-      >
-        {status ? (
-          <MemberStatusPill status={status} />
-        ) : (
-          <span className="inline-flex min-w-0 max-w-[10rem] items-center rounded-full border border-themed px-2 py-0.5 text-xs text-themed-muted">
-            <span className="min-w-0 truncate">No status</span>
-          </span>
-        )}
-        <ChevronDown className="h-3 w-3 shrink-0 text-themed-dim" />
-      </span>
-    </span>
+    <SelectField
+      aria-label={ariaLabel}
+      value={status?.id ?? ""}
+      // A status id missing from options (added in another tab) keeps its own
+      // pill, never a blank one and never "No status".
+      placeholder={status ? <MemberStatusPill status={status} /> : <NoStatusPill />}
+      disabled={disabled}
+      onValueChange={(v) => onChange(v === "" ? null : v)}
+      stopPropagation
+      options={[
+        { value: "", label: <NoStatusPill />, textValue: "No status" },
+        ...options.map((o) => ({
+          value: o.id,
+          label: <MemberStatusPill status={o} />,
+          textValue: o.label,
+        })),
+      ]}
+      // A pill, not a field: no box, no padding, a small chevron. The pill
+      // inside carries the look; the trigger only adds the focus ring.
+      className="h-auto w-fit min-w-0 max-w-full gap-1 rounded-full border-0 bg-transparent p-0 focus:ring-2 focus:ring-[var(--focus)] disabled:bg-transparent [&>span]:line-clamp-none [&>svg]:h-3 [&>svg]:w-3"
+    />
   );
 }

@@ -29,6 +29,7 @@ import {
 } from "@/components/ui/PlatformIcon";
 import { Card } from "@/components/shadcn/card";
 import { SlideoutPanel } from "@/components/ui/SlideoutPanel";
+import { SelectField } from "@/components/ui/SelectField";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { PostThumbnail } from "@/components/posts/PostThumbnail";
 import { ScheduledPostsPagination } from "@/components/posts/ScheduledPostsPagination";
@@ -495,18 +496,13 @@ function SortSelect({
   className?: string;
 }) {
   return (
-    <select
+    <SelectField
       value={value}
-      onChange={(e) => onChange(e.target.value as PanelSortOption)}
-      className={`${className} shrink-0 text-xs bg-[var(--surface)] border border-themed rounded-lg px-3 py-1.5 text-themed font-medium focus:outline-none focus:border-[var(--color-primary)] cursor-pointer`}
+      onValueChange={(v) => onChange(v as PanelSortOption)}
       aria-label={ariaLabel}
-    >
-      {PANEL_SORT_OPTIONS.map((opt) => (
-        <option key={opt.value} value={opt.value}>
-          {opt.label}
-        </option>
-      ))}
-    </select>
+      className={`${className} h-8 w-auto shrink-0 text-xs font-medium`}
+      options={PANEL_SORT_OPTIONS}
+    />
   );
 }
 

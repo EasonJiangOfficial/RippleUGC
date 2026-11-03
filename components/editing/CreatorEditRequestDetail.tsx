@@ -3,6 +3,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import { Button } from "@/components/ui/Button";
+import { SelectField } from "@/components/ui/SelectField";
+import { DealOptionRow } from "@/components/posts/composer/DealOptionRow";
 import { CreatorRequestStatePanel } from "@/components/editing/PostEditRequestPanel";
 import type { CreatorRequestDto } from "@/components/editing/edit-request-dto";
 import { safeExternalHref } from "@/lib/planner/reference-video";
@@ -113,11 +115,11 @@ function DetailBody({ requestId }: { requestId: string }) {
           <Button variant="secondary" size="sm" disabled={busy} onClick={() => void openDelivery(delivery.index)}>{t("creatorRequest.previewDownload")}</Button>
           {(request.videoCount ?? 1) > 1 && (delivery.addedScheduledPostId ? <Link href={`/posts/create?tab=planner&post=${encodeURIComponent(delivery.addedScheduledPostId)}`} className="text-[var(--link)]">{t("creatorRequest.viewPlanner")}</Link> : data.canMutate ? <Button size="sm" disabled={busy || !campaignId} onClick={() => void act("POST", "/add-to-planner", { campaignId, deliveryIndex: delivery.index })}>{t("creatorRequest.addPlanner")}</Button> : null)}
         </div>)}
-        {data.canMutate && !request.addedScheduledPostId ? <label className="block space-y-2 text-caption text-themed">{t("creatorRequest.deal")}
-          <select value={campaignId} onChange={(event) => setCampaignId(event.target.value)} className="block w-full border border-themed bg-[var(--surface)] p-3 text-themed" disabled={busy}>
-            <option value="">{t("creatorRequest.chooseDeal")}</option>{data.campaigns.map((campaign) => <option value={campaign.id} key={campaign.id}>{campaign.name}</option>)}
-          </select>
-        </label> : null}
+        {data.canMutate && !request.addedScheduledPostId ? <div className="space-y-2 text-caption text-themed"><span>{t("creatorRequest.deal")}</span>
+          <SelectField value={campaignId} onValueChange={setCampaignId} disabled={busy} aria-label={t("creatorRequest.deal")}
+            // "" stays pickable, as the native option was: it clears the deal.
+            options={[{ value: "", label: t("creatorRequest.chooseDeal") }, ...data.campaigns.map((campaign) => ({ value: campaign.id, label: <DealOptionRow compact campaign={campaign} />, textValue: campaign.name }))]} />
+        </div> : null}
       </section> : null}
       <CreatorRequestStatePanel standalone request={request} postId={request.scheduledPostId ?? ""} campaignId={campaignId || null} postHasVideo={false} busy={busy} canMutate={data.canMutate}
         onWithdraw={() => void act("DELETE")} onRequestRevision={(note) => void act("PATCH", "", { note })}

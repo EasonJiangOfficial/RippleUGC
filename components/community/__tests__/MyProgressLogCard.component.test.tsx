@@ -9,6 +9,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 
 import { MyProgressLogCard } from "@/components/community/MyProgressLogCard";
+import { pickOption, selectedText } from "@/__tests__/helpers/select-field";
 
 function entry(over: Record<string, unknown> = {}) {
   return {
@@ -145,5 +146,57 @@ describe("MyProgressLogCard · multi-community picker", () => {
       expect(screen.getByPlaceholderText(/today's update/i)).toBeInTheDocument(),
     );
     expect(screen.getByLabelText(/community/i)).toBeInTheDocument();
+  });
+
+  it("an untouched picker posts to the community it shows (the first), never orgId \"\"", async () => {
+    mockFetch({
+      communities: [
+        { orgId: "community-A", orgName: "Alpha" },
+        { orgId: "community-B", orgName: "Beta" },
+      ],
+    });
+    render(<MyProgressLogCard />);
+    await waitFor(() =>
+      expect(screen.getByPlaceholderText(/today's update/i)).toBeInTheDocument(),
+    );
+    expect(selectedText(screen.getByLabelText(/community/i))).toBe("Alpha");
+    fireEvent.change(screen.getByPlaceholderText(/today's update/i), {
+      target: { value: "Shipped 2 videos" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^post$/i }));
+    const fetchMock = vi.mocked(fetch);
+    const isPost = ([, i]: unknown[]) => (i as RequestInit | undefined)?.method === "POST";
+    await waitFor(() => expect(fetchMock.mock.calls.some(isPost)).toBe(true));
+    const [, init] = fetchMock.mock.calls.find(isPost)!;
+    expect(JSON.parse(String((init as RequestInit).body)).orgId).toBe("community-A");
+  });
+
+  it("posts to the community picked in the dropdown", async () => {
+    mockFetch({
+      communities: [
+        { orgId: "community-A", orgName: "Alpha" },
+        { orgId: "community-B", orgName: "Beta" },
+      ],
+    });
+    render(<MyProgressLogCard />);
+    await waitFor(() =>
+      expect(screen.getByPlaceholderText(/today's update/i)).toBeInTheDocument(),
+    );
+    const picker = screen.getByLabelText(/community/i);
+    expect(selectedText(picker)).toBe("Alpha");
+    await pickOption(picker, "Beta");
+    expect(selectedText(screen.getByLabelText(/community/i))).toBe("Beta");
+    fireEvent.change(screen.getByPlaceholderText(/today's update/i), {
+      target: { value: "Shipped 2 videos" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^post$/i }));
+    const fetchMock = vi.mocked(fetch);
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some(([, i]) => (i as RequestInit | undefined)?.method === "POST")).toBe(true),
+    );
+    const [, init] = fetchMock.mock.calls.find(
+      ([, i]) => (i as RequestInit | undefined)?.method === "POST",
+    )!;
+    expect(JSON.parse(String((init as RequestInit).body)).orgId).toBe("community-B");
   });
 });

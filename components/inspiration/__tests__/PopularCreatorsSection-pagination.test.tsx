@@ -30,6 +30,7 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
+import { pickOption } from "@/__tests__/helpers/select-field";
 
 // Cached per-tag passthrough — GlassCard/EmptyState use framer-motion, and an
 // uncached Proxy mock would hand out a NEW component identity every render,
@@ -279,9 +280,7 @@ describe("PopularCreatorsSection · many-page case (> PAGE_SIZE)", () => {
     screen.getByText("Creator 09");
     expect(screen.getByText("Page 2 of 4")).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText("Sort"), {
-      target: { value: "followers" },
-    });
+    await pickOption(screen.getByLabelText("Sort"), "Most followers");
 
     // Re-sorted by followers desc → creator 29 (999,999 followers) is now
     // first, and the page reset back to 1.
@@ -300,9 +299,7 @@ describe("PopularCreatorsSection · many-page case (> PAGE_SIZE)", () => {
     render(<PopularCreatorsSection {...defaultProps} />);
 
     await screen.findByText("Zeta");
-    fireEvent.change(screen.getByLabelText("Sort"), {
-      target: { value: "handle" },
-    });
+    await pickOption(screen.getByLabelText("Sort"), "Handle (A–Z)");
 
     // Alphabetical by @handle: "alpha" < "creator-2x" < "mid" < "zeta" — page
     // 1 (first 9 of 28) holds alpha + the start of the "creator-2x" run, but
