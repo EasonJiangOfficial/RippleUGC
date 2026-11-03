@@ -89,7 +89,8 @@ import {
 } from "@/lib/drive/auto-caption";
 import { DriveReadyFolderField } from "@/components/posts/DriveReadyFolderField";
 import { railSwitchNotice } from "@/components/posts/PostRailChoice";
-import { accountMatchesRail } from "@/lib/connected-account/rails";
+import { accountMatchesRail, isTrackingOnlyAccount } from "@/lib/connected-account/rails";
+import { TrackingOnlyNotice } from "@/components/posts/AccountReconnectBanner";
 import { selectablePlatform } from "@/lib/connected-account/selectable-platform";
 import { scheduleLeadTime } from "@/lib/scheduling/lead-time";
 import { postNeedsApproval } from "@/lib/approval/gate";
@@ -450,6 +451,12 @@ export interface DriveAutoPostSettingsProps {
    * the accounts modal's own `AccountsContent` polls independently.
    */
   readonly onAccountsChanged?: () => void;
+  /**
+   * Brings the host's accounts list into view. The accounts modal hosts this
+   * panel right under that list, so "Connect accounts" scrolls to it rather
+   * than linking to the page already open. Absent: the link navigates.
+   */
+  readonly onShowAccounts?: () => void;
 }
 
 /**
@@ -512,6 +519,7 @@ function clearDrivePendingChoice(campaignId: string) {
 
 export function DriveAutoPostSettings({
   onAccountsChanged,
+  onShowAccounts,
 }: DriveAutoPostSettingsProps = {}) {
   const toast = useToast();
 
@@ -735,6 +743,8 @@ export function DriveAutoPostSettings({
   const driveCampaignAccounts = driveAccountsOnCampaign.filter((a) =>
     selectablePlatform(a.platform, driveRail) && accountMatchesRail(a, driveRail),
   );
+  // Added by username: never a Drive target, named in a notice instead.
+  const driveTrackingAccounts = driveAccountsOnCampaign.filter(isTrackingOnlyAccount);
   // ── WYSIWYG posting targets (production bug, owner report 2026-07-29) ──────
   // The saved postToAccountIds array is loaded VERBATIM into
   // driveSelectedAccounts, but only accounts present in driveCampaignAccounts
@@ -2227,7 +2237,7 @@ export function DriveAutoPostSettings({
                       <h3 className="text-sm font-medium text-themed-muted mb-3">
                         Post to
                       </h3>
-                      {driveCampaignAccounts.length === 0 ? (
+                      {driveCampaignAccounts.length === 0 && driveTrackingAccounts.length > 0 ? null : driveCampaignAccounts.length === 0 ? (
                         /* ⛳ WHICH RAIL IS EMPTY, AND WHAT TO DO ABOUT IT. The
                            fix differs: a creator connects their own account, but
                            only the Ripple team can add a partner handle, so
@@ -2293,6 +2303,11 @@ export function DriveAutoPostSettings({
                               )}
                             </label>
                           ))}
+                        </div>
+                      )}
+                      {driveTrackingAccounts.length > 0 && (
+                        <div className={driveCampaignAccounts.length > 0 ? "mt-2" : undefined}>
+                          <TrackingOnlyNotice accounts={driveTrackingAccounts} onConnect={onShowAccounts} />
                         </div>
                       )}
                       {legacyFacebookSelections.map(account => (

@@ -1037,6 +1037,7 @@ export function BatchPostPanel({
             <PlatformsStep
               hasCampaigns={campaigns.length > 0}
               accounts={availableAccounts}
+              trackingAccounts={(campaign?.connectedAccounts ?? []).filter(isTrackingOnlyAccount)}
               accountIds={accountIds}
               onToggleAccount={(id) =>
                 setAccountIds((prev) =>

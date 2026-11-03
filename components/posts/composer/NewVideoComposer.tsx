@@ -340,6 +340,13 @@ export function composerAccountCanPost(account: ComposerAccount): boolean {
   return !accountIsStale(account) && !isTrackingOnlyAccount(account);
 }
 
+/** The tracking-only accounts in `accounts`, once each — what the picker hides. */
+export function trackingOnlyAccounts(
+  accounts: ReadonlyArray<ComposerAccount>,
+): ComposerAccount[] {
+  return [...new Map(accounts.filter(isTrackingOnlyAccount).map((a) => [a.id, a])).values()];
+}
+
 export interface ComposerCampaign {
   readonly id: string;
   readonly name: string;
@@ -1397,6 +1404,17 @@ export function NewVideoComposer({
         composerAccountIsStale,
       ),
     [campaign],
+  );
+
+  /** Added by username, so hidden from the list above: named in a notice. */
+  const trackingAccounts = useMemo(
+    () =>
+      trackingOnlyAccounts(
+        batch
+          ? batchCampaignIds.flatMap((id) => campaignById.get(id)?.connectedAccounts ?? [])
+          : (campaign?.connectedAccounts ?? []),
+      ),
+    [batch, batchCampaignIds, campaignById, campaign],
   );
 
   const selectedAccounts = useMemo(
@@ -5095,6 +5113,7 @@ export function NewVideoComposer({
                       <PlatformsStep
                         hasCampaigns={campaigns.length > 0}
                         accounts={rowAccounts}
+                        trackingAccounts={trackingOnlyAccounts(rowCampaign?.connectedAccounts ?? [])}
                         accountIds={row.selectedAccountIds}
                         onToggleAccount={(id) => updateBatchSettings(item.ref, (current) => ({ ...current, selectedAccountIds: current.selectedAccountIds.includes(id) ? current.selectedAccountIds.filter((x) => x !== id) : [...current.selectedAccountIds, id] }))}
                         onConnectAccounts={onConnectAccounts}
@@ -5146,6 +5165,7 @@ export function NewVideoComposer({
                  handle, so the button would be a false affordance. */
               emptyNoteConnect={listRail === "NORMAL"}
               staleAccounts={staleAccounts}
+              trackingAccounts={trackingAccounts}
               accountIds={accountIds}
               onToggleAccount={(id) =>
                 setAccountIds((prev) =>

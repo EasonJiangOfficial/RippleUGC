@@ -122,6 +122,7 @@ export function AccountsModal({
 }: AccountsModalProps) {
   const [sourceOpen, setSourceOpen] = useState(false);
   const sourceRef = useRef<HTMLDivElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
   // The STEP that is blocking, not just a boolean. The accounts surface grew a
   // SECOND prerequisite on 2026-08-08 (the partner call, for the plans where a
   // human publishes), and the locked panel used to hardcode "set up a campaign
@@ -158,7 +159,7 @@ export function AccountsModal({
 
   return (
     <Modal isOpen={open} onClose={onClose} title="Your accounts" size="4xl">
-      <div className="max-h-[75vh] overflow-y-auto pr-1">
+      <div ref={scrollRef} className="max-h-[75vh] overflow-y-auto pr-1">
         {unlocked ? (
           <div className="space-y-6">
             <AccountsContent
@@ -193,7 +194,11 @@ export function AccountsModal({
                 data-testid="drive-source-panel"
                 className="rounded-2xl border border-themed px-4 py-4"
               >
-                <DriveAutoPostSettings onAccountsChanged={onAccountsChanged} />
+                <DriveAutoPostSettings
+                  onAccountsChanged={onAccountsChanged}
+                  // The accounts list is at the top of this same modal.
+                  onShowAccounts={() => scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" })}
+                />
               </div>
             )}
           </div>

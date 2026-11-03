@@ -9,6 +9,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { PlannerSlideout, editableTargetAccounts } from "@/components/posts/PlannerSlideout";
 import { createFakeXHR } from "./helpers/fake-xhr";
 import { PUBLIC_HANDLE_PROVIDER } from "@/lib/connected-account/rails";
+import { textOutsideTrackingNotice } from "./helpers/tracking-only-notice";
 
 const { toastMock } = vi.hoisted(() => ({ toastMock: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() } }));
 
@@ -77,7 +78,24 @@ describe("PlannerSlideout and a tracking-only account", () => {
 
     expect(patchBodies).toHaveLength(1);
     expect(patchBodies[0].postToAccountIds).toEqual(["acc-ig-1"]);
-    expect(document.body.textContent).not.toContain("trackcam");
+    // Named once, in the reconnect notice (owner 2026-11-03), and nowhere else.
+    expect(screen.getByTestId("tracking-only-notice")).toHaveTextContent("@trackcam is tracking only.");
+    expect(textOutsideTrackingNotice()).not.toContain("trackcam");
+  });
+
+  it("with nothing else to post to, the notice replaces the empty state", async () => {
+    render(
+      <PlannerSlideout
+        {...({
+          open: true, onClose: vi.fn(), campaignId: "camp-1", campaignName: "Personal Brand", campaignColor: "#3b82f6",
+          campaignAccounts: [TRACKING], campaigns: [{ ...CAMPAIGN, connectedAccounts: [TRACKING] }], prefillDate: "2030-06-09",
+          existingPostId: "post-1", onPostCreated: vi.fn(),
+        } as React.ComponentProps<typeof PlannerSlideout>)}
+      />,
+    );
+    expect(await screen.findByTestId("tracking-only-notice")).toHaveTextContent("@trackcam is tracking only.");
+    expect(screen.queryByTestId("accounts-empty-rail")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Connect accounts/ })).toHaveAttribute("href", "/posts/create?accounts=1");
   });
 });
 

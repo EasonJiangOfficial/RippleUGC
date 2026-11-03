@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { ShieldAlert } from "lucide-react";
 import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
+import { formatHandle } from "@/lib/platform-display";
 import { InlineReconnectButton, toReconnectPlatform } from "@/components/accounts/InlineReconnectButton";
 import {
   postNeedsAccountReconnect,
@@ -30,13 +31,15 @@ function Notice({
   title,
   body,
   action,
+  testId,
 }: {
   title: React.ReactNode;
   body: React.ReactNode;
   action: React.ReactNode;
+  testId?: string;
 }) {
   return (
-    <div className="rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-4 py-3">
+    <div data-testid={testId} className="rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-4 py-3">
       <div className="flex items-start gap-3">
         <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-warning)]" />
         <div className="min-w-0 flex-1">
@@ -164,5 +167,55 @@ export function AccountReconnectBanner({
         />
       )}
     </div>
+  );
+}
+
+/**
+ * Owner, 2026-11-03: *"if they want to post tell them to connect their
+ * accounts again to post"*.
+ *
+ * A tracking-only account (added by username) is hidden from every posting
+ * picker, so without this the picker is shorter, or empty, with no reason
+ * given. Same shell as the reconnect notice above: it is the same class of
+ * fact, "this account cannot publish until you log in to it".
+ *
+ * `onConnect` opens the Accounts surface in place (the composer's modal) so
+ * the post being written survives. Without it the link navigates.
+ */
+export function TrackingOnlyNotice({
+  accounts,
+  onConnect,
+}: {
+  accounts: ReadonlyArray<{ readonly id: string; readonly username: string | null }>;
+  onConnect?: () => void;
+}) {
+  if (accounts.length === 0) return null;
+  const one = accounts.length === 1;
+  return (
+    <Notice
+      testId="tracking-only-notice"
+      title={
+        one
+          ? `${formatHandle(accounts[0].username)} is tracking only.`
+          : `${accounts.length} accounts are tracking only.`
+      }
+      body={one ? "Connect it again to post from Ripple." : "Connect them again to post from Ripple."}
+      action={
+        <Link
+          href={ACCOUNTS_SURFACE_PATH}
+          onClick={
+            onConnect
+              ? (e) => {
+                  e.preventDefault();
+                  onConnect();
+                }
+              : undefined
+          }
+          className={NOTICE_ACTION_CLASS}
+        >
+          Connect accounts →
+        </Link>
+      }
+    />
   );
 }

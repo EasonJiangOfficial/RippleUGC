@@ -104,6 +104,8 @@ import {
   railSwitchNotice,
 } from "@/components/posts/PostRailChoice";
 import { accountMatchesRail, isTrackingOnlyAccount } from "@/lib/connected-account/rails";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
+import { TrackingOnlyNotice } from "@/components/posts/AccountReconnectBanner";
 import { selectablePlatform } from "@/lib/connected-account/selectable-platform";
 import type { PostRail } from "@/lib/credits/premium-post-cost";
 import {
@@ -869,6 +871,8 @@ export function PlannerSlideout({
     activeCampaign?.defaultHashtags ??
     initialDefaultHashtags;
   const campaignAccounts = activeCampaign?.connectedAccounts ?? initialAccounts;
+  // Added by username: hidden from both account lists below, named in a notice.
+  const trackingAccounts = campaignAccounts.filter(isTrackingOnlyAccount);
   // Required platforms (owner request 2026-07-22) — the destination checkboxes
   // below force ON any connected account whose platform is required (the
   // creator can't deselect it); nothing to force for a required platform with
@@ -4244,6 +4248,7 @@ export function PlannerSlideout({
                     <span className="text-sm font-medium text-themed truncate">{formatHandle(a.username)}</span>
                   </label>
                 ))}
+                <TrackingOnlyNotice accounts={trackingAccounts} onConnect={connectAccountsFromSlideout} />
                 {existingPost.premiumRail === true && existingPost.targets.some(target => target.connectedAccount.platform === "FACEBOOK" && editAccountIds.has(target.connectedAccount.id)) && <p role="alert" className="text-xs text-themed-muted">Remove the legacy Facebook target and use Instagram crossposting before saving. The saved target has not changed.</p>}
                 <div className="flex items-center gap-2 pt-1">
                   <button
@@ -5779,7 +5784,7 @@ export function PlannerSlideout({
           <label className="block text-sm font-medium text-themed-muted mb-2">
             Accounts
           </label>
-          {validAccounts.length === 0 ? (
+          {validAccounts.length === 0 && trackingAccounts.length > 0 ? null : validAccounts.length === 0 ? (
             /* ⛳ AN EMPTY RAIL SAYS WHICH RAIL IS EMPTY. A boosted deal can hold
                partner handles and no accounts of the creator's own, or the
                reverse, so "No connected accounts." on a deal that plainly HAS
@@ -5855,6 +5860,12 @@ export function PlannerSlideout({
                   </label>
                 );
               })}
+            </div>
+          )}
+
+          {trackingAccounts.length > 0 && (
+            <div className={validAccounts.length > 0 ? "mt-2" : undefined}>
+              <TrackingOnlyNotice accounts={trackingAccounts} onConnect={connectAccountsFromSlideout} />
             </div>
           )}
 
@@ -6116,6 +6127,13 @@ export function PlannerSlideout({
     }
     onClose();
   };
+
+  // The Accounts modal (z-50) opens UNDER this panel (z-[101]), so the panel
+  // closes first, through the same flush as the X.
+  function connectAccountsFromSlideout() {
+    handleClose();
+    router.push(ACCOUNTS_SURFACE_PATH);
+  }
 
   // ─── Render ───────────────────────────────────────────────────────────────
 

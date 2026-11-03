@@ -112,8 +112,16 @@ import { useToast } from "@/lib/toast-context";
 import { deriveCounterView, type UploadLimit } from "@/lib/planner/upload-counter";
 import type { SwelloLinkState } from "@/lib/swello/unavailable-copy";
 import { isTrackingOnlyAccount } from "@/lib/connected-account/rails";
+import { TrackingOnlyNotice } from "@/components/posts/AccountReconnectBanner";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
+
+/** A GET /api/accounts row added by username (`trackingOnly: true`). */
+interface TrackingAccount {
+  id: string;
+  username: string | null;
+  trackingOnly: true;
+}
 
 interface CampaignAccount {
   swelloTikTokDefaultsAvailable?: boolean;
@@ -392,6 +400,9 @@ function AutoPosterPageInner() {
   // destination picker already handles it honestly ("No live accounts on this
   // campaign yet." + a Connect button) instead of blanking the page.
   const [accountCount, setAccountCount] = useState(0);
+  // Added by username (GET /api/accounts `trackingOnly`): counted above, but
+  // they cannot post, so the no-account prompt names them instead.
+  const [trackingAccounts, setTrackingAccounts] = useState<TrackingAccount[]>([]);
   const [accountsLoaded, setAccountsLoaded] = useState(false);
   const [accountsFailed, setAccountsFailed] = useState(false);
   const fetchAccountCount = useCallback(() => {
@@ -402,6 +413,11 @@ function AutoPosterPageInner() {
       })
       .then((data: unknown) => {
         setAccountCount(Array.isArray(data) ? data.length : 0);
+        setTrackingAccounts(
+          Array.isArray(data)
+            ? data.filter((a): a is TrackingAccount => a?.trackingOnly === true)
+            : [],
+        );
         setAccountsFailed(false);
       })
       .catch(() => setAccountsFailed(true))
@@ -806,7 +822,12 @@ function AutoPosterPageInner() {
           they are not on their first run. Warn them (nothing can publish,
           and new posts/planner rows are refused) without taking their
           Planner away. See `showReconnectPrompt`. */}
-      {showReconnectPrompt && (
+      {/* Same prompt for a creator whose only accounts were added by
+          username: they have accounts, so "No connected account" would be
+          false. The notice names them and says what to do. */}
+      {showReconnectPrompt && trackingAccounts.length > 0 ? (
+        <TrackingOnlyNotice accounts={trackingAccounts} onConnect={openAccounts} />
+      ) : showReconnectPrompt && (
         <div
           role="alert"
           className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-3 py-2"

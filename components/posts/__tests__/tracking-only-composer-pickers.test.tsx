@@ -56,6 +56,7 @@ import {
   seedBatchPostSettings,
 } from "@/components/posts/composer/batch-post-settings";
 import { PUBLIC_HANDLE_PROVIDER } from "@/lib/connected-account/rails";
+import { textOutsideTrackingNotice } from "./helpers/tracking-only-notice";
 
 const LOGIN: ComposerAccount = {
   id: "acc-login",
@@ -120,13 +121,17 @@ describe("the composer's platforms step", () => {
     await toPlatforms(MIXED);
     expect(screen.getByRole("button", { name: /livecam/ })).toHaveAttribute("aria-pressed");
     expect(screen.queryByRole("button", { name: /trackcam/ })).not.toBeInTheDocument();
-    expect(document.body.textContent).not.toContain("trackcam");
+    // Named once, in the reconnect notice (owner 2026-11-03), and nowhere else.
+    expect(screen.getByTestId("tracking-only-notice")).toHaveTextContent("@trackcam is tracking only.");
+    expect(textOutsideTrackingNotice()).not.toContain("trackcam");
   });
 
-  it("a deal with only a tracking-only account offers nothing to post to", async () => {
+  it("a deal with only a tracking-only account offers nothing to post to, and says why", async () => {
     await toPlatforms(TRACKING_ONLY);
     expect(screen.queryByRole("button", { name: /trackcam/ })).not.toBeInTheDocument();
-    expect(screen.getByText(/No live accounts on this UGC deal yet/)).toBeInTheDocument();
+    // The notice REPLACES the generic empty state (owner 2026-11-03).
+    expect(screen.getByTestId("tracking-only-notice")).toHaveTextContent("@trackcam is tracking only.");
+    expect(screen.queryByText(/No live accounts on this UGC deal yet/)).not.toBeInTheDocument();
   });
 });
 
