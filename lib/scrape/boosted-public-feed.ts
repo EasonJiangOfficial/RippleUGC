@@ -1,4 +1,5 @@
-/** Public feeds for admin-attached PARTNER accounts. No OAuth, posts or messages.
+/** Public feeds by handle: tracking-only PUBLIC_HANDLE accounts (and the retired
+ * admin-attached PARTNER accounts). No OAuth, posts or messages.
  * Every request uses the existing provider budget; each worker pass also bounds
  * requests. Continuation is explicit and malformed 2xx never completes history. */
 import { getPublisher } from "@/lib/redis-pubsub";
@@ -228,7 +229,13 @@ async function redisBounded<T>(promise: Promise<T>): Promise<T> {
 }
 export function createBoostedFeedScraper(
   platform: BoostedFeedPlatform,
-  options: { fetch?: typeof fetch; maxRequests?: number; signal?: AbortSignal } = {},
+  options: {
+    fetch?: typeof fetch;
+    maxRequests?: number;
+    signal?: AbortSignal;
+    /** Usage-meter attribution. Tracking-only accounts pass their own key. */
+    attributionKey?: string;
+  } = {},
 ): BoostedFeedScraper {
   let requests = 0;
   const host =
@@ -332,7 +339,7 @@ export function createBoostedFeedScraper(
     } finally {
       if (platform !== "YOUTUBE")
         await meterUsage({
-          attributionKey: "system:boosted-feed",
+          attributionKey: options.attributionKey ?? "system:boosted-feed",
           occurredAt,
           provider,
           operation: "scrape",
