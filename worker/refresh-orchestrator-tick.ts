@@ -330,8 +330,9 @@ function isSameUtcDay(a: Date, b: Date): boolean {
  *
  * ⚠️ WHY NOT "ACCOUNTS ON A DEAL" (2026-11-03). This used to select users
  * through `user.campaigns -> campaign.connectedAccounts`, so an account bound
- * to no deal was never synced. On 2026-10-24 19:47Z the ended Boosted deals
- * bulk-detached their accounts (campaignId -> NULL), and from then on those
+ * to no deal was never synced. On 2026-10-24 (19:45-19:48Z) four bulk
+ * detaches, when the deals those accounts sat on were deleted, set
+ * campaignId NULL on 123 accounts of 37 users, and from then on those
  * accounts were silently skipped: a student's page showed videos 15 days old
  * while his channel had posted since. Measured fleet-wide on 2026-11-03: in
  * the prior two days only 2 of ~190 unbound live accounts (43 users) had
