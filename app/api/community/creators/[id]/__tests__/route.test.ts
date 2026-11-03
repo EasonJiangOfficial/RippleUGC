@@ -40,11 +40,14 @@ const mockPostedInLastDays = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => 
 vi.mock("@/lib/org/daily-target-calendar", () => ({
   loadPostedInLastDays: (...a: unknown[]) => mockPostedInLastDays(...a),
 }));
-// The editable deal subset (`dealTerms`) is lib/org/member-deal-edit.ts's
-// read, tested there against its own where; here it only rides the payload.
+// The editable deal subset (`dealTerms`) and the archived list are
+// lib/org/member-deal-edit.ts's reads, tested there against their own where;
+// here they only ride the payload.
 const mockCoachEditableDeals = vi.hoisted(() => vi.fn(async (..._a: unknown[]): Promise<unknown[]> => []));
+const mockCoachArchivedDeals = vi.hoisted(() => vi.fn(async (..._a: unknown[]): Promise<unknown[]> => []));
 vi.mock("@/lib/org/member-deal-edit", () => ({
   coachEditableDeals: (...a: unknown[]) => mockCoachEditableDeals(...a),
+  coachArchivedDeals: (...a: unknown[]) => mockCoachArchivedDeals(...a),
 }));
 
 const mockRoadmap = vi.hoisted(() => vi.fn());
@@ -58,6 +61,10 @@ vi.mock("@/lib/resolve-image", () => ({
 
 import { GET } from "@/app/api/community/creators/[id]/route";
 import { NextRequest } from "next/server";
+import {
+  CONNECTED_ACCOUNT_FORBIDDEN_RESPONSE_FIELDS,
+  CONNECTED_ACCOUNT_FORBIDDEN_SELECT_FIELDS,
+} from "@/lib/connected-account/forbidden-response-fields";
 
 function req(): NextRequest {
   return new NextRequest("http://localhost/api/community/creators/creator-a");
@@ -332,8 +339,7 @@ describe("GET /api/community/creators/[id] · happy path (money-free)", () => {
     expect(where).toEqual({ userId: "creator-a", disconnectedAt: null });
     // Lean select — never tokens/secrets.
     const select = mockPrisma.connectedAccount.findMany.mock.calls[0][0].select;
-    expect(select.accessToken).toBeUndefined();
-    expect(select.refreshToken).toBeUndefined();
+    for (const secret of CONNECTED_ACCOUNT_FORBIDDEN_SELECT_FIELDS) expect(select[secret]).toBeUndefined();
   });
 });
 
@@ -471,24 +477,80 @@ describe("GET /api/community/creators/[id] · now facts + needsReauth", () => {
     expect(mockPrisma.creatorTrendAlert.findMany).not.toHaveBeenCalled();
     expect(mockRoadmap).not.toHaveBeenCalled();
     expect(mockCoachEditableDeals).not.toHaveBeenCalled();
+    expect(mockCoachArchivedDeals).not.toHaveBeenCalled();
   });
 
   // 2026-10-28 (owner: "Allow me to change details about their campaign from
   // my side"): the deals this coach may edit ride the payload, read for THIS
-  // community and THIS member, carrying no money key and no email.
-  it("dealTerms: the coach-editable deals for this community and member, money-free", async () => {
+  // community and THIS member.
+  // Changed 2026-11-03 (D1 + D4): each deal carries every field the student
+  // edits, pay SETTINGS included (owner override of the money-free coach lens
+  // for this editor only). Every other key of the payload stays money-free.
+  const DEAL = {
+    id: "d1",
+    updatedAt: "2026-10-27T10:00:00.000Z",
+    name: "Spring Push",
+    description: null,
+    color: "#3B82F6",
+    defaultHashtags: "#glow",
+    dailyVideos: 2,
+    paymentPerVideo: 25,
+    cpmRate: 1.5,
+  };
+
+  it("dealTerms: the coach-editable deals for this community and member, pay settings included", async () => {
     mockPrisma.platformPost.findMany.mockResolvedValue([]);
-    mockCoachEditableDeals.mockResolvedValueOnce([
-      { id: "d1", name: "Spring Push", description: null, dailyVideos: 2, updatedAt: "2026-10-27T10:00:00.000Z" },
-    ]);
+    mockCoachEditableDeals.mockResolvedValueOnce([DEAL]);
     const body = await (await GET(req(), params("creator-a"))).json();
     expect(mockCoachEditableDeals).toHaveBeenCalledWith(
       { orgId: "community-1", orgKind: "COMMUNITY" },
       "creator-a",
     );
-    expect(body.dealTerms).toEqual([
-      { id: "d1", name: "Spring Push", description: null, dailyVideos: 2, updatedAt: "2026-10-27T10:00:00.000Z" },
+    expect(body.dealTerms).toEqual([DEAL]);
+    // Money lives in dealTerms ONLY: strip it and the payload is money-free.
+    const rest = JSON.stringify({ ...body, dealTerms: undefined }).toLowerCase();
+    for (const banned of ["earning", "payment", "payout", "amount", "cpm", "bonus", "retainer", "\"email\""]) {
+      expect(rest).not.toContain(banned);
+    }
+  });
+
+  it("every coach-editable deal gets a chip, even one with no account on it", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
+    mockPrisma.connectedAccount.findMany.mockResolvedValueOnce([
+      { id: "acc-a", platform: "INSTAGRAM", username: "alice", platformUserId: null, campaignId: "d-bound", campaign: { id: "d-bound", name: "Bound" } },
     ]);
-    expect(Object.keys(body.dealTerms[0]).sort()).toEqual(["dailyVideos", "description", "id", "name", "updatedAt"]);
+    mockCoachEditableDeals.mockResolvedValueOnce([
+      { ...DEAL, id: "d-bound", name: "Bound" },
+      { ...DEAL, id: "d-new", name: "Added By Coach" },
+    ]);
+    const body = await (await GET(req(), params("creator-a"))).json();
+    expect(body.campaignOptions).toEqual([
+      { id: "d-new", name: "Added By Coach" },
+      { id: "d-bound", name: "Bound" },
+    ]);
+  });
+
+  it("archivedDeals: this member's archived coach-editable deals, for restore", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
+    mockCoachArchivedDeals.mockResolvedValueOnce([{ id: "d9", name: "Old", archivedAt: "2026-10-01T00:00:00.000Z" }]);
+    const body = await (await GET(req(), params("creator-a"))).json();
+    expect(mockCoachArchivedDeals).toHaveBeenCalledWith({ orgId: "community-1", orgKind: "COMMUNITY" }, "creator-a");
+    expect(body.archivedDeals).toEqual([{ id: "d9", name: "Old", archivedAt: "2026-10-01T00:00:00.000Z" }]);
+  });
+
+  it("studentAccounts: every live account, login or tracking-only, never a partner row or a token field", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
+    mockPrisma.connectedAccount.findMany.mockResolvedValueOnce([
+      { id: "acc-a", platform: "INSTAGRAM", username: "alice", platformUserId: "ig-1", provider: "POST_FOR_ME", campaignId: "d1", needsReauthAt: new Date(), campaign: { id: "d1", name: "Spring Push" } },
+      { id: "acc-t", platform: "TIKTOK", username: "alice.tt", platformUserId: "handle:alice.tt", provider: "PUBLIC_HANDLE", campaignId: null, needsReauthAt: null, campaign: null },
+      { id: "acc-p", platform: "INSTAGRAM", username: "partner", platformUserId: "partner:partner", provider: "PARTNER", campaignId: null, needsReauthAt: null, campaign: null },
+    ]);
+    const body = await (await GET(req(), params("creator-a"))).json();
+    expect(body.studentAccounts).toEqual([
+      { id: "acc-a", platform: "INSTAGRAM", username: "alice", kind: "LOGIN", campaignId: "d1" },
+      { id: "acc-t", platform: "TIKTOK", username: "alice.tt", kind: "TRACKING", campaignId: null },
+    ]);
+    const serialized = JSON.stringify(body.studentAccounts);
+    for (const field of CONNECTED_ACCOUNT_FORBIDDEN_RESPONSE_FIELDS) expect(serialized).not.toContain(field);
   });
 });
