@@ -102,6 +102,11 @@ interface PostTarget {
   // NOTE: no `viewCount`. `PostTarget.viewCount` is write-dead since PR #1553
   // deleted its only writer; views come from the linked PlatformPost via
   // `metrics.viewCount` and nowhere else.
+  /** Facebook cross-post figures (GET /api/posts/[id]); counted in totalViews. */
+  readonly facebookAnalytics?: {
+    readonly likeCount: number | null;
+    readonly commentCount: number | null;
+  } | null;
   readonly linkId?: string;
   readonly unifiedVideoId?: string;
   /** When a FAILED target has a cap auto-retry scheduled (TikTok daily-limit),
@@ -979,8 +984,8 @@ export default function PostDetailPage() {
   if (!post) return null;
 
   // Best platform, never the sum of a cross-posted video's copies.
-  const totalLikes = post.targets.reduce((m, t) => Math.max(m, t.metrics?.likeCount ?? 0), 0);
-  const totalComments = post.targets.reduce((m, t) => Math.max(m, t.metrics?.commentCount ?? 0), 0);
+  const totalLikes = post.targets.reduce((m, t) => Math.max(m, t.metrics?.likeCount ?? 0, t.facebookAnalytics?.likeCount ?? 0), 0);
+  const totalComments = post.targets.reduce((m, t) => Math.max(m, t.metrics?.commentCount ?? 0, t.facebookAnalytics?.commentCount ?? 0), 0);
   // Task #129 — a targetless SCHEDULED post can never publish (worker's
   // `targets.length > 0` precondition), so this page must not claim
   // SCHEDULED. Reuses the SAME mid-pipeline predicate

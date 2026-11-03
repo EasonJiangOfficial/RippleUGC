@@ -3236,8 +3236,8 @@ export function PlannerSlideout({
     if (!existingPost) return null;
 
     // Best platform, never the sum of a cross-posted video's copies.
-    const totalLikes = existingPost.targets.reduce((m, t) => Math.max(m, t.metrics?.likeCount ?? 0), 0);
-    const totalComments = existingPost.targets.reduce((m, t) => Math.max(m, t.metrics?.commentCount ?? 0), 0);
+    const totalLikes = existingPost.targets.reduce((m, t) => Math.max(m, t.metrics?.likeCount ?? 0, t.facebookAnalytics?.likeCount ?? 0), 0);
+    const totalComments = existingPost.targets.reduce((m, t) => Math.max(m, t.metrics?.commentCount ?? 0, t.facebookAnalytics?.commentCount ?? 0), 0);
     const isPublishing = existingPost.status === "PUBLISHING";
     // A post the CREATOR held themselves — as opposed to one a brand is
     // gating. `creatorRequireApproval` is the same column the server's

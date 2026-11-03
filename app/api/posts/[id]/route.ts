@@ -766,17 +766,13 @@ async function getHandler(_req: NextRequest, { params }: Params) {
   });
 
   // The video's views: its BEST platform's count, never the sum of its
-  // cross-posted copies (owner 2026-11-03). Same figure as bestPlatformViews.
+  // cross-posted copies (owner 2026-11-03). Display reuses bestPlatformViews.
   // `PostTarget.viewCount` is NOT a fallback here. PR #1553 deleted its only
   // writer, so the column is write-dead: 8301 of 8303 rows hold 0 and the two
   // that don't are QA fixtures. Reading it added nothing and, on
-  // `bestPlatformViews` below, re-opened the money path #1553 closed —
+  // `bestPlatformViews`, re-opened the money path #1553 closed —
   // `PlatformPost.viewCount` is the sole source of truth for views.
-  const totalViews = enrichedTargets.reduce(
-    (max, t) => Math.max(max, t.metrics?.viewCount ?? 0, t.facebookAnalytics?.viewCount ?? 0),
-    0
-  );
-
+  //
   // Per-platform view counts qualify the post for base pay + bonus tiers
   // using the HIGHEST single-platform count — never the cross-platform sum.
   // This matches the finances route and the campaign Revenue panel's
@@ -786,6 +782,7 @@ async function getHandler(_req: NextRequest, { params }: Params) {
     (max, t) => Math.max(max, t.metrics?.viewCount ?? 0, t.facebookAnalytics?.viewCount ?? 0),
     0
   );
+  const totalViews = bestPlatformViews;
 
   // Revenue: prefer per-post snapshot (locked at sync time), fall back to
   // campaign current values for legacy posts. Manual override wins outright.

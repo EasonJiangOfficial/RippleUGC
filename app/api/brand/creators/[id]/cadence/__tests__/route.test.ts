@@ -349,9 +349,11 @@ describe("GET cadence — calendar bucketing & dedup", () => {
     expect(v.views).toBe(9000);
     expect(v.platforms).toEqual(["TIKTOK", "INSTAGRAM"]);
     // Engagement is each count's best platform, never the sum (owner
-    // 2026-11-03): max(10,100) + max(0,5) + max(0,2) + max(0,3) = 110. Without
-    // the backfill it would be the IG row's 10.
-    expect(v.engagement).toBe(110);
+    // 2026-11-03): likes max(10,100) + comments max(0,5) + shares max(0,2) +
+    // saves 0 = 107. Saves only count copies whose platform reports them
+    // (metricReported), and TikTok reports none, so its 3 is ignored and IG's
+    // 0 is the max. Without the backfill it would be the IG row's 10.
+    expect(v.engagement).toBe(107);
     // Displayed on the IN-WINDOW member's day (IG, 06-10) — not the old day.
     expect(v.postedAt).toBe("2026-06-10T08:00:00.000Z");
     // Counted exactly ONCE in the calendar, on the in-window day.

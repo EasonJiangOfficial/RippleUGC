@@ -359,6 +359,9 @@ function rankDedupedVideos(
 ): ContentPostRow[] {
   const bestByVideo = new Map<string, ContentPostRow>();
   const platformsByVideo = new Map<string, Set<DashboardPlatform>>();
+  // Each count is its best platform, never the sum (owner 2026-11-03).
+  const maxLikes = new Map<string, number>();
+  const maxComments = new Map<string, number>();
   for (const r of rows) {
     // Un-unified posts key on the SHARED platform-post identity rather than a
     // second hand-rolled one — same rule the rest of the bundle now uses.
@@ -367,6 +370,8 @@ function rankDedupedVideos(
       : `post::${platformPostKey(r)}`;
     const prev = bestByVideo.get(key);
     if (!prev || r.viewCount > prev.viewCount) bestByVideo.set(key, r);
+    maxLikes.set(key, Math.max(maxLikes.get(key) ?? 0, r.likeCount));
+    maxComments.set(key, Math.max(maxComments.get(key) ?? 0, r.commentCount));
     const seen = platformsByVideo.get(key);
     if (seen) seen.add(r.platform);
     else platformsByVideo.set(key, new Set([r.platform]));
@@ -376,7 +381,12 @@ function rankDedupedVideos(
   const reps: ContentPostRow[] = [];
   for (const [key, rep] of bestByVideo) {
     const seen = platformsByVideo.get(key)!;
-    reps.push({ ...rep, platforms: PLATFORMS.filter((p) => seen.has(p)) });
+    reps.push({
+      ...rep,
+      likeCount: maxLikes.get(key)!,
+      commentCount: maxComments.get(key)!,
+      platforms: PLATFORMS.filter((p) => seen.has(p)),
+    });
   }
 
   return reps.sort((a, b) => {
@@ -865,7 +875,7 @@ export async function aggregateTopVideos(
 
   if (query.perCreator) {
     // The whole lens, undated: a video is in the window when ANY of its copies
-    // is, and its totals cover every copy, so the window and the deal filter
+    // is, and its figures are each count's best platform (max), so the window and the deal filter
     // apply to whole videos AFTER grouping, never to rows before it.
     const raw = await prisma.platformPost.findMany({
       where: {
