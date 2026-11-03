@@ -1,0 +1,356 @@
+"use client";
+
+/**
+ * Client half of the coach-student-controls harness (see page.tsx): the REAL
+ * CreatorIdentityBlock and its coach controls over an in-memory fake of the
+ * contract K3 routes. `window.fetch` is replaced during the first render, so
+ * nothing reaches the network. A `state` other than "chips" drives the real
+ * UI into it after load (clicks and typing on the rendered controls), so every
+ * capture shows what a coach would see.
+ */
+import { useCallback, useEffect, useState } from "react";
+import { CreatorIdentityBlock, type CreatorIdentityAccount } from "@/components/org/CreatorIdentityBlock";
+import type { ArchivedDeal, CoachDeal, StudentAccount } from "@/components/org/coach-api";
+import type { CreatorNowFacts } from "@/lib/org/creator-now";
+
+import { HARNESS_STATES, type HarnessState } from "./states";
+
+const CREATOR_ID = "maya-1";
+const V1 = "2026-11-02T10:00:00.000Z";
+
+const BASE_DEAL: Omit<CoachDeal, "id" | "name"> = {
+  updatedAt: V1,
+  description: "",
+  color: "#0a66ed",
+  defaultHashtags: null,
+  dailyVideos: 1,
+  paymentPerVideo: null,
+  basePayMinViews: 0,
+  viewBonuses: null,
+  viewBonusMode: "REPLACE",
+  cpmRate: null,
+  cpmViewUnit: 1000,
+  cpmCapViews: null,
+  cpmTiers: null,
+  cpmMode: "ADD",
+  cpmMinViews: null,
+  tierEvaluationMode: "PER_VIDEO",
+  viewAggregationMode: "HIGHEST",
+  viewFreezeDays: null,
+  retainerEnabled: false,
+  retainerAmount: null,
+  flatRateEnabled: false,
+  flatRateAmount: null,
+};
+
+function seed() {
+  const deals: CoachDeal[] = [
+    {
+      ...BASE_DEAL,
+      id: "d-spring",
+      name: "Spring Push",
+      description: "Hook in the first second, product on screen by 0:03.",
+      defaultHashtags: "#ugc #springpush @acme",
+      dailyVideos: 2,
+      paymentPerVideo: 25,
+      viewBonuses: [
+        { views: 10_000, bonus: 15 },
+        { views: 100_000, bonus: 60 },
+      ],
+      viewBonusMode: "ADD",
+    },
+    // No account on it yet: no Videos filter lists it.
+    { ...BASE_DEAL, id: "d-study", name: "Study Content", color: "#10b981" },
+  ];
+  const archived: ArchivedDeal[] = [{ id: "d-summer", name: "Summer Reels", archivedAt: "2026-09-30T12:00:00.000Z" }];
+  const accounts: StudentAccount[] = [
+    { id: "a-ig", platform: "INSTAGRAM", username: "maya.chen", kind: "LOGIN", campaignId: "d-spring" },
+    { id: "a-ig2", platform: "INSTAGRAM", username: "maya.studio", kind: "LOGIN", campaignId: "d-acme" },
+    { id: "a-tt", platform: "TIKTOK", username: "maya.clips", kind: "TRACKING", campaignId: null },
+    { id: "a-yt", platform: "YOUTUBE", username: "mayamakes", kind: "TRACKING", campaignId: "d-study" },
+  ];
+  return { deals, archived, accounts, cap: false, conflict: false, n: 0 };
+}
+
+let store = seed();
+
+const NOW: CreatorNowFacts = {
+  status: null,
+  tracker: { light: "GREEN", startDate: null, milestone: "First 10 videos", notes: null, phase: null },
+  dayN: 27,
+  roadmap: { done: 5, total: 12, overdue: 0 },
+  lastCheckIn: null,
+  videosLast7d: 6,
+  openAlerts: [],
+};
+
+const CAP_SENTENCE = "Maya is on Lite, which includes 1 UGC deal, and they have 2. They can upgrade, or you can archive one.";
+
+function payload() {
+  // The creator's account list: login accounts only (a tracking-only row the
+  // list lacks still gets a chip, from studentAccounts).
+  const accounts: CreatorIdentityAccount[] = store.accounts
+    .filter((a) => a.kind === "LOGIN" || a.platform === "TIKTOK")
+    .map((a) => ({ platform: a.platform, username: a.username, profileUrl: null }));
+  return {
+    creator: {
+      id: CREATOR_ID,
+      name: "Maya Chen",
+      username: "maya.chen",
+      image: null,
+      joinedAt: "2026-10-07T15:00:00.000Z",
+      totalViews: 48_200,
+      publicProfileUrl: null,
+      brands: ["Acme"],
+      accounts,
+    },
+    now: NOW,
+    campaignOptions: [
+      { id: "d-spring", name: store.deals.find((d) => d.id === "d-spring")?.name ?? "Spring Push" },
+      { id: "d-acme", name: "Acme Q4 Launch" },
+    ],
+    dealTerms: store.deals,
+    archivedDeals: store.archived,
+    studentAccounts: store.accounts,
+  };
+}
+
+const stamp = () => new Date(Date.parse(V1) + ++store.n * 60_000).toISOString();
+
+let installed = false;
+function installFakeServer(state: HarnessState) {
+  if (installed || typeof window === "undefined") return;
+  installed = true;
+  store = seed();
+  store.cap = state === "cap";
+  store.conflict = state === "conflict";
+  const real = window.fetch.bind(window);
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const raw = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const url = new URL(raw, window.location.origin);
+    if (!url.pathname.startsWith("/api/")) return real(input as RequestInfo, init);
+    const method = init?.method ?? "GET";
+    const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+    const path = url.pathname;
+    await new Promise((r) => setTimeout(r, method === "GET" ? 60 : 200));
+
+    if (path === `/api/community/creators/${CREATOR_ID}`) return json(payload());
+    if (path === "/api/org/member-statuses") return json({ statuses: [] });
+
+    const base = `/api/org/members/${CREATOR_ID}`;
+    if (path === `${base}/deals` && method === "POST") {
+      if (store.cap) return json({ error: CAP_SENTENCE, code: "DEAL_CAP" }, 403);
+      const name = String(body.name ?? "").trim();
+      if (store.deals.some((d) => d.name.toLowerCase() === name.toLowerCase())) {
+        return json({ error: "A UGC deal with this name already exists" }, 409);
+      }
+      const deal: CoachDeal = {
+        ...BASE_DEAL,
+        id: `d-new-${store.n}`,
+        name,
+        updatedAt: stamp(),
+        dailyVideos: Number(body.dailyVideos ?? 1),
+        defaultHashtags: typeof body.defaultHashtags === "string" ? body.defaultHashtags : null,
+      };
+      store.deals = [...store.deals, deal];
+      return json({ deal }, 201);
+    }
+    const archive = path.match(new RegExp(`^${base}/deals/([^/]+)/archive$`));
+    if (archive) {
+      const id = archive[1];
+      if (method === "POST") {
+        const d = store.deals.find((x) => x.id === id);
+        if (!d) return json({ error: "Not found" }, 404);
+        store.deals = store.deals.filter((x) => x.id !== id);
+        store.archived = [...store.archived, { id, name: d.name, archivedAt: new Date().toISOString() }];
+        return json({ ok: true });
+      }
+      if (store.cap) return json({ error: CAP_SENTENCE, code: "DEAL_CAP" }, 403);
+      const a = store.archived.find((x) => x.id === id);
+      if (!a) return json({ error: "Not found" }, 404);
+      store.archived = store.archived.filter((x) => x.id !== id);
+      store.deals = [...store.deals, { ...BASE_DEAL, id, name: a.name, updatedAt: stamp() }];
+      return json({ ok: true });
+    }
+    const deal = path.match(new RegExp(`^${base}/deals/([^/]+)$`));
+    if (deal && method === "PATCH") {
+      const d = store.deals.find((x) => x.id === deal[1]);
+      if (!d) return json({ error: "Not found" }, 404);
+      if (store.conflict || body.expectedUpdatedAt !== d.updatedAt) {
+        // Someone else saved first: the stored version moves on.
+        const theirs = { ...d, description: "Their newer brief.", updatedAt: stamp() };
+        store.deals = store.deals.map((x) => (x.id === d.id ? theirs : x));
+        store.conflict = false;
+        return json({ error: "This UGC deal changed since you opened it." }, 409);
+      }
+      const { expectedUpdatedAt: _v, ...fields } = body;
+      void _v;
+      const next = { ...d, ...fields, updatedAt: stamp() } as CoachDeal;
+      store.deals = store.deals.map((x) => (x.id === d.id ? next : x));
+      return json({ deal: next });
+    }
+    if (path === `${base}/accounts` && method === "POST") {
+      const handle = String(body.handle ?? "");
+      const platform = String(body.platform ?? "");
+      const label = platform === "TIKTOK" ? "TikTok" : platform === "YOUTUBE" ? "YouTube" : "Instagram";
+      if (store.accounts.some((a) => a.platform === platform && a.username.toLowerCase() === handle.toLowerCase())) {
+        return json({ error: `@${handle} is already connected.`, code: "ALREADY_CONNECTED" }, 409);
+      }
+      if (handle.toLowerCase() === "taken") {
+        return json({ error: `@${handle} is connected to another Ripple account.`, code: "HELD_BY_OTHER_USER" }, 409);
+      }
+      const account: StudentAccount = {
+        id: `a-new-${++store.n}`,
+        platform,
+        username: handle,
+        kind: "TRACKING",
+        campaignId: typeof body.campaignId === "string" ? body.campaignId : null,
+      };
+      store.accounts = [...store.accounts, account];
+      const warning = handle.includes("typo") ? `We couldn't find @${handle} on ${label}. Check the spelling.` : undefined;
+      return json({ account, ...(warning ? { warning } : {}) }, 201);
+    }
+    const account = path.match(new RegExp(`^${base}/accounts/([^/]+)$`));
+    if (account) {
+      const a = store.accounts.find((x) => x.id === account[1]);
+      if (!a) return json({ error: "Not found" }, 404);
+      if (method === "PATCH") {
+        const next = { ...a, campaignId: (body.campaignId as string | null) ?? null };
+        store.accounts = store.accounts.map((x) => (x.id === a.id ? next : x));
+        return json({ account: next });
+      }
+      if (a.kind === "LOGIN") return json({ error: "Only the student can disconnect a logged-in account." }, 403);
+      store.accounts = store.accounts.filter((x) => x.id !== a.id);
+      return json({ ok: true });
+    }
+    return json({ error: "not stubbed" }, 404);
+  }) as typeof window.fetch;
+}
+
+// ── Driving the real UI into a state ─────────────────────────────────────────
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function find(selector: string, text?: string): Promise<HTMLElement> {
+  for (let i = 0; i < 60; i++) {
+    const all = Array.from(document.querySelectorAll<HTMLElement>(selector));
+    const hit = text ? all.find((el) => el.textContent?.trim() === text) : all[0];
+    if (hit) return hit;
+    await sleep(50);
+  }
+  throw new Error(`harness: ${selector} ${text ?? ""} never appeared`);
+}
+
+async function click(selector: string, text?: string) {
+  (await find(selector, text)).click();
+  await sleep(150);
+}
+
+/** Type into a React-controlled field (the native setter, then an input event). */
+async function type(selector: string, value: string) {
+  const el = (await find(selector)) as HTMLInputElement | HTMLTextAreaElement;
+  const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(el, value);
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+  await sleep(100);
+}
+
+async function drive(state: HarnessState) {
+  const panel = '[data-testid="accounts-panel"]';
+  switch (state) {
+    case "editor":
+      return click('[aria-label="Edit Spring Push"]');
+    case "editor-revenue":
+      await click('[aria-label="Edit Spring Push"]');
+      return click('[data-testid="revenue-tracking-card"] button', "Edit");
+    case "conflict":
+      await click('[aria-label="Edit Spring Push"]');
+      await type('[data-testid="deal-details-card"] input', "Spring Push v2");
+      return click('[data-testid="deal-details-card"] button[type="submit"]');
+    case "add-deal":
+      await click('[data-testid="add-deal"]');
+      return type('[data-testid="add-deal-sheet"] input', "Back to School");
+    case "cap":
+      await click('[data-testid="add-deal"]');
+      await type('[data-testid="add-deal-sheet"] input', "Back to School");
+      return click('[data-testid="add-deal-sheet"] button[type="submit"]');
+    case "accounts":
+      return click('[data-testid="manage-accounts"]');
+    case "handle-error":
+      await click('[data-testid="manage-accounts"]');
+      await type(`${panel} input[placeholder="@username or profile link"]`, "maya chen!");
+      return click(`${panel} button[type="submit"]`);
+    case "handle-warning":
+      await click('[data-testid="manage-accounts"]');
+      await type(`${panel} input[placeholder="@username or profile link"]`, "https://www.instagram.com/maya.typo/");
+      return click(`${panel} button[type="submit"]`);
+    case "archived":
+      return click('[data-testid="archived-deals"]');
+    default:
+      return;
+  }
+}
+
+type Payload = ReturnType<typeof payload>;
+
+export function CoachStudentControlsStates({ state }: { state: HarnessState }) {
+  installFakeServer(state);
+  const [data, setData] = useState<Payload | null>(null);
+  const load = useCallback(async () => {
+    const res = await fetch(`/api/community/creators/${CREATOR_ID}`);
+    setData((await res.json()) as Payload);
+  }, []);
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const [driven, setDriven] = useState(false);
+  useEffect(() => {
+    if (!data || driven) return;
+    setDriven(true);
+    void drive(state).then(() => document.body.setAttribute("data-harness-ready", state));
+  }, [data, driven, state]);
+
+  return (
+    <div className="min-h-screen bg-[var(--background)] px-4 py-6 sm:px-6 lg:px-8">
+      <div className="mx-auto max-w-6xl space-y-4">
+        <nav aria-label="Harness states" className="flex flex-wrap gap-x-3 gap-y-1 text-caption text-themed-dim">
+          {/* Plain links: a full load gives each state a fresh fake server. */}
+          {HARNESS_STATES.map((s) => (
+            <a
+              key={s}
+              href={`?state=${s}`}
+              className={s === state ? "font-semibold text-themed" : "hover:text-themed"}
+            >
+              {s}
+            </a>
+          ))}
+        </nav>
+        {data && (
+          <CreatorIdentityBlock
+            orgKind="community"
+            creatorId={CREATOR_ID}
+            name={data.creator.name}
+            username={data.creator.username}
+            image={data.creator.image}
+            joinedAt={data.creator.joinedAt}
+            totalViews={data.creator.totalViews}
+            publicProfileUrl={data.creator.publicProfileUrl}
+            accounts={data.creator.accounts}
+            deals={data.campaignOptions}
+            brands={data.creator.brands}
+            now={data.now}
+            readOnly={state === "readonly"}
+            dealTerms={data.dealTerms}
+            archivedDeals={data.archivedDeals}
+            studentAccounts={data.studentAccounts}
+            onDealsChanged={() => void load()}
+            onStale={() => void load()}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
