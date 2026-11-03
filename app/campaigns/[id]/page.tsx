@@ -87,6 +87,8 @@ import {
 } from "@/lib/oauth-popup";
 import { ConnectWarmupWarningModal } from "@/components/accounts/ConnectWarmupWarningModal";
 import { BoundElsewhereCard } from "@/components/accounts/BoundElsewhereCard";
+import { TrackingOnlyNote } from "@/components/accounts/TrackingOnly";
+import { isTrackingOnlyAccount } from "@/lib/connected-account/rails";
 import {
   FacebookPagePicker,
   type FacebookPageOption,
@@ -1099,8 +1101,10 @@ export default function CampaignDetailPage() {
           }
         }
         const data = await fetchCampaign();
+        // A tracking-only row on P was there before the click (its "Log in"
+        // is often the click), so only a login row counts as the connect.
         found = !!data?.connectedAccounts?.some(
-          (a) => a.platform.toUpperCase() === P,
+          (a) => a.platform.toUpperCase() === P && !isTrackingOnlyAccount(a),
         );
         // Wrong-platform / no-account connect: PFM reports no account on the
         // clicked platform. Don't TRUST that early — PFM's /social-accounts list
@@ -1406,7 +1410,9 @@ export default function CampaignDetailPage() {
   useEffect(() => {
     if (!connectingPlatform) return;
     const present = (campaign?.connectedAccounts ?? []).some(
-      (a) => a.platform.toUpperCase() === connectingPlatform,
+      (a) =>
+        a.platform.toUpperCase() === connectingPlatform &&
+        !isTrackingOnlyAccount(a),
     );
     if (present) setConnectingPlatform(null);
   }, [campaign, connectingPlatform]);
@@ -2139,6 +2145,8 @@ export default function CampaignDetailPage() {
   // token-less row, told apart by the server-computed `partnerManaged` marker)
   // is never shown: the creator cannot post to it or disconnect it
   // (`refuseAdminControlledCampaignWrite`), so it would only be a dead card.
+  // A tracking-only row (added by username, provider PUBLIC_HANDLE) IS shown,
+  // with a "Tracking only" chip and a Log in link: its views count here.
   const normalAccounts = campaign.connectedAccounts.filter(
     (a) => !isPartnerAccount(a),
   );
@@ -2644,7 +2652,8 @@ export default function CampaignDetailPage() {
           ) : (
             <div className="space-y-2">
               {instagramAccounts.map((a) => {
-                const expired = accountIsStale(a);
+                const tracking = isTrackingOnlyAccount(a);
+                const expired = !tracking && accountIsStale(a);
                 return (
                   <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed space-y-2">
                     <div className="flex items-center justify-between">
@@ -2664,6 +2673,7 @@ export default function CampaignDetailPage() {
                         </button>
                       )}
                     </div>
+                    {tracking && <TrackingOnlyNote onLogIn={() => startConnect("instagram")} />}
                     {/* (removed: auto-warmup feature disabled — the per-account
                         "Auto Warmup" row + Toggle were removed. autoWarmup /
                         cookieLinked / cookieExpired fields stay on the type so the
@@ -2717,7 +2727,8 @@ export default function CampaignDetailPage() {
                 // TikTok access tokens expire every 24h. The API gives a 24h
                 // grace window past expiry (one refresh cycle) before flagging
                 // — `tokenExpired` here is already platform-aware.
-                const expired = a.tokenExpired ?? false;
+                const tracking = isTrackingOnlyAccount(a);
+                const expired = !tracking && (a.tokenExpired ?? false);
                 return (
                   <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed space-y-2">
                     <div className="flex items-center justify-between">
@@ -2741,6 +2752,7 @@ export default function CampaignDetailPage() {
                         onto the TikTok Business connection. A deal with no
                         TikTok account never reaches this map at all, and an
                         already-reconnected account renders nothing. */}
+                    {tracking && <TrackingOnlyNote onLogIn={() => startConnect("tiktok")} />}
                     {a.needsTikTokBusinessReconnect && (
                       <TikTokBusinessReconnectNotice
                         handles={[a.username]}
@@ -2797,11 +2809,14 @@ export default function CampaignDetailPage() {
           ) : (
             <div className="space-y-2">
               {youtubeAccounts.map((a) => {
-                const expired = accountIsStale(a);
+                const tracking = isTrackingOnlyAccount(a);
+                const expired = !tracking && accountIsStale(a);
                 return (
                   <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed space-y-2">
                     <div className="flex items-center justify-between">
-                      <AccountStatusIndicator expired={expired} provider={a.provider} usernameLabel={a.username} />
+                      {/* A tracking-only row's username IS the @handle the
+                          coach typed; a login row's is the channel name. */}
+                      <AccountStatusIndicator expired={expired} provider={a.provider} usernameLabel={tracking ? formatHandle(a.username) : a.username} />
                       {expired ? (
                         <button
                           onClick={() => startConnect("youtube")}
@@ -2817,6 +2832,7 @@ export default function CampaignDetailPage() {
                         </button>
                       )}
                     </div>
+                    {tracking && <TrackingOnlyNote onLogIn={() => startConnect("youtube")} />}
                   </div>
                 );
               })}

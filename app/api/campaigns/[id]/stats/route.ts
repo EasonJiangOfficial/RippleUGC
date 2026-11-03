@@ -16,21 +16,82 @@
  * EVERY figure here: the deal page never shows them (page.tsx isPartnerAccount),
  * so their engagement or followers would be figures for accounts the page says
  * are not there (review F2, 2026-10-22).
+ *
+ * Tracking-only handles (PUBLIC_HANDLE, added by username) ARE counted: the
+ * deal page shows them. One clip can then sit on two of the deal's rows, the
+ * handle row and the student's login row for the same account, so the extra
+ * copy is dropped (`dropCrossRailCopies`, the helper the daily target uses)
+ * from the post count and the chart. Owner ruling D10, 2026-11-03.
  */
 import { NextRequest, NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
 import { resolveActingUserId } from "@/lib/community";
 import { sessionControlsCampaign } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
+import {
+  PARTNER_PROVIDER,
+  isPublicHandleAccount,
+} from "@/lib/connected-account/rails";
+import { dropCrossRailCopies } from "@/lib/finances/cross-rail-dedupe";
 
 type Params = { params: Promise<{ id: string }> };
 
 /** The deal's own accounts: connected, and not a PARTNER handle. */
-const PARTNER_PROVIDER = "PARTNER";
 const ownAccounts = (campaignId: string) => ({
   campaignId,
   disconnectedAt: null,
   provider: { not: PARTNER_PROVIDER },
 });
+
+interface CrossRailCopies {
+  /** PlatformPost ids that are a second copy of a clip already counted. */
+  dropped: string[];
+  /** Kept copies with no group of their own that take a dropped copy's group. */
+  adoptedRowIds: string[];
+  adoptedGroupIds: string[];
+}
+
+/**
+ * The extra copies of one clip across this deal's accounts. Only a platform
+ * holding a tracking-only handle row AND another account can have one, so the
+ * ordinary deal skips the read entirely.
+ */
+async function findCrossRailCopies(
+  accounts: readonly { id: string; platform: string; provider: string }[],
+): Promise<CrossRailCopies> {
+  const none: CrossRailCopies = { dropped: [], adoptedRowIds: [], adoptedGroupIds: [] };
+  const onPlatform = (p: string) => accounts.filter((a) => a.platform === p);
+  const ids = [...new Set(accounts.filter(isPublicHandleAccount).map((a) => a.platform))]
+    .filter((p) => onPlatform(p).length > 1)
+    .flatMap((p) => onPlatform(p).map((a) => a.id));
+  if (ids.length === 0) return none;
+
+  const rows = await prisma.platformPost.findMany({
+    where: { connectedAccountId: { in: ids } },
+    select: {
+      id: true,
+      platform: true,
+      connectedAccountId: true,
+      permalinkUrl: true,
+      viewCount: true,
+      excludeFromEarnings: true,
+      markedIrrelevantAt: true,
+      manualEarningsOverride: true,
+      paymentPerVideoSnapshot: true,
+      unifiedVideoLink: { select: { unifiedVideoId: true } },
+    },
+  });
+  const kept = dropCrossRailCopies(rows);
+  if (kept === rows) return none;
+  const keptIds = new Set(kept.map((r) => r.id));
+  const hadGroup = new Set(rows.filter((r) => r.unifiedVideoLink).map((r) => r.id));
+  const adopted = kept.filter((r) => r.unifiedVideoLink && !hadGroup.has(r.id));
+  return {
+    dropped: rows.filter((r) => !keptIds.has(r.id)).map((r) => r.id),
+    adoptedRowIds: adopted.map((r) => r.id),
+    adoptedGroupIds: adopted.map((r) => r.unifiedVideoLink!.unifiedVideoId),
+  };
+}
 
 /**
  * One day-bucket as Postgres returns it. `day` is already the "YYYY-MM-DD"
@@ -178,44 +239,58 @@ export async function GET(req: NextRequest, { params }: Params) {
   const since = new Date(`${buckets.keys().next().value}T00:00:00.000Z`);
   since.setUTCHours(since.getUTCHours() - 14);
 
-  const [unifiedCount, unmatchedCount, accounts, timeseriesRows] = await Promise.all([
+  // The roster first: which platforms hold a tracking-only handle decides
+  // whether a clip can have a second copy to drop below.
+  const accounts = await prisma.connectedAccount.findMany({
+    where: ownAccounts(id),
+    select: {
+      id: true,
+      platform: true,
+      username: true,
+      provider: true,
+      profilePictureUrl: true,
+      followersCount: true,
+      mediaCount: true,
+      // POST_FOR_ME accounts don't have mediaCount populated by PFM
+      // (it's not in the SocialAccountDto), so fall back to counting
+      // synced PlatformPost rows. _count is a single aggregated
+      // query, no N+1.
+      _count: { select: { platformPosts: true } },
+    },
+    orderBy: { createdAt: "asc" },
+  });
+  const copies = await findCrossRailCopies(accounts);
+  const linkedToDeal = {
+    links: {
+      some: {
+        platformPost: {
+          connectedAccount: ownAccounts(id),
+          ...(copies.dropped.length > 0 ? { id: { notIn: copies.dropped } } : {}),
+        },
+      },
+    },
+  };
+  const notCountedAlone = [...copies.dropped, ...copies.adoptedRowIds];
+
+  const [unifiedCount, unmatchedCount, timeseriesRows] = await Promise.all([
     // postCount however must dedupe: UnifiedVideo groups count as 1
     // regardless of how many platforms they posted to. Mirrors the
-    // dashboard's pattern (app/api/dashboard/route.ts:169-180).
+    // dashboard's pattern (app/api/dashboard/route.ts:169-180). A dropped
+    // rail copy's group still counts through the copy that adopted it.
     prisma.unifiedVideo.count({
       where: {
         userId: userId!,
-        links: {
-          some: {
-            platformPost: {
-              connectedAccount: ownAccounts(id),
-            },
-          },
-        },
+        ...(copies.adoptedGroupIds.length > 0
+          ? { OR: [linkedToDeal, { id: { in: copies.adoptedGroupIds } }] }
+          : linkedToDeal),
       },
     }),
     prisma.platformPost.count({
       where: {
         connectedAccount: ownAccounts(id),
         unifiedVideoLink: null,
+        ...(notCountedAlone.length > 0 ? { id: { notIn: notCountedAlone } } : {}),
       },
-    }),
-    prisma.connectedAccount.findMany({
-      where: ownAccounts(id),
-      select: {
-        id: true,
-        platform: true,
-        username: true,
-        profilePictureUrl: true,
-        followersCount: true,
-        mediaCount: true,
-        // POST_FOR_ME accounts don't have mediaCount populated by PFM
-        // (it's not in the SocialAccountDto), so fall back to counting
-        // synced PlatformPost rows. _count is a single aggregated
-        // query, no N+1.
-        _count: { select: { platformPosts: true } },
-      },
-      orderBy: { createdAt: "asc" },
     }),
     // ── WHY THIS IS BUCKETED IN SQL AND NOT PULLED ROW-BY-ROW (2026-08-02) ──
     //
@@ -256,6 +331,7 @@ export async function GET(req: NextRequest, { params }: Params) {
         AND ca."disconnectedAt" IS NULL
         AND ca."provider" <> ${PARTNER_PROVIDER}
         AND pp."postedAt" >= ${since.toISOString()}::timestamp
+        ${copies.dropped.length > 0 ? Prisma.sql`AND pp."id" <> ALL(${copies.dropped})` : Prisma.empty}
       GROUP BY 1, 2
     `,
   ]);

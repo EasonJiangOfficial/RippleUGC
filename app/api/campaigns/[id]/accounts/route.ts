@@ -27,7 +27,7 @@ import {
   refuseAdminControlledCampaignWrite,
   adminControlledCampaignWriteResponse,
 } from "@/lib/connected-account/campaign-bind-guard";
-import { sameRailAsWhere } from "@/lib/connected-account/rails";
+import { PARTNER_PROVIDER, sameRailAsWhere } from "@/lib/connected-account/rails";
 import {
   countPendingDealTargets,
   decideCampaignAttach,
@@ -290,8 +290,11 @@ async function postHandler(req: NextRequest, { params }: Params) {
     updated = outcome.account;
     detachedId = outcome.detachedId;
   } else {
-    // Creator accounts may share a platform; Facebook Pages retain explicit switching.
-    if (account.provider === "PARTNER" || account.platform === "FACEBOOK") {
+    // Creator accounts may share a platform; Facebook Pages retain explicit
+    // switching. A tracking-only handle (PUBLIC_HANDLE, added by username)
+    // binds like a login account: no slot check, so a deal can hold it beside
+    // the student's own login accounts on the same platform.
+    if (account.provider === PARTNER_PROVIDER || account.platform === "FACEBOOK") {
       // Enforce 1 account per platform per campaign PER RAIL. On a boosted deal the
       // partner's handle and the creator's own OAuth account for the SAME platform
       // are two different slots — that is what lets the deal post both ways. See
