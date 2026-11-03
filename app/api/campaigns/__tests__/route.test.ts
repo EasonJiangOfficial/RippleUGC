@@ -32,14 +32,19 @@ vi.mock("@/lib/plan", () => ({
   incrementCampaignUsage: vi.fn(),
 }));
 
-vi.mock("@/lib/prisma", () => ({
-  prisma: {
+vi.mock("@/lib/prisma", () => {
+  const prisma = {
     campaign: {
       findFirst: (a: unknown) => campaignFindFirstMock(a),
       create: (a: unknown) => campaignCreateMock(a),
     },
-  },
-}));
+    // The cap check, name check and create run in ONE transaction under the
+    // creator's deal-cap advisory lock (lib/campaigns/deal-write.ts).
+    $executeRaw: vi.fn(),
+    $transaction: (fn: (tx: unknown) => unknown) => fn(prisma),
+  };
+  return { prisma };
+});
 
 import { POST } from "../route";
 

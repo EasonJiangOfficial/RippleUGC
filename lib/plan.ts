@@ -553,25 +553,37 @@ export async function remainingPostsToday(
 type CampaignCapDb = Pick<PrismaClient, "user" | "campaign">;
 
 /**
- * ⛔ The cap refuses only a row the cap counts. A path that writes a campaign
- * row asks `countsTowardDealCap` (lib/campaign/deal-cap-scope.ts) about that row
- * first and calls this only on a yes: a joined program replica never counts,
- * so a join never runs this (owner, 2026-10-23, community first; every replica
- * since).
+ * Where a creator stands against the UGC deal cap: THE ONE READ behind
+ * `canCreateCampaign`, which builds the creator's own sentence from it, and
+ * behind a coach's third-person sentence about a student (the `cap` result of
+ * lib/campaigns/deal-write.ts), so the numbers the two show can never differ.
  */
-export async function canCreateCampaign(
+export interface DealCapStatus {
+  allowed: boolean;
+  plan: Plan;
+  /** Infinity when uncapped. */
+  limit: number;
+  /** The creator's own active deals. 0 when uncapped: an uncapped creator is never counted. */
+  count: number;
+  /** FREE is the lapsed-trial terminal state, never a plan anyone holds. */
+  trialEnded: boolean;
+}
+
+/** {@link DealCapStatus} for `userId`, or null when no such user exists. */
+export async function dealCapStatus(
   userId: string,
   db: CampaignCapDb = prisma,
-): Promise<LimitCheckResult> {
+): Promise<DealCapStatus | null> {
   const user = await db.user.findUnique({
     where: { id: userId },
     select: { ...EFFECTIVE_PLAN_SELECT, adminRole: true, liteLegacyLimits: true },
   });
-  if (!user) return { allowed: false, reason: "User not found" };
+  if (!user) return null;
 
   const plan = effectiveCreatorPlan(user);
   const limit = campaignCapFor(plan, user);
-  if (limit === Infinity) return { allowed: true };
+  const trialEnded = plan === "FREE";
+  if (limit === Infinity) return { allowed: true, plan, limit, count: 0, trialEnded };
 
   // Only the creator's OWN active campaigns count toward the plan cap. Archived
   // campaigns are a soft, reversible state (see lib/campaign-archive.ts) and
@@ -583,32 +595,55 @@ export async function canCreateCampaign(
   // creation beyond the cap is refused). This counts a creator's OWN active
   // deals and refuses the next one at the cap. It never archives anything.
   const { getActiveCampaignCount } = await import("@/lib/campaign-archive");
-  const campaignCount = await getActiveCampaignCount(userId, db);
-  if (campaignCount >= limit) {
-    return {
-      allowed: false,
-      // ⛳ IT NAMES THE PLAN, WHAT THEY HOLD, AND THE CAP — never a bare "limit
-      // reached". A creator refused here is usually one who was ALREADY over
-      // the cap when it changed, so the sentence has to answer "why now?".
-      //
-      // ⛔ IT NO LONGER SAYS "Delete a UGC deal". Nothing in this product
-      // deletes a deal to make room, and telling a creator to is how a pricing
-      // change turns into lost work. ARCHIVING is the real, reversible move
-      // (lib/campaign-archive.ts): the deal keeps every post, video, account
-      // and payment, and comes back automatically on upgrade.
-      //
-      // ⛔ FREE IS NEVER NAMED (owner, 2026-10-23: "there is no free tier,
-      // theres lite, pro and max"). FREE is the lapsed-trial terminal state,
-      // not a plan anyone holds, so it gets the trial-ended sentence instead.
-      reason: plan === "FREE"
-        ? "Your trial has ended. Choose Lite, Pro or Max to add UGC deals."
-        : `${PLAN_TIER_LABELS[plan]} includes ${formatLimit(limit)} UGC Deal${limit === 1 ? "" : "s"}, ` +
-        `and you have ${campaignCount}. Archive one you have finished, ` +
-        `or upgrade for more. Archiving keeps all of its posts and data.`,
-    };
-  }
+  const count = await getActiveCampaignCount(userId, db);
+  return { allowed: count < limit, plan, limit, count, trialEnded };
+}
 
-  return { allowed: true };
+/** The creator's own refusal sentence for a refused {@link DealCapStatus}. */
+export function dealCapRefusalReason(cap: DealCapStatus): string {
+  // ⛳ IT NAMES THE PLAN, WHAT THEY HOLD, AND THE CAP — never a bare "limit
+  // reached". A creator refused here is usually one who was ALREADY over
+  // the cap when it changed, so the sentence has to answer "why now?".
+  //
+  // ⛔ IT NO LONGER SAYS "Delete a UGC deal". Nothing in this product
+  // deletes a deal to make room, and telling a creator to is how a pricing
+  // change turns into lost work. ARCHIVING is the real, reversible move
+  // (lib/campaign-archive.ts): the deal keeps every post, video, account
+  // and payment, and comes back automatically on upgrade.
+  //
+  // ⛔ FREE IS NEVER NAMED (owner, 2026-10-23: "there is no free tier,
+  // theres lite, pro and max"). FREE is the lapsed-trial terminal state,
+  // not a plan anyone holds, so it gets the trial-ended sentence instead.
+  return cap.trialEnded
+    ? "Your trial has ended. Choose Lite, Pro or Max to add UGC deals."
+    : `${PLAN_TIER_LABELS[cap.plan]} includes ${formatLimit(cap.limit)} UGC Deal${cap.limit === 1 ? "" : "s"}, ` +
+      `and you have ${cap.count}. Archive one you have finished, ` +
+      `or upgrade for more. Archiving keeps all of its posts and data.`;
+}
+
+/**
+ * `canCreateCampaign`'s answer. A cap refusal also carries the numbers behind
+ * its sentence (`cap`); only "User not found" has none.
+ */
+export type CampaignCapCheck =
+  | { allowed: true }
+  | { allowed: false; reason: string; cap?: DealCapStatus };
+
+/**
+ * ⛔ The cap refuses only a row the cap counts. A path that writes a campaign
+ * row asks `countsTowardDealCap` (lib/campaign/deal-cap-scope.ts) about that row
+ * first and calls this only on a yes: a joined program replica never counts,
+ * so a join never runs this (owner, 2026-10-23, community first; every replica
+ * since).
+ */
+export async function canCreateCampaign(
+  userId: string,
+  db: CampaignCapDb = prisma,
+): Promise<CampaignCapCheck> {
+  const cap = await dealCapStatus(userId, db);
+  if (!cap) return { allowed: false, reason: "User not found" };
+  if (cap.allowed) return { allowed: true };
+  return { allowed: false, reason: dealCapRefusalReason(cap), cap };
 }
 
 /*
