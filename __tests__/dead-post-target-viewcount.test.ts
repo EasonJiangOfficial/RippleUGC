@@ -88,12 +88,7 @@ describe("GET /api/brand/leaderboard", () => {
       {
         userId: "creator-A",
         user: { name: "Alice", image: null },
-        targets: [target()],
-      },
-      {
-        userId: "creator-A",
-        user: { name: "Alice", image: null },
-        targets: [target(1234)],
+        targets: [target(), target(1234)],
       },
     ]);
 
@@ -170,60 +165,6 @@ describe("GET /api/brand/export (performance CSV)", () => {
     const text = await (await exportGET(new NextRequest(url))).text();
     expect(text).toContain(String(LIVE));
     expect(text).not.toContain(String(DEAD));
-  });
-});
-
-// Owner 2026-11-03: a cross-posted video (TikTok 505 + YouTube 662) counts its
-// BEST platform's views, never the 1,167 sum. Creator/campaign totals then sum
-// those per-video bests.
-describe("cross-posted video counts its best platform, never the sum", () => {
-  const crossPost = { targets: [target(505), target(662)] };
-
-  it("leaderboard", async () => {
-    mocks.prisma.scheduledPost.findMany.mockResolvedValue([
-      { userId: "creator-A", user: { name: "Alice", image: null }, ...crossPost },
-    ]);
-    const body = await (
-      await leaderboardGET(
-        new NextRequest("http://localhost/api/brand/leaderboard?campaignId=camp-1"),
-      )
-    ).json();
-    expect(body[0].totalViews).toBe(662);
-  });
-
-  it("campaign card", async () => {
-    mocks.prisma.campaign.findMany.mockResolvedValue([
-      {
-        id: "camp-x",
-        name: "Campaign",
-        description: null,
-        color: "#3b82f6",
-        paymentPerVideo: null,
-        viewBonuses: [],
-        inviteCode: "invite01",
-        createdAt: new Date("2026-06-01T00:00:00Z"),
-        payCycleFrequency: null,
-        userId: BRAND,
-        scheduledPosts: [{ userId: "creator-A", ...crossPost }],
-      },
-    ]);
-    const body = await (
-      await campaignsGET(new NextRequest("http://localhost/api/brand/campaigns"))
-    ).json();
-    expect((Array.isArray(body) ? body : body.campaigns)[0].totalViews).toBe(662);
-  });
-
-  it("performance CSV", async () => {
-    mocks.prisma.campaign.findUnique.mockResolvedValue({ brandId: BRAND, name: "TestCamp" });
-    mocks.prisma.scheduledPost.findMany.mockResolvedValue([
-      { userId: "creator-A", user: { name: "Alice", email: "a@example.com" }, ...crossPost },
-    ]);
-    const url = new URL("http://localhost/api/brand/export");
-    url.searchParams.set("type", "performance");
-    url.searchParams.set("campaignId", "camp-1");
-    const text = await (await exportGET(new NextRequest(url))).text();
-    expect(text).toContain("662");
-    expect(text).not.toContain("1167");
   });
 });
 

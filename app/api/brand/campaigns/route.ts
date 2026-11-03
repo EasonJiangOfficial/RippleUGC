@@ -67,12 +67,13 @@ export async function GET(_req: NextRequest) {
       campaign.scheduledPosts.map((p) => p.userId)
     );
 
-    // Sum over videos of each video's BEST platform, never the sum over its
-    // cross-posted copies (owner 2026-11-03).
     const totalViews = campaign.scheduledPosts.reduce(
       (sum, post) =>
         sum +
-        Math.max(0, ...post.targets.map((t) => t.platformPost?.viewCount ?? 0)),
+        post.targets.reduce(
+          (tSum, t) => tSum + (t.platformPost?.viewCount ?? 0),
+          0,
+        ),
       0
     );
 

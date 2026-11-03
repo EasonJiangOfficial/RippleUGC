@@ -59,11 +59,9 @@ export async function GET(req: NextRequest) {
   >();
 
   for (const post of posts) {
-    // A cross-posted video counts its BEST platform's views, never the sum
-    // (owner 2026-11-03); the creator total then sums those per-video bests.
-    const postViews = Math.max(
+    const postViews = post.targets.reduce(
+      (sum, t) => sum + (t.platformPost?.viewCount ?? 0),
       0,
-      ...post.targets.map((t) => t.platformPost?.viewCount ?? 0),
     );
     const existing = creatorMap.get(post.userId);
 

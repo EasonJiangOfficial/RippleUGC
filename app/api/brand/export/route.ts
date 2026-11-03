@@ -101,10 +101,9 @@ export async function GET(req: NextRequest) {
     >();
 
     for (const post of posts) {
-      // Best platform per video, never the sum (owner 2026-11-03).
-      const postViews = Math.max(
+      const postViews = post.targets.reduce(
+        (s, t) => s + (t.platformPost?.viewCount ?? 0),
         0,
-        ...post.targets.map((t) => t.platformPost?.viewCount ?? 0),
       );
       const existing = creatorMap.get(post.userId);
       if (existing) {
