@@ -88,20 +88,20 @@ const connectLink = () => screen.getByRole("link", { name: /Connect accounts/ })
 describe("TrackingOnlyNotice", () => {
   it("names one tracking-only account", () => {
     render(<TrackingOnlyNotice accounts={[TRACK_A]} />);
-    expect(notice()).toHaveTextContent("@maya.tracks is tracking only.");
+    expect(notice()).toHaveTextContent("@maya.tracks on TikTok is tracking only.");
     expect(notice()).toHaveTextContent("Connect it again to post from Ripple.");
   });
 
   it("names several, so the student knows which to log in to", () => {
     render(<TrackingOnlyNotice accounts={[TRACK_A, TRACK_B]} />);
-    expect(notice()).toHaveTextContent("@maya.tracks and @mayatube are tracking only.");
+    expect(notice()).toHaveTextContent("@maya.tracks on TikTok and @mayatube on YouTube are tracking only.");
     expect(notice()).toHaveTextContent("Connect them again to post from Ripple.");
   });
 
   it("names three, then counts the rest", () => {
     const more = ["c1", "c2", "c3", "c4", "c5"].map((u) => ({ ...TRACK_A, id: u, username: u }));
     render(<TrackingOnlyNotice accounts={more} />);
-    expect(notice()).toHaveTextContent("@c1, @c2, @c3 and 2 more are tracking only.");
+    expect(notice()).toHaveTextContent("@c1 on TikTok, @c2 on TikTok, @c3 on TikTok and 2 more are tracking only.");
   });
 
   it("links to the Accounts surface", () => {
@@ -154,12 +154,12 @@ describe("the platforms step (composer, batch rows, BatchPostPanel)", () => {
   it("shows the notice under the picker when one account is tracking only", () => {
     renderStep({ accounts: [LOGIN], trackingAccounts: [TRACK_A] });
     expect(screen.getByRole("button", { name: /livecam/ })).toBeInTheDocument();
-    expect(notice()).toHaveTextContent("@maya.tracks is tracking only.");
+    expect(notice()).toHaveTextContent("@maya.tracks on TikTok is tracking only.");
   });
 
   it("names several tracking-only accounts", () => {
     renderStep({ accounts: [LOGIN], trackingAccounts: [TRACK_A, TRACK_B] });
-    expect(notice()).toHaveTextContent("@maya.tracks and @mayatube are tracking only.");
+    expect(notice()).toHaveTextContent("@maya.tracks on TikTok and @mayatube on YouTube are tracking only.");
   });
 
   it("replaces the empty state when nothing can post", () => {
@@ -227,7 +227,7 @@ describe("the Auto Poster page's no-account prompt", () => {
   it("names the tracking-only account instead of saying there is none", async () => {
     accountsBody = [{ id: "acc-a", platform: "TIKTOK", username: "maya.tracks", trackingOnly: true }];
     await renderPage();
-    expect(await screen.findByTestId("tracking-only-notice")).toHaveTextContent("@maya.tracks is tracking only.");
+    expect(await screen.findByTestId("tracking-only-notice")).toHaveTextContent("@maya.tracks on TikTok is tracking only.");
     expect(screen.queryByText(/No connected account\./)).not.toBeInTheDocument();
   });
 

@@ -122,7 +122,7 @@ describe("the composer's platforms step", () => {
     expect(screen.getByRole("button", { name: /livecam/ })).toHaveAttribute("aria-pressed");
     expect(screen.queryByRole("button", { name: /trackcam/ })).not.toBeInTheDocument();
     // Named once, in the reconnect notice (owner 2026-11-03), and nowhere else.
-    expect(screen.getByTestId("tracking-only-notice")).toHaveTextContent("@trackcam is tracking only.");
+    expect(screen.getByTestId("tracking-only-notice")).toHaveTextContent("@trackcam on TikTok is tracking only.");
     expect(textOutsideTrackingNotice()).not.toContain("trackcam");
   });
 
@@ -130,7 +130,7 @@ describe("the composer's platforms step", () => {
     await toPlatforms(TRACKING_ONLY);
     expect(screen.queryByRole("button", { name: /trackcam/ })).not.toBeInTheDocument();
     // The notice REPLACES the generic empty state (owner 2026-11-03).
-    expect(screen.getByTestId("tracking-only-notice")).toHaveTextContent("@trackcam is tracking only.");
+    expect(screen.getByTestId("tracking-only-notice")).toHaveTextContent("@trackcam on TikTok is tracking only.");
     expect(screen.queryByText(/No live accounts on this UGC deal yet/)).not.toBeInTheDocument();
   });
 });

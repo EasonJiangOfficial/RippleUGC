@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { ShieldAlert } from "lucide-react";
 import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
-import { formatHandle } from "@/lib/platform-display";
+import { formatHandle, platformDisplayName } from "@/lib/platform-display";
 import { InlineReconnectButton, toReconnectPlatform } from "@/components/accounts/InlineReconnectButton";
 import {
   postNeedsAccountReconnect,
@@ -195,18 +195,21 @@ export function TrackingOnlyNotice({
   accounts,
   onConnect,
 }: {
-  accounts: ReadonlyArray<{ readonly id: string; readonly username: string | null }>;
+  accounts: ReadonlyArray<{ readonly id: string; readonly username: string | null; readonly platform?: string | null }>;
   onConnect?: () => void;
 }) {
   if (accounts.length === 0) return null;
   const one = accounts.length === 1;
+  // "@maya on TikTok": one handle is often the same on two platforms.
+  const label = (a: (typeof accounts)[number]) =>
+    a.platform ? `${formatHandle(a.username)} on ${platformDisplayName(a.platform)}` : formatHandle(a.username);
   return (
     <Notice
       testId="tracking-only-notice"
       title={
         one
-          ? `${formatHandle(accounts[0].username)} is tracking only.`
-          : `${nameHandles(accounts.map((a) => formatHandle(a.username)))} are tracking only.`
+          ? `${label(accounts[0])} is tracking only.`
+          : `${nameHandles(accounts.map(label))} are tracking only.`
       }
       body={one ? "Connect it again to post from Ripple." : "Connect them again to post from Ripple."}
       action={

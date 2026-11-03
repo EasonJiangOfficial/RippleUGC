@@ -79,7 +79,7 @@ describe("PlannerSlideout and a tracking-only account", () => {
     expect(patchBodies).toHaveLength(1);
     expect(patchBodies[0].postToAccountIds).toEqual(["acc-ig-1"]);
     // Named once, in the reconnect notice (owner 2026-11-03), and nowhere else.
-    expect(screen.getByTestId("tracking-only-notice")).toHaveTextContent("@trackcam is tracking only.");
+    expect(screen.getByTestId("tracking-only-notice")).toHaveTextContent("@trackcam on Instagram is tracking only.");
     expect(textOutsideTrackingNotice()).not.toContain("trackcam");
   });
 
@@ -93,7 +93,7 @@ describe("PlannerSlideout and a tracking-only account", () => {
         } as React.ComponentProps<typeof PlannerSlideout>)}
       />,
     );
-    expect(await screen.findByTestId("tracking-only-notice")).toHaveTextContent("@trackcam is tracking only.");
+    expect(await screen.findByTestId("tracking-only-notice")).toHaveTextContent("@trackcam on Instagram is tracking only.");
     expect(screen.queryByTestId("accounts-empty-rail")).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Connect accounts/ })).toHaveAttribute("href", "/posts/create?accounts=1");
   });

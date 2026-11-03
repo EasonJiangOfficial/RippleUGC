@@ -41,14 +41,14 @@ it("offers the login account and never the tracking-only one", async () => {
   await open();
   expect(screen.getAllByText("@own.login").length).toBeGreaterThan(0);
   // Named once, in the reconnect notice (owner 2026-11-03), and nowhere else.
-  expect(screen.getByTestId("tracking-only-notice")).toHaveTextContent("@trackcam is tracking only.");
+  expect(screen.getByTestId("tracking-only-notice")).toHaveTextContent("@trackcam on Instagram is tracking only.");
   expect(textOutsideTrackingNotice()).not.toContain("trackcam");
 });
 
 it("with only a tracking-only account, the notice replaces the empty state", async () => {
   const onShowAccounts = vi.fn();
   await open([tracking], { onShowAccounts });
-  expect(screen.getByTestId("tracking-only-notice")).toHaveTextContent("@trackcam is tracking only.");
+  expect(screen.getByTestId("tracking-only-notice")).toHaveTextContent("@trackcam on Instagram is tracking only.");
   expect(screen.queryByTestId("drive-empty-rail")).not.toBeInTheDocument();
   // Hosted inside the Accounts modal: the link scrolls to that list instead.
   fireEvent.click(screen.getByRole("link", { name: /Connect accounts/ }));
