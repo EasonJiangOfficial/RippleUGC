@@ -70,7 +70,7 @@ import { effectiveCreatorPlan } from "@/lib/plan-entitlement";
 import { requireLinkedAccountCampaign } from "@/lib/posts/require-linked-account-campaign";
 import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
 import { stampPremiumRail } from "@/lib/plan/publish-routing";
-import { sameRailWhere } from "@/lib/connected-account/rails";
+import { sameRailWhere, trackingOnlyRefusal } from "@/lib/connected-account/rails";
 import { railMismatchRefusal } from "@/lib/connected-account/rail-mismatch";
 import { isScheduleCreditsRefusedError } from "@/lib/scheduling/hooks";
 import { CREDIT_TX_OPTIONS } from "@/lib/credits/tx";
@@ -535,12 +535,12 @@ export async function POST(req: NextRequest) {
   );
   if (onRailIds.size !== accountIds.length) {
     // MIXED refuses whole — silently dropping the off-rail half would publish
-    // to fewer places than the creator chose.
+    // to fewer places than the creator chose. A tracking-only target (added
+    // by username) gets its own sentence: the fix is to log in to it.
+    const offRail = accounts.filter((a) => !onRailIds.has(a.id));
     return NextResponse.json(
-      railMismatchRefusal(
-        stampedPremiumRail,
-        accounts.filter((a) => !onRailIds.has(a.id)),
-      ),
+      trackingOnlyRefusal(offRail) ??
+        railMismatchRefusal(stampedPremiumRail, offRail),
       { status: 400 },
     );
   }

@@ -84,6 +84,7 @@ type AccountRow = {
   // conflation the owner hit ("it loaded accounts from other campaigns").
   campaignId?: string | null;
   campaign?: { id: string; name: string } | null;
+  trackingOnly?: boolean;
 };
 
 /** Mutable server view of /api/accounts, flipped mid-test to model an upsert. */
@@ -1512,6 +1513,21 @@ describe("step 5 lists the creator's OWN accounts, and never claims they are att
 
     // The commit refuses to steal an in-use account, so it must not be
     // offerable: only the FREE handle is a checkbox.
+    const checkboxes = screen.getAllByRole("checkbox");
+    expect(checkboxes).toHaveLength(1);
+    expect(checkboxes[0]).toHaveAccessibleName(/ripple_ugc/);
+  });
+
+  it("a tracking-only (username) account is never offered: it cannot post", async () => {
+    installFetch();
+    currentAccounts = [
+      { id: "ig-free", platform: "INSTAGRAM", username: "ripple_ugc", campaignId: null, campaign: null },
+      { id: "ig-handle", platform: "INSTAGRAM", username: "maya.tracked", campaignId: null, campaign: null, trackingOnly: true },
+    ];
+    render(<JoinStepConnect {...baseProps()} />);
+
+    await screen.findByText("@ripple_ugc");
+    expect(screen.queryByText("@maya.tracked")).not.toBeInTheDocument();
     const checkboxes = screen.getAllByRole("checkbox");
     expect(checkboxes).toHaveLength(1);
     expect(checkboxes[0]).toHaveAccessibleName(/ripple_ugc/);

@@ -8,6 +8,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, within, fireEvent, waitFor } from "@testing-library/react";
 import { pickOption, selectedText } from "@/__tests__/helpers/select-field";
 import type { CreatorNowFacts } from "@/lib/org/creator-now";
+import { coachDeal } from "./coach-fixtures";
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }));
 vi.mock("@/lib/toast-context", () => ({ useToast: () => toast }));
@@ -335,13 +336,14 @@ describe("CreatorIdentityBlock — status", () => {
   });
 });
 
-// 2026-10-28, owner: "Allow me to add a targeted amount of posts for their
-// campaigns. Allow me to change details about their campaign from my side
-// since they're in my community." A chip whose deal is in `dealTerms` opens
-// CreatorDealEditor; the rest stay plain spans.
+// Owner, 2026-10-28: "Allow me to change details about their campaign from my
+// side since they're in my community"; 2026-11-03: "I want to be able to change
+// whatever for them, add deals, change info about deals". A chip whose deal is
+// in `dealTerms` opens CreatorDealEditor (a slideout titled with the deal's
+// name); the rest stay plain spans.
 describe("CreatorIdentityBlock — editing a UGC deal from its chip", () => {
   const V1 = "2026-10-27T10:00:00.000Z";
-  const TERMS = [{ id: "d1", name: "Mohammed Studies", description: "Hooks first", dailyVideos: 2, updatedAt: V1 }];
+  const TERMS = [coachDeal({ id: "d1", name: "Mohammed Studies", description: "Hooks first", dailyVideos: 2, updatedAt: V1 })];
   const twoDeals = { deals: [{ id: "d1", name: "Mohammed Studies" }, { id: "d2", name: "Acme Q4" }] };
 
   function installDealFetch(answer: (body: Record<string, unknown>) => Response) {
@@ -368,6 +370,15 @@ describe("CreatorIdentityBlock — editing a UGC deal from its chip", () => {
     expect(within(chips).getByText("Acme Q4").closest("button")).toBeNull();
   });
 
+  it("a coach-editable deal with no account yet still gets its chip", () => {
+    installFetch();
+    const noAccount = coachDeal({ id: "d3", name: "Study Content" });
+    render(<CreatorIdentityBlock {...props({ ...twoDeals, dealTerms: [...TERMS, noAccount] })} />);
+    const chips = screen.getByRole("list", { name: "Accounts and UGC deals" });
+    expect(within(chips).getByRole("button", { name: "Edit Study Content" })).toBeInTheDocument();
+    expect(within(chips).getAllByText("Mohammed Studies")).toHaveLength(1);
+  });
+
   it("View-as: no chip is a button and no editor can open", () => {
     installFetch();
     render(<CreatorIdentityBlock {...props({ ...twoDeals, dealTerms: TERMS, readOnly: true })} />);
@@ -375,89 +386,91 @@ describe("CreatorIdentityBlock — editing a UGC deal from its chip", () => {
     expect(screen.getByText("Mohammed Studies")).toBeInTheDocument();
   });
 
-  it("the brand twin never edits, even if handed dealTerms", () => {
+  it("the brand twin never edits, even if handed every coach list", () => {
     installFetch();
-    render(<CreatorIdentityBlock {...props({ ...twoDeals, orgKind: "brand", dealTerms: TERMS })} />);
-    expect(screen.queryByTestId("deal-chip-edit")).toBeNull();
+    render(
+      <CreatorIdentityBlock
+        {...props({
+          ...twoDeals,
+          orgKind: "brand",
+          dealTerms: TERMS,
+          archivedDeals: [{ id: "d9", name: "Old", archivedAt: V1 }],
+          studentAccounts: [{ id: "a1", platform: "TIKTOK", username: "francis.cedro", kind: "TRACKING", campaignId: null }],
+        })}
+      />,
+    );
+    const chips = screen.getByRole("list", { name: "Accounts and UGC deals" });
+    expect(within(chips).queryAllByRole("button")).toHaveLength(0);
+    expect(screen.queryByText(/Tracking only/)).toBeNull();
   });
 
-  it("saves only what changed with the version it opened on, then reports the saved deal", async () => {
-    const saved = { ...TERMS[0], dailyVideos: 3, updatedAt: "2026-10-28T12:00:00.000Z" };
-    const calls = installDealFetch(() => new Response(JSON.stringify({ deal: saved }), { status: 200 }));
-    const onDealSaved = vi.fn();
-    render(<CreatorIdentityBlock {...props({ ...twoDeals, dealTerms: TERMS, onDealSaved })} />);
+  it("a tracking-only account's chip says so; one the account list lacks is added", () => {
+    installFetch();
+    render(
+      <CreatorIdentityBlock
+        {...props({
+          studentAccounts: [
+            { id: "a1", platform: "TIKTOK", username: "Francis.Cedro", kind: "TRACKING", campaignId: null },
+            { id: "a2", platform: "YOUTUBE", username: "francismakes", kind: "TRACKING", campaignId: null },
+          ],
+        })}
+      />,
+    );
+    const chips = screen.getByRole("list", { name: "Accounts and UGC deals" });
+    expect(within(chips).getByRole("link", { name: /@francis\.cedro on TikTok, tracking only/ })).toBeInTheDocument();
+    expect(within(chips).getByRole("link", { name: /@francismakes on YouTube, tracking only/ })).toBeInTheDocument();
+    expect(within(chips).getAllByText(/Tracking only/)).toHaveLength(2);
+  });
+
+  it("the editor is a slideout titled with the deal, showing the student's own deal card", async () => {
+    installFetch();
+    render(<CreatorIdentityBlock {...props({ ...twoDeals, dealTerms: TERMS })} />);
     fireEvent.click(screen.getByRole("button", { name: "Edit Mohammed Studies" }));
-    const dialog = await screen.findByRole("dialog", { name: "Edit UGC deal" });
+    const dialog = await screen.findByRole("dialog", { name: "Mohammed Studies" });
     expect(within(dialog).getByLabelText("Name")).toHaveValue("Mohammed Studies");
     expect(within(dialog).getByLabelText("Description")).toHaveValue("Hooks first");
-    expect(within(dialog).getByLabelText("Posts per day")).toHaveValue(2);
-    const save = within(dialog).getByRole("button", { name: "Save" });
-    expect(save).toBeDisabled();
-    fireEvent.click(within(dialog).getByRole("button", { name: "More posts per day" }));
-    expect(within(dialog).getByLabelText("Posts per day")).toHaveValue(3);
-    fireEvent.click(save);
-    await waitFor(() => expect(onDealSaved).toHaveBeenCalledWith(saved));
+    expect(within(dialog).getByTestId("deal-settings-card")).toBeInTheDocument();
+    expect(within(dialog).getByText("Revenue Tracking")).toBeInTheDocument();
+    expect(within(dialog).getByText("2 videos per day")).toBeInTheDocument();
+  });
+
+  it("a section saves only its own fields with the version it opened on", async () => {
+    const saved = { ...TERMS[0], dailyVideos: 3, updatedAt: "2026-10-28T12:00:00.000Z" };
+    const calls = installDealFetch(() => new Response(JSON.stringify({ deal: saved }), { status: 200 }));
+    const onDealsChanged = vi.fn();
+    render(<CreatorIdentityBlock {...props({ ...twoDeals, dealTerms: TERMS, onDealsChanged })} />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit Mohammed Studies" }));
+    const target = within(await screen.findByRole("dialog")).getByTestId("budget-target-card");
+    fireEvent.click(within(target).getByRole("button", { name: "Edit" }));
+    fireEvent.change(within(target).getByLabelText("Posting target"), { target: { value: "3" } });
+    fireEvent.click(within(target).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(onDealsChanged).toHaveBeenCalledTimes(1));
     const patch = calls.find((c) => c.method === "PATCH")!;
     expect(patch.url).toBe("/api/org/members/c1/deals/d1?orgKind=community");
     expect(JSON.parse(patch.body!)).toEqual({ dailyVideos: 3, expectedUpdatedAt: V1 });
     expect(toast.success).toHaveBeenCalledWith("UGC deal saved");
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(await within(screen.getByRole("dialog")).findByText("3 videos per day")).toBeInTheDocument();
   });
 
-  it("the stepper stays inside 1-30", async () => {
-    installFetch();
-    render(
-      <CreatorIdentityBlock {...props({ ...twoDeals, dealTerms: [{ ...TERMS[0], dailyVideos: 30 }] })} />,
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Edit Mohammed Studies" }));
-    const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByRole("button", { name: "More posts per day" })).toBeDisabled();
-    const input = within(dialog).getByLabelText("Posts per day");
-    fireEvent.change(input, { target: { value: "0" } });
-    fireEvent.blur(input);
-    expect(input).toHaveValue(1);
-    expect(within(dialog).getByRole("button", { name: "Fewer posts per day" })).toBeDisabled();
-  });
-
-  it("an empty name cannot be saved", async () => {
-    installFetch();
+  it("details save only what changed; an empty name cannot be saved", async () => {
+    const saved = { ...TERMS[0], name: "Mohammed Reels", updatedAt: "2026-10-28T12:00:00.000Z" };
+    const calls = installDealFetch(() => new Response(JSON.stringify({ deal: saved }), { status: 200 }));
     render(<CreatorIdentityBlock {...props({ ...twoDeals, dealTerms: TERMS })} />);
     fireEvent.click(screen.getByRole("button", { name: "Edit Mohammed Studies" }));
-    const dialog = await screen.findByRole("dialog");
-    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "   " } });
-    expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+    const details = within(await screen.findByRole("dialog")).getByTestId("deal-details-card");
+    expect(within(details).queryByRole("button", { name: "Save" })).toBeNull();
+    fireEvent.change(within(details).getByLabelText("Name"), { target: { value: "   " } });
+    expect(within(details).getByRole("button", { name: "Save" })).toBeDisabled();
+    fireEvent.change(within(details).getByLabelText("Name"), { target: { value: " Mohammed Reels " } });
+    fireEvent.click(within(details).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "PATCH")).toBe(true));
+    expect(JSON.parse(calls.find((c) => c.method === "PATCH")!.body!)).toEqual({
+      name: "Mohammed Reels",
+      expectedUpdatedAt: V1,
+    });
   });
 
-  it("a 409 shows the server's sentence, asks for a reload, and takes the newer version when it arrives", async () => {
-    installDealFetch(
-      () => new Response(JSON.stringify({ error: "This UGC deal changed since you opened it." }), { status: 409 }),
-    );
-    const onDealsStale = vi.fn();
-    const { rerender } = render(
-      <CreatorIdentityBlock {...props({ ...twoDeals, dealTerms: TERMS, onDealsStale })} />,
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Edit Mohammed Studies" }));
-    const dialog = await screen.findByRole("dialog");
-    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Mine" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
-    expect(await within(dialog).findByRole("alert")).toHaveTextContent("This UGC deal changed since you opened it.");
-    expect(onDealsStale).toHaveBeenCalledTimes(1);
-    rerender(
-      <CreatorIdentityBlock
-        {...props({
-          ...twoDeals,
-          dealTerms: [{ ...TERMS[0], name: "Theirs", dailyVideos: 5, updatedAt: "2026-10-28T09:00:00.000Z" }],
-          onDealsStale,
-        })}
-      />,
-    );
-    const again = screen.getByRole("dialog");
-    expect(within(again).getByLabelText("Name")).toHaveValue("Theirs");
-    expect(within(again).getByLabelText("Posts per day")).toHaveValue(5);
-    expect(within(again).getByRole("alert")).toHaveTextContent("This UGC deal changed since you opened it.");
-  });
-
-  it("a duplicate name keeps the dialog open with the server's sentence", async () => {
+  it("a duplicate name keeps the editor open with the server's sentence", async () => {
     installDealFetch(
       () => new Response(JSON.stringify({ error: "A UGC deal with this name already exists" }), { status: 409 }),
     );
@@ -465,7 +478,7 @@ describe("CreatorIdentityBlock — editing a UGC deal from its chip", () => {
     fireEvent.click(screen.getByRole("button", { name: "Edit Mohammed Studies" }));
     const dialog = await screen.findByRole("dialog");
     fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Acme Q4" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    fireEvent.click(within(within(dialog).getByTestId("deal-details-card")).getByRole("button", { name: "Save" }));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("A UGC deal with this name already exists");
   });
 
@@ -504,6 +517,6 @@ describe("CreatorIdentityBlock — editing a UGC deal from its chip", () => {
     fireEvent.click(screen.getByRole("button", { name: "Edit Mohammed Studies" }));
     await screen.findByRole("dialog");
     fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 });

@@ -5,11 +5,9 @@
  */
 import { loadBoostEndedIds } from "@/lib/campaign/boost-ended";
 import { NextRequest, NextResponse } from "next/server";
-import { countHashtags, MAX_HASHTAGS } from "@/lib/hashtags";
 import {
   EDIT_HOLD_REQUEST_SELECT,
 } from "@/lib/posts/editor-hold";
-import { z } from "zod";
 import { differenceInDays, isBefore } from "date-fns";
 import { isAccountTokenExpired } from "@/lib/accounts/token-expired";
 import { needsTikTokBusinessReconnect } from "@/lib/providers/pfm-tiktok-business";
@@ -27,17 +25,12 @@ import { resolveDisplayImage } from "@/lib/resolve-image";
 import { toNumOrNull } from "@/lib/money";
 import { dissolveCampaign, CampaignDeleteBlockedError } from "@/lib/campaign-delete";
 import {
-  hasUniqueViewThresholds,
-  DUPLICATE_VIEWS_MESSAGE,
-  MAX_PAY_RATE,
-  MAX_PAY_VIEWS,
-  violatesFlatMonotonicRates,
-  FLAT_DECREASING_RATE_MESSAGE,
-} from "@/lib/pay-validation";
-import { syncDriveCustomTimesForCampaigns } from "@/lib/drive/custom-times";
+  applyCreatorDealPatch,
+  FACEBOOK_CAPABILITY_SELECT,
+  isBrandSponsoredReplica,
+} from "@/lib/campaigns/deal-write";
 import { DEAL_NAME_TAKEN_MESSAGE } from "@/lib/org/member-deal-edit";
 import { partnerInstagramFacebookDefault } from "@/lib/connected-account/boosted-facebook-crosspost";
-import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
 import { reallyScheduledWhere } from "@/lib/posts/really-scheduled-where";
 import {
   buildReviewLinkSurface,
@@ -49,33 +42,6 @@ import {
   compareCampaignPostWireOrder,
 } from "@/lib/campaigns/scheduled-post-window";
 import type { Prisma, PostStatus } from "@prisma/client";
-
-/**
- * Whether this campaign is BRAND-SPONSORED — its brand-controlled lanes
- * (name/hashtags/daily/pay) are owned by the brand, so the PATCH strip fires and
- * the creator-facing page hides the edit affordances. Computed from the canonical
- * isBrandSponsoredCampaign predicate (brandId set AND brand.orgType !==
- * "COMMUNITY"). A COMMUNITY-org replica carries a brandId but is creator-owned →
- * NOT sponsored → editable. FAIL CLOSED: a brand-linked row whose orgType didn't
- * load reads as sponsored (isBrandSponsoredCampaign returns false for a missing
- * orgType — fail-OPEN for this lock decision — so treat "brandId set but orgType
- * absent" as sponsored). Callers MUST select/include `brand.orgType`.
- */
-function isBrandSponsoredReplica(campaign: {
-  brandId: string | null;
-  brand?: { orgType?: string | null } | null;
-}): boolean {
-  if (campaign.brandId !== null && campaign.brand?.orgType == null) return true;
-  return isBrandSponsoredCampaign(campaign);
-}
-
-// .finite()/.max() + the unique-thresholds refine: see lib/pay-validation.ts
-// (Infinity/1e300 500s at the Decimal write; duplicate thresholds pay
-// order-dependently — adversarial review findings 4 + 5, PR #280).
-const facebookCapabilitySelect = {
-  remoteAccountId: true, connectedAccountId: true, platform: true, schedulable: true, facebookLinked: true, trialReelEligible: true,
-  creatorMapping: { select: { campaignId: true, creatorUserId: true, revokedAt: true } },
-} as const;
 
 type SwelloCapabilityAccount = {
   id: string; provider: string; platform: string; platformUserId: string; providerAccountId: string | null;
@@ -99,92 +65,6 @@ function facebookCapability(account: SwelloCapabilityAccount, campaign: { id: st
 function trialReelAvailable(account: SwelloCapabilityAccount, campaign: { id: string; userId: string }): boolean {
   return verifiedInstagramMapping(account, campaign)?.trialReelEligible === true;
 }
-
-const viewBonusTierSchema = z.object({
-  views: z.number().int().nonnegative().max(MAX_PAY_VIEWS),
-  bonus: z.number().nonnegative().finite().max(MAX_PAY_RATE),
-});
-
-const cpmTierSchema = z.object({
-  views: z.number().int().positive().max(MAX_PAY_VIEWS),
-  ratePerUnit: z.number().nonnegative().finite().max(MAX_PAY_RATE),
-});
-
-const patchSchema = z.object({
-  name: z.string().min(1).max(80).optional(),
-  description: z.string().max(500).optional(),
-  color: z
-    .string()
-    .regex(/^#[0-9a-fA-F]{6}$/)
-    .optional(),
-  paymentPerVideo: z
-    .number()
-    .nonnegative()
-    .finite()
-    .max(MAX_PAY_RATE)
-    .nullable()
-    .optional(),
-  basePayMinViews: z.number().int().nonnegative().max(MAX_PAY_VIEWS).optional(),
-  viewBonuses: z
-    .array(viewBonusTierSchema)
-    .refine(hasUniqueViewThresholds, DUPLICATE_VIEWS_MESSAGE)
-    .optional(),
-  viewBonusMode: z.enum(["REPLACE", "ADD"]).optional(),
-  // CPM component — composable with base pay + bonuses (lib/pay-cpm.ts).
-  cpmRate: z.number().nonnegative().finite().max(MAX_PAY_RATE).nullable().optional(),
-  cpmViewUnit: z.number().int().positive().max(MAX_PAY_VIEWS).optional(),
-  cpmCapViews: z.number().int().nonnegative().max(MAX_PAY_VIEWS).nullable().optional(),
-  cpmTiers: z
-    .array(cpmTierSchema)
-    .refine(hasUniqueViewThresholds, DUPLICATE_VIEWS_MESSAGE)
-    .optional(),
-  // ADD = CPM rides on top of base pay (default, today's behavior);
-  // REPLACE = the creator earns the better of base+bonus or CPM.
-  cpmMode: z.enum(["ADD", "REPLACE"]).optional(),
-  // The floor where CPM starts counting. null/0 = from the first view.
-  cpmMinViews: z.number().int().nonnegative().max(MAX_PAY_VIEWS).nullable().optional(),
-  // CPM rate-tier evaluation mode. Brand campaigns STRIP this below (brand-only,
-  // set via /api/brand/campaign); a creator's OWN campaign may set it, mirroring
-  // cpmMode.
-  tierEvaluationMode: z
-    .enum(["PER_VIDEO", "COMBINED_BRACKETED", "COMBINED_FLAT"])
-    .optional(),
-  // Stack 2: how a cross-platform video group's views feed pay math (mirrors
-  // PATCH /api/brand/campaign). HIGHEST (default, today) = best platform's
-  // count; COMBINED = platforms sum. Brand campaigns STRIP it below (owned by
-  // the brand), a creator's OWN campaign may set it.
-  viewAggregationMode: z.enum(["HIGHEST", "COMBINED"]).optional(),
-  // Stack 2: per-campaign view counting window in days (1-365, matching the
-  // admin site-setting bounds). null = inherit the admin site setting.
-  viewFreezeDays: z.number().int().min(1).max(365).nullable().optional(),
-  // Stack 2: fixed per-creator-per-cycle retainer, paid at cycle close to every
-  // active roster member (zero-post creators included; no proration). Brand
-  // campaigns STRIP these below; a creator's OWN campaign may set them.
-  retainerEnabled: z.boolean().optional(),
-  retainerAmount: z.number().min(0).finite().max(MAX_PAY_RATE).nullable().optional(),
-  // One-time flat rate: a SINGLE payment per creator per campaign (not per
-  // cycle like the retainer, not per video like base pay). Brand campaigns
-  // STRIP these below; a creator's OWN campaign may set them. Editing the
-  // amount never re-pays a creator who was already paid — once-only is
-  // enforced by CampaignFlatRateClaim, not by this config.
-  flatRateEnabled: z.boolean().optional(),
-  flatRateAmount: z.number().min(0).finite().max(MAX_PAY_RATE).nullable().optional(),
-  dailyVideos: z.number().int().min(1).max(30).optional(),
-  // Brand-only PLANNING number — an optional $ cap on this campaign's current
-  // pay-cycle spend. Positive when set (a $0 cap is meaningless — use null to
-  // clear it instead), nullable/optional so it can be cleared or left
-  // untouched. Never a hard stop — no posting/payout code path reads it; it
-  // only drives the 80%/100% spend alerts (lib/alerts/budget-cap/). Stripped
-  // below for brand-sponsored replicas, mirroring dailyVideos.
-  budgetCap: z.number().positive().finite().max(MAX_PAY_RATE).nullable().optional(),
-  defaultHashtags: z.string().max(2200).nullable().optional().refine(
-    (val) => val === null || val === undefined || countHashtags(val) <= MAX_HASHTAGS,
-    { message: "Maximum 5 hashtags allowed" }
-  ),
-  notes: z.string().max(10_000).nullable().optional(),
-  // ⛔ `boostedFacebookCrosspost` is no longer accepted (boosted posting ended
-  // 2026-10-21). zod strips it, so an old client's save still succeeds.
-});
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -249,7 +129,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
           platformUserId: true,
           provider: true,
           providerAccountId: true,
-          swelloAccountMapping: { select: facebookCapabilitySelect },
+          swelloAccountMapping: { select: FACEBOOK_CAPABILITY_SELECT },
           // Which PFM connection type the row holds — drives
           // needsTikTokBusinessReconnect below.
           providerPlatformSlug: true,
@@ -604,197 +484,34 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   if (guarded) return guarded;
 
   const { id } = await params;
-
-  const campaign = await prisma.campaign.findFirst({
-    where: { id, userId: userId! },
-    // brand.orgType — REQUIRED to decide brand-SPONSORED (isBrandSponsoredReplica)
-    // vs a creator-owned COMMUNITY-org replica. A COMMUNITY-org replica carries a
-    // brandId but its creator owns hashtags/daily/pay/name, so its edits must NOT
-    // be stripped.
-    include: { brand: { select: { orgType: true } } },
-  });
-  if (!campaign) {
-    return NextResponse.json({ error: "Not found" }, { status: 404 });
-  }
-
   const body = await req.json();
-  const parsed = patchSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json(
-      { error: parsed.error.flatten().fieldErrors },
-      { status: 400 }
-    );
-  }
-
-  // Brand-SPONSORED campaigns: ALL fields below are owned by the brand and
-  // propagated from /api/brand/campaign. Creators editing them would either be a
-  // no-op (clobbered on next brand PATCH) or a real ownership conflict, so we
-  // strip them here. A COMMUNITY-org replica (brandId set, orgType COMMUNITY) is
-  // creator-owned — the joiner controls these via the join wizard — so it is NOT
-  // stripped (mirrors finish-join's isBrandSponsoredCampaign gate). FAIL CLOSED:
-  // a brand-linked row whose orgType didn't load is treated as sponsored (strip),
-  // so a load failure can never silently unlock brand config.
-  // Keep this list in sync with BRAND_CONTROLLED_KEYS in /api/brand/campaign/route.ts
-  const updateData: typeof parsed.data = { ...parsed.data };
-  const sponsoredForPatch = isBrandSponsoredReplica(campaign);
-  if (sponsoredForPatch) {
-    delete updateData.name;
-    delete updateData.paymentPerVideo;
-    delete updateData.basePayMinViews;
-    delete updateData.viewBonuses;
-    delete (updateData as { viewBonusMode?: unknown }).viewBonusMode;
-    delete updateData.cpmRate;
-    delete updateData.cpmViewUnit;
-    delete updateData.cpmCapViews;
-    delete updateData.cpmTiers;
-    delete (updateData as { cpmMode?: unknown }).cpmMode;
-    delete updateData.cpmMinViews;
-    delete (updateData as { tierEvaluationMode?: unknown }).tierEvaluationMode;
-    // Stack 2 counting rules + retainer are brand-controlled on a sponsored
-    // replica (mirrors BRAND_CONTROLLED_KEYS in /api/brand/campaign/route.ts).
-    delete updateData.viewAggregationMode;
-    delete updateData.viewFreezeDays;
-    delete updateData.retainerEnabled;
-    delete updateData.retainerAmount;
-    delete updateData.flatRateEnabled;
-    delete updateData.flatRateAmount;
-    delete updateData.description;
-    delete updateData.defaultHashtags;
-    delete updateData.dailyVideos;
-    delete updateData.color;
-    // payCycleFrequency isn't in patchSchema today but if it's added, it
-    // belongs in this strip list too.
-    // budgetCap is NOT stripped here — it has its own broader, ownership-based
-    // gate below (isOrgOwnedRow) that covers this branch too, plus self-serve
-    // and COMMUNITY-org replicas this branch never reaches.
-  }
-
-  // budgetCap ownership gate (owner 2026-07-23 widening #981 — "budget cap is
-  // a brand campaign type thing... it shouldn't appear on open campaigns or
-  // campaigns you create yourself... budget cap is for brands"). Strip it
-  // from EVERY creator-owned row's write — self-serve, COMMUNITY-org replica,
-  // AND brand-sponsored replica alike — server-side consistency with the UI,
-  // which no longer exposes a budget-cap control anywhere on the creator
-  // page. Only the org's own MASTER row (`isMaster`, userId === the org's own
-  // account) may actually set its own planning number. Independent of the
-  // sponsoredForPatch strip-list above, which still governs the
-  // brand-CONTROLLED fields (name/pay/hashtags/dailyVideos/color) on
-  // isBrandSponsoredReplica only — a COMMUNITY replica and a self-serve
-  // campaign keep editing those, just never budgetCap.
-  const isOrgOwnedRow = campaign.isMaster === true;
-  if (!isOrgOwnedRow) {
-    delete updateData.budgetCap;
-  }
-
-  // Bonus lanes are freely combinable (owner 2026-07-22): view bonuses, CPM,
-  // both, or neither may be active on top of base pay. The former view
-  // bonuses XOR CPM edit-boundary gate is removed — the aggregate engine
-  // always composed a both-active structure (see lib/pay-validation.ts).
-
-  // COMBINED_FLAT monotonic-rate guard on the RESULTING mode + schedule
-  // (payload merged over the current row), post-strip so brand campaigns —
-  // whose tier fields are stripped above — never trip it (their pay is owned
-  // and validated by PATCH /api/brand/campaign). For a creator's OWN campaign,
-  // COMBINED_FLAT reprices EVERY view at the highest crossed tier's rate, so a
-  // downward rate step at a higher threshold cuts total pay when crossed (a
-  // payout cliff). Only COMBINED_FLAT is restricted — marginal brackets
-  // (PER_VIDEO / COMBINED_BRACKETED) never invert. Runs BEFORE the write (F5).
-  if (
-    updateData.tierEvaluationMode !== undefined ||
-    updateData.cpmRate !== undefined ||
-    updateData.cpmTiers !== undefined
-  ) {
-    const resultingMode =
-      updateData.tierEvaluationMode ?? campaign.tierEvaluationMode;
-    if (resultingMode === "COMBINED_FLAT") {
-      const resultingRate =
-        updateData.cpmRate !== undefined
-          ? updateData.cpmRate
-          : campaign.cpmRate;
-      const resultingTiers =
-        updateData.cpmTiers !== undefined
-          ? updateData.cpmTiers
-          : ((campaign.cpmTiers as ReadonlyArray<{
-              views: number;
-              ratePerUnit: number;
-            }> | null) ?? null);
-      if (
-        violatesFlatMonotonicRates({
-          cpmRate: resultingRate,
-          cpmTiers: resultingTiers,
-        })
-      ) {
-        return NextResponse.json(
-          { error: FLAT_DECREASING_RATE_MESSAGE },
-          { status: 400 },
-        );
-      }
-    }
-  }
 
   try {
-    const updated = await prisma.campaign.update({
-      where: { id },
-      data: updateData,
-      // Display surface (the PATCH response's connectedAccounts, mirrored
-      // into client campaign state) — exclude soft-disconnected rows so a
-      // rename/recolor response can't resurrect a disconnected account as
-      // "connected". Mirrors the GET handler's filter above (~:121, fixed by
-      // #838) — this PATCH handler was the residual unfixed site.
-      //
-      // CREDENTIAL SENTINEL (P1-GATE2 F5 + codex F4): a bare `include` shipped
-      // EVERY ConnectedAccount column into this browser response — the AES-256-GCM
-      // ciphertexts (accessToken, refreshToken, pageAccessToken, browserCookies),
-      // the residential proxyUrl and the anti-detection fingerprintSeed. Project
-      // an explicit response-safe field set so the secrets are never queried, let
-      // alone serialized. cookieLinkedAt / cookieExpiresAt are raw account
-      // lifecycle metadata — the shared forbidden-field sentinel classifies both
-      // as never-serialize (they belong to the same class the post-detail
-      // credential sentinel enforces). This PATCH response's connectedAccounts is
-      // not read by the client (the rename/recolor handlers consume only
-      // data.name / color / … — see app/campaigns/[id]/page.tsx), so no derived
-      // cookie-health field is needed here; if a caller ever needs it, expose
-      // derived booleans (cookieLinked / cookieExpired) like the GET handler, NOT
-      // the raw timestamps.
-      // Matches the GET handler's response-safe connectedAccounts projection.
-      // needsReauthAt is NOT selected: the GET handler only queries it to derive
-      // tokenExpired then strips it, and this PATCH response derives nothing, so
-      // there is no reason to query it here — keeping it out makes the two verbs'
-      // raw-column projections identical (codex F4 round-2).
-      include: {
-        connectedAccounts: {
-          where: { disconnectedAt: null },
-          select: {
-            id: true,
-            platform: true,
-            username: true,
-            platformUserId: true,
-            provider: true,
-            providerAccountId: true,
-            swelloAccountMapping: { select: facebookCapabilitySelect },
-            tokenExpiresAt: true,
-            createdAt: true,
-          },
-        },
-      },
-    });
-    if (typeof updateData.dailyVideos === "number" && updateData.dailyVideos > 0) {
-      try {
-        await syncDriveCustomTimesForCampaigns([id], updateData.dailyVideos);
-      } catch (err) {
-        console.error(
-          "[Campaign PATCH] drive customTimes sync failed:",
-          err instanceof Error ? err.message : err,
-        );
-      }
+    // The validation, the brand + budgetCap strips, the COMBINED_FLAT guard,
+    // the write and the Drive times sync: lib/campaigns/deal-write.ts, the
+    // same path a coach's edit of this creator's deal takes.
+    const result = await applyCreatorDealPatch({ ownerUserId: userId!, campaignId: id, body });
+    switch (result.kind) {
+      case "not-found":
+        return NextResponse.json({ error: "Not found" }, { status: 404 });
+      case "invalid":
+        return NextResponse.json({ error: result.error }, { status: 400 });
+      case "name-taken":
+        // Same sentence as the coach's edit (lib/org/member-deal-edit.ts).
+        return NextResponse.json({ error: DEAL_NAME_TAKEN_MESSAGE }, { status: 409 });
+      case "conflict":
+        // Only a compare-and-set loses; this PATCH sends none. Kept total.
+        return NextResponse.json({ error: result.message }, { status: 409 });
     }
+
+    const { campaign: updated, isOrgOwnedRow } = result;
     // Serialize the Decimal money columns to plain numbers (audit P1-8).
-    // budgetCap: same ownership omission as GET (isOrgOwnedRow, computed
-    // above) — a creator-owned campaign's PATCH response (e.g. saving
-    // `notes`, the one field a joiner may set) must not hand the org's
-    // planning number back to the creator's Network tab even though the
-    // write itself was already stripped above. Destructure it OFF `updated`
-    // so the `...updated` spread can't leak the raw Decimal through.
+    // budgetCap: same ownership omission as GET (isOrgOwnedRow) — a
+    // creator-owned campaign's PATCH response (e.g. saving `notes`, the one
+    // field a joiner may set) must not hand the org's planning number back to
+    // the creator's Network tab even though the write itself was already
+    // stripped. Destructure it OFF `updated` so the `...updated` spread can't
+    // leak the raw Decimal through.
     const { budgetCap: rawUpdatedBudgetCap, ...updatedWithoutBudgetCap } = updated;
     return NextResponse.json({
       ...updatedWithoutBudgetCap,
@@ -809,17 +526,6 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       ...(isOrgOwnedRow ? { budgetCap: toNumOrNull(rawUpdatedBudgetCap) } : {}),
     });
   } catch (err: unknown) {
-    // A rename onto another live deal's name hits the partial unique index
-    // Campaign_userId_name_active_key (prisma/schema.prisma, model Campaign).
-    // `name` is the only unique column this PATCH writes. Same sentence as the
-    // coach's edit (lib/org/member-deal-edit.ts).
-    if (
-      typeof err === "object" &&
-      err !== null &&
-      (err as { code?: string }).code === "P2002"
-    ) {
-      return NextResponse.json({ error: DEAL_NAME_TAKEN_MESSAGE }, { status: 409 });
-    }
     const msg = err instanceof Error ? err.message : "Update failed";
     console.error("[Campaign PATCH] Update failed:", msg);
     return NextResponse.json({ error: msg }, { status: 500 });

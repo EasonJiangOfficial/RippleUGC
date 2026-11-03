@@ -103,7 +103,9 @@ import {
   noAccountsSelectedNotice,
   railSwitchNotice,
 } from "@/components/posts/PostRailChoice";
-import { accountMatchesRail } from "@/lib/connected-account/rails";
+import { accountMatchesRail, isTrackingOnlyAccount } from "@/lib/connected-account/rails";
+import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
+import { TrackingOnlyNotice } from "@/components/posts/AccountReconnectBanner";
 import { selectablePlatform } from "@/lib/connected-account/selectable-platform";
 import type { PostRail } from "@/lib/credits/premium-post-cost";
 import {
@@ -473,6 +475,26 @@ const TikTokIcon = ({ className }: { className?: string }) => (
  */
 /** Snapchat isn't reliable yet (Swello, 2026-10-18), so it is offered but never preselected. */
 const preselectable = (account: { platform: string }) => account.platform.toUpperCase() !== "SNAPCHAT";
+
+type TargetAccount = { id: string; platform: string; username: string };
+
+/**
+ * The "Edit accounts" list of a saved post: the deal's accounts minus any
+ * tracking-only one (added by username — never a posting target), plus every
+ * saved target, so a target can always be unticked.
+ */
+export function editableTargetAccounts<A extends TargetAccount & { provider?: string | null }>(
+  campaignAccounts: readonly A[],
+  post: { targets: ReadonlyArray<{ connectedAccount: TargetAccount }> },
+): Array<A | TargetAccount> {
+  const offered: Array<A | TargetAccount> = campaignAccounts.filter(
+    (a) => !isTrackingOnlyAccount(a),
+  );
+  for (const { connectedAccount } of post.targets) {
+    if (!offered.some((a) => a.id === connectedAccount.id)) offered.push(connectedAccount);
+  }
+  return offered;
+}
 
 function PlatformGlyph({ platform, className }: { platform: string; className?: string }) {
   const p = platform.toLowerCase();
@@ -849,6 +871,8 @@ export function PlannerSlideout({
     activeCampaign?.defaultHashtags ??
     initialDefaultHashtags;
   const campaignAccounts = activeCampaign?.connectedAccounts ?? initialAccounts;
+  // Added by username: hidden from both account lists below, named in a notice.
+  const trackingAccounts = campaignAccounts.filter(isTrackingOnlyAccount);
   // Required platforms (owner request 2026-07-22) — the destination checkboxes
   // below force ON any connected account whose platform is required (the
   // creator can't deselect it); nothing to force for a required platform with
@@ -4197,7 +4221,7 @@ export function PlannerSlideout({
             </div>
             {isEditingAccounts ? (
               <div className="space-y-2">
-                {[...campaignAccounts, ...existingPost.targets.map(target => target.connectedAccount).filter(account => !campaignAccounts.some(candidate => candidate.id === account.id))].map((a) => (
+                {editableTargetAccounts(campaignAccounts, existingPost).map((a) => (
                   <label
                     key={a.id}
                     className={`flex items-center gap-3 p-3 rounded-xl border cursor-pointer transition-all ${
@@ -4225,6 +4249,7 @@ export function PlannerSlideout({
                     <span className="text-sm font-medium text-themed truncate">{formatHandle(a.username)}</span>
                   </label>
                 ))}
+                <TrackingOnlyNotice accounts={trackingAccounts} onConnect={connectAccountsFromSlideout} />
                 {existingPost.premiumRail === true && existingPost.targets.some(target => target.connectedAccount.platform === "FACEBOOK" && editAccountIds.has(target.connectedAccount.id)) && <p role="alert" className="text-xs text-themed-muted">Remove the legacy Facebook target and use Instagram crossposting before saving. The saved target has not changed.</p>}
                 <div className="flex items-center gap-2 pt-1">
                   <button
@@ -4902,7 +4927,7 @@ export function PlannerSlideout({
                   setSelectedAccounts(
                     new Set(
                       c.connectedAccounts
-                        .filter((a) => preselectable(a) && (!a.tokenExpiresAt || new Date(a.tokenExpiresAt) > new Date()))
+                        .filter((a) => preselectable(a) && !isTrackingOnlyAccount(a) && (!a.tokenExpiresAt || new Date(a.tokenExpiresAt) > new Date()))
                         .map((a) => a.id)
                     )
                   );
@@ -5760,7 +5785,7 @@ export function PlannerSlideout({
           <label className="block text-sm font-medium text-themed-muted mb-2">
             Accounts
           </label>
-          {validAccounts.length === 0 ? (
+          {validAccounts.length === 0 && trackingAccounts.length > 0 ? null : validAccounts.length === 0 ? (
             /* ⛳ AN EMPTY RAIL SAYS WHICH RAIL IS EMPTY. A boosted deal can hold
                partner handles and no accounts of the creator's own, or the
                reverse, so "No connected accounts." on a deal that plainly HAS
@@ -5836,6 +5861,12 @@ export function PlannerSlideout({
                   </label>
                 );
               })}
+            </div>
+          )}
+
+          {trackingAccounts.length > 0 && (
+            <div className={validAccounts.length > 0 ? "mt-2" : undefined}>
+              <TrackingOnlyNotice accounts={trackingAccounts} onConnect={connectAccountsFromSlideout} />
             </div>
           )}
 
@@ -6097,6 +6128,13 @@ export function PlannerSlideout({
     }
     onClose();
   };
+
+  // The Accounts modal (z-50) opens UNDER this panel (z-[101]), so the panel
+  // closes first, through the same flush as the X.
+  function connectAccountsFromSlideout() {
+    handleClose();
+    router.push(ACCOUNTS_SURFACE_PATH);
+  }
 
   // ─── Render ───────────────────────────────────────────────────────────────
 

@@ -230,6 +230,11 @@ vi.mock("@/lib/prisma", () => {
     $queryRaw: vi.fn(async () => []),
   };
 
+  // The brand-org invite accept takes the deal-cap lock in a transaction.
+  Object.assign(prisma, {
+    $executeRaw: vi.fn(async () => 1),
+    $transaction: vi.fn(async (fn: (tx: unknown) => unknown) => fn(prisma)),
+  });
   return { prisma };
 });
 

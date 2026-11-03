@@ -1,6 +1,13 @@
-/** Shared BoostedFeed PARTNER engine. Network reads happen outside transactions;
+/** Shared public-feed engine. Network reads happen outside transactions;
  * each page, its metrics/history and its resume cursor commit together.
  * No hard history cutoff: the bounded pass yields its cursor to the next tick.
+ *
+ * Two rails may write through it (lockEligibleAccount is the authority):
+ *  - PARTNER on a BOOSTED deal: retired 2026-10-21. Nothing schedules
+ *    runBoostedFeedRefresh any more; the branch stays only so the dormant
+ *    engine and its integration tests keep their meaning.
+ *  - PUBLIC_HANDLE (tracking-only, added by username) on a normal deal or on no
+ *    deal: lib/sync/public-handle-refresh.ts runs these.
  */
 import { isDeepStrictEqual } from "node:util";
 import { Prisma } from "@prisma/client";
@@ -14,6 +21,7 @@ import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
 import { appendViewSnapshot } from "@/lib/analytics/view-snapshots";
 import { highestTierReached } from "@/lib/milestones/select";
 import { isVerifiedSwelloMetricsOriginInTx } from "@/lib/swello/boosted-metrics-origin";
+import { PUBLIC_HANDLE_PROVIDER } from "@/lib/connected-account/rails";
 import {
   mirrorThumbnails,
   platformPostThumbnailFields,
@@ -37,7 +45,8 @@ import type { AnalyticsAccountLinkProof } from "@/lib/sync/pfm-boosted-bridge";
 export interface BoostedFeedSyncState {
   v: 1;
   platform: BoostedFeedPlatform;
-  campaignId: string;
+  /** null = a tracking-only account on no deal. A change resets the scan. */
+  campaignId: string | null;
   handle: string;
   pageId: string;
   phase: "history" | "refresh";
@@ -71,7 +80,7 @@ export function readBoostedFeedSyncState(
   if (
     s.v !== 1 ||
     !["INSTAGRAM", "TIKTOK", "YOUTUBE"].includes(s.platform) ||
-    typeof s.campaignId !== "string" ||
+    !(s.campaignId === null || typeof s.campaignId === "string") ||
     typeof s.handle !== "string" ||
     typeof s.pageId !== "string" ||
     !["history", "refresh"].includes(s.phase) ||
@@ -142,8 +151,9 @@ async function lockEligibleAccount(
   // Publication/linking locks campaign before account. PostgreSQL's joined
   // FOR UPDATE OF a,c locks a first and deadlocks against that order.
   // Pin the campaign explicitly, then revalidate both rows while locking a.
-  if (!account.campaignId) return false;
-  await tx.$queryRaw`SELECT id FROM "Campaign" WHERE id=${account.campaignId} FOR UPDATE`;
+  // An unbound tracking-only account has no campaign to pin.
+  if (account.campaignId)
+    await tx.$queryRaw`SELECT id FROM "Campaign" WHERE id=${account.campaignId} FOR UPDATE`;
   if (trustedSource) {
     if (!trustedSource.providerAccountId || !trustedSource.platformUserId) return false;
     const providerAccountId = trustedSource.providerAccountId;
@@ -170,13 +180,27 @@ async function lockEligibleAccount(
           proof.metricPlatform !== account.platform || !(await lockValidAnalyticsLinkProof(tx, proof))) return false;
     }
   }
+  // Eligible = a live token-less row that is either a (retired) PARTNER handle
+  // on an unarchived BOOSTED deal, or a tracking-only PUBLIC_HANDLE row on no
+  // deal or on a non-BOOSTED deal that is not brand-sponsored (no brand, or a
+  // COMMUNITY org's). A login row (any token) never qualifies: its own
+  // provider sync owns its posts.
+  const binding = account.campaignId
+    ? Prisma.sql`a."campaignId" = ${account.campaignId}`
+    : Prisma.sql`a."campaignId" IS NULL`;
   const rows = await tx.$queryRaw<{ id: string }[]>`
-    SELECT a."id" FROM "ConnectedAccount" a JOIN "Campaign" c ON c."id" = a."campaignId"
-    WHERE a."id" = ${account.id} AND a."campaignId" = ${account.campaignId}
+    SELECT a."id" FROM "ConnectedAccount" a LEFT JOIN "Campaign" c ON c."id" = a."campaignId"
+    LEFT JOIN "User" b ON b."id" = c."brandId"
+    WHERE a."id" = ${account.id} AND ${binding}
       AND a."userId" = ${account.userId}
       AND a."username" = ${account.username} AND a."platform" = ${account.platform}::"Platform"
-      AND a."provider" = 'PARTNER' AND a."disconnectedAt" IS NULL
-      AND c."fulfilment" = 'BOOSTED' AND c."archivedAt" IS NULL
+      AND a."disconnectedAt" IS NULL AND a."accessToken" = ''
+      AND (
+        (a."provider" = 'PARTNER' AND c."fulfilment" = 'BOOSTED' AND c."archivedAt" IS NULL)
+        OR (a."provider" = ${PUBLIC_HANDLE_PROVIDER}
+          AND (a."campaignId" IS NULL OR (c."fulfilment" <> 'BOOSTED'
+            AND (c."brandId" IS NULL OR b."orgType" = 'COMMUNITY'))))
+      )
     FOR UPDATE OF a`;
   return rows.length === 1;
 }
@@ -461,11 +485,11 @@ function finiteBudget(
 }
 
 /**
- * Refresh one caller-supplied Boosted account without discovering or touching
- * any sibling account. The transaction in `persistBoostedFeedPage` remains the
- * authority after every provider response: it locks and rechecks the exact
- * account's owner, campaign, handle, platform, PARTNER rail and live state,
- * then CASes the checkpoint before writing posts.
+ * Refresh one caller-supplied public-feed account (PARTNER or PUBLIC_HANDLE)
+ * without discovering or touching any sibling account. The transaction in
+ * `persistBoostedFeedPage` remains the authority after every provider response:
+ * it locks and rechecks the exact account's owner, campaign, handle, platform,
+ * rail and live state, then CASes the checkpoint before writing posts.
  *
  * `force` bypasses only the cadence timestamp. It does not bypass eligibility,
  * cursor/CAS checks, per-account page limits, or provider request budgets.
@@ -502,10 +526,11 @@ export async function refreshBoostedFeedAccount(options: {
     BOOSTED_FEED_PAGES_PER_ACCOUNT + 1,
   );
   const account = options.account;
+  // No campaignId check here: an unbound tracking-only account is eligible,
+  // and lockEligibleAccount refuses an unbound PARTNER row before any write.
   if (
     maxPages === 0 ||
     maxRequests === 0 ||
-    !account.campaignId ||
     account.platform !== scraper.platform
   ) {
     return { ...result, skipped: true };

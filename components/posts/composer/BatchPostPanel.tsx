@@ -114,6 +114,7 @@ import type {
   ComposerAccount,
   ComposerCampaign,
 } from "@/components/posts/composer/NewVideoComposer";
+import { isTrackingOnlyAccount } from "@/lib/connected-account/rails";
 
 // ─── Props ──────────────────────────────────────────────────────────────────
 
@@ -435,10 +436,7 @@ export function BatchPostPanel({
   );
   /** Live accounts for the chosen campaign (expired tokens can't publish). */
   const availableAccounts = useMemo(() => {
-    const roster = campaign ? campaign.connectedAccounts : [];
-    return roster.filter(
-      (a) => !a.tokenExpiresAt || new Date(a.tokenExpiresAt) > new Date(),
-    );
+    return eligibleAccounts(campaign ? campaign.connectedAccounts : []);
   }, [campaign]);
   const selectedAccounts = useMemo(
     () => availableAccounts.filter((a) => accountIds.includes(a.id)),
@@ -1039,6 +1037,7 @@ export function BatchPostPanel({
             <PlatformsStep
               hasCampaigns={campaigns.length > 0}
               accounts={availableAccounts}
+              trackingAccounts={(campaign?.connectedAccounts ?? []).filter(isTrackingOnlyAccount)}
               accountIds={accountIds}
               onToggleAccount={(id) =>
                 setAccountIds((prev) =>
@@ -1290,8 +1289,11 @@ function localDatetimeIn(minutes: number): string {
 function eligibleAccounts(
   accounts: ReadonlyArray<ComposerAccount>,
 ): ComposerAccount[] {
+  // A tracking-only account (added by username) is never a posting target.
   return accounts.filter(
-    (a) => !a.tokenExpiresAt || new Date(a.tokenExpiresAt) > new Date(),
+    (a) =>
+      !isTrackingOnlyAccount(a) &&
+      (!a.tokenExpiresAt || new Date(a.tokenExpiresAt) > new Date()),
   );
 }
 

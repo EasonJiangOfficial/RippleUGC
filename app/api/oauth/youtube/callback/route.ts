@@ -207,6 +207,10 @@ async function youtubeCallbackHandler(req: NextRequest) {
     const channel = channels[0];
     const channelId = channel.id;
     const username = channel.snippet?.title ?? "YouTube Channel";
+    // The channel's @handle (legacy customUrls lack the "@"). It, not the title,
+    // is what the tracking-only handle rows match on (D10/D11).
+    const customUrl = channel.snippet?.customUrl?.trim();
+    const handle = customUrl ? (customUrl.startsWith("@") ? customUrl : `@${customUrl}`) : null;
 
     // One-account-per-user: block if this YouTube channel is already connected
     // (live) to a DIFFERENT RippleUGC user — they must disconnect it there
@@ -230,6 +234,7 @@ async function youtubeCallbackHandler(req: NextRequest) {
       userId: userId!,
       channelId,
       username,
+      ...(handle ? { handle } : {}),
       accessToken,
       refreshToken,
       expiresIn,

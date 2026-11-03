@@ -31,6 +31,7 @@ import type { ConnectedAccount } from "@prisma/client";
 import { addSeconds } from "date-fns";
 import { prisma } from "@/lib/prisma";
 import { encrypt } from "@/lib/encrypt";
+import { retireMatchingPublicHandle } from "@/lib/connected-account/public-handle-upgrade";
 
 export type SaveYouTubeDirectResult =
   | {
@@ -45,12 +46,22 @@ export async function saveYouTubeDirectConnection(args: {
   userId: string;
   channelId: string;
   username: string;
+  /**
+   * The channel's own handle (`snippet.customUrl`, "@name"), when known. It is
+   * stored as the row's `username` (the title moves to `displayName`), because
+   * the tracking-only handle rows match login rows on `username`: retiring
+   * (public-handle-upgrade.ts), the D11 duplicate check (public-handle.ts) and
+   * the feed tick's handlesHeldByLogin skip (public-handle-refresh.ts).
+   */
+  handle?: string | null;
   accessToken: string;
   refreshToken: string | undefined;
   expiresIn: number;
   campaignId: string | null;
 }): Promise<SaveYouTubeDirectResult> {
-  const { userId, channelId, username, campaignId } = args;
+  const { userId, channelId, campaignId } = args;
+  const username = args.handle ?? args.username;
+  const displayName = args.handle ? { displayName: args.username } : {};
   const accessToken = encrypt(args.accessToken);
   const refreshToken = args.refreshToken ? encrypt(args.refreshToken) : null;
   const tokenExpiresAt = addSeconds(new Date(), args.expiresIn);
@@ -88,6 +99,7 @@ export async function saveYouTubeDirectConnection(args: {
         platform: "YOUTUBE",
         platformUserId: channelId,
         username,
+        ...displayName,
         provider: "YOUTUBE_DIRECT",
         accessToken,
         refreshToken,
@@ -96,6 +108,7 @@ export async function saveYouTubeDirectConnection(args: {
       },
       update: {
         username,
+        ...displayName,
         provider: "YOUTUBE_DIRECT",
         accessToken,
         // Google may omit a refresh token on a repeat consent; keep ours then.
@@ -106,6 +119,16 @@ export async function saveYouTubeDirectConnection(args: {
         needsReauthAt: null,
         campaignId: campaignId ?? undefined,
       },
+    });
+
+    // Same transaction, under the channel lock: a tracking-only row a coach
+    // added for this channel's @handle retires (D10). Its writes run in a
+    // savepoint and it never throws, so it cannot fail this connect.
+    await retireMatchingPublicHandle(tx, {
+      userId,
+      platform: "YOUTUBE",
+      username,
+      loginAccountId: account.id,
     });
 
     return {

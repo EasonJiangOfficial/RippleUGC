@@ -23,9 +23,11 @@
  * Every block that can write takes `readOnly` from the View-as hook: under
  * impersonation the middleware 403s every mutation, so no composer renders.
  *
- * A coach edits a member's UGC deal from its chip (owner, 2026-10-28). A save
- * refetches this payload (the chips and `dealTerms`) and remounts the target
- * calendar, so its cells read the new posts per day.
+ * A coach edits a member's UGC deals and accounts from the identity block
+ * (owner, 2026-11-03: "change whatever for them, add deals, change info about
+ * deals, connecting accounts via username"). A deal write refetches this
+ * payload (`dealTerms`, `archivedDeals`) and remounts the target calendar, so
+ * its cells read the new posts per day; an account write refetches only.
  */
 import { use, useCallback, useEffect, useMemo, useState } from "react";
 import { Spinner } from "@/components/ui/Spinner";
@@ -43,7 +45,7 @@ import { useToast } from "@/lib/toast-context";
 import { useImpersonation } from "@/components/ImpersonationBanner";
 import type { DashboardCampaignOption } from "@/lib/community/dashboard-types";
 import type { CreatorNowFacts } from "@/lib/org/creator-now";
-import type { DealTerms } from "@/lib/org/member-deal-edit";
+import type { ArchivedDeal, CoachDeal, StudentAccount } from "@/components/org/coach-api";
 
 interface CreatorDetail {
   id: string;
@@ -62,8 +64,11 @@ interface CreatorResponse {
   /** Contract E. Optional so a stale cached payload still renders. */
   now?: CreatorNowFacts;
   campaignOptions?: DashboardCampaignOption[];
-  /** The deals this coach may edit (lib/org/member-deal-edit.ts). */
-  dealTerms?: DealTerms[];
+  /** The student's deals this coach may edit, with or without an account. */
+  dealTerms?: CoachDeal[];
+  archivedDeals?: ArchivedDeal[];
+  /** The student's live accounts; never token fields. */
+  studentAccounts?: StudentAccount[];
 }
 
 export default function CommunityCreatorDetailPage({
@@ -130,12 +135,14 @@ export default function CommunityCreatorDetailPage({
         brands={creator.brands}
         now={data.now ?? null}
         readOnly={readOnly}
-        dealTerms={data.dealTerms ?? []}
-        onDealSaved={() => {
+        dealTerms={data.dealTerms}
+        archivedDeals={data.archivedDeals}
+        studentAccounts={data.studentAccounts}
+        onDealsChanged={() => {
           setTargetsVersion((v) => v + 1);
           void loadDetail();
         }}
-        onDealsStale={() => void loadDetail()}
+        onStale={() => void loadDetail()}
       />
 
       <CreatorVideosCard

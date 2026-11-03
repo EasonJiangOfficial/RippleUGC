@@ -61,6 +61,7 @@ vi.mock("@/lib/org/daily-target-calendar", () => ({
 const mockCoachEditableDeals = vi.hoisted(() => vi.fn(async (..._a: unknown[]): Promise<unknown[]> => []));
 vi.mock("@/lib/org/member-deal-edit", () => ({
   coachEditableDeals: (...a: unknown[]) => mockCoachEditableDeals(...a),
+  coachArchivedDeals: async () => [],
 }));
 
 // Detail "now" facts read the roadmap; not under test here.

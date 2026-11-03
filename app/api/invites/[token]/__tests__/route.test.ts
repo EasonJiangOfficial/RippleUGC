@@ -33,6 +33,8 @@ const mockPrisma = vi.hoisted(() => ({
     findUnique: vi.fn(),
     updateMany: vi.fn(),
   },
+  $executeRaw: vi.fn(async (_sql: unknown) => 1),
+  $transaction: vi.fn(async (fn: (tx: unknown) => unknown) => fn(mockPrisma)),
 }));
 
 vi.mock("@/lib/prisma", () => ({
@@ -41,7 +43,10 @@ vi.mock("@/lib/prisma", () => ({
 
 // Prisma client exports Prisma.JsonNull — stub it
 vi.mock("@prisma/client", () => ({
-  Prisma: { JsonNull: Symbol("JsonNull") },
+  Prisma: {
+    JsonNull: Symbol("JsonNull"),
+    sql: (strings: TemplateStringsArray, ...values: unknown[]) => ({ text: strings.join("?"), values }),
+  },
 }));
 
 // ── Mock side-effect services ──────────────────────────────────────────────
@@ -307,6 +312,30 @@ describe("POST /api/invites/[token]/accept", () => {
     expect(mockPrisma.brandInvite.updateMany).not.toHaveBeenCalled();
     expect(mockPrisma.brandMembership.upsert).not.toHaveBeenCalled();
     expect(mockCanCreateCampaign).toHaveBeenCalledWith("creator-1");
+  });
+
+  it("a counted (brand-org) create takes the student's deal-cap lock, then checks the cap, then creates, in one transaction", async () => {
+    mockPrisma.campaign.findFirst.mockResolvedValue(null);
+    mockPrisma.campaign.create.mockResolvedValue({ id: "new-camp" });
+    const order: string[] = [];
+    mockPrisma.$executeRaw.mockImplementationOnce(async (sql: unknown) => {
+      order.push(`lock:${(sql as { values: unknown[] }).values.join(",")}`);
+      return 1;
+    });
+    mockCanCreateCampaign.mockImplementationOnce(async () => {
+      order.push("cap");
+      return { allowed: true };
+    });
+    mockPrisma.campaign.create.mockImplementationOnce(async () => {
+      order.push("create");
+      return { id: "new-camp" };
+    });
+
+    const res = await POST(postReq(), ctx("tok_valid_abcd"));
+
+    expect(res.status).toBe(200);
+    expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(order).toEqual(["lock:deal-create:creator-1", "cap", "create"]);
   });
 
   it("does NOT cap-check when re-linking an existing ACTIVE same-name campaign", async () => {

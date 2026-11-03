@@ -35,7 +35,7 @@ import { Badge } from "@/components/shadcn/badge";
 import { SelectField } from "@/components/ui/SelectField";
 import { DealOptionRow, NO_DEAL_LABEL } from "@/components/posts/composer/DealOptionRow";
 import { motion } from "framer-motion";
-import { Instagram, Trash2, ShieldAlert, RefreshCw, FolderOpen, Link2, Pencil, ChevronDown } from "lucide-react";
+import { Instagram, Trash2, ShieldAlert, RefreshCw, FolderOpen, Link2, Pencil, ChevronDown, LogIn } from "lucide-react";
 import { FacebookIcon, SnapchatIcon, TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
 import {
   DropdownMenu,
@@ -81,7 +81,14 @@ import {
 } from "@/lib/community/platform-labels";
 import { TikTokBusinessReconnectNotice } from "@/components/accounts/TikTokBusinessReconnectNotice";
 import { BoostEndedNotice } from "@/components/campaigns/BoostEndedNotice";
-import { isPartnerRailAccount } from "@/lib/connected-account/rails";
+import {
+  isPartnerRailAccount,
+  isTrackingOnlyAccount,
+} from "@/lib/connected-account/rails";
+import {
+  TrackingOnlyBadge,
+  TrackingOnlyNote,
+} from "@/components/accounts/TrackingOnly";
 
 /**
  * Post-For-Me connect-failure copy — platform + detail-slug aware.
@@ -181,9 +188,19 @@ interface ConnectedAccount {
   platform: string;
   username: string;
   platformUserId: string;
-  provider: "META_DIRECT" | "TIKTOK_DIRECT" | "YOUTUBE_DIRECT" | "POST_FOR_ME" | "PARTNER";
+  provider:
+    | "META_DIRECT"
+    | "TIKTOK_DIRECT"
+    | "YOUTUBE_DIRECT"
+    | "POST_FOR_ME"
+    | "PARTNER"
+    | "PUBLIC_HANDLE";
   /** Server-authored: provider === "PARTNER". Never derived from accessToken. */
   partnerManaged?: boolean;
+  /** Server-authored (GET /api/accounts): added by username, provider
+   * PUBLIC_HANDLE. Ripple reads it; posting needs the student's own login.
+   * Optional so an older payload falls back to the provider string. */
+  trackingOnly?: boolean;
   tokenExpiresAt: string | null;
   createdAt: string;
   tokenExpired: boolean;
@@ -235,14 +252,30 @@ function isPartnerManagedAccount(account: { provider?: string }): boolean {
   return isPartnerRailAccount(account);
 }
 
+/** Added by username (display only — the server flag, else the provider). */
+function isTrackingOnly(account: {
+  provider?: string;
+  trackingOnly?: boolean;
+}): boolean {
+  return account.trackingOnly ?? isTrackingOnlyAccount(account);
+}
+
 export function shouldShowReconnectButton(
   account: Pick<ConnectedAccount, "tokenExpired"> &
-    Partial<Pick<ConnectedAccount, "provider" | "needsTikTokBusinessReconnect">>,
+    Partial<
+      Pick<
+        ConnectedAccount,
+        "provider" | "needsTikTokBusinessReconnect" | "trackingOnly"
+      >
+    >,
 ): boolean {
   // A PARTNER handle has no creator-held credential at all — the Ripple
   // partner attaches and runs it. Telling the creator to "reconnect" one is a
   // permanent, unactionable banner. Never offer it.
   if (isPartnerManagedAccount(account)) return false;
+  // A tracking-only handle never held a credential either. Its card offers
+  // "Log in" (a first login, not a repair), never "Reconnect".
+  if (isTrackingOnly(account)) return false;
   // Reason 1: the stored credential is dead (lib/accounts/token-expired.ts).
   // There used to be another, `needsProviderReconnect`, meaning "stored
   // against an aggregator other than the default one" — but publishing routes
@@ -956,10 +989,14 @@ export function AccountsContent({
           (a) => a.platform.toUpperCase() === P && !before.has(a.id),
         );
         // Fall back to any account of this platform if we can't spot a
-        // brand-new id (e.g. reconnect of an existing row).
+        // brand-new id (e.g. reconnect of an existing row). Never a
+        // tracking-only row: it was there before the "Log in" click, so
+        // matching it would end the wait before the login row lands.
         newId =
           fresh?.id ??
-          data.find((a) => a.platform.toUpperCase() === P)?.id ??
+          data.find(
+            (a) => a.platform.toUpperCase() === P && !isTrackingOnly(a),
+          )?.id ??
           null;
         if (!newId) {
           await new Promise((r) => setTimeout(r, CONNECT_POLL_INTERVAL_MS));
@@ -1083,14 +1120,19 @@ export function AccountsContent({
     }
   };
 
-  const handleDelete = async (id: string) => {
-    if (!confirm("Are you sure you want to disconnect this account?")) return;
+  const handleDelete = async (id: string, trackingOnly = false) => {
+    // A tracking-only row is a soft disconnect on the server: Ripple stops
+    // reading it and keeps the views it already has.
+    const question = trackingOnly
+      ? "Stop tracking this account? The views Ripple already has stay."
+      : "Are you sure you want to disconnect this account?";
+    if (!confirm(question)) return;
     setIsDeleting(id);
     try {
       const res = await fetch(`/api/accounts/${id}`, { method: "DELETE" });
       if (res.ok) {
         setAccounts((prev) => prev.filter((a) => a.id !== id));
-        toast.success("Account disconnected");
+        toast.success(trackingOnly ? "Account removed" : "Account disconnected");
       } else {
         const d = await res.json().catch(() => ({}));
         toast.error(d.error || "Failed to disconnect account");
@@ -1486,6 +1528,7 @@ export function AccountsContent({
                   );
                   const canRename =
                     platform === "TIKTOK" && account.provider === "POST_FOR_ME";
+                  const tracking = isTrackingOnly(account);
                   return (
                     <>
                       {/* ONE identity block. This card used to carry TWO: a
@@ -1534,7 +1577,10 @@ export function AccountsContent({
                           </div>
                         )}
 
-                        <div className="min-w-[9rem] flex-1">
+                        {/* Content-sized, not a fixed floor: a short handle
+                            keeps its badge on the same line, and only a long
+                            one wraps the badge under it. */}
+                        <div className="min-w-0 flex-1">
                           <div className="flex min-w-0 items-center gap-1">
                             {/* ONE line with an ellipsis. `break-all` split
                                 real handles mid-word ("@writi" / "ngwi…"),
@@ -1583,6 +1629,9 @@ export function AccountsContent({
                             reconnect belongs in shouldShowReconnectButton,
                             where both halves read it. */}
                         <div className="ml-auto flex shrink-0 flex-col items-end gap-1">
+                          {/* Added by username: never expired, never
+                              Reconnect, never "Active" (it cannot post). */}
+                          {tracking && <TrackingOnlyBadge />}
                           {shouldShowReconnectButton(account) && (
                             /* The pulse is gone: a badge that throbs is
                                decoration, and the word plus the danger plate
@@ -1615,6 +1664,7 @@ export function AccountsContent({
                             </Badge>
                           )}
                           {!isPartnerManagedAccount(account) &&
+                            !tracking &&
                             !shouldShowReconnectButton(account) &&
                             account.tokenExpiresInDays !== null &&
                             account.tokenExpiresInDays < 7 &&
@@ -1630,6 +1680,7 @@ export function AccountsContent({
                               </Badge>
                             )}
                           {!isPartnerManagedAccount(account) &&
+                            !tracking &&
                             !shouldShowReconnectButton(account) &&
                             (account.tokenExpiresInDays === null ||
                               account.tokenExpiresInDays >= 7 ||
@@ -1673,6 +1724,9 @@ export function AccountsContent({
                           Linked to FB Page: {account.fbPageName}
                         </p>
                       )}
+
+                      {/* The card footer carries the Log in button. */}
+                      {tracking && <TrackingOnlyNote className="mt-3" />}
                     </>
                   );
                 })()}
@@ -1804,7 +1858,8 @@ export function AccountsContent({
                 )}
                 <div className="mt-4 flex flex-col gap-2 border-t border-themed pt-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
                   <span className="min-w-0 truncate text-label text-themed-dim">
-                    Connected {format(new Date(account.createdAt), "MMM d")}
+                    {isTrackingOnly(account) ? "Added" : "Connected"}{" "}
+                    {format(new Date(account.createdAt), "MMM d")}
                   </span>
                   {/* Reconnect and Disconnect, not one OR the other.
                       This used to be a strict ternary, so an account flagged
@@ -1847,6 +1902,27 @@ export function AccountsContent({
                         Reconnect
                       </Button>
                     )}
+                    {isTrackingOnly(account) && (
+                      /* The normal connect flow for this platform, carrying
+                         the account's UGC deal like Reconnect does. Once the
+                         student logs in, the login row takes over this card. */
+                      <Button
+                        size="sm"
+                        className="w-full shrink-0 sm:w-auto"
+                        onClick={() => {
+                          connectCampaignIdRef.current = account.campaignId;
+                          startConnect(
+                            account.platform.toLowerCase() as
+                              | "instagram"
+                              | "tiktok"
+                              | "youtube",
+                          );
+                        }}
+                      >
+                        <LogIn className="w-4 h-4 mr-1.5" />
+                        Log in
+                      </Button>
+                    )}
                     {/* Destructive, but not loud: a ghost plate with danger
                         ink rather than a second filled button competing with
                         Reconnect (spec §6). The colour is an inline style so
@@ -1857,11 +1933,13 @@ export function AccountsContent({
                       size="sm"
                       style={{ color: "var(--color-danger)" }}
                       className="w-full shrink-0 sm:w-auto"
-                      onClick={() => handleDelete(account.id)}
+                      onClick={() =>
+                        handleDelete(account.id, isTrackingOnly(account))
+                      }
                       isLoading={isDeleting === account.id}
                     >
                       <Trash2 className="w-4 h-4 mr-1.5" />
-                      Disconnect
+                      {isTrackingOnly(account) ? "Remove" : "Disconnect"}
                     </Button>
                   </div>
                   )}

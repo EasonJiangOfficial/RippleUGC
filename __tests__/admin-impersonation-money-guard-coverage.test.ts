@@ -358,6 +358,40 @@ describe("every money-writing route calls guardAdminImpersonation()", () => {
   });
 });
 
+/**
+ * Helpers that WRITE a UGC deal's pay fields for the verb that calls them, so
+ * part one's Prisma-payload check cannot see the write. The student's own PATCH
+ * and a community coach's PATCH (owner 2026-11-03: the coach edits the
+ * student's pay) both reach the money columns only through these.
+ */
+const PAY_WRITE_HELPERS: Record<string, string> = {
+  applyCreatorDealPatch:
+    "lib/campaigns/deal-write.ts — THE write path for every pay field of a creator's own UGC deal",
+  applyMemberDealEdit:
+    "lib/org/member-deal-edit.ts — a community coach's edit of a student's deal, pay included; calls applyCreatorDealPatch",
+};
+
+describe("every route that writes deal pay through a helper calls guardAdminImpersonation()", () => {
+  const doors: Array<{ door: string; guarded: boolean }> = [];
+  for (const file of ROUTE_FILES) {
+    const src = stripComments(readFileSync(file, "utf8"));
+    for (const [verb, body] of Object.entries(extractVerbBodies(src))) {
+      if (!Object.keys(PAY_WRITE_HELPERS).some((name) => new RegExp(`\\b${name}\\s*\\(`).test(body))) continue;
+      doors.push({ door: `${rel(file)} ${verb}`, guarded: body.includes("guardAdminImpersonation()") });
+    }
+  }
+
+  it("found the student's and the coach's deal PATCH (guards the guard)", () => {
+    const seen = doors.map((d) => d.door);
+    expect(seen).toContain("app/api/campaigns/[id]/route.ts PATCH");
+    expect(seen).toContain("app/api/org/members/[creatorId]/deals/[campaignId]/route.ts PATCH");
+  });
+
+  it("no pay-writing door is reachable in an admin act-as session", () => {
+    expect(doors.filter((d) => !d.guarded).map((d) => d.door)).toEqual([]);
+  });
+});
+
 /* ═══════════════════════════════════════════════════════════════════════════
  * PART TWO — THE DOORS THAT SPEND THROUGH A HELPER (QA cluster C4).
  *

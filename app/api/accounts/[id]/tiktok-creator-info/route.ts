@@ -24,7 +24,12 @@ import {
   AGGREGATOR_TIKTOK_PRIVACY_OPTIONS,
   PARTNER_TIKTOK_PRIVACY_OPTIONS,
 } from "@/lib/providers/placeholder-token";
-import { isPartnerRailAccount } from "@/lib/connected-account/rails";
+import {
+  isPartnerRailAccount,
+  isTrackingOnlyAccount,
+  trackingOnlyPostingMessage,
+  TRACKING_ONLY_CODE,
+} from "@/lib/connected-account/rails";
 
 const TIKTOK_CREATOR_INFO_URL =
   "https://open.tiktokapis.com/v2/post/publish/creator_info/query/";
@@ -126,6 +131,21 @@ export async function GET(
       stitchDisabled: false,
       maxVideoPostDurationSec: null,
     });
+  }
+
+  // ─── TRACKING ONLY: ADDED BY USERNAME, NO LOGIN YET ──────────────────────
+  // Ripple reads this account and can never post to it, so there are no
+  // posting settings to fetch. The way forward is the student's own login,
+  // never "reconnect" (it was never connected by login).
+  if (isTrackingOnlyAccount(account)) {
+    return NextResponse.json(
+      {
+        error: trackingOnlyPostingMessage([account.username]),
+        code: TRACKING_ONLY_CODE,
+        trackingOnly: true,
+      },
+      { status: 409 },
+    );
   }
 
   if (!account.accessToken) {

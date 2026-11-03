@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { ShieldAlert } from "lucide-react";
 import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
+import { formatHandle, platformDisplayName } from "@/lib/platform-display";
 import { InlineReconnectButton, toReconnectPlatform } from "@/components/accounts/InlineReconnectButton";
 import {
   postNeedsAccountReconnect,
@@ -30,13 +31,15 @@ function Notice({
   title,
   body,
   action,
+  testId,
 }: {
   title: React.ReactNode;
   body: React.ReactNode;
   action: React.ReactNode;
+  testId?: string;
 }) {
   return (
-    <div className="rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-4 py-3">
+    <div data-testid={testId} className="rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-4 py-3">
       <div className="flex items-start gap-3">
         <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-warning)]" />
         <div className="min-w-0 flex-1">
@@ -164,5 +167,67 @@ export function AccountReconnectBanner({
         />
       )}
     </div>
+  );
+}
+
+/** "@a and @b", "@a, @b and @c", or "@a, @b, @c and 2 more": the student sees which. */
+function nameHandles(handles: readonly string[]): string {
+  const NAMED = 3;
+  if (handles.length > NAMED) {
+    return `${handles.slice(0, NAMED).join(", ")} and ${handles.length - NAMED} more`;
+  }
+  return `${handles.slice(0, -1).join(", ")} and ${handles[handles.length - 1]}`;
+}
+
+/**
+ * Owner, 2026-11-03: *"if they want to post tell them to connect their
+ * accounts again to post"*.
+ *
+ * A tracking-only account (added by username) is hidden from every posting
+ * picker, so without this the picker is shorter, or empty, with no reason
+ * given. Same shell as the reconnect notice above: it is the same class of
+ * fact, "this account cannot publish until you log in to it".
+ *
+ * `onConnect` opens the Accounts surface in place (the composer's modal) so
+ * the post being written survives. Without it the link navigates.
+ */
+export function TrackingOnlyNotice({
+  accounts,
+  onConnect,
+}: {
+  accounts: ReadonlyArray<{ readonly id: string; readonly username: string | null; readonly platform?: string | null }>;
+  onConnect?: () => void;
+}) {
+  if (accounts.length === 0) return null;
+  const one = accounts.length === 1;
+  // "@maya on TikTok": one handle is often the same on two platforms.
+  const label = (a: (typeof accounts)[number]) =>
+    a.platform ? `${formatHandle(a.username)} on ${platformDisplayName(a.platform)}` : formatHandle(a.username);
+  return (
+    <Notice
+      testId="tracking-only-notice"
+      title={
+        one
+          ? `${label(accounts[0])} is tracking only.`
+          : `${nameHandles(accounts.map(label))} are tracking only.`
+      }
+      body={one ? "Connect it again to post from Ripple." : "Connect them again to post from Ripple."}
+      action={
+        <Link
+          href={ACCOUNTS_SURFACE_PATH}
+          onClick={
+            onConnect
+              ? (e) => {
+                  e.preventDefault();
+                  onConnect();
+                }
+              : undefined
+          }
+          className={NOTICE_ACTION_CLASS}
+        >
+          Connect accounts →
+        </Link>
+      }
+    />
   );
 }

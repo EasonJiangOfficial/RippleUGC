@@ -9,10 +9,14 @@
  * sibling dynamic folders ([id] and [creatorId]) resolving the same URL.
  *
  * COMMUNITY LENS (vs the brand creator-detail route):
- *  - MONEY-FREE. This route NEVER computes or returns earnings/payment/payout
- *    data. It is the metrics-only "layer above brands" view: videos, views,
- *    per-platform splits, connected accounts/platforms, top videos, latest
- *    posts, and the brands/campaigns the member is in — no dollars anywhere.
+ *  - MONEY-FREE, WITH ONE OWNER OVERRIDE. This route NEVER computes or
+ *    returns earnings/payment/payout data. It is the metrics-only "layer above
+ *    brands" view: videos, views, per-platform splits, connected
+ *    accounts/platforms, top videos, latest posts, and the brands/campaigns the
+ *    member is in. The ONE exception is `dealTerms` (owner, 2026-11-03: the
+ *    coach edits the student's personal UGC deals, pay included): each deal
+ *    carries its own pay SETTINGS (rates, tiers), never an earning, payment or
+ *    payout. Every other key stays money-free.
  *  - COMMUNITY-SCOPED. Stats aggregate the member's activity across ALL their
  *    connected accounts / campaigns / brands (keyed on their `userId`), NOT a
  *    single `campaign.brandId`. This mirrors `app/api/community/creators` and
@@ -49,7 +53,8 @@ import type { DashboardPlatform } from "@/lib/community/dashboard-types";
 import { routeHandler } from "@/lib/api/json-boundary";
 import { loadCreatorNowFacts } from "@/lib/org/creator-now";
 import { TRACKER_MEMBERSHIP_SELECT } from "@/lib/org/tracker";
-import { coachEditableDeals } from "@/lib/org/member-deal-edit";
+import { coachArchivedDeals, coachEditableDeals } from "@/lib/org/member-deal-edit";
+import { toStudentAccounts } from "@/lib/org/member-account-edit";
 
 interface ViewsOverTimeEntry {
   date: string; // YYYY-MM-DD (UTC)
@@ -155,6 +160,8 @@ export async function GET(
         platformUserId: true,
         campaignId: true,
         needsReauthAt: true,
+        // Not a secret: only tells a tracking-only row (studentAccounts.kind).
+        provider: true,
         campaign: { select: { id: true, name: true } },
       },
     }),
@@ -283,21 +290,12 @@ export async function GET(
   // handle) — the stored username 404s for YT/TikTok on its own.
   const accountProfileUrls = await buildProfileUrlMap(connectedAccounts);
 
-  // Distinct campaigns this member's live accounts are attached to — feeds
-  // the Top Videos / Latest Posts campaign filter on the detail page.
-  const campaignOptions = Array.from(
-    new Map(
-      connectedAccounts
-        .filter((a) => a.campaign)
-        .map((a) => [a.campaign!.id, { id: a.campaign!.id, name: a.campaign!.name }]),
-    ).values(),
-  ).sort((a, b) => a.name.localeCompare(b.name));
-
   // "Now" facts (status, tracker, day N, roadmap, MEMBER check-in, 7d videos),
-  // and the deals this coach may edit (lib/org/member-deal-edit.ts: name,
-  // description, posts per day; money-free). `campaignOptions` stays the
-  // filter set; `dealTerms` is the editable subset of it.
-  const [nowFacts, dealTerms] = await Promise.all([
+  // and the deals this coach may edit (lib/org/member-deal-edit.ts: every
+  // field the student edits, pay included; no account needed on the deal),
+  // plus the archived ones, listed for restore.
+  const dealGate = { orgId: communityId, orgKind: "COMMUNITY" as const };
+  const [nowFacts, dealTerms, archivedDeals] = await Promise.all([
     loadCreatorNowFacts({
       orgId: communityId,
       creatorId,
@@ -305,8 +303,21 @@ export async function GET(
       orgKind: "COMMUNITY",
       now,
     }),
-    coachEditableDeals({ orgId: communityId, orgKind: "COMMUNITY" }, creatorId),
+    coachEditableDeals(dealGate, creatorId),
+    coachArchivedDeals(dealGate, creatorId),
   ]);
+
+  // The deal chips and the Top Videos / Latest Posts filter: every deal this
+  // member's live accounts are attached to, PLUS every coach-editable deal, so
+  // a deal with no account yet (one the coach just added) still gets a chip.
+  const campaignOptions = Array.from(
+    new Map(
+      [
+        ...connectedAccounts.flatMap((a) => (a.campaign ? [a.campaign] : [])),
+        ...dealTerms,
+      ].map((d) => [d.id, { id: d.id, name: d.name }]),
+    ).values(),
+  ).sort((a, b) => a.name.localeCompare(b.name));
   const reauthHandles = new Set(
     connectedAccounts
       .filter((a) => a.needsReauthAt)
@@ -359,6 +370,10 @@ export async function GET(
     topVideos,
     campaignOptions,
     dealTerms,
+    archivedDeals,
+    // Every live account of the student (legacy partner rows aside), for the
+    // coach's assign / remove controls. No token or lifecycle column.
+    studentAccounts: toStudentAccounts(connectedAccounts),
   });
 }
 

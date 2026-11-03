@@ -226,6 +226,11 @@ export const CRON_REGISTRY = {
     "role": "enrich",
     "maxGapMs": 10800000
   },
+  "public-handle-feed-refresh": {
+    "schedule": "*/30 * * * *",
+    "role": "enrich",
+    "maxGapMs": 5400000
+  },
   "auto-refresh-views": {
     "schedule": "0 * * * *",
     "role": "enrich",

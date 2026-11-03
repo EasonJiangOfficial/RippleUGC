@@ -77,6 +77,7 @@ vi.mock("@/components/org/CreatorVideosCard", async () => {
 });
 
 import CommunityCreatorDetailPage from "@/app/community/creators/[id]/page";
+import { coachDeal } from "@/components/org/__tests__/coach-fixtures";
 
 const CREATOR_ID = "member-1";
 const DETAIL_URL = `/api/community/creators/${CREATOR_ID}`;
@@ -163,7 +164,7 @@ beforeEach(() => {
 describe("CommunityCreatorDetailPage — a deal edit", () => {
   it("a save refetches the payload and remounts the calendar", async () => {
     const V1 = "2026-10-27T10:00:00.000Z";
-    const terms = { id: "camp-c", name: "Community Program", description: null, dailyVideos: 1, updatedAt: V1 };
+    const terms = coachDeal({ id: "camp-c", name: "Community Program", dailyVideos: 1, updatedAt: V1 });
     const calls: { url: string; method: string }[] = [];
     vi.stubGlobal(
       "fetch",
@@ -185,14 +186,49 @@ describe("CommunityCreatorDetailPage — a deal edit", () => {
     const chip = await screen.findByRole("button", { name: "Edit Community Program" });
     expect(state.calendarMounts).toBe(1);
     fireEvent.click(chip);
-    const dialog = await screen.findByRole("dialog");
-    fireEvent.click(within(dialog).getByRole("button", { name: "More posts per day" }));
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    const dialog = await screen.findByRole("dialog", { name: "Community Program" });
+    const target = within(dialog).getByTestId("budget-target-card");
+    fireEvent.click(within(target).getByRole("button", { name: "Edit" }));
+    fireEvent.change(within(target).getByLabelText("Posting target"), { target: { value: "2" } });
+    fireEvent.click(within(target).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(calls.filter((c) => c.method === "GET" && c.url === DETAIL_URL)).toHaveLength(2));
     expect(calls.find((c) => c.method === "PATCH")!.url).toBe(
       `/api/org/members/${CREATOR_ID}/deals/camp-c?orgKind=community`,
     );
     await waitFor(() => expect(state.calendarMounts).toBe(2));
+  });
+
+  // 2026-11-03: a coach adds a student's account by username. An account
+  // write refetches the payload but leaves the calendar alone.
+  it("adding an account by username refetches the payload, not the calendar", async () => {
+    const calls: { url: string; method: string }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        calls.push({ url, method });
+        if (method === "GET" && url === DETAIL_URL) {
+          return new Response(JSON.stringify({ ...detailPayload(), dealTerms: [], studentAccounts: [] }));
+        }
+        if (url.startsWith("/api/org/member-statuses")) return new Response(JSON.stringify({ statuses: [] }));
+        if (method === "POST") {
+          return new Response(
+            JSON.stringify({ account: { id: "a1", platform: "INSTAGRAM", username: "riley.ugc", kind: "TRACKING", campaignId: null } }),
+            { status: 201 },
+          );
+        }
+        return new Response("{}", { status: 500 });
+      }),
+    );
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Manage accounts" }));
+    const panel = await screen.findByRole("dialog", { name: "Accounts" });
+    fireEvent.change(within(panel).getByLabelText("Username"), { target: { value: "riley.ugc" } });
+    fireEvent.click(within(panel).getByRole("button", { name: "Add account" }));
+    await waitFor(() => expect(calls.filter((c) => c.method === "GET" && c.url === DETAIL_URL)).toHaveLength(2));
+    expect(calls.find((c) => c.method === "POST")!.url).toBe(`/api/org/members/${CREATOR_ID}/accounts?orgKind=community`);
+    expect(state.calendarMounts).toBe(1);
   });
 
   it("View-as: the deal chip is not a button", async () => {

@@ -45,6 +45,7 @@ import {
   TikTokIcon,
   YouTubeIcon,
 } from "@/components/ui/PlatformIcon";
+import { TrackingOnlyNotice } from "@/components/posts/AccountReconnectBanner";
 import type { ComposerAccount } from "@/components/posts/composer/NewVideoComposer";
 
 /**
@@ -84,6 +85,7 @@ export function PlatformsStep({
   emptyNote,
   emptyNoteConnect = false,
   staleAccounts = EMPTY_ACCOUNTS,
+  trackingAccounts = EMPTY_ACCOUNTS,
   accountIds,
   onToggleAccount,
   onConnectAccounts,
@@ -130,6 +132,11 @@ export function PlatformsStep({
    * shared.
    */
   readonly staleAccounts?: ReadonlyArray<ComposerAccount>;
+  /**
+   * Added by username: never a target, so never in `accounts`. Named in a
+   * notice instead, which REPLACES the empty state when nothing else can post.
+   */
+  readonly trackingAccounts?: ReadonlyArray<ComposerAccount>;
   readonly accountIds: ReadonlyArray<string>;
   readonly onToggleAccount: (id: string) => void;
   readonly onConnectAccounts: () => void;
@@ -168,7 +175,7 @@ export function PlatformsStep({
       {/* The campaign picker used to live here. It is step ① now (owner,
           2026-08-02) — by the time this screen renders the flow is already
           scoped, so this step is purely "which accounts". */}
-      {pickable.length === 0 ? (
+      {pickable.length === 0 && trackingAccounts.length > 0 ? null : pickable.length === 0 ? (
         <div className="rounded-xl border border-dashed border-themed px-4 py-8 text-center">
           <p className="text-body-sm text-themed-muted">
             {/* ⛳ "NO DEAL PICKED" IS A DIFFERENT FACT from "no accounts", and
@@ -254,10 +261,12 @@ export function PlatformsStep({
         </div>
       )}
 
+      <TrackingOnlyNotice accounts={trackingAccounts} onConnect={onConnectAccounts} />
+
       {/* Dead accounts, shown rather than hidden. Disabled, so they cannot
           become a publishing target, but named — "my account disappeared" is
           a worse failure than "my account says why it is unavailable". */}
-      {pickable.length > 0 && staleAccounts.length > 0 && (
+      {(pickable.length > 0 || trackingAccounts.length > 0) && staleAccounts.length > 0 && (
         <div className="space-y-2">
           {staleAccounts.map((a) => (
             <div

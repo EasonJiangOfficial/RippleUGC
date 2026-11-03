@@ -275,6 +275,41 @@ describe("ensureDailyRows", () => {
     expect(mocks.prisma.scheduledPost.createMany).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["ONLY a tracking-only account (added by username) generates ZERO rows", "", false],
+    // The control: same setup with a login account DOES generate rows, so the
+    // zero above is the rail filter's doing and nothing else's.
+    ["a login account generates its rows (control)", "enc:token", true],
+  ])("a deal with %s", async (_label, accessToken, creates) => {
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      { id: "camp-tracked", dailyVideos: 3, createdAt: new Date("2026-06-01T00:00:00Z") },
+    ]);
+    // Room for rows in BOTH cases (today's count, the anti-runaway count), so
+    // only the rail filter can stop the tracking-only case. Reset after.
+    mocks.prisma.scheduledPost.count.mockResolvedValueOnce(0).mockResolvedValueOnce(0);
+    // The double applies the rail filter the engine sends (accessToken not ""),
+    // so dropping it fails the tracking-only case.
+    const accounts = [{ campaignId: "camp-tracked", accessToken }];
+    mocks.prisma.connectedAccount.findMany.mockImplementation(
+      async ({ where }: { where?: { campaignId?: { in?: string[] }; accessToken?: { not?: string } } }) =>
+        accounts
+          .filter((a) => where?.campaignId?.in?.includes(a.campaignId))
+          .filter((a) => !where?.accessToken || a.accessToken !== where.accessToken.not)
+          .map((a) => ({ campaignId: a.campaignId })),
+    );
+
+    await ensureDailyRows({
+      userId: "u-owner",
+      today: "2026-08-09",
+      tzOffsetMinutes: 0,
+    });
+
+    // Unread once-values must not leak into the next test.
+    mocks.prisma.scheduledPost.count.mockReset();
+    if (creates) expect(mocks.prisma.scheduledPost.createMany).toHaveBeenCalledTimes(1);
+    else expect(mocks.prisma.scheduledPost.createMany).not.toHaveBeenCalled();
+  });
+
   it("raising the daily target mid-day tops the day up to the NEW number", async () => {
     // dailyVideos 3 → 5 with three rows already down: two more, and numbered
     // from the unfilled remainder (slots 3 and 4) so they don't clone 09:00.

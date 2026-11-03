@@ -27,7 +27,11 @@ import {
   refuseAdminControlledCampaignWrite,
   adminControlledCampaignWriteResponse,
 } from "@/lib/connected-account/campaign-bind-guard";
-import { sameRailAsWhere } from "@/lib/connected-account/rails";
+import { PARTNER_PROVIDER, sameRailAsWhere } from "@/lib/connected-account/rails";
+import {
+  refusesTrackingOnlyOnBrandDeal,
+  TRACKING_ONLY_BRAND_DEAL_MESSAGE,
+} from "@/lib/connected-account/public-handle";
 import {
   countPendingDealTargets,
   decideCampaignAttach,
@@ -212,6 +216,7 @@ async function postHandler(req: NextRequest, { params }: Params) {
   // Verify campaign belongs to user
   const campaign = await prisma.campaign.findFirst({
     where: { id: campaignId, userId: userId! },
+    include: { brand: { select: { orgType: true } } },
   });
   if (!campaign) {
     return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
@@ -253,6 +258,15 @@ async function postHandler(req: NextRequest, { params }: Params) {
     return NextResponse.json({ error: "Account not found" }, { status: 404 });
   }
 
+  // A username is tracking-only and UNVERIFIED (a coach can add any handle for
+  // a student). It must never be bound to a brand-sponsored deal: the refresh
+  // engine would import that account's posts under the deal with a pay
+  // snapshot, paying for views the student has not proven they own. Fail
+  // closed when the brand's orgType did not load.
+  if (refusesTrackingOnlyOnBrandDeal(account, campaign)) {
+    return NextResponse.json({ error: TRACKING_ONLY_BRAND_DEAL_MESSAGE }, { status: 403 });
+  }
+
   // ─── BOTH ENDS OF THE MOVE, ONE QUESTION ──────────────────────────────────
   // A target-only check is half a check: an account currently bound to a
   // BOOSTED campaign could be moved OFF it onto a NORMAL one and a target-only
@@ -290,8 +304,11 @@ async function postHandler(req: NextRequest, { params }: Params) {
     updated = outcome.account;
     detachedId = outcome.detachedId;
   } else {
-    // Creator accounts may share a platform; Facebook Pages retain explicit switching.
-    if (account.provider === "PARTNER" || account.platform === "FACEBOOK") {
+    // Creator accounts may share a platform; Facebook Pages retain explicit
+    // switching. A tracking-only handle (PUBLIC_HANDLE, added by username)
+    // binds like a login account: no slot check, so a deal can hold it beside
+    // the student's own login accounts on the same platform.
+    if (account.provider === PARTNER_PROVIDER || account.platform === "FACEBOOK") {
       // Enforce 1 account per platform per campaign PER RAIL. On a boosted deal the
       // partner's handle and the creator's own OAuth account for the SAME platform
       // are two different slots — that is what lets the deal post both ways. See

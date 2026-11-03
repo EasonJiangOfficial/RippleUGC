@@ -15,6 +15,7 @@ import { toNumOrNull } from "@/lib/money";
 import { checkBudgetCapAlerts } from "@/lib/alerts/budget-cap/check";
 import { resolveViewFreezeDays } from "@/lib/view-freeze";
 import { getSiteSettings } from "@/lib/site-settings";
+import { dropCrossRailCopies } from "@/lib/finances/cross-rail-dedupe";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -96,13 +97,21 @@ export async function GET(_req: NextRequest, { params }: Params) {
     return NextResponse.json({ videos: [], effectiveViewFreezeDays });
   }
 
-  // Get all platform posts for this campaign's accounts
-  const allPosts = await prisma.platformPost.findMany({
+  // Get all platform posts for this campaign's accounts. A clip on both a
+  // tracking-only handle row and the student's login row for the same account
+  // is ONE video: the extra rail copy is dropped (D10, 2026-11-03).
+  const allPosts = dropCrossRailCopies(await prisma.platformPost.findMany({
     where: { connectedAccountId: { in: accountIds } },
     orderBy: { postedAt: "desc" },
     select: {
       id: true,
       platform: true,
+      connectedAccountId: true,
+      permalinkUrl: true,
+      excludeFromEarnings: true,
+      markedIrrelevantAt: true,
+      manualEarningsOverride: true,
+      paymentPerVideoSnapshot: true,
       platformPostId: true,
       caption: true,
       mediaUrl: true,
@@ -118,7 +127,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
         select: { unifiedVideoId: true },
       },
     },
-  });
+  }));
 
   // Group posts by UnifiedVideo ID
   const groupedByUnified = new Map<string, typeof allPosts>();

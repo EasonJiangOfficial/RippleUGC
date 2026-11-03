@@ -20,12 +20,26 @@ const db = vi.hoisted(() => ({
   rows: [] as Row[],
   locks: [] as string[],
   seq: 0,
+  failUpdateMany: false,
 }));
 
 vi.mock("@/lib/prisma", () => {
   const key = (w: { userId: string; platform: string; platformUserId: string }) =>
     (r: Row) =>
       r.userId === w.userId && r.platform === w.platform && r.platformUserId === w.platformUserId;
+  // The where shapes lib/connected-account/public-handle-upgrade.ts sends.
+  type Where = Record<string, unknown>;
+  const matches = (r: Row, where: Where): boolean =>
+    Object.entries(where).every(([k, want]) => {
+      if (k === "OR") return (want as Where[]).some((alt) => matches(r, alt));
+      const have = r[k] ?? null;
+      if (want && typeof want === "object" && !(want instanceof Date)) {
+        const w = want as Where;
+        if ("equals" in w) return String(have).toLowerCase() === String(w.equals).toLowerCase();
+        if ("in" in w) return (w.in as unknown[]).includes(have);
+      }
+      return have === want;
+    });
   const tx = {
     $executeRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
       db.locks.push(strings.join("?") + " | " + values.join(","));
@@ -57,7 +71,17 @@ vi.mock("@/lib/prisma", () => {
         db.rows.push(row);
         return { ...row };
       },
+      findMany: async ({ where }: { where: Where }) =>
+        db.rows.filter((r) => matches(r, where)).map((r) => ({ ...r })),
+      updateMany: async ({ where, data }: { where: Where; data: Record<string, unknown> }) => {
+        if (db.failUpdateMany) throw new Error("write failed");
+        const hit = db.rows.filter((r) => matches(r, where));
+        for (const r of hit) Object.assign(r, data);
+        return { count: hit.length };
+      },
     },
+    // No admin-controlled (boosted) deals in these fixtures.
+    campaign: { findMany: async () => [] },
   };
   return { prisma: { $transaction: async (fn: (t: typeof tx) => unknown) => fn(tx) } };
 });
@@ -103,6 +127,7 @@ beforeEach(() => {
   db.rows = [];
   db.locks = [];
   db.seq = 0;
+  db.failUpdateMany = false;
   vi.stubEnv("ENCRYPTION_KEY", "a".repeat(64));
 });
 
@@ -185,5 +210,84 @@ describe("saveYouTubeDirectConnection", () => {
     expect(db.locks).toHaveLength(1);
     expect(db.locks[0]).toContain("pg_advisory_xact_lock");
     expect(db.locks[0]).toContain(CHANNEL);
+  });
+});
+
+describe("saveYouTubeDirectConnection retires a tracking-only row (D10)", () => {
+  function handleRow(over: Partial<Row> = {}): Row {
+    return {
+      id: "ca_handle",
+      userId: "u1",
+      platform: "YOUTUBE",
+      platformUserId: "handle:mychannel",
+      username: "mychannel",
+      provider: "PUBLIC_HANDLE",
+      accessToken: "",
+      campaignId: "camp_7",
+      disconnectedAt: null,
+      ...over,
+    };
+  }
+
+  it("retires the row for the channel's @handle and moves its UGC deal onto the login row", async () => {
+    db.rows.push(handleRow());
+    const res = await connect({ handle: "@MyChannel" });
+
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    const handle = db.rows.find((r) => r.id === "ca_handle")!;
+    expect(handle.disconnectedAt).toBeInstanceOf(Date);
+    expect(handle.campaignId).toBeNull();
+    expect(db.rows.find((r) => r.id === res.account.id)?.campaignId).toBe("camp_7");
+    // Same transaction, after the channel lock, isolated in a savepoint that
+    // first takes the handle lock a coach add takes.
+    expect(db.locks[0]).toContain("pg_advisory_xact_lock");
+    expect(db.locks.slice(1)).toEqual([
+      "SAVEPOINT retire_public_handle | ",
+      "SELECT pg_advisory_xact_lock(hashtext('public-handle'), hashtext(?)) | YOUTUBE:mychannel",
+      "RELEASE SAVEPOINT retire_public_handle | ",
+    ]);
+  });
+
+  it("keeps the UGC deal the connect picked; the handle row still retires", async () => {
+    db.rows.push(handleRow());
+    const res = await connect({ handle: "@mychannel", campaignId: "camp_9" });
+    expect(res.ok && db.rows.find((r) => r.id === res.account.id)?.campaignId).toBe("camp_9");
+    expect(db.rows.find((r) => r.id === "ca_handle")).toMatchObject({ campaignId: null });
+  });
+
+  it("the channel TITLE never retires a tracking-only row", async () => {
+    db.rows.push(handleRow());
+    await connect({ username: "mychannel" });
+    expect(db.rows.find((r) => r.id === "ca_handle")).toMatchObject({
+      disconnectedAt: null,
+      campaignId: "camp_7",
+    });
+  });
+
+  it("another user's tracking-only row for the same handle is never touched", async () => {
+    db.rows.push(handleRow({ userId: "u2" }));
+    await connect({ handle: "@mychannel" });
+    expect(db.rows.find((r) => r.id === "ca_handle")).toMatchObject({
+      disconnectedAt: null,
+      campaignId: "camp_7",
+    });
+  });
+
+  it("a failed retire never fails the connect", async () => {
+    db.rows.push(handleRow());
+    db.failUpdateMany = true;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const res = await connect({ handle: "@mychannel" });
+
+    expect(res.ok).toBe(true);
+    expect(db.locks.slice(1)).toEqual([
+      "SAVEPOINT retire_public_handle | ",
+      "SELECT pg_advisory_xact_lock(hashtext('public-handle'), hashtext(?)) | YOUTUBE:mychannel",
+      "ROLLBACK TO SAVEPOINT retire_public_handle | ",
+    ]);
+    expect(db.rows.find((r) => r.id === "ca_handle")?.disconnectedAt).toBeNull();
+    warn.mockRestore();
   });
 });

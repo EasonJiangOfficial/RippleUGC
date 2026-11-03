@@ -69,6 +69,7 @@ import { createScheduledPostRows } from "@/lib/scheduling/create";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { loadNewPostRequireApproval } from "@/lib/posts/load-new-post-approval-default";
+import { sameRailWhere } from "@/lib/connected-account/rails";
 
 /**
  * Cap on accumulated EMPTY unfilled drafts (videoId null AND no targets) per
@@ -358,6 +359,9 @@ export async function ensureDailyRows(
             userId,
             disconnectedAt: null,
             campaignId: { in: eligible.map((c) => c.id) },
+            // A tracking-only account (added by username) cannot post, so a
+            // deal holding only those gets no fillable shells either.
+            ...sameRailWhere(true),
           },
           select: { campaignId: true },
           distinct: ["campaignId"],

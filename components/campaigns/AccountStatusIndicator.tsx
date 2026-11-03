@@ -2,7 +2,11 @@
 
 import { ShieldAlert } from "lucide-react";
 import { reconnectBadgeLabel } from "@/lib/posts/needs-reauth";
-import { isPartnerRailAccount } from "@/lib/connected-account/rails";
+import {
+  isPartnerRailAccount,
+  isTrackingOnlyAccount,
+} from "@/lib/connected-account/rails";
+import { TrackingOnlyBadge } from "@/components/accounts/TrackingOnly";
 
 interface AccountStatusIndicatorProps {
   /** Already platform-aware — see app/api/campaigns/[id]/route.ts's
@@ -37,27 +41,39 @@ export function AccountStatusIndicator({
   provider,
   usernameLabel,
 }: AccountStatusIndicatorProps) {
-  // The shared display predicate, not a second literal comparison.
+  // The shared display predicates, not second literal comparisons.
   const partnerManaged = isPartnerRailAccount({ provider });
+  // Added by username: Ripple reads it, nobody posts from it until the student
+  // logs in. It holds no credential, so it can never read as expired either.
+  const trackingOnly = isTrackingOnlyAccount({ provider });
+  const showExpired = expired && !partnerManaged && !trackingOnly;
   return (
-    <div className="flex items-center gap-2">
+    // The dot sits on the FIRST line (7px = half of the 20px line minus half
+    // the dot). The label group wraps, so on a narrow card the chip drops
+    // under the handle instead of cutting the handle to "@maya.cr…".
+    <div className="flex min-w-0 items-start gap-2">
       <div
-        className={`w-1.5 h-1.5 rounded-full ${
-          !partnerManaged && expired
+        className={`mt-[7px] w-1.5 h-1.5 shrink-0 rounded-full ${
+          showExpired
             ? "bg-[var(--color-danger)]"
             : "bg-[var(--color-success)]"
         }`}
       />
-      <span className="text-sm text-themed-muted">{usernameLabel}</span>
-      {/* A PARTNER handle (the retired boosted rail) has no credential of the
-          creator's to expire and no reconnect they could do, so `expired` is
-          never surfaced on one. */}
-      {!partnerManaged && expired && (
-        <div className="flex items-center gap-1 text-xs text-[var(--color-danger)]">
-          <ShieldAlert className="w-3 h-3" />
-          {reconnectBadgeLabel(provider)}
-        </div>
-      )}
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="min-w-0 max-w-full truncate text-sm text-themed-muted" title={usernameLabel}>
+          {usernameLabel}
+        </span>
+        {trackingOnly && <TrackingOnlyBadge />}
+        {/* A PARTNER handle (the retired boosted rail) or a tracking-only
+            handle has no credential of the creator's to expire and no
+            reconnect they could do, so `expired` is never surfaced on one. */}
+        {showExpired && (
+          <div className="flex items-center gap-1 text-xs text-[var(--color-danger)]">
+            <ShieldAlert className="w-3 h-3" />
+            {reconnectBadgeLabel(provider)}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

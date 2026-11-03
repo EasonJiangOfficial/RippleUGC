@@ -1,286 +1,354 @@
 "use client";
 
 /**
- * CreatorDealEditor — a community coach edits one of a member's UGC deals:
- * its name, description and posts per day. Opened from the deal chip in
- * CreatorIdentityBlock; saves through PATCH
- * /api/org/members/[creatorId]/deals/[campaignId] (lib/org/member-deal-edit.ts
- * owns every rule; the limits here only shape the inputs).
+ * CreatorDealEditor — a community coach edits one of a student's UGC deals.
  *
- * A bottom sheet on a phone, a popover anchored under the chip from `sm` up.
- * Portalled to <body>: the chip row scrolls sideways on a phone, and an
- * overflow container would clip anything anchored inside it.
+ * Owner, 2026-11-03: "I want to be able to change whatever for them, add
+ * deals, change info about deals". Opened from the deal chip in
+ * CreatorIdentityBlock, as a slideout titled with the deal's name:
  *
- * Only changed fields are sent, with the version the form was opened on. On a
- * 409 the server's sentence stays on screen and `onReload` refetches the page
- * payload; when a newer version of the deal arrives the form takes its values.
+ *   Details           name, description, color (saved together)
+ *   DealSettingsCard  the SAME card the student sees on their deal page:
+ *                     Revenue Tracking, Hashtags & @mentions, Posting Target,
+ *                     each with its own Edit and Save
+ *   Archive UGC deal  with a confirm (restore lives in the Archived sheet)
+ *
+ * Every save is PATCH /api/org/members/[creatorId]/deals/[campaignId] with
+ * only that section's fields and the version the editor holds
+ * (`expectedUpdatedAt`). A 409 shows "This UGC deal changed since you opened
+ * it." and `onReload` refetches; the newer version replaces the form.
+ *
+ * MONEY: the coach edits the pay terms (owner override, contract D4) but sees
+ * no earnings: this page has no per-video pay data, so the card's earnings
+ * breakdown and income outlook would read $0.00. They are hidden here (see
+ * HIDE_EARNINGS).
  */
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { Minus, Plus, X } from "lucide-react";
+import { useState } from "react";
+import { Handshake } from "lucide-react";
+import { SlideoutPanel } from "@/components/ui/SlideoutPanel";
 import { Button } from "@/components/ui/Button";
-import { useFocusTrap } from "@/lib/use-focus-trap";
-import type { DealTerms } from "@/lib/org/member-deal-edit";
+import { Card } from "@/components/shadcn/card";
+import { ColorPickerPanel } from "@/components/ui/ColorPicker";
+import { DealSettingsCard } from "@/components/campaigns/DealSettingsCard";
+import { DealSectionHeader } from "@/components/campaigns/RevenueTrackingCard";
+import { useToast } from "@/lib/toast-context";
+import { coachRequest, coachUrls, type CoachDeal } from "@/components/org/coach-api";
+import { DAILY_MAX, DAILY_MIN, DEAL_NAME_MAX, FIELD_LABEL } from "@/components/org/CoachDealSheets";
 
-// The server's limits (lib/org/member-deal-edit.ts DEAL_*): that module reads
-// the database, so the browser cannot import it. The server enforces them.
-const NAME_MAX = 80;
 const DESCRIPTION_MAX = 500;
-const DAILY_MIN = 1;
-const DAILY_MAX = 30;
+export const DEAL_CHANGED = "This UGC deal changed since you opened it.";
+/** Said after DEAL_CHANGED: the form now holds the newer values, the edit is gone. */
+export const DEAL_RELOADED = "We loaded the latest version. Make your change again.";
 
-const POPOVER_WIDTH = 352;
-const GUTTER = 16;
-const GAP = 6;
+/**
+ * The card's earnings breakdown and income outlook are the STUDENT's money
+ * view: on this page they would show $0.00 and fetch /api/finances as the
+ * coach. Hide them and let the pay form take the full width.
+ * ponytail: selector-based; a `showEarnings` prop on DealSettingsCard
+ * (components/campaigns, not this unit's) is the real fix.
+ */
+const HIDE_EARNINGS =
+  "[&_[data-testid=revenue-col-summary]]:hidden [&_[data-testid=campaign-income-outlook]]:hidden [&_[data-testid=revenue-col-form]]:col-span-full";
+
+/* The card's own Cancel / Save look (components/campaigns/DealSettingsCard.tsx),
+   so every editor in the slideout shares one button language. */
+const CANCEL_CLS =
+  "text-xs text-themed-dim hover:text-themed-muted border border-themed rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50";
+const SAVE_CLS =
+  "inline-flex items-center gap-1.5 text-xs text-[var(--color-success)] border border-[color-mix(in_srgb,var(--color-success)_30%,transparent)] rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50";
 
 export interface CreatorDealEditorProps {
   creatorId: string;
-  deal: DealTerms;
-  /** The chip that opened the editor: the popover hangs under it from `sm` up. */
-  anchor: HTMLElement | null;
+  /** The deal as the page payload has it now (adopted when a newer version arrives). */
+  deal: CoachDeal;
+  open: boolean;
   onClose: () => void;
-  onSaved: (deal: DealTerms) => void;
-  /** Refetch the page payload (after a 409) so a newer version flows back in. */
+  /** A save landed: the server's new version of the deal. */
+  onSaved: (deal: CoachDeal) => void;
+  /** The deal was archived: the panel is closing. */
+  onArchived: (deal: CoachDeal) => void;
+  /** A 409: refetch the payload so the newer version flows back in. */
   onReload: () => void;
 }
 
-type Draft = { name: string; description: string; dailyVideos: number };
+type Details = { name: string; description: string; color: string };
+const detailsOf = (d: CoachDeal): Details => ({ name: d.name, description: d.description ?? "", color: d.color });
 
-function draftOf(deal: DealTerms): Draft {
-  return { name: deal.name, description: deal.description ?? "", dailyVideos: deal.dailyVideos };
+function payInitial(d: CoachDeal) {
+  return {
+    paymentPerVideo: d.paymentPerVideo,
+    basePayMinViews: d.basePayMinViews,
+    viewBonuses: d.viewBonuses ?? [],
+    viewBonusMode: d.viewBonusMode,
+    cpmRate: d.cpmRate,
+    cpmViewUnit: d.cpmViewUnit,
+    cpmCapViews: d.cpmCapViews,
+    cpmMinViews: d.cpmMinViews,
+    cpmTiers: d.cpmTiers,
+    cpmMode: d.cpmMode,
+    tierEvaluationMode: d.tierEvaluationMode,
+    viewAggregationMode: d.viewAggregationMode,
+    viewFreezeDays: d.viewFreezeDays,
+    retainerEnabled: d.retainerEnabled,
+    retainerAmount: d.retainerAmount,
+    flatRateEnabled: d.flatRateEnabled,
+    flatRateAmount: d.flatRateAmount,
+  };
 }
 
-function clampDaily(n: number): number {
-  return Math.min(DAILY_MAX, Math.max(DAILY_MIN, Math.round(n)));
-}
+const NO_EARNINGS = { base: { count: 0, subtotal: 0 }, tiers: [], cpmTotal: 0 };
 
-/** Fixed-position top/left for the popover, flipped above the chip when it would leave the viewport. */
-function placeUnder(anchor: HTMLElement, height: number): { top: number; left: number } {
-  const r = anchor.getBoundingClientRect();
-  const left = Math.min(Math.max(GUTTER, r.left), window.innerWidth - POPOVER_WIDTH - GUTTER);
-  const below = r.bottom + GAP;
-  const fitsBelow = below + height <= window.innerHeight - GUTTER;
-  const top = fitsBelow ? below : Math.max(GUTTER, r.top - GAP - height);
-  return { top, left: Math.max(GUTTER, left) };
-}
+type Section = "details" | "revenue" | "hashtags" | "target" | "archive";
 
-export function CreatorDealEditor({ creatorId, deal, anchor, onClose, onSaved, onReload }: CreatorDealEditorProps) {
-  const ids = useId();
-  const panelRef = useRef<HTMLDivElement>(null);
-  const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
-  const [draft, setDraft] = useState<Draft>(() => draftOf(deal));
-  const [dailyText, setDailyText] = useState(String(deal.dailyVideos));
-  const [saving, setSaving] = useState(false);
+export function CreatorDealEditor({
+  creatorId,
+  deal,
+  open,
+  onClose,
+  onSaved,
+  onArchived,
+  onReload,
+}: CreatorDealEditorProps) {
+  const toast = useToast();
+  const [current, setCurrent] = useState(deal);
+  const [details, setDetails] = useState<Details>(() => detailsOf(deal));
+  const [editing, setEditing] = useState<Section | null>(null);
+  const [hashtagsDraft, setHashtagsDraft] = useState("");
+  const [targetDraft, setTargetDraft] = useState<number | string>(1);
+  const [saving, setSaving] = useState<Section | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+  const [confirmArchive, setConfirmArchive] = useState(false);
 
-  // A newer version of this deal arrived (the reload after a 409): adopt it
-  // during render, keeping the server's sentence on screen.
-  const [version, setVersion] = useState(deal.updatedAt);
-  if (deal.updatedAt !== version) {
-    setVersion(deal.updatedAt);
-    setDraft(draftOf(deal));
-    setDailyText(String(deal.dailyVideos));
+  // A newer version arrived (the reload after a 409, or another save): adopt
+  // it during render. The refetch after our own save carries the version we
+  // already hold, so an editor the coach opened since stays open.
+  const [seen, setSeen] = useState(deal.updatedAt);
+  if (deal.updatedAt !== seen) {
+    setSeen(deal.updatedAt);
+    if (deal.updatedAt !== current.updatedAt) {
+      setCurrent(deal);
+      setDetails(detailsOf(deal));
+      setEditing(null);
+    }
   }
 
-  useEffect(() => setPortalTarget(document.body), []);
-  useFocusTrap(panelRef, portalTarget !== null);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
-
-  const place = useCallback(() => {
-    if (!anchor || !panelRef.current) return;
-    setPos(placeUnder(anchor, panelRef.current.offsetHeight));
-  }, [anchor]);
-
-  useLayoutEffect(() => {
-    if (!portalTarget) return;
-    place();
-    window.addEventListener("resize", place);
-    window.addEventListener("scroll", place, true);
-    return () => {
-      window.removeEventListener("resize", place);
-      window.removeEventListener("scroll", place, true);
-    };
-  }, [portalTarget, place, error]);
-
-  const name = draft.name.trim();
-  const description = draft.description.trim();
-  const changes: Partial<Record<keyof Draft, string | number | null>> = {};
-  if (name !== deal.name.trim()) changes.name = name;
-  if (description !== (deal.description ?? "").trim()) changes.description = description || null;
-  if (draft.dailyVideos !== deal.dailyVideos) changes.dailyVideos = draft.dailyVideos;
-  const valid = name.length > 0 && name.length <= NAME_MAX && description.length <= DESCRIPTION_MAX;
-  const canSave = valid && Object.keys(changes).length > 0 && !saving;
-
-  const setDaily = (n: number) => {
-    const v = clampDaily(n);
-    setDraft((d) => ({ ...d, dailyVideos: v }));
-    setDailyText(String(v));
-  };
-
-  const save = async () => {
-    if (!canSave) return;
-    setSaving(true);
+  const patch = async (section: Section, fields: Record<string, unknown>) => {
+    setSaving(section);
     setError(null);
-    try {
-      const res = await fetch(
-        `/api/org/members/${encodeURIComponent(creatorId)}/deals/${encodeURIComponent(deal.id)}?orgKind=community`,
-        {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ...changes, expectedUpdatedAt: deal.updatedAt }),
-        },
-      );
-      const body = (await res.json().catch(() => null)) as { deal?: DealTerms; error?: string } | null;
-      if (res.ok && body?.deal) {
-        onSaved(body.deal);
-        return;
-      }
-      setError(typeof body?.error === "string" ? body.error : "Could not save this UGC deal.");
-      if (res.status === 409) onReload();
-    } catch {
-      setError("Could not save this UGC deal.");
-    } finally {
-      setSaving(false);
+    const res = await coachRequest<{ deal?: CoachDeal }>(
+      coachUrls.deal(creatorId, current.id),
+      "PATCH",
+      { ...fields, expectedUpdatedAt: current.updatedAt },
+      (status) => (status === 409 ? DEAL_CHANGED : "Could not save this UGC deal."),
+    );
+    setSaving(null);
+    if (res.ok && res.body.deal) {
+      setCurrent(res.body.deal);
+      setDetails(detailsOf(res.body.deal));
+      setEditing(null);
+      toast.success("UGC deal saved");
+      onSaved(res.body.deal);
+      return;
     }
+    if (!res.ok && res.status === 409) {
+      setError(res.error === DEAL_CHANGED ? `${DEAL_CHANGED} ${DEAL_RELOADED}` : res.error);
+      onReload();
+      return;
+    }
+    setError(res.ok ? "Could not save this UGC deal." : res.error);
   };
 
-  if (!portalTarget) return null;
+  const name = details.name.trim();
+  const description = details.description.trim();
+  const changes: Partial<Details> = {};
+  if (name !== current.name) changes.name = name;
+  if (description !== (current.description ?? "").trim()) changes.description = description;
+  if (details.color.toLowerCase() !== current.color.toLowerCase()) changes.color = details.color;
+  const detailsDirty = Object.keys(changes).length > 0;
+  const detailsValid = name.length > 0 && name.length <= DEAL_NAME_MAX && description.length <= DESCRIPTION_MAX;
 
-  const style = pos
-    ? ({ "--deal-pop-top": `${pos.top}px`, "--deal-pop-left": `${pos.left}px` } as React.CSSProperties)
-    : undefined;
+  const archive = async () => {
+    setSaving("archive");
+    setError(null);
+    const res = await coachRequest(coachUrls.archive(creatorId, current.id), "POST", undefined, "Could not archive this UGC deal.");
+    setSaving(null);
+    if (res.ok) {
+      toast.success("UGC deal archived");
+      onArchived(current);
+      return;
+    }
+    setConfirmArchive(false);
+    setError(res.error);
+  };
 
-  return createPortal(
-    <div className="fixed inset-0 z-50" data-testid="deal-editor">
-      <div aria-hidden className="absolute inset-0 bg-[var(--scrim)] sm:bg-transparent" onClick={onClose} />
-      <div
-        ref={panelRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={`${ids}-title`}
-        style={style}
-        className={`glass-panel overlay-shadow absolute inset-x-0 bottom-0 max-h-[85dvh] overflow-y-auto rounded-b-none p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:bottom-auto sm:right-auto sm:max-h-[calc(100dvh-2rem)] sm:w-[22rem] sm:rounded-b-[var(--radius-card)] sm:pb-4 sm:left-[var(--deal-pop-left)] sm:top-[var(--deal-pop-top)] ${
-          pos ? "" : "sm:invisible"
-        }`}
-      >
-        <form
-          className="space-y-3"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void save();
-          }}
-        >
-          <div className="flex items-center justify-between gap-3">
-            <h2 id={`${ids}-title`} className="text-body-sm font-semibold text-themed">
-              Edit UGC deal
-            </h2>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close"
-              className="-mr-1.5 grid h-7 w-7 place-content-center rounded-control text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <X className="h-4 w-4" aria-hidden />
-            </button>
-          </div>
+  const idPrefix = `deal-${current.id}`;
 
-          <div>
-            <label htmlFor={`${ids}-name`} className="mb-1 block text-label text-themed-muted">
-              Name
-            </label>
-            <input
-              id={`${ids}-name`}
-              value={draft.name}
-              maxLength={NAME_MAX}
-              onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))}
-              className="glass-input h-10 w-full px-3 text-body-sm"
-              aria-invalid={name.length === 0 || undefined}
-            />
-          </div>
+  return (
+    <SlideoutPanel open={open} onClose={onClose} title={current.name} width="max-w-4xl">
+      <div className="space-y-4" data-testid="deal-editor">
+        {error && (
+          <p
+            role="alert"
+            className="rounded-xl border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_8%,transparent)] px-4 py-3 text-body-sm text-[var(--color-danger)]"
+            data-testid="deal-editor-error"
+          >
+            {error}
+          </p>
+        )}
 
-          <div>
-            <label htmlFor={`${ids}-description`} className="mb-1 block text-label text-themed-muted">
-              Description
-            </label>
-            <textarea
-              id={`${ids}-description`}
-              value={draft.description}
-              maxLength={DESCRIPTION_MAX}
-              rows={3}
-              onChange={(e) => setDraft((d) => ({ ...d, description: e.target.value }))}
-              className="glass-input block w-full resize-y px-3 py-2 text-body-sm"
-            />
-          </div>
-
-          <div className="flex items-center justify-between gap-3">
-            <label htmlFor={`${ids}-daily`} className="text-label text-themed-muted">
-              Posts per day
-            </label>
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => setDaily(draft.dailyVideos - 1)}
-                disabled={draft.dailyVideos <= DAILY_MIN}
-                aria-label="Fewer posts per day"
-                className="grid h-9 w-9 place-content-center rounded-control surface-secondary text-themed transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <Minus className="h-4 w-4" aria-hidden />
-              </button>
-              <input
-                id={`${ids}-daily`}
-                type="number"
-                inputMode="numeric"
-                min={DAILY_MIN}
-                max={DAILY_MAX}
-                step={1}
-                value={dailyText}
-                onChange={(e) => {
-                  setDailyText(e.target.value);
-                  const n = Number(e.target.value);
-                  if (e.target.value !== "" && Number.isFinite(n)) {
-                    setDraft((d) => ({ ...d, dailyVideos: clampDaily(n) }));
-                  }
-                }}
-                onBlur={() => setDailyText(String(draft.dailyVideos))}
-                className="glass-input nums h-9 w-14 px-1 text-center text-body-sm [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-              />
-              <button
-                type="button"
-                onClick={() => setDaily(draft.dailyVideos + 1)}
-                disabled={draft.dailyVideos >= DAILY_MAX}
-                aria-label="More posts per day"
-                className="grid h-9 w-9 place-content-center rounded-control surface-secondary text-themed transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <Plus className="h-4 w-4" aria-hidden />
-              </button>
+        <Card className="p-5" data-testid="deal-details-card">
+          <DealSectionHeader icon={<Handshake className="h-4 w-4" />} title="Details" />
+          <form
+            className="mt-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (detailsDirty && detailsValid) void patch("details", changes);
+            }}
+          >
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-[minmax(0,1fr)_auto]">
+              <div className="min-w-0 space-y-3">
+                <div>
+                  <label htmlFor={`${idPrefix}-name`} className={FIELD_LABEL}>
+                    Name
+                  </label>
+                  <input
+                    id={`${idPrefix}-name`}
+                    value={details.name}
+                    maxLength={DEAL_NAME_MAX}
+                    onChange={(e) => setDetails((d) => ({ ...d, name: e.target.value }))}
+                    className="glass-input h-10 w-full px-3 text-body-sm"
+                    aria-invalid={name.length === 0 || undefined}
+                  />
+                </div>
+                <div>
+                  <label htmlFor={`${idPrefix}-description`} className={FIELD_LABEL}>
+                    Description
+                  </label>
+                  <textarea
+                    id={`${idPrefix}-description`}
+                    value={details.description}
+                    maxLength={DESCRIPTION_MAX}
+                    rows={3}
+                    onChange={(e) => setDetails((d) => ({ ...d, description: e.target.value }))}
+                    className="glass-input block w-full resize-y px-3 py-2 text-body-sm"
+                  />
+                </div>
+              </div>
+              <div>
+                <span className={FIELD_LABEL}>Color</span>
+                <ColorPickerPanel
+                  value={details.color}
+                  onChange={(color) => setDetails((d) => ({ ...d, color }))}
+                  disabled={saving === "details"}
+                  idPrefix={`${idPrefix}-color`}
+                />
+              </div>
             </div>
-          </div>
+            {detailsDirty && (
+              <div className="mt-4 flex justify-end gap-2">
+                <button
+                  type="button"
+                  className={CANCEL_CLS}
+                  disabled={saving === "details"}
+                  onClick={() => setDetails(detailsOf(current))}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className={SAVE_CLS} disabled={!detailsValid || saving === "details"}>
+                  {saving === "details" ? "Saving…" : "Save"}
+                </button>
+              </div>
+            )}
+          </form>
+        </Card>
 
-          {error && (
-            <p role="alert" className="text-body-sm text-[var(--color-danger)]" data-testid="deal-editor-error">
-              {error}
-            </p>
+        <div className={HIDE_EARNINGS}>
+          <DealSettingsCard
+            revenue={{
+              campaignId: current.id,
+              brandControlled: false,
+              brandLabel: "",
+              editingRevenue: editing === "revenue",
+              onStartEditing: () => setEditing("revenue"),
+              onCancelEditing: () => setEditing(null),
+              savingRevenue: saving === "revenue",
+              onSubmit: (body) => void patch("revenue", body),
+              payFormKey: `${editing === "revenue" ? "edit" : "view"}:${current.updatedAt}`,
+              payFormInitial: payInitial(current),
+              videoCount: 0,
+              tierSummary: NO_EARNINGS,
+              payPerVideo: current.paymentPerVideo ?? 0,
+              cpmRateVal: current.cpmRate,
+              cpmViewUnitVal: current.cpmViewUnit,
+              grandTotal: 0,
+              retainerPerCycle: 0,
+            }}
+            hashtags={{
+              value: current.defaultHashtags,
+              readOnly: false,
+              editing: editing === "hashtags",
+              saving: saving === "hashtags",
+              draft: hashtagsDraft,
+              onDraftChange: setHashtagsDraft,
+              onStartEditing: () => {
+                setHashtagsDraft(current.defaultHashtags ?? "");
+                setEditing("hashtags");
+              },
+              onCancel: () => setEditing(null),
+              onSave: () => void patch("hashtags", { defaultHashtags: hashtagsDraft.trim() || null }),
+            }}
+            postingTarget={{
+              dailyVideos: current.dailyVideos,
+              readOnly: false,
+              editing: editing === "target",
+              saving: saving === "target",
+              draft: targetDraft,
+              onDraftChange: setTargetDraft,
+              onStartEditing: () => {
+                setTargetDraft(current.dailyVideos);
+                setEditing("target");
+              },
+              onCancel: () => setEditing(null),
+              onSave: () =>
+                void patch("target", {
+                  dailyVideos: Math.min(DAILY_MAX, Math.max(DAILY_MIN, Math.round(Number(targetDraft) || 1))),
+                }),
+            }}
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2 border-t border-themed pt-4">
+          {confirmArchive ? (
+            <>
+              <p className="mr-auto min-w-0 text-body-sm text-themed-muted">
+                Archive this UGC deal? They keep its posts and stats. You can restore it later.
+              </p>
+              <Button type="button" variant="ghost" size="sm" onClick={() => setConfirmArchive(false)}>
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="danger"
+                size="sm"
+                isLoading={saving === "archive"}
+                onClick={() => void archive()}
+              >
+                Archive
+              </Button>
+            </>
+          ) : (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="text-[var(--color-danger)] hover:text-[var(--color-danger)]"
+              onClick={() => setConfirmArchive(true)}
+            >
+              Archive UGC deal
+            </Button>
           )}
-
-          <div className="flex justify-end gap-2 pt-1">
-            <Button type="button" variant="ghost" size="sm" onClick={onClose}>
-              Cancel
-            </Button>
-            <Button type="submit" size="sm" disabled={!canSave} isLoading={saving}>
-              Save
-            </Button>
-          </div>
-        </form>
+        </div>
       </div>
-    </div>,
-    portalTarget,
+    </SlideoutPanel>
   );
 }

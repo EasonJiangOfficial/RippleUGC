@@ -171,7 +171,7 @@ import { getHandoffAccessToken } from "@/lib/sheets/client";
 import { CAMPAIGN_FULFILMENT, boostedDealUncoveredBody } from "@/lib/plan/boosted-campaigns";
 import { loadBoostedDealCoverage } from "@/lib/plan/boosted-coverage";
 import { stampPremiumRail } from "@/lib/plan/publish-routing";
-import { sameRailWhere } from "@/lib/connected-account/rails";
+import { sameRailWhere, trackingOnlyRefusal } from "@/lib/connected-account/rails";
 import { railMismatchRefusal } from "@/lib/connected-account/rail-mismatch";
 
 const patchSchema = z.object({
@@ -3110,7 +3110,7 @@ async function patchHandler(
   const ownedAccountsForRetarget = postToAccountIds
     ? await prisma.connectedAccount.findMany({
         where: { id: { in: postToAccountIds }, userId: userId! },
-        select: { id: true, platform: true, username: true },
+        select: { id: true, platform: true, username: true, provider: true },
       })
     : null;
   if (
@@ -3509,12 +3509,12 @@ async function patchHandler(
     );
     if (onRailIds.size !== ownedAccountsForRetarget.length) {
       // MIXED refuses whole — silently dropping the off-rail half would
-      // publish to fewer places than the creator chose.
+      // publish to fewer places than the creator chose. A tracking-only
+      // target (added by username) gets its own sentence.
+      const offRail = ownedAccountsForRetarget.filter((a) => !onRailIds.has(a.id));
       return NextResponse.json(
-        railMismatchRefusal(
-          effectivePremiumRail,
-          ownedAccountsForRetarget.filter((a) => !onRailIds.has(a.id)),
-        ),
+        trackingOnlyRefusal(offRail) ??
+          railMismatchRefusal(effectivePremiumRail, offRail),
         { status: 400 },
       );
     }

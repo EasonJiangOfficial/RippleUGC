@@ -5,13 +5,13 @@
 import { loadBoostEndedIds } from "@/lib/campaign/boost-ended";
 import { boostedUncoveredReason, loadBoostedCoverageForUser } from "@/lib/plan/boosted-coverage";
 import { NextRequest, NextResponse } from "next/server";
-import { countHashtags, MAX_HASHTAGS } from "@/lib/hashtags";
-import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { resolveActingUserId } from "@/lib/community";
 import { filterSessionControlledCampaigns } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
-import { canCreateCampaign, incrementCampaignUsage } from "@/lib/plan";
+import { incrementCampaignUsage } from "@/lib/plan";
+import { dealCreateSchema } from "@/lib/campaigns/deal-fields";
+import { createCreatorDeal } from "@/lib/campaigns/deal-write";
 import { requireNonEmptyString } from "@/lib/guards";
 import { toNumOrNull } from "@/lib/money";
 import { resolveDisplayImage } from "@/lib/resolve-image";
@@ -27,18 +27,9 @@ import { isAccountTokenExpired } from "@/lib/accounts/token-expired";
 import { partnerInstagramFacebookDefault } from "@/lib/connected-account/boosted-facebook-crosspost";
 import { loadSwelloTikTokDefaultsAvailability, loadSwelloYouTubeDefaultsAvailability, loadSwelloInstagramAvailability, loadSwelloLinkStates } from "@/lib/swello/account-capability";
 
-const createSchema = z.object({
-  name: z.string().min(1).max(80),
-  description: z.string().max(500).optional(),
-  color: z
-    .string()
-    .regex(/^#[0-9a-fA-F]{6}$/, "Must be a valid hex color")
-    .optional(),
-  defaultHashtags: z.string().max(2200).optional().refine(
-    (val) => !val || countHashtags(val) <= MAX_HASHTAGS,
-    { message: "Maximum 5 hashtags allowed" }
-  ),
-});
+// POST never took a posting target: the body stays exactly its four fields
+// (name, description, color, defaultHashtags). A coach's create takes all five.
+const createSchema = dealCreateSchema.omit({ dailyVideos: true });
 
 export async function GET(req: NextRequest) {
   const {
@@ -244,76 +235,27 @@ async function postHandler(req: NextRequest) {
     );
   }
 
-  const {
-    name,
-    description,
-    color,
-    ...rest
-  } = parsed.data;
+  requireNonEmptyString(parsed.data.name, 'UGC deal name');
 
-  requireNonEmptyString(name, 'UGC deal name');
-
-  // Check plan limits
-  const planCheck = await canCreateCampaign(userId!);
-  if (!planCheck.allowed) {
-    return NextResponse.json({ error: planCheck.reason, upgradeRequired: true }, { status: 403 });
+  // The plan cap, the active-name check and the create run in ONE transaction
+  // under the creator's deal-cap lock (lib/campaigns/deal-write.ts), the same
+  // path a coach's create for this creator takes.
+  const result = await createCreatorDeal({ ownerUserId: userId!, ...parsed.data });
+  switch (result.kind) {
+    case "invalid":
+      return NextResponse.json({ error: result.error }, { status: 400 });
+    case "cap":
+      return NextResponse.json({ error: result.message, upgradeRequired: true }, { status: 403 });
+    case "not-found":
+      return NextResponse.json({ error: "User not found", upgradeRequired: true }, { status: 403 });
+    case "name-taken":
+      return NextResponse.json(
+        { error: "A UGC deal with that name already exists" },
+        { status: 409 }
+      );
   }
 
-  // Only ACTIVE campaigns count for the name-conflict check. Soft-archived
-  // campaigns remain in the table but are hidden and excluded from the plan
-  // cap, so a creator with headroom may reuse an archived campaign's name for
-  // a new active one. (The DB enforces this too via a PARTIAL unique index on
-  // (userId, name) WHERE archivedAt IS NULL — see schema + migration
-  // 20260608110000_campaign_active_name_unique.)
-  const existing = await prisma.campaign.findFirst({
-    where: { userId: userId!, name, archivedAt: null },
-    select: { id: true },
-  });
-  if (existing) {
-    return NextResponse.json(
-      { error: "A UGC deal with that name already exists" },
-      { status: 409 }
-    );
-  }
-
-  const campaign = await prisma.campaign.create({
-    data: {
-      userId: userId!,
-      name,
-      description,
-      color,
-      ...rest,
-    },
-    // A bare `include: { connectedAccounts: true }` serializes EVERY
-    // ConnectedAccount column into this browser-facing response — the
-    // AES-256-GCM ciphertexts (accessToken / refreshToken / pageAccessToken /
-    // browserCookies), the residential proxyUrl, the anti-detection
-    // fingerprintSeed, and the raw cookie / re-auth lifecycle timestamps. A
-    // just-created campaign has zero linked accounts, so today this array is
-    // empty, but the bare include is a latent token-leak footgun that violates
-    // the forbidden-response-fields contract. Narrow to the response-safe
-    // projection the GET handler uses (id / platform / username /
-    // tokenExpiresAt / provider) — the only account fields any client surface
-    // reads. The create-campaign wizard consumer (parseWizardCampaign) ignores
-    // connectedAccounts entirely, so no field the UI needs is lost.
-    include: {
-      // LIVE accounts only. A cross-provider reconnect soft-retires the
-      // superseded row but now KEEPS its `campaignId` (the pay cycle needs the
-      // link — see lib/accounts/retire-superseded.ts), so `campaignId` alone no
-      // longer implies "live". Without this the creator sees one handle twice.
-      connectedAccounts: {
-        where: { disconnectedAt: null },
-        select: {
-          id: true,
-          platform: true,
-          username: true,
-          tokenExpiresAt: true,
-          provider: true,
-        },
-      },
-    },
-  });
-
+  const { campaign } = result;
   await incrementCampaignUsage(userId!);
   // Serialize the Decimal paymentPerVideo to a plain number (audit P1-8).
   return NextResponse.json(

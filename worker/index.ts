@@ -317,6 +317,7 @@ import { runHealthAlertDigest } from "@/lib/health/digest";
 import { runCapacityCheck } from "@/lib/capacity/run";
 import { runResourceCapacity } from "./resource-capacity";
 import { sweepEditGateHeldPosts } from "@/lib/posts/edit-gate-sweep";
+import { runPublicHandleRefresh } from "./public-handle-refresh";
 import {
   runStripeConnectFundJob,
   runStripeConnectFundingReconciliation,
@@ -4252,6 +4253,18 @@ if (roles.has("enrich")) cron.schedule("0 * * * *", () => {
 // ⛔ partner-analytics-refresh and boosted-{youtube,instagram,tiktok,facebook}-refresh — UNREGISTERED 2026-10-21. Owner: "turn off boosted posting across
 // the board for everyone, swello is disconinuiign services". Its CRON_REGISTRY
 // key is gone too, so the operational probe does not page on the missing gap.
+
+// ─── Tracking-only accounts (2026-11-03) ────────────────────────────────────
+// A coach can add a student's account by username (provider PUBLIC_HANDLE). It
+// can never post; its public posts and views come from the same public-feed
+// engine the boosted crons used, on the role that ran them (enrich). Bounded
+// inside the tick: 50 accounts, each at most once an hour, provider budgets
+// unchanged. 55-minute crash lease, as the old boosted feed crons had.
+if (roles.has("enrich")) cron.schedule("*/30 * * * *", () => {
+  void safeWithCronLock("public-handle-feed-refresh", 55 * 60 * 1000, async () => {
+    console.log("[public-handle-feed]", await runPublicHandleRefresh());
+  });
+}, { name: "public-handle-feed-refresh" });
 
 // ─── Popular-creator metric refresh — daily at 06:00 UTC (post-mortem #4) ───
 // Tiered, capped refresh of PublicCreatorVideo view/like/comment counts.

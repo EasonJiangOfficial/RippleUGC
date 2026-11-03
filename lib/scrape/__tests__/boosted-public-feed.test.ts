@@ -364,3 +364,22 @@ describe("bounded metered requests", () => {
     ).rejects.toMatchObject({ kind: "payload" });
   });
 });
+describe("usage-meter attribution", () => {
+  const fetcher = () =>
+    vi.fn().mockImplementation(async () => response({ data: { itemList: [], hasMore: false } }));
+  it("a tracking-only scraper meters under its own key", async () => {
+    await createBoostedFeedScraper("TIKTOK", {
+      fetch: fetcher(),
+      attributionKey: "system:public-handle-feed",
+    }).posts("actor", null);
+    expect(mocks.usage).toHaveBeenCalledTimes(1);
+    expect(mocks.usage.mock.calls[0][0]).toMatchObject({
+      attributionKey: "system:public-handle-feed",
+      provider: "rapidapi:tiktok-api23",
+    });
+  });
+  it("the default key stays the boosted feed's", async () => {
+    await createBoostedFeedScraper("TIKTOK", { fetch: fetcher() }).posts("actor", null);
+    expect(mocks.usage.mock.calls[0][0]).toMatchObject({ attributionKey: "system:boosted-feed" });
+  });
+});

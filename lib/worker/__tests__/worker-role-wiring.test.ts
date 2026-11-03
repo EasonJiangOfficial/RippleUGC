@@ -310,7 +310,7 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     // four boosted-{youtube,instagram,tiktok,facebook}-refresh crons are gone.
     // 50 -> 51 (owner 2026-10-22): the hourly housekeeping daily-target-reminders sweep.
     // 51 -> 50 (owner 2026-10-23): credit-cycle-rollover unregistered (plans grant no credits).
-    expect(cronLineIdxs.length).toBe(50);
+    expect(cronLineIdxs.length).toBe(51);
   });
 
   it("does not register the retired Outstand reconcile cron", () => {

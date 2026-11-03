@@ -40,6 +40,7 @@ import {
   syncBrandInspirationForCreator,
 } from "@/lib/brand-inspiration";
 import { dedupeConnectedAccounts } from "@/lib/connected-account/dedupe";
+import { retireMatchingPublicHandleAfterConnect } from "@/lib/connected-account/public-handle-upgrade";
 import { reconcileConnectedAccountsIntoPopularCreators } from "@/lib/inspiration/connected-account-popular-sync";
 import { withRouteAlerts } from "@/lib/alerts/wrappers";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
@@ -365,6 +366,15 @@ async function igCallbackHandler(req: NextRequest): Promise<NextResponse> {
         provider: "META_DIRECT",
         ...(ownedCampaignId ? { campaignId: ownedCampaignId } : {}),
       },
+    });
+
+    // A tracking-only row a coach added for this @handle retires now that the
+    // student logged in (D10). Best effort: never throws, never fails the connect.
+    await retireMatchingPublicHandleAfterConnect({
+      userId: userId!,
+      platform: "INSTAGRAM",
+      username,
+      loginAccountId: account.id,
     });
 
     // Merge any stale IG rows for this user that share the same handle as

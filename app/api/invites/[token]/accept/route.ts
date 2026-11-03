@@ -14,7 +14,7 @@ import { autoAddBrandCreatorsAsInspirationSources } from "@/lib/brand-inspiratio
 import { createNotification } from "@/lib/notification-service";
 import { routeHandler } from "@/lib/api/json-boundary";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
-import { countsTowardDealCap } from "@/lib/campaign/deal-cap-scope";
+import { acquireDealCapLock, countsTowardDealCap } from "@/lib/campaign/deal-cap-scope";
 
 async function postHandler(
   _req: NextRequest,
@@ -155,22 +155,15 @@ async function postHandler(
     // active-only name lookup above and must not get an ungated active row
     // past the cap. A COMMUNITY invite row is never counted (owner, 2026-10-23:
     // a community join is not a UGC deal), so the cap never runs for it.
-    const planCheck = countsTowardDealCap(creatorId, {
+    const counted = countsTowardDealCap(creatorId, {
       masterCampaignId: null,
       brandId,
       brandOrgType: invite.brand?.orgType,
-    })
-      ? await canCreateCampaign(creatorId)
-      : { allowed: true as const };
-    if (!planCheck.allowed) {
-      return NextResponse.json(
-        { error: planCheck.reason, upgradeRequired: true },
-        { status: 403 },
-      );
-    }
+    });
 
     // Same full payment field set as the update branch above — see comment.
-    const newCampaign = await prisma.campaign.create({
+    const createRow = (db: Pick<typeof prisma, "campaign">) =>
+      db.campaign.create({
       data: {
         userId: creatorId,
         name: campaign.name,
@@ -192,6 +185,25 @@ async function postHandler(
         dailyVideos: campaign.dailyVideos,
       },
     });
+
+    // A counted row: the cap check and the create run in ONE transaction under
+    // the creator's deal-cap lock, the lock a coach create or restore takes, so
+    // the two cannot both take the last slot.
+    const created = counted
+      ? await prisma.$transaction(async (tx) => {
+          await acquireDealCapLock(tx, creatorId);
+          const planCheck = await canCreateCampaign(creatorId, tx);
+          if (!planCheck.allowed) return { refused: planCheck.reason } as const;
+          return { campaign: await createRow(tx) } as const;
+        })
+      : { campaign: await createRow(prisma) };
+    if ("refused" in created) {
+      return NextResponse.json(
+        { error: created.refused, upgradeRequired: true },
+        { status: 403 },
+      );
+    }
+    const newCampaign = created.campaign;
     creatorCampaignId = newCampaign.id;
     void autoAddBrandCreatorsAsInspirationSources(newCampaign.id, creatorId);
   }

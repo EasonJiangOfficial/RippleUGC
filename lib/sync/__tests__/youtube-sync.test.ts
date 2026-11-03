@@ -189,6 +189,13 @@ describe("syncYouTubePosts — happy path upsert", () => {
       likeCount: 42,
       commentCount: 7,
     });
+    // The cross-rail dedupe keys a YouTube clip on its video id: the login
+    // copy must carry a permalink on create AND update to match its
+    // tracking-only twin (lib/finances/cross-rail-dedupe.ts).
+    expect(upsertCall.create.permalinkUrl).toBe("https://www.youtube.com/watch?v=vid-abc");
+    expect((upsertCall.update as Record<string, unknown>).permalinkUrl).toBe(
+      "https://www.youtube.com/watch?v=vid-abc",
+    );
   });
 
   it("returns { synced: 0, errors: 0 } when channel has no videos", async () => {

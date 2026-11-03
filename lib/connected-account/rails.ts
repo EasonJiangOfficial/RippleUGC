@@ -218,10 +218,84 @@ export function isPartnerRailAccount(account: {
   return account.provider === PARTNER_PROVIDER;
 }
 
-/** Display only. True when this account belongs to the rail being shown. */
+/**
+ * ⛳ A TRACKING-ONLY ACCOUNT, ADDED BY USERNAME (owner, 2026-11-03: a coach
+ * connects a student's account "via username instead of connecting via oauth").
+ *
+ * Same storage shape as a partner handle — `accessToken: ""`, no refresh token,
+ * no expiry, no `providerAccountId`, `platformUserId: "handle:<lowercased>"` —
+ * so `hasApiRail` is false and every publish edge already refuses it. Ripple
+ * reads its public posts and views; it can never post to it. Posting needs the
+ * account owner's own login (OAuth). Written only by
+ * `lib/connected-account/public-handle.ts`.
+ *
+ * A separate marker from `PARTNER_PROVIDER` on purpose: legacy partner rows are
+ * hidden from the deal page and stats, while these show there, labelled
+ * "Tracking only". Do NOT add it to `ProviderName`.
+ */
+export const PUBLIC_HANDLE_PROVIDER = "PUBLIC_HANDLE";
+
+/** Display only — see {@link PUBLIC_HANDLE_PROVIDER}. */
+export function isPublicHandleAccount(account: {
+  provider?: string | null;
+}): boolean {
+  return account.provider === PUBLIC_HANDLE_PROVIDER;
+}
+
+/**
+ * Display only: the rows the UI labels "Tracking only" — Ripple reads them,
+ * nobody posts from them through Ripple. Today that is exactly the
+ * {@link PUBLIC_HANDLE_PROVIDER} rows; legacy PARTNER rows keep their own
+ * (hidden) treatment. The safety answer stays `hasApiRail` on the token.
+ */
+export function isTrackingOnlyAccount(account: {
+  provider?: string | null;
+}): boolean {
+  return isPublicHandleAccount(account);
+}
+
+export const TRACKING_ONLY_CODE = "TRACKING_ONLY_ACCOUNT";
+
+/** The one sentence every posting door shows for a tracking-only target. */
+export function trackingOnlyPostingMessage(
+  usernames: readonly (string | null | undefined)[],
+): string {
+  const handles = usernames.map((u) => `@${(u ?? "").replace(/^@+/, "")}`);
+  const one = handles.length === 1;
+  return (
+    `${handles.join(", ")} ${one ? "is" : "are"} tracking only. ` +
+    `Log in to ${one ? "this account" : "these accounts"} on the Accounts page to post from Ripple.`
+  );
+}
+
+/**
+ * The refusal body when any of `accounts` is tracking-only, else null. A
+ * posting door calls it on the targets its rail check refused, BEFORE the
+ * generic rail-mismatch copy (which talks about partner handles).
+ */
+export function trackingOnlyRefusal(
+  accounts: readonly { provider?: string | null; username?: string | null }[],
+): { error: string; code: typeof TRACKING_ONLY_CODE } | null {
+  const tracking = accounts.filter(isTrackingOnlyAccount);
+  if (tracking.length === 0) return null;
+  return {
+    error: trackingOnlyPostingMessage(tracking.map((a) => a.username)),
+    code: TRACKING_ONLY_CODE,
+  };
+}
+
+/**
+ * Display only. True when this account belongs to the rail being shown.
+ *
+ * A tracking-only row ({@link PUBLIC_HANDLE_PROVIDER}) matches NEITHER rail, so
+ * every posting picker (composer, planner, batch, Drive auto-post) hides it.
+ * This is the picker filter, not the guard: what stops a publish is still
+ * `assertApiRail` / `hasApiRail` on the token, and `sameRailWhere` in SQL.
+ */
 export function accountMatchesRail(
   account: { provider?: string | null },
   rail: DisplayRail,
 ): boolean {
+  if (isPublicHandleAccount(account)) return false;
   return isPartnerRailAccount(account) === (rail === "BOOSTED");
 }

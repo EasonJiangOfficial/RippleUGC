@@ -37,8 +37,11 @@ vi.mock("@/lib/notification-service", () => ({
   createNotification: vi.fn(async () => ({ id: "notif" })),
 }));
 
-vi.mock("@/lib/prisma", () => ({
-  prisma: {
+vi.mock("@/lib/prisma", () => {
+  const prisma = {
+    // A counted create runs under the deal-cap lock in a transaction.
+    $executeRaw: async () => 1,
+    $transaction: async (fn: (tx: unknown) => unknown) => fn(prisma),
     campaign: {
       findFirst: (a: unknown) => campaignFindFirstMock(a),
       create: (a: unknown) => campaignCreateMock(a),
@@ -55,8 +58,9 @@ vi.mock("@/lib/prisma", () => ({
       findUnique: (a: unknown) => userFindUniqueMock(a),
       updateMany: async () => ({ count: 1 }),
     },
-  },
-}));
+  };
+  return { prisma };
+});
 
 import { POST } from "../route";
 
