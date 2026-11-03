@@ -50,8 +50,43 @@ describe("hasLinkedAccountCampaign", () => {
         disconnectedAt: null,
         campaignId: { not: null },
         campaign: { archivedAt: null },
+        // An account Ripple can post from — the API rail (2026-11-03).
+        accessToken: { not: "" },
       },
     });
+  });
+
+  /**
+   * A tracking-only account (provider PUBLIC_HANDLE, added by username) is
+   * live and bound to a deal but has no login, so it unlocks reading, never
+   * posting. The double below applies the where clause for real.
+   */
+  it("is false when the only bound account is tracking-only", async () => {
+    const rows = [
+      {
+        userId: "u1",
+        disconnectedAt: null,
+        campaignId: "deal-1",
+        archivedAt: null,
+        accessToken: "",
+        provider: "PUBLIC_HANDLE",
+      },
+    ];
+    countMock.mockImplementation(
+      async ({ where }: { where: { userId: string; accessToken?: { not: string } } }) =>
+        rows.filter(
+          (r) =>
+            r.userId === where.userId &&
+            r.disconnectedAt === null &&
+            r.campaignId !== null &&
+            r.archivedAt === null &&
+            (!where.accessToken || r.accessToken !== where.accessToken.not),
+        ).length,
+    );
+    await expect(hasLinkedAccountCampaign("u1")).resolves.toBe(false);
+
+    rows.push({ ...rows[0], accessToken: "cipher", provider: "META_DIRECT" });
+    await expect(hasLinkedAccountCampaign("u1")).resolves.toBe(true);
   });
 });
 

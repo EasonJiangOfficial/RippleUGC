@@ -33,7 +33,14 @@
  */
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { sameRailWhere } from "@/lib/connected-account/rails";
 
+/**
+ * ⚠️ AN ACCOUNT RIPPLE CAN POST FROM (2026-11-03). A tracking-only account (a
+ * coach added it by username) is live and bound to a deal but has no login, so
+ * it unlocks what READS data and never what POSTS. Asked with
+ * `sameRailWhere(true)` — the token, in SQL, never projected.
+ */
 export async function hasLinkedAccountCampaign(userId: string): Promise<boolean> {
   const count = await prisma.connectedAccount.count({
     where: {
@@ -41,6 +48,7 @@ export async function hasLinkedAccountCampaign(userId: string): Promise<boolean>
       disconnectedAt: null,
       campaignId: { not: null },
       campaign: { archivedAt: null },
+      ...sameRailWhere(true),
     },
   });
   return count > 0;

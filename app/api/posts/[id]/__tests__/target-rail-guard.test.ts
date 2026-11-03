@@ -35,6 +35,8 @@ const ACCOUNTS = vi.hoisted(() => [
   { id: "acct-api", platform: "INSTAGRAM", username: "creator_ig", accessToken: "cipher", provider: null },
   { id: "acct-api-2", platform: "INSTAGRAM", username: "creator_ig2", accessToken: "cipher", provider: null },
   { id: "acct-partner", platform: "INSTAGRAM", username: "partner_ig", accessToken: "", provider: "PARTNER" },
+  // A tracking-only account a coach added by username (provider PUBLIC_HANDLE).
+  { id: "acct-handle", platform: "INSTAGRAM", username: "maya.posts", accessToken: "", provider: "PUBLIC_HANDLE" },
 ]);
 
 const {
@@ -438,6 +440,20 @@ describe("PATCH /api/posts/[id] — the target rail guard", () => {
     expect(body.code).toBe(RAIL_MISMATCH_CODE);
     expect(String(body.error)).toContain("@partner_ig");
     expect(chargeCalls.intents).toHaveLength(0);
+  });
+
+  it("REFUSES a tracking-only target with the log-in sentence, not the partner copy", async () => {
+    const res = await PATCH(makeReq(finalize(["acct-handle"], false)), { params });
+    const body = (await res.json()) as Record<string, unknown>;
+
+    expect(res.status).toBe(400);
+    expect(body).toEqual({
+      code: "TRACKING_ONLY_ACCOUNT",
+      error:
+        "@maya.posts is tracking only. Log in to this account on the Accounts page to post from Ripple.",
+    });
+    expect(chargeCalls.intents).toHaveLength(0);
+    expect(prismaMock.postTarget.createMany).not.toHaveBeenCalled();
   });
 
 });

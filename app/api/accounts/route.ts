@@ -13,6 +13,10 @@ import { groupLiveAccountCards } from "@/lib/accounts/collapse-live-cards";
 import { needsTikTokBusinessReconnect } from "@/lib/providers/pfm-tiktok-business";
 import { youtubeDirectRolloutMode } from "@/lib/providers/youtube-rollout";
 import { youtubeDirectPromptAccountIds } from "@/lib/accounts/youtube-direct-prompt";
+import {
+  isPublicHandleAccount,
+  isTrackingOnlyAccount,
+} from "@/lib/connected-account/rails";
 
 export async function GET(req: NextRequest) {
   const { userId: sessionUserId, error } = await requireSession();
@@ -97,8 +101,20 @@ export async function GET(req: NextRequest) {
   // Grouped, not collapsed: a hidden row keeps its own PlatformPosts, so the
   // `_count` roll-up below has to span the whole group. Reading the survivor's
   // `_count` alone under-reported a collapsed card's post total.
-  const groups = groupLiveAccountCards(accounts);
   const byId = new Map(accounts.map((a) => [a.id, a]));
+  // A tracking-only row and a login row for the same handle are one card, and
+  // the card must be the LOGIN row: it is the one that can post, and the one a
+  // campaign assignment on this card should move. `groupLiveAccountCards` reads
+  // both as "not expired" and breaks the tie on id, so settle it here.
+  const groups = groupLiveAccountCards(accounts).map((g) => {
+    if (!isPublicHandleAccount(g.card)) return g;
+    const login = g.memberIds
+      .map((id) => byId.get(id)!)
+      .find((m) => !isPublicHandleAccount(m));
+    return login
+      ? { card: login, memberIds: [login.id, ...g.memberIds.filter((id) => id !== login.id)] }
+      : g;
+  });
 
   // The "reconnect YouTube onto Ripple's own limit" prompt. With the rollout
   // off the field is absent and no query runs, so the response is unchanged.
@@ -132,6 +148,9 @@ export async function GET(req: NextRequest) {
       return {
         ...rest,
         partnerManaged,
+        // Added by username: Ripple reads it, nobody posts from it through
+        // Ripple until the student logs in to it. Display only.
+        trackingOnly: isTrackingOnlyAccount(a),
         // Fall back to synced PlatformPost count when upstream mediaCount
         // is absent (POST_FOR_ME accounts) — summed over every row the card
         // stands for, not just the survivor.

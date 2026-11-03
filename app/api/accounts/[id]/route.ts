@@ -5,8 +5,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { campaignPlatformTakenMessage } from "@/lib/accounts/campaign-slot-conflict";
-import { sameRailAsWhere } from "@/lib/connected-account/rails";
+import {
+  isPublicHandleAccount,
+  sameRailAsWhere,
+} from "@/lib/connected-account/rails";
+import { disconnectPublicHandleAccount } from "@/lib/connected-account/public-handle";
 import { prisma } from "@/lib/prisma";
+import type { Platform } from "@prisma/client";
 import { z } from "zod";
 import { removeCreatorFromBrandInspiration } from "@/lib/brand-inspiration";
 import { triggerMatchIfCampaignCrossPlatform } from "@/lib/matching/trigger";
@@ -206,6 +211,22 @@ export async function DELETE(
   );
   if (refusal) return adminControlledCampaignWriteResponse(refusal);
 
+  // A tracking-only account (added by username) is SOFT-disconnected: its
+  // tracked posts and views stay on the row. No cascade, no Post for Me call.
+  if (isPublicHandleAccount(account)) {
+    const result = await prisma.$transaction((tx) =>
+      disconnectPublicHandleAccount(tx, { userId: userId!, accountId: id }),
+    );
+    if (result.kind === "not-found") {
+      return NextResponse.json({ error: "Not found" }, { status: 404 });
+    }
+    if (result.kind === "invalid") {
+      return NextResponse.json({ error: result.error }, { status: 403 });
+    }
+    void stripFromBrandInspiration(userId!, account);
+    return NextResponse.json({ success: true, pfmDisconnect: { attempted: false } });
+  }
+
   // Propagate to Post for Me so they release the underlying auth on their
   // side. We AWAIT this (with a tight timeout below) before hard-deleting
   // locally so the user can see in the API response whether PFM cleaned
@@ -330,29 +351,36 @@ export async function DELETE(
   // Post-commit: announce the statuses the cascade actually settled.
   for (const outcome of recomputed) emitRecomputedPostStatus(outcome);
 
-  // Strip this account from inspiration sources of every brand the creator
-  // is a member of. Fire-and-forget.
-  (async () => {
-    try {
-      const memberships = await prisma.brandMembership.findMany({
-        where: { creatorId: userId! },
-        select: { brandId: true },
-      });
-      await Promise.all(
-        memberships.map((m) =>
-          removeCreatorFromBrandInspiration(m.brandId, userId!, {
-            platform: account.platform,
-            username: account.username,
-          }),
-        ),
-      );
-    } catch (err) {
-      console.error(
-        "[accounts/disconnect] Brand inspiration cleanup failed:",
-        err,
-      );
-    }
-  })();
+  void stripFromBrandInspiration(userId!, account);
 
   return NextResponse.json({ success: true, pfmDisconnect });
+}
+
+/**
+ * Strip this account from inspiration sources of every brand the creator
+ * is a member of. Fire-and-forget.
+ */
+async function stripFromBrandInspiration(
+  userId: string,
+  account: { platform: Platform; username: string },
+): Promise<void> {
+  try {
+    const memberships = await prisma.brandMembership.findMany({
+      where: { creatorId: userId },
+      select: { brandId: true },
+    });
+    await Promise.all(
+      memberships.map((m) =>
+        removeCreatorFromBrandInspiration(m.brandId, userId, {
+          platform: account.platform,
+          username: account.username,
+        }),
+      ),
+    );
+  } catch (err) {
+    console.error(
+      "[accounts/disconnect] Brand inspiration cleanup failed:",
+      err,
+    );
+  }
 }

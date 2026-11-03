@@ -54,10 +54,17 @@
  * rather than "fine" — the guard cannot be satisfied by forgetting to pass it.
  */
 
+import { trackingOnlyRefusal } from "@/lib/connected-account/rails";
+
 /** The projection the routes must select for this function to decide. */
 export type PostToAccountRow = {
   id: string;
   userId: string;
+  /** Display marker + handle: lets a tracking-only target get its own
+   *  sentence instead of the partner-handle copy. Optional; absent reads as
+   *  "not tracking-only". */
+  provider?: string | null;
+  username?: string | null;
 };
 
 export type ResolvedPostToAccountIds =
@@ -120,6 +127,8 @@ export function resolvePostToAccountIds({
       (id) => byId.has(id) && !sameRailIds.has(id),
     );
     if (wrongRailIds.length > 0) {
+      const tracking = trackingOnlyRefusal(wrongRailIds.map((id) => byId.get(id)!));
+      if (tracking) return { ok: false, error: tracking.error };
       return {
         ok: false,
         error:

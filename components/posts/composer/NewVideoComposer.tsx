@@ -254,6 +254,7 @@ import {
 } from "@/components/posts/PostRailChoice";
 import {
   accountMatchesRail,
+  isTrackingOnlyAccount,
   type DisplayRail,
 } from "@/lib/connected-account/rails";
 import type { PostRail } from "@/lib/credits/premium-post-cost";
@@ -328,6 +329,15 @@ export interface ComposerAccount {
  */
 export function composerAccountIsStale(account: ComposerAccount): boolean {
   return accountIsStale(account);
+}
+
+/**
+ * What a deal's account COUNT may promise: live, and not tracking-only (an
+ * account added by username is never offered as a target, so counting it
+ * would promise an account the platforms step refuses to show).
+ */
+export function composerAccountCanPost(account: ComposerAccount): boolean {
+  return !accountIsStale(account) && !isTrackingOnlyAccount(account);
 }
 
 export interface ComposerCampaign {
@@ -4626,9 +4636,7 @@ export function NewVideoComposer({
               accountCountFor={(id) => {
                 const c = campaignById.get(id);
                 return c
-                  ? c.connectedAccounts.filter(
-                      (a) => !composerAccountIsStale(a),
-                    ).length
+                  ? c.connectedAccounts.filter(composerAccountCanPost).length
                   : null;
               }}
               onCampaign={(id, nextCampaignId) => {
@@ -5750,9 +5758,7 @@ function CampaignStep({
         const selected = c.id === campaignId;
         // The SAME predicate the platforms step selects with, so this count
         // can never promise accounts the next screen refuses to offer.
-        const live = c.connectedAccounts.filter(
-          (a) => !composerAccountIsStale(a),
-        ).length;
+        const live = c.connectedAccounts.filter(composerAccountCanPost).length;
         return (
           <button
             key={c.id}

@@ -23,6 +23,9 @@ interface AccountFixture {
   campaignId: string | null;
   createdAt: Date;
   disconnectedAt: Date | null;
+  /** "" = no API rail (tracking-only / partner). */
+  accessToken: string;
+  provider: string;
 }
 
 interface CreatorFixture {
@@ -65,7 +68,7 @@ function foldUsername(username: string) {
 const prismaMock = vi.hoisted(() => ({
   $queryRaw: vi.fn(),
   connectedAccount: {
-    findUnique: vi.fn(),
+    findFirst: vi.fn(),
     findMany: vi.fn(),
   },
   publicCreator: {
@@ -90,8 +93,17 @@ function account(overrides: Partial<AccountFixture> & { id: string }): AccountFi
     campaignId: null,
     createdAt: new Date("2026-01-01T00:00:00Z"),
     disconnectedAt: null,
+    accessToken: "cipher",
+    provider: "POST_FOR_ME",
     ...overrides,
   };
+}
+
+/** `sameRailWhere` renders `""` (no rail) or `{ not: "" }` (API rail). */
+function railMatches(a: AccountFixture, rail: unknown): boolean {
+  if (rail === undefined) return true;
+  if (rail === "") return a.accessToken === "";
+  return a.accessToken !== "";
 }
 
 function creator(
@@ -123,9 +135,11 @@ beforeEach(() => {
 
   resolveCampaignNicheIdMock.mockResolvedValue(null);
 
-  prismaMock.connectedAccount.findUnique.mockImplementation(
-    async ({ where }: { where: { id: string } }) =>
-      store.accounts.find((a) => a.id === where.id) ?? null,
+  prismaMock.connectedAccount.findFirst.mockImplementation(
+    async ({ where }: { where: { id: string; accessToken?: unknown } }) =>
+      store.accounts.find(
+        (a) => a.id === where.id && railMatches(a, where.accessToken),
+      ) ?? null,
   );
   prismaMock.connectedAccount.findMany.mockImplementation(
     async (args: {
@@ -135,10 +149,14 @@ beforeEach(() => {
         id?: { not?: string };
         campaignId?: { not?: null };
         platform?: { in?: string[] };
+        provider?: { not?: string };
+        accessToken?: unknown;
       };
     }) => {
       const where = args?.where ?? {};
       return store.accounts.filter((a) => {
+        if (!railMatches(a, where.accessToken)) return false;
+        if (where.provider?.not && a.provider === where.provider.not) return false;
         if ("disconnectedAt" in where && a.disconnectedAt !== null) return false;
         if (where.userId && a.userId !== where.userId) return false;
         if (where.id?.not && a.id === where.id.not) return false;
@@ -721,5 +739,52 @@ describe("reconcileConnectedAccountsIntoPopularCreators — scoped (immediate ho
         skippedUnresolvableHandle: 0,
       });
     }
+  });
+});
+
+describe("reconcileConnectedAccountsIntoPopularCreators — the rail (tracking-only accounts)", () => {
+  const tracking = (id: string, username: string) =>
+    account({ id, username, accessToken: "", provider: "PUBLIC_HANDLE" });
+
+  it("a PUBLIC_HANDLE account never creates a pool row", async () => {
+    store.accounts = [tracking("t1", "coach_typed")];
+    const result = await reconcileConnectedAccountsIntoPopularCreators();
+    expect(result.scannedAccounts).toBe(0);
+    expect(result.created).toBe(0);
+    expect(store.created).toHaveLength(0);
+  });
+
+  it("a token-less partner row never creates one either", async () => {
+    store.accounts = [account({ id: "p1", username: "partner_handle", accessToken: "", provider: "PARTNER" })];
+    const result = await reconcileConnectedAccountsIntoPopularCreators();
+    expect(result.created).toBe(0);
+  });
+
+  it("a login row beside it still creates its own row", async () => {
+    store.accounts = [tracking("t1", "coach_typed"), account({ id: "a1", username: "real_login" })];
+    const result = await reconcileConnectedAccountsIntoPopularCreators();
+    expect(result.created).toBe(1);
+    expect(store.created[0]).toMatchObject({ username: "real_login" });
+  });
+
+  it("a PUBLIC_HANDLE account does not keep a pool row alive", async () => {
+    seedCreator(creator({ id: "pc-t", username: "coach_typed" }));
+    store.accounts = [tracking("t1", "coach_typed")];
+    const result = await reconcileConnectedAccountsIntoPopularCreators();
+    expect(result.churned).toBe(1);
+  });
+
+  it("a live legacy partner row DOES keep its existing pool row (no mass demotion)", async () => {
+    seedCreator(creator({ id: "pc-p", username: "partner_handle" }));
+    store.accounts = [account({ id: "p1", username: "partner_handle", accessToken: "", provider: "PARTNER" })];
+    const result = await reconcileConnectedAccountsIntoPopularCreators();
+    expect(result.churned).toBe(0);
+  });
+
+  it("scoped mode no-ops for a PUBLIC_HANDLE account", async () => {
+    store.accounts = [tracking("t1", "coach_typed")];
+    const result = await reconcileConnectedAccountsIntoPopularCreators({ connectedAccountId: "t1" });
+    expect(result.scannedAccounts).toBe(0);
+    expect(store.created).toHaveLength(0);
   });
 });

@@ -27,6 +27,7 @@ import {
 import {
   PLACEHOLDER_TOKEN_PROVIDERS,
 } from "@/lib/providers/placeholder-token";
+import { sameRailWhere } from "@/lib/connected-account/rails";
 
 const INSIGHT_WINDOW_DAYS = 30;
 
@@ -78,6 +79,10 @@ export async function GET(): Promise<NextResponse<DashboardInstagramResponse>> {
     // decrypts fine and then Graph rejects it, so picking one here surfaced a
     // permanent "Could not decrypt / Graph did not return data" widget error.
     provider: { notIn: [...PLACEHOLDER_TOKEN_PROVIDERS] },
+    // API-rail rows only. A token-less row (tracking-only, partner, or a
+    // deauthorised Instagram) has nothing to decrypt; picking one answered a
+    // 500 "Could not decrypt access token" instead of "no account".
+    ...sameRailWhere(true),
   };
 
   // Pick the FIRST such account (createdAt asc). Under impersonation the widget

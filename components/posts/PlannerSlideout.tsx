@@ -103,7 +103,7 @@ import {
   noAccountsSelectedNotice,
   railSwitchNotice,
 } from "@/components/posts/PostRailChoice";
-import { accountMatchesRail } from "@/lib/connected-account/rails";
+import { accountMatchesRail, isTrackingOnlyAccount } from "@/lib/connected-account/rails";
 import { selectablePlatform } from "@/lib/connected-account/selectable-platform";
 import type { PostRail } from "@/lib/credits/premium-post-cost";
 import {
@@ -473,6 +473,26 @@ const TikTokIcon = ({ className }: { className?: string }) => (
  */
 /** Snapchat isn't reliable yet (Swello, 2026-10-18), so it is offered but never preselected. */
 const preselectable = (account: { platform: string }) => account.platform.toUpperCase() !== "SNAPCHAT";
+
+type TargetAccount = { id: string; platform: string; username: string };
+
+/**
+ * The "Edit accounts" list of a saved post: the deal's accounts minus any
+ * tracking-only one (added by username — never a posting target), plus every
+ * saved target, so a target can always be unticked.
+ */
+export function editableTargetAccounts<A extends TargetAccount & { provider?: string | null }>(
+  campaignAccounts: readonly A[],
+  post: { targets: ReadonlyArray<{ connectedAccount: TargetAccount }> },
+): Array<A | TargetAccount> {
+  const offered: Array<A | TargetAccount> = campaignAccounts.filter(
+    (a) => !isTrackingOnlyAccount(a),
+  );
+  for (const { connectedAccount } of post.targets) {
+    if (!offered.some((a) => a.id === connectedAccount.id)) offered.push(connectedAccount);
+  }
+  return offered;
+}
 
 function PlatformGlyph({ platform, className }: { platform: string; className?: string }) {
   const p = platform.toLowerCase();
@@ -4196,7 +4216,7 @@ export function PlannerSlideout({
             </div>
             {isEditingAccounts ? (
               <div className="space-y-2">
-                {[...campaignAccounts, ...existingPost.targets.map(target => target.connectedAccount).filter(account => !campaignAccounts.some(candidate => candidate.id === account.id))].map((a) => (
+                {editableTargetAccounts(campaignAccounts, existingPost).map((a) => (
                   <label
                     key={a.id}
                     className={`flex items-center gap-3 p-3 rounded-xl border cursor-pointer transition-all ${
@@ -4901,7 +4921,7 @@ export function PlannerSlideout({
                   setSelectedAccounts(
                     new Set(
                       c.connectedAccounts
-                        .filter((a) => preselectable(a) && (!a.tokenExpiresAt || new Date(a.tokenExpiresAt) > new Date()))
+                        .filter((a) => preselectable(a) && !isTrackingOnlyAccount(a) && (!a.tokenExpiresAt || new Date(a.tokenExpiresAt) > new Date()))
                         .map((a) => a.id)
                     )
                   );

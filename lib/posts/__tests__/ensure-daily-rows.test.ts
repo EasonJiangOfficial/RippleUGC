@@ -275,6 +275,31 @@ describe("ensureDailyRows", () => {
     expect(mocks.prisma.scheduledPost.createMany).not.toHaveBeenCalled();
   });
 
+  it("a deal whose ONLY account is tracking-only (added by username) generates ZERO rows", async () => {
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      { id: "camp-tracked", dailyVideos: 3, createdAt: new Date("2026-06-01T00:00:00Z") },
+    ]);
+    // The deal's one live account has no login (accessToken ""). The double
+    // applies the rail filter the engine sends, so dropping it fails here.
+    const accounts = [{ campaignId: "camp-tracked", accessToken: "" }];
+    mocks.prisma.connectedAccount.findMany.mockImplementation(
+      async ({ where }: { where?: { campaignId?: { in?: string[] }; accessToken?: { not?: string } } }) =>
+        accounts
+          .filter((a) => where?.campaignId?.in?.includes(a.campaignId))
+          .filter((a) => !where?.accessToken || a.accessToken !== where.accessToken.not)
+          .map((a) => ({ campaignId: a.campaignId })),
+    );
+
+    const res = await ensureDailyRows({
+      userId: "u-owner",
+      today: "2026-08-09",
+      tzOffsetMinutes: 0,
+    });
+
+    expect(res.created).toBe(0);
+    expect(mocks.prisma.scheduledPost.createMany).not.toHaveBeenCalled();
+  });
+
   it("raising the daily target mid-day tops the day up to the NEW number", async () => {
     // dailyVideos 3 → 5 with three rows already down: two more, and numbered
     // from the unfilled remainder (slots 3 and 4) so they don't clone 09:00.

@@ -111,6 +111,7 @@ import { useSpotlightTarget } from "@/lib/spotlight";
 import { useToast } from "@/lib/toast-context";
 import { deriveCounterView, type UploadLimit } from "@/lib/planner/upload-counter";
 import type { SwelloLinkState } from "@/lib/swello/unavailable-copy";
+import { isTrackingOnlyAccount } from "@/lib/connected-account/rails";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -501,8 +502,10 @@ function AutoPosterPageInner() {
    * AccountsContent.tsx) are NEVER gated by this flag — they are how a
    * creator satisfies it in the first place, exactly as they always were.
    */
-  const hasLinkedAccountCampaign = campaigns.some(
-    (c) => (c.connectedAccounts?.length ?? 0) > 0,
+  // A tracking-only account (added by username) cannot post, so it does not
+  // satisfy the gate — the server asks the same with `sameRailWhere(true)`.
+  const hasLinkedAccountCampaign = campaigns.some((c) =>
+    (c.connectedAccounts ?? []).some((a) => !isTrackingOnlyAccount(a)),
   );
   const [plannerIsEmpty, setPlannerIsEmpty] = useState(false);
   useEffect(() => {

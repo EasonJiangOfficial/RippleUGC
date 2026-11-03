@@ -99,4 +99,22 @@ describe("resolvePostToAccountIds — the rail", () => {
     });
     expect(out.ok).toBe(true);
   });
+
+  it("a tracking-only target (added by username) gets the log-in sentence", () => {
+    const out = resolvePostToAccountIds({
+      submittedIds: ["mine", "handle"],
+      existingRows: [
+        { id: "mine", userId: ME, provider: "META_DIRECT", username: "maya.login" },
+        { id: "handle", userId: ME, provider: "PUBLIC_HANDLE", username: "maya.posts" },
+      ],
+      callerUserId: ME,
+      sameRailIds: new Set(["mine"]),
+      rail: "NORMAL",
+    });
+    expect(out).toEqual({
+      ok: false,
+      error:
+        "@maya.posts is tracking only. Log in to this account on the Accounts page to post from Ripple.",
+    });
+  });
 });

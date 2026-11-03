@@ -83,6 +83,18 @@ import {
   resolveCreatorIdentityFromConnectedAccount,
   type ResolvedCreatorIdentity,
 } from "@/lib/inspiration/creator-identity";
+import {
+  PUBLIC_HANDLE_PROVIDER,
+  sameRailWhere,
+} from "@/lib/connected-account/rails";
+
+/**
+ * Only accounts Ripple holds a login for (the API rail) ever create or update
+ * a pool row. A token-less row — a tracking-only handle a coach typed, a
+ * partner handle, a deauthorised Instagram — was never proven by an OAuth
+ * step, so it must not join the pool or the paid daily scrape.
+ */
+const API_RAIL = sameRailWhere(true);
 
 /**
  * Platforms this reconciler will ever create a PublicCreator row for.
@@ -342,8 +354,8 @@ export async function reconcileConnectedAccountsIntoPopularCreators(
   options: { connectedAccountId?: string } = {},
 ): Promise<ReconcileConnectedAccountsResult> {
   if (options.connectedAccountId) {
-    const account = await prisma.connectedAccount.findUnique({
-      where: { id: options.connectedAccountId },
+    const account = await prisma.connectedAccount.findFirst({
+      where: { id: options.connectedAccountId, ...API_RAIL },
       select: { ...ACTIVE_ACCOUNT_SELECT, disconnectedAt: true },
     });
     if (
@@ -391,6 +403,7 @@ export async function reconcileConnectedAccountsIntoPopularCreators(
     where: {
       disconnectedAt: null,
       platform: { in: [...RECONCILABLE_PLATFORMS] },
+      ...API_RAIL,
     },
     select: ACTIVE_ACCOUNT_SELECT,
     orderBy: { createdAt: "asc" },
@@ -444,11 +457,31 @@ export async function reconcileConnectedAccountsIntoPopularCreators(
   // tick created is now unbacked" and deactivate all of them (and force
   // `isPopular: false`) on the very first tick after deploy — a silent mass
   // demotion that has nothing to do with anyone disconnecting anything.
-  const autoActiveRows = await prisma.publicCreator.findMany({
-    where: { source: "PLATFORM", autoActive: true },
-    select: { id: true, platform: true, username: true },
-  });
+  //
+  // The same asymmetry applies to the rail. Token-less rows never CREATE a
+  // row above, but a live legacy one (a partner handle) still keeps an
+  // existing row active — excluding it here would demote every row such a
+  // handle backs on the first tick after deploy. Tracking-only rows
+  // (PUBLIC_HANDLE) are left out of BOTH halves: they never touch the pool.
+  const [autoActiveRows, liveTokenless] = await Promise.all([
+    prisma.publicCreator.findMany({
+      where: { source: "PLATFORM", autoActive: true },
+      select: { id: true, platform: true, username: true },
+    }),
+    prisma.connectedAccount.findMany({
+      where: {
+        disconnectedAt: null,
+        platform: { in: [...RECONCILABLE_PLATFORMS] },
+        provider: { not: PUBLIC_HANDLE_PROVIDER },
+        ...sameRailWhere(false),
+      },
+      select: { platform: true, username: true },
+    }),
+  ]);
   const activeKeys = new Set(canonical.keys());
+  for (const a of liveTokenless) {
+    activeKeys.add(creatorIdentityKey(a.platform, a.username));
+  }
   const toChurn = autoActiveRows.filter(
     (r) => !activeKeys.has(creatorIdentityKey(r.platform, r.username)),
   );
