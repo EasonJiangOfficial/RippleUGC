@@ -31,6 +31,30 @@ describe("clipKey", () => {
       clipKey("YOUTUBE", "https://youtube.com/watch?v=xyz"),
     );
   });
+  it("keys every YouTube URL form of one video on its id", () => {
+    const watch = clipKey("YOUTUBE", "https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+    expect(watch).toBe("YOUTUBE:dQw4w9WgXcQ");
+    for (const url of [
+      "https://www.youtube.com/shorts/dQw4w9WgXcQ",
+      "https://youtube.com/shorts/dQw4w9WgXcQ/",
+      "https://m.youtube.com/embed/dQw4w9WgXcQ",
+      "https://www.youtube.com/live/dQw4w9WgXcQ?si=x",
+      "https://youtu.be/dQw4w9WgXcQ",
+    ]) {
+      expect(clipKey("YOUTUBE", url)).toBe(watch);
+    }
+    // The id is case-sensitive.
+    expect(clipKey("YOUTUBE", "https://youtu.be/dqw4w9wgxcq")).not.toBe(watch);
+  });
+
+  it("keys a TikTok clip on its numeric id, whatever the handle segment", () => {
+    const login = clipKey("TIKTOK", "https://www.tiktok.com/@_/video/7301234567890123456");
+    expect(login).toBe("TIKTOK:7301234567890123456");
+    expect(clipKey("TIKTOK", "https://www.tiktok.com/@Maya.UGC/video/7301234567890123456?lang=en")).toBe(login);
+    expect(clipKey("TIKTOK", "https://m.tiktok.com/@maya.ugc/photo/7301234567890123456")).toBe(login);
+    expect(clipKey("TIKTOK", "https://www.tiktok.com/@maya.ugc/video/7301234567890000000")).not.toBe(login);
+  });
+
   it("returns null for a missing or broken permalink", () => {
     expect(clipKey("TIKTOK", null)).toBeNull();
     expect(clipKey("TIKTOK", "not a url")).toBeNull();
@@ -100,5 +124,25 @@ describe("dropCrossRailCopies", () => {
       post({ id: "dup-high", permalinkUrl: url, viewCount: 9 }),
     ];
     expect(dropCrossRailCopies(rows).map((p) => p.id)).toEqual(["x", "y", "dup-high"]);
+  });
+});
+
+// D10: a tracking-only row (public feed) and the student's login row (its own
+// sync) hold the same clip under different permalink spellings.
+describe("dropCrossRailCopies across a tracking-only and a login row", () => {
+  it("counts one TikTok clip once when the handle segments differ", () => {
+    const out = dropCrossRailCopies([
+      post({ id: "feed", platform: "TIKTOK", connectedAccountId: "handle-row", permalinkUrl: "https://www.tiktok.com/@maya.ugc/video/7301234567890123456", viewCount: 900 }),
+      post({ id: "login", platform: "TIKTOK", connectedAccountId: "login-row", permalinkUrl: "https://www.tiktok.com/@_/video/7301234567890123456", viewCount: 1000 }),
+    ]);
+    expect(out.map((p) => p.id)).toEqual(["login"]);
+  });
+
+  it("counts one YouTube Short once across /shorts/ and watch?v=", () => {
+    const out = dropCrossRailCopies([
+      post({ id: "feed", platform: "YOUTUBE", connectedAccountId: "handle-row", permalinkUrl: "https://www.youtube.com/shorts/abcDEF12345", viewCount: 50 }),
+      post({ id: "login", platform: "YOUTUBE", connectedAccountId: "login-row", permalinkUrl: "https://www.youtube.com/watch?v=abcDEF12345", viewCount: 60 }),
+    ]);
+    expect(out.map((p) => p.id)).toEqual(["login"]);
   });
 });

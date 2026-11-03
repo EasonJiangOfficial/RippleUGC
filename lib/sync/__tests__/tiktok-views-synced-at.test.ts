@@ -72,3 +72,34 @@ describe("syncTikTokPosts — viewsSyncedAt stamp", () => {
     expect((call.update as Record<string, unknown>).viewsFrozen).toBe(true);
   });
 });
+
+// The cross-rail dedupe (lib/finances/cross-rail-dedupe.ts) keys a TikTok clip
+// on the numeric id in its permalink. A login copy with no permalink can never
+// match its tracking-only twin, so the login sync must write one.
+describe("syncTikTokPosts — permalinkUrl for the cross-rail dedupe", () => {
+  it("asks TikTok for share_url and writes it on create and update", async () => {
+    const share = "https://www.tiktok.com/@maya.ugc/video/7301234567890123456?is_from_webapp=1";
+    vi.mocked(axios.post).mockResolvedValueOnce(listResponse([video({ id: "7301234567890123456", share_url: share })]) as never);
+
+    await syncTikTokPosts("acc-1", "token");
+
+    const [, , config] = vi.mocked(axios.post).mock.calls[0]!;
+    expect(String((config as { params: { fields: string } }).params.fields).split(",")).toContain("share_url");
+    const call = vi.mocked(prisma.platformPost.upsert).mock.calls[0]![0];
+    expect(call.create.permalinkUrl).toBe(share);
+    expect((call.update as Record<string, unknown>).permalinkUrl).toBe(share);
+  });
+
+  it.each([
+    ["no share_url", undefined],
+    ["a vm.tiktok.com short link with no id", "https://vm.tiktok.com/ZMabc123/"],
+  ])("falls back to the id-keyed canonical form on %s", async (_l, share_url) => {
+    vi.mocked(axios.post).mockResolvedValueOnce(listResponse([video({ id: "7301234567890123456", share_url })]) as never);
+
+    await syncTikTokPosts("acc-1", "token");
+
+    const call = vi.mocked(prisma.platformPost.upsert).mock.calls[0]![0];
+    expect(call.create.permalinkUrl).toBe("https://www.tiktok.com/@_/video/7301234567890123456");
+  });
+});
+
