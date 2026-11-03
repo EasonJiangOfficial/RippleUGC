@@ -83,6 +83,11 @@ vi.mock("@/lib/connected-account/claim-guard", () => ({
 vi.mock("@/lib/connected-account/trial-fingerprint", () => ({
   recordFingerprintAndEnforce: vi.fn().mockResolvedValue({ recycled: false }),
 }));
+const mockRetirePublicHandle = vi.fn();
+vi.mock("@/lib/connected-account/public-handle-upgrade", () => ({
+  retireMatchingPublicHandleAfterConnect: (...args: unknown[]) =>
+    mockRetirePublicHandle(...args),
+}));
 
 const mockAxiosPost = vi.fn();
 const mockAxiosGet = vi.fn();
@@ -324,5 +329,74 @@ describe("tiktok/callback — session absent degrades gracefully (no bare 401)",
     const body = await res.text();
     expect(body).toContain("session_expired");
     expect(body).not.toContain('"error":"Unauthorized"');
+  });
+});
+
+/* ------------------------------------------------------------------ *
+ * D10: logging in retires a tracking-only row a coach added by username.
+ * The retire itself is unit-tested in
+ * lib/connected-account/__tests__/public-handle-upgrade.test.ts.
+ * ------------------------------------------------------------------ */
+describe("tiktok/callback — retires a tracking-only row for the same handle (D10)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockBrandFindMany.mockResolvedValue([]);
+    mockVerifyOAuthNonce.mockResolvedValue(true);
+    mockRetirePublicHandle.mockResolvedValue({
+      retiredAccountIds: [],
+      movedCampaignId: null,
+      failed: false,
+    });
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("passes TikTok's real username and the saved login row", async () => {
+    mockRequireSession.mockResolvedValueOnce(sessionReviewer("student-1"));
+    armHappyExchange();
+
+    const res = await GET(makeReq({ code: "c", state: "n" }));
+
+    expect(await res.text()).toContain("success=tiktok");
+    expect(mockRetirePublicHandle).toHaveBeenCalledTimes(1);
+    expect(mockRetirePublicHandle).toHaveBeenCalledWith({
+      userId: "student-1",
+      platform: "TIKTOK",
+      username: "creator",
+      loginAccountId: "acc-tt-1",
+    });
+  });
+
+  it("never passes the display-name slug when TikTok returns no username", async () => {
+    mockRequireSession.mockResolvedValueOnce(sessionReviewer("student-1"));
+    mockConsumePkce.mockResolvedValueOnce("verifier");
+    mockAxiosPost.mockResolvedValueOnce(tokenRes());
+    const info = userInfoRes();
+    delete (info.data.data.user as { username?: string }).username;
+    mockAxiosGet.mockResolvedValueOnce(info);
+    mockUpsert.mockResolvedValueOnce({ id: "acc-tt-1" });
+    mockAccountFindFirst.mockResolvedValueOnce({
+      id: "acc-tt-1",
+      username: "creator",
+      platform: "TIKTOK",
+    });
+
+    await GET(makeReq({ code: "c", state: "n" }));
+
+    expect(mockRetirePublicHandle).toHaveBeenCalledWith(
+      expect.objectContaining({ username: null, loginAccountId: "acc-tt-1" }),
+    );
+  });
+
+  it("a failed connect never reaches the retire", async () => {
+    mockRequireSession.mockResolvedValueOnce(sessionReviewer("student-1"));
+    mockConsumePkce.mockResolvedValueOnce("verifier");
+    mockAxiosPost.mockRejectedValueOnce(new Error("bad code"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await GET(makeReq({ code: "c", state: "n" }));
+
+    expect(mockRetirePublicHandle).not.toHaveBeenCalled();
   });
 });

@@ -53,6 +53,16 @@ vi.mock("@/lib/accounts/retire-superseded", () => ({
     duplicateTargetIds: [],
   }),
 }));
+// Isolated like retire-superseded above: its own read would otherwise count
+// as a `connectedAccount.findMany` call (pfm-reconcile-public-handle-upgrade.test.ts
+// covers the wiring).
+vi.mock("@/lib/connected-account/public-handle-upgrade", () => ({
+  retireMatchingPublicHandleAfterConnect: vi.fn().mockResolvedValue({
+    retiredAccountIds: [],
+    movedCampaignId: null,
+    failed: false,
+  }),
+}));
 
 type Row = {
   id: string;

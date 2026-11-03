@@ -95,6 +95,13 @@ vi.mock("@/lib/connected-account/dedupe", () => ({
     .fn()
     .mockResolvedValue({ removedAccountIds: [], rePointed: 0 }),
 }));
+// D10: the retire is unit-tested in
+// lib/connected-account/__tests__/public-handle-upgrade.test.ts.
+const mockRetirePublicHandle = vi.fn();
+vi.mock("@/lib/connected-account/public-handle-upgrade", () => ({
+  retireMatchingPublicHandleAfterConnect: (...args: unknown[]) =>
+    mockRetirePublicHandle(...args),
+}));
 
 // ── Mock axios ─────────────────────────────────────────────────────────────
 const mockAxiosPost = vi.fn();
@@ -290,6 +297,35 @@ describe("GET /api/oauth/instagram/callback (IG Login flow)", () => {
 
     const body = await res.text();
     expect(body).toContain(`${ACCOUNTS_SURFACE_PATH}&success=instagram`);
+  });
+
+  it("retires a tracking-only row for the same @handle with the login row (D10)", async () => {
+    mockRequireSession.mockResolvedValueOnce(sessionOk("student-1"));
+    mockVerifyOAuthNonce.mockResolvedValueOnce(true);
+    mockAxiosPost.mockResolvedValueOnce(shortTokenRes());
+    mockAxiosGet
+      .mockResolvedValueOnce(longTokenRes())
+      .mockResolvedValueOnce(usernameRes("Maya.UGC"));
+    mockUpsert.mockResolvedValueOnce({ id: "acc-ig-9", username: "Maya.UGC" });
+
+    const res = await GET(makeReq({ code: "c", state: "valid-nonce" }));
+
+    expect(await res.text()).toContain("success=instagram");
+    expect(mockRetirePublicHandle).toHaveBeenCalledTimes(1);
+    expect(mockRetirePublicHandle).toHaveBeenCalledWith({
+      userId: "student-1",
+      platform: "INSTAGRAM",
+      username: "Maya.UGC",
+      loginAccountId: "acc-ig-9",
+    });
+  });
+
+  it("a failed connect never reaches the retire (D10)", async () => {
+    mockRequireSession.mockResolvedValueOnce(sessionOk());
+    mockVerifyOAuthNonce.mockResolvedValueOnce(true);
+    mockAxiosPost.mockRejectedValueOnce(new Error("bad code"));
+    await GET(makeReq({ code: "c", state: "valid-nonce" }));
+    expect(mockRetirePublicHandle).not.toHaveBeenCalled();
   });
 
   it("propagates campaignId from state to success redirect", async () => {

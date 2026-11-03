@@ -28,6 +28,7 @@ import {
   syncBrandInspirationForCreator,
 } from "@/lib/brand-inspiration";
 import { dedupeConnectedAccounts } from "@/lib/connected-account/dedupe";
+import { retireMatchingPublicHandleAfterConnect } from "@/lib/connected-account/public-handle-upgrade";
 import { findConflictingClaim } from "@/lib/connected-account/claim-guard";
 import { recordFingerprintAndEnforce } from "@/lib/connected-account/trial-fingerprint";
 import { withRouteAlerts } from "@/lib/alerts/wrappers";
@@ -302,6 +303,16 @@ async function tiktokCallbackHandler(req: NextRequest) {
           dedupe.rePointed,
         );
       }
+
+      // A tracking-only row a coach added for this @handle retires now that
+      // the student logged in (D10). Only TikTok's real `username` counts: the
+      // display-name slug fallback above is not a handle. Best effort.
+      await retireMatchingPublicHandleAfterConnect({
+        userId: userId!,
+        platform: "TIKTOK",
+        username: apiUsername,
+        loginAccountId: savedAccount.id,
+      });
     }
 
     if (savedAccount) {

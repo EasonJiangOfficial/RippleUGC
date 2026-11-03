@@ -38,6 +38,7 @@ import { assignedProvider } from "@/lib/providers/platform-support";
 import { pfmMayOverwriteRow } from "@/lib/providers/youtube-rollout";
 import { syncFollowerCount } from "@/lib/sync/follower-sync";
 import { retireSupersededAccounts } from "@/lib/accounts/retire-superseded";
+import { retireMatchingPublicHandleAfterConnect } from "@/lib/connected-account/public-handle-upgrade";
 import {
   isPfm429,
   isRetryablePfmError,
@@ -1192,6 +1193,17 @@ export async function reconcilePfmAccounts(args: {
         err instanceof Error ? err.message : err,
       );
     }
+
+    // A tracking-only row a coach added for this @handle retires now that the
+    // student logged in (D10). Runs on every reconcile — the callback, the
+    // sync-from-pfm poll and passive page mounts — so a connect that landed
+    // some other way is caught on the next one. Never throws.
+    await retireMatchingPublicHandleAfterConnect({
+      userId,
+      platform,
+      username: account.username,
+      loginAccountId: account.id,
+    });
 
     const row: ReconciledRow = {
       id: account.id,

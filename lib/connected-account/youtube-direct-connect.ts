@@ -31,6 +31,7 @@ import type { ConnectedAccount } from "@prisma/client";
 import { addSeconds } from "date-fns";
 import { prisma } from "@/lib/prisma";
 import { encrypt } from "@/lib/encrypt";
+import { retireMatchingPublicHandle } from "@/lib/connected-account/public-handle-upgrade";
 
 export type SaveYouTubeDirectResult =
   | {
@@ -45,6 +46,12 @@ export async function saveYouTubeDirectConnection(args: {
   userId: string;
   channelId: string;
   username: string;
+  /**
+   * The channel's own handle (`snippet.customUrl`, "@name"), when known. The
+   * stored `username` is the channel TITLE, which never retires a tracking-only
+   * row (lib/connected-account/public-handle-upgrade.ts).
+   */
+  handle?: string | null;
   accessToken: string;
   refreshToken: string | undefined;
   expiresIn: number;
@@ -106,6 +113,16 @@ export async function saveYouTubeDirectConnection(args: {
         needsReauthAt: null,
         campaignId: campaignId ?? undefined,
       },
+    });
+
+    // Same transaction, under the channel lock: a tracking-only row a coach
+    // added for this channel's @handle retires (D10). Its writes run in a
+    // savepoint and it never throws, so it cannot fail this connect.
+    await retireMatchingPublicHandle(tx, {
+      userId,
+      platform: "YOUTUBE",
+      username: args.handle ?? username,
+      loginAccountId: account.id,
     });
 
     return {
