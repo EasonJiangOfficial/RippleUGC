@@ -1577,7 +1577,10 @@ export function AccountsContent({
                           </div>
                         )}
 
-                        <div className="min-w-[9rem] flex-1">
+                        {/* Content-sized, not a fixed floor: a short handle
+                            keeps its badge on the same line, and only a long
+                            one wraps the badge under it. */}
+                        <div className="min-w-0 flex-1">
                           <div className="flex min-w-0 items-center gap-1">
                             {/* ONE line with an ellipsis. `break-all` split
                                 real handles mid-word ("@writi" / "ngwi…"),

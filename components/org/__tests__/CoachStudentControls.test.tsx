@@ -104,7 +104,9 @@ describe("the deal editor's compare-and-set", () => {
     fireEvent.change(within(target).getByLabelText("Posting target"), { target: { value: "5" } });
     fireEvent.click(within(target).getByRole("button", { name: "Save" }));
 
-    expect(await within(dialog).findByRole("alert")).toHaveTextContent("This UGC deal changed since you opened it.");
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "This UGC deal changed since you opened it. We loaded the latest version. Make your change again.",
+    );
     expect(onStale).toHaveBeenCalledTimes(1);
     expect(writes()[0].body).toEqual({ dailyVideos: 5, expectedUpdatedAt: V1 });
 
@@ -197,6 +199,26 @@ describe("Add UGC deal", () => {
     fireEvent.click(within(sheet).getByRole("button", { name: "Add UGC deal" }));
     expect(await within(sheet).findByRole("alert")).toHaveTextContent(sentence);
     expect(onDealsChanged).not.toHaveBeenCalled();
+    // Another press can only fail the same way: the button is off, and the
+    // sheet says where archiving happens.
+    expect(within(sheet).getByRole("button", { name: "Add UGC deal" })).toBeDisabled();
+    expect(within(sheet).getByTestId("add-deal-cap-hint")).toHaveTextContent("open that UGC deal from its chip");
+  });
+
+  it("the Add sheet opens on its Name field, not the close button", async () => {
+    installFetch();
+    render(<CreatorIdentityBlock {...props()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Add UGC deal" }));
+    const sheet = await screen.findByRole("dialog", { name: "Add UGC deal" });
+    await waitFor(() => expect(within(sheet).getByLabelText("Name")).toHaveFocus());
+  });
+
+  it("the Archived sheet shows when each deal was archived", async () => {
+    installFetch();
+    render(<CreatorIdentityBlock {...props()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Archived (1)" }));
+    const sheet = await screen.findByRole("dialog", { name: "Archived UGC deals" });
+    expect(within(sheet).getByText(/^Archived Nov 1/)).toBeInTheDocument();
   });
 
   it("Archived (n) restores a deal", async () => {
@@ -250,7 +272,10 @@ describe("Accounts: add by username", () => {
     await pickOption(within(panel).getByLabelText("UGC deal (optional)"), "Study Content");
     fireEvent.click(within(panel).getByRole("button", { name: "Add account" }));
 
-    expect(await within(panel).findByTestId("add-account-notice")).toHaveTextContent(warning);
+    // The warning sits on the new row it is about, not under the emptied form.
+    const rowWarning = await within(panel).findByTestId("account-row-warning");
+    expect(rowWarning).toHaveTextContent(warning);
+    expect(within(panel).queryByTestId("add-account-notice")).toBeNull();
     expect(writes()[0]).toEqual({
       url: "/api/org/members/maya-1/accounts?orgKind=community",
       method: "POST",
@@ -260,8 +285,45 @@ describe("Accounts: add by username", () => {
     expect(rows).toHaveLength(3);
     expect(within(rows[2]).getByText("@maya.ugc")).toBeInTheDocument();
     expect(within(rows[2]).getByText("Tracking only")).toBeInTheDocument();
+    expect(within(rows[2]).getByTestId("account-row-warning")).toBe(rowWarning);
     expect(within(panel).getByLabelText("Username")).toHaveValue("");
     expect(onStale).toHaveBeenCalledTimes(1);
+  });
+
+  it("an account on a deal the coach can't edit says why, in words, not only a hover title", async () => {
+    installFetch();
+    render(
+      <CreatorIdentityBlock
+        {...props({
+          studentAccounts: [{ id: "a-yt", platform: "YOUTUBE", username: "maya.studio", kind: "LOGIN", campaignId: "d-brand" }],
+          deals: [{ id: "d1", name: "Spring Push" }, { id: "d-brand", name: "Acme Q4 Launch" }],
+        })}
+      />,
+    );
+    const panel = await openAccounts();
+    expect(within(panel).getByLabelText("UGC deal for @maya.studio")).toBeDisabled();
+    expect(within(panel).getByTestId("account-locked-reason")).toHaveTextContent("On a UGC deal you can't change.");
+  });
+
+  it("an account on an ARCHIVED personal deal is not locked: the coach can move it off", async () => {
+    const { writes } = installFetch((c) =>
+      c.method === "PATCH"
+        ? json({ account: { id: "a-old", platform: "INSTAGRAM", username: "maya.old", kind: "LOGIN", campaignId: "d2" } })
+        : undefined,
+    );
+    render(
+      <CreatorIdentityBlock
+        {...props({
+          studentAccounts: [{ id: "a-old", platform: "INSTAGRAM", username: "maya.old", kind: "LOGIN", campaignId: "d-old" }],
+        })}
+      />,
+    );
+    const panel = await openAccounts();
+    const select = within(panel).getByLabelText("UGC deal for @maya.old");
+    expect(select).not.toBeDisabled();
+    expect(within(panel).queryByTestId("account-locked-reason")).toBeNull();
+    await pickOption(select, "Study Content");
+    await waitFor(() => expect(writes()[0]).toMatchObject({ method: "PATCH", body: { campaignId: "d2" } }));
   });
 
   it("a handle already connected shows the server's sentence", async () => {

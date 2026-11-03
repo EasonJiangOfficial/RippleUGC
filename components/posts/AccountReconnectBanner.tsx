@@ -170,6 +170,15 @@ export function AccountReconnectBanner({
   );
 }
 
+/** "@a and @b", "@a, @b and @c", or "@a, @b, @c and 2 more": the student sees which. */
+function nameHandles(handles: readonly string[]): string {
+  const NAMED = 3;
+  if (handles.length > NAMED) {
+    return `${handles.slice(0, NAMED).join(", ")} and ${handles.length - NAMED} more`;
+  }
+  return `${handles.slice(0, -1).join(", ")} and ${handles[handles.length - 1]}`;
+}
+
 /**
  * Owner, 2026-11-03: *"if they want to post tell them to connect their
  * accounts again to post"*.
@@ -197,7 +206,7 @@ export function TrackingOnlyNotice({
       title={
         one
           ? `${formatHandle(accounts[0].username)} is tracking only.`
-          : `${accounts.length} accounts are tracking only.`
+          : `${nameHandles(accounts.map((a) => formatHandle(a.username)))} are tracking only.`
       }
       body={one ? "Connect it again to post from Ripple." : "Connect them again to post from Ripple."}
       action={

@@ -123,8 +123,12 @@ const LIGHT: Record<TrackerLight, { label: string; color: string }> = {
 
 const CHIP =
   "inline-flex min-w-0 max-w-full items-center gap-1 rounded-full surface-secondary px-2 py-0.5 text-xs font-medium text-themed";
-/** A chip's list item: truncates in the wrapping row, keeps its width in the phone scroller. */
-const CHIP_ITEM = "min-w-0 max-w-full max-sm:max-w-[14rem] max-sm:shrink-0";
+/**
+ * A chip's list item: truncates in the wrapping row, keeps its width in the
+ * phone scroller. A flex box, so every chip sits on the row's centre line
+ * instead of on a text baseline that an icon or a plain text button shifts.
+ */
+const CHIP_ITEM = "flex min-w-0 max-w-full max-sm:max-w-[14rem] max-sm:shrink-0";
 /** A coach action in the chip row: a dashed chip, the same height as its neighbours. */
 const ACTION_CHIP =
   "inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-dashed border-[var(--input-border)] px-2 py-px text-xs font-medium text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
@@ -346,7 +350,9 @@ export function CreatorIdentityBlock({
             one row that scrolls sideways (it wrapped to four rows). */}
         <ul
           ref={chipRow}
-          className="flex min-w-0 flex-wrap items-center gap-1.5 max-sm:-mx-4 max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:px-4 max-sm:[scrollbar-width:none] max-sm:[&::-webkit-scrollbar]:hidden"
+          // On a phone the row scrolls sideways with no scrollbar; both edges
+          // fade over the gutter, so a cut chip reads as "more this way".
+          className="flex min-w-0 flex-wrap items-center gap-1.5 max-sm:-mx-4 max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:px-4 max-sm:[scrollbar-width:none] max-sm:[&::-webkit-scrollbar]:hidden max-sm:[mask-image:linear-gradient(to_right,transparent,#000_1rem,#000_calc(100%_-_1rem),transparent)]"
           aria-label="Accounts and UGC deals"
           data-testid="identity-chips"
         >
@@ -422,7 +428,7 @@ export function CreatorIdentityBlock({
                 aria-haspopup="dialog"
                 aria-expanded={sheet?.kind === "archived"}
                 onClick={(e) => setSheet({ kind: "archived", anchor: e.currentTarget })}
-                className="nums whitespace-nowrap rounded-control px-1 text-xs text-themed-muted underline-offset-2 transition-colors duration-state ease-state hover:text-themed hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="nums inline-flex items-center whitespace-nowrap rounded-control px-1 py-0.5 text-xs text-themed-muted underline-offset-2 transition-colors duration-state ease-state hover:text-themed hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 data-testid="archived-deals"
               >
                 {`Archived (${archivedDeals.length})`}
@@ -494,6 +500,7 @@ export function CreatorIdentityBlock({
           accounts={studentAccounts}
           editableDeals={dealTerms}
           dealNames={new Map(dealChips.map((d) => [d.id, d.name]))}
+          archivedDeals={archivedDeals}
           onChanged={() => onStale?.()}
         />
       )}

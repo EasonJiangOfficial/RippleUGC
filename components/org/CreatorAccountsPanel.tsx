@@ -17,8 +17,9 @@
  *                       the server's own normalizeHandle), optional UGC deal
  *
  * Writes: /api/org/members/[creatorId]/accounts[/accountId] (contract K3).
- * A refusal or the "couldn't find @x" warning stays on screen as the server
- * wrote it. Every write calls `onChanged` so the page refetches.
+ * A refusal stays on screen as the server wrote it; the "couldn't find @x"
+ * warning sits on the row it is about. Every write calls `onChanged` so the
+ * page refetches.
  */
 import { useId, useState } from "react";
 import { SlideoutPanel } from "@/components/ui/SlideoutPanel";
@@ -34,6 +35,9 @@ export const TRACKING_HELP = "Tracks posts and views. To post from Ripple, the s
 /** The chip's hover text: posting needs the account connected again, by login. */
 export const TRACKING_TITLE = "Tracking only. To post from it, they connect this account again by logging in.";
 
+/** Visible, not only a hover title: a phone has no hover. */
+export const LOCKED_REASON = "On a UGC deal you can't change. Only the student can move it.";
+
 export const TRACKING_CHIP =
   "inline-flex shrink-0 items-center rounded-full border border-themed px-1.5 py-px text-[11px] font-medium leading-4 text-themed-muted";
 
@@ -48,6 +52,11 @@ export interface CreatorAccountsPanelProps {
   editableDeals: readonly { id: string; name: string }[];
   /** Every deal name the page knows, to name an assignment the coach can't change. */
   dealNames: ReadonlyMap<string, string>;
+  /**
+   * The student's archived personal deals. An account left on one is not
+   * locked: the coach may move it off (the server's rule), never onto one.
+   */
+  archivedDeals?: readonly { id: string; name: string }[];
   onChanged: () => void;
 }
 
@@ -60,6 +69,7 @@ export function CreatorAccountsPanel({
   accounts,
   editableDeals,
   dealNames,
+  archivedDeals = [],
   onChanged,
 }: CreatorAccountsPanelProps) {
   // Local rows answer a write at once; a refetched payload replaces them.
@@ -72,6 +82,8 @@ export function CreatorAccountsPanel({
   const [busy, setBusy] = useState<string | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const [rowError, setRowError] = useState<{ id: string; text: string } | null>(null);
+  // "We couldn't find @x": shown on the row it is about, not under the form.
+  const [rowWarning, setRowWarning] = useState<{ id: string; text: string } | null>(null);
 
   const assign = async (row: StudentAccount, campaignId: string | null) => {
     setBusy(row.id);
@@ -121,9 +133,11 @@ export function CreatorAccountsPanel({
                 row={row}
                 editableDeals={editableDeals}
                 dealNames={dealNames}
+                archivedDeals={archivedDeals}
                 busy={busy === row.id}
                 confirming={confirmId === row.id}
                 error={rowError?.id === row.id ? rowError.text : null}
+                warning={rowWarning?.id === row.id ? rowWarning.text : null}
                 onAssign={(id) => void assign(row, id)}
                 onAskRemove={() => setConfirmId(row.id)}
                 onCancelRemove={() => setConfirmId(null)}
@@ -136,8 +150,9 @@ export function CreatorAccountsPanel({
         <AddByUsername
           creatorId={creatorId}
           editableDeals={editableDeals}
-          onAdded={(account) => {
+          onAdded={(account, warning) => {
             setRows((rs) => [...rs.filter((r) => r.id !== account.id), account]);
+            setRowWarning(warning ? { id: account.id, text: warning } : null);
             onChanged();
           }}
         />
@@ -150,9 +165,11 @@ function AccountRow({
   row,
   editableDeals,
   dealNames,
+  archivedDeals,
   busy,
   confirming,
   error,
+  warning,
   onAssign,
   onAskRemove,
   onCancelRemove,
@@ -161,9 +178,11 @@ function AccountRow({
   row: StudentAccount;
   editableDeals: readonly { id: string; name: string }[];
   dealNames: ReadonlyMap<string, string>;
+  archivedDeals: readonly { id: string; name: string }[];
   busy: boolean;
   confirming: boolean;
   error: string | null;
+  warning: string | null;
   onAssign: (campaignId: string | null) => void;
   onAskRemove: () => void;
   onCancelRemove: () => void;
@@ -171,11 +190,17 @@ function AccountRow({
 }) {
   const handle = formatHandle(row.username);
   const tracking = row.kind === "TRACKING";
+  // On one of their archived personal deals: it may move off, never back on.
+  const archived = archivedDeals.find((d) => d.id === row.campaignId) ?? null;
   // Bound to a deal the coach can't edit (a brand's): name it, never move it.
-  const locked = row.campaignId !== null && !editableDeals.some((d) => d.id === row.campaignId);
+  const locked = row.campaignId !== null && !archived && !editableDeals.some((d) => d.id === row.campaignId);
   const options = locked
     ? [{ value: row.campaignId!, label: dealNames.get(row.campaignId!) ?? "Another UGC deal" }]
-    : [{ value: "", label: "No UGC deal" }, ...editableDeals.map((d) => ({ value: d.id, label: d.name }))];
+    : [
+        { value: "", label: "No UGC deal" },
+        ...(archived ? [{ value: archived.id, label: `${archived.name} (archived)` }] : []),
+        ...editableDeals.map((d) => ({ value: d.id, label: d.name })),
+      ];
 
   return (
     <li className="py-3" data-testid="student-account-row" data-kind={row.kind}>
@@ -233,6 +258,16 @@ function AccountRow({
           </>
         )}
       </div>
+      {locked && !confirming && (
+        <p className="mt-1.5 text-caption text-themed-muted" data-testid="account-locked-reason">
+          {LOCKED_REASON}
+        </p>
+      )}
+      {warning && (
+        <p role="status" className="mt-2 text-body-sm text-[var(--color-warning)]" data-testid="account-row-warning">
+          {warning}
+        </p>
+      )}
       {error && (
         <p role="alert" className="mt-2 text-body-sm text-[var(--color-danger)]">
           {error}
@@ -249,7 +284,7 @@ function AddByUsername({
 }: {
   creatorId: string;
   editableDeals: readonly { id: string; name: string }[];
-  onAdded: (account: StudentAccount) => void;
+  onAdded: (account: StudentAccount, warning: string | null) => void;
 }) {
   const ids = useId();
   const [platform, setPlatform] = useState<string>(TRACKABLE_HANDLE_PLATFORMS[0]);
@@ -281,11 +316,11 @@ function AddByUsername({
       setNotice({ tone: "danger", text: res.ok ? "Could not add this account." : res.error });
       return;
     }
-    onAdded(res.body.account);
+    // A "couldn't find @x" warning goes on the new row, which it is about.
+    onAdded(res.body.account, typeof res.body.warning === "string" ? res.body.warning : null);
     setRaw("");
     setTouched(false);
     setAttempted(false);
-    if (typeof res.body.warning === "string") setNotice({ tone: "warning", text: res.body.warning });
   };
 
   return (

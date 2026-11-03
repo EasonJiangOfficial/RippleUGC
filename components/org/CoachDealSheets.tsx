@@ -72,6 +72,12 @@ export function AnchoredSheet({
 
   useEffect(() => setPortalTarget(document.body), []);
   useFocusTrap(panelRef, portalTarget !== null);
+  // The trap focuses the first control, which is the header's close X. A
+  // sheet marks the control it opens on (the Name field) with data-autofocus.
+  // Declared after the trap, so this runs after it.
+  useEffect(() => {
+    if (portalTarget) panelRef.current?.querySelector<HTMLElement>("[data-autofocus]")?.focus();
+  }, [portalTarget]);
 
   useEffect(() => {
     // An open SelectField menu handles Escape first and prevents it.
@@ -163,9 +169,11 @@ export function AddDealSheet({
   const [hashtags, setHashtags] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The student's plan cap refused: another try can only fail the same way.
+  const [capped, setCapped] = useState(false);
 
   const trimmed = name.trim();
-  const canSave = trimmed.length > 0 && trimmed.length <= DEAL_NAME_MAX && !saving;
+  const canSave = trimmed.length > 0 && trimmed.length <= DEAL_NAME_MAX && !saving && !capped;
 
   const step = (n: number) => {
     const v = clampDaily(n);
@@ -186,7 +194,10 @@ export function AddDealSheet({
     );
     setSaving(false);
     if (res.ok && res.body.deal) onCreated(res.body.deal);
-    else setError(res.ok ? "Could not add this UGC deal." : res.error);
+    else {
+      setError(res.ok ? "Could not add this UGC deal." : res.error);
+      setCapped(!res.ok && res.code === "DEAL_CAP");
+    }
   };
 
   return (
@@ -209,7 +220,7 @@ export function AddDealSheet({
             onChange={(e) => setName(e.target.value)}
             placeholder="e.g. Study Content"
             className="glass-input h-10 w-full px-3 text-body-sm"
-            autoFocus
+            data-autofocus
           />
         </div>
 
@@ -274,6 +285,11 @@ export function AddDealSheet({
         </div>
 
         <SheetError message={error} testId="add-deal-error" />
+        {capped && (
+          <p className="text-caption text-themed-muted" data-testid="add-deal-cap-hint">
+            To archive one, open that UGC deal from its chip.
+          </p>
+        )}
 
         <div className="flex justify-end gap-2 pt-1">
           <Button type="button" variant="ghost" size="sm" onClick={onClose}>
@@ -286,6 +302,14 @@ export function AddDealSheet({
       </form>
     </AnchoredSheet>
   );
+}
+
+/** "Oct 30" this year, "Oct 30, 2025" before. */
+function formatArchivedAt(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const sameYear = d.getFullYear() === new Date().getFullYear();
+  return d.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) });
 }
 
 export function ArchivedDealsSheet({
@@ -316,12 +340,16 @@ export function ArchivedDealsSheet({
   return (
     <AnchoredSheet anchor={anchor} title="Archived UGC deals" onClose={onClose} testId="archived-deals-sheet">
       <ul className="-mx-1 divide-y divide-[var(--glass-border)]">
-        {deals.map((d) => (
+        {deals.map((d, i) => (
           <li key={d.id} className="flex items-center justify-between gap-3 px-1 py-2">
-            <span className="min-w-0 truncate text-body-sm text-themed" title={d.name}>
-              {d.name}
+            <span className="min-w-0">
+              <span className="block truncate text-body-sm text-themed" title={d.name}>
+                {d.name}
+              </span>
+              <span className="nums block text-caption text-themed-dim">{`Archived ${formatArchivedAt(d.archivedAt)}`}</span>
             </span>
             <Button
+              data-autofocus={i === 0 ? true : undefined}
               type="button"
               variant="secondary"
               size="sm"

@@ -92,11 +92,16 @@ describe("TrackingOnlyNotice", () => {
     expect(notice()).toHaveTextContent("Connect it again to post from Ripple.");
   });
 
-  it("counts several", () => {
+  it("names several, so the student knows which to log in to", () => {
     render(<TrackingOnlyNotice accounts={[TRACK_A, TRACK_B]} />);
-    expect(notice()).toHaveTextContent("2 accounts are tracking only.");
+    expect(notice()).toHaveTextContent("@maya.tracks and @mayatube are tracking only.");
     expect(notice()).toHaveTextContent("Connect them again to post from Ripple.");
-    expect(notice()).not.toHaveTextContent("maya.tracks");
+  });
+
+  it("names three, then counts the rest", () => {
+    const more = ["c1", "c2", "c3", "c4", "c5"].map((u) => ({ ...TRACK_A, id: u, username: u }));
+    render(<TrackingOnlyNotice accounts={more} />);
+    expect(notice()).toHaveTextContent("@c1, @c2, @c3 and 2 more are tracking only.");
   });
 
   it("links to the Accounts surface", () => {
@@ -152,9 +157,9 @@ describe("the platforms step (composer, batch rows, BatchPostPanel)", () => {
     expect(notice()).toHaveTextContent("@maya.tracks is tracking only.");
   });
 
-  it("counts several tracking-only accounts", () => {
+  it("names several tracking-only accounts", () => {
     renderStep({ accounts: [LOGIN], trackingAccounts: [TRACK_A, TRACK_B] });
-    expect(notice()).toHaveTextContent("2 accounts are tracking only.");
+    expect(notice()).toHaveTextContent("@maya.tracks and @mayatube are tracking only.");
   });
 
   it("replaces the empty state when nothing can post", () => {

@@ -37,6 +37,8 @@ import { DAILY_MAX, DAILY_MIN, DEAL_NAME_MAX, FIELD_LABEL } from "@/components/o
 
 const DESCRIPTION_MAX = 500;
 export const DEAL_CHANGED = "This UGC deal changed since you opened it.";
+/** Said after DEAL_CHANGED: the form now holds the newer values, the edit is gone. */
+export const DEAL_RELOADED = "We loaded the latest version. Make your change again.";
 
 /**
  * The card's earnings breakdown and income outlook are the STUDENT's money
@@ -149,7 +151,7 @@ export function CreatorDealEditor({
       return;
     }
     if (!res.ok && res.status === 409) {
-      setError(res.error);
+      setError(res.error === DEAL_CHANGED ? `${DEAL_CHANGED} ${DEAL_RELOADED}` : res.error);
       onReload();
       return;
     }
