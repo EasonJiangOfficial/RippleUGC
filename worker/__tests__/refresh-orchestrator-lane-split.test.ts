@@ -29,12 +29,11 @@ interface MinimalPublicCreator {
 
 interface MinimalUser {
   id: string;
-  campaigns: {
-    connectedAccounts: {
-      id: string;
-      platform: string;
-      username: string;
-    }[];
+  connectedAccounts: {
+    id: string;
+    platform: string;
+    username: string;
+    campaignId?: string | null;
   }[];
 }
 
@@ -69,7 +68,9 @@ const {
       findMany: vi.fn<() => Promise<MinimalPublicCreator[]>>(async () => []),
       count: vi.fn<() => Promise<number>>(async () => 0),
     },
-    user: { findMany: vi.fn<() => Promise<MinimalUser[]>>(async () => []) },
+    user: {
+      findMany: vi.fn<(args?: unknown) => Promise<MinimalUser[]>>(async () => []),
+    },
   },
   queueMock: {
     scrapeQueue: { add: vi.fn(async () => ({ id: "job-1" })) },
@@ -189,15 +190,11 @@ function lockNames(): string[] {
 function user(id: string, accounts = 1): MinimalUser {
   return {
     id,
-    campaigns: [
-      {
-        connectedAccounts: Array.from({ length: accounts }, (_, i) => ({
-          id: `${id}-acc-${i}`,
-          platform: "INSTAGRAM",
-          username: `${id}-user-${i}`,
-        })),
-      },
-    ],
+    connectedAccounts: Array.from({ length: accounts }, (_, i) => ({
+      id: `${id}-acc-${i}`,
+      platform: "INSTAGRAM",
+      username: `${id}-user-${i}`,
+    })),
   };
 }
 
@@ -786,5 +783,81 @@ describe("partial view refresh remains a completed daily run", () => {
     await runAutoRefreshViewsTick({ sleep: noopSleep });
     expect(providersMock.syncPostsForAccount).not.toHaveBeenCalled();
     expect(writesFor("auto-refresh-views")).toHaveLength(1);
+  });
+});
+
+
+// ─── Selection: every live login account, on a UGC deal or not ──────────────
+
+describe("view-sync lane — selects live login accounts, not deal-bound ones", () => {
+  /** The `findMany` args the job actually sent to Prisma. */
+  function findManyArgs(): {
+    where: { connectedAccounts: { some: Record<string, unknown> } };
+    include: { connectedAccounts: { where: Record<string, unknown> } };
+  } {
+    expect(prismaMock.user.findMany).toHaveBeenCalledTimes(1);
+    return prismaMock.user.findMany.mock.calls[0][0] as ReturnType<typeof findManyArgs>;
+  }
+
+  it("syncs a user whose only live account is attached to no UGC deal", async () => {
+    // The 2026-10-24 detach: campaignId NULL on every account, nothing else changed.
+    prismaMock.user.findMany.mockResolvedValue([
+      {
+        id: "meer",
+        connectedAccounts: [
+          { id: "yt-1", platform: "YOUTUBE", username: "meer", campaignId: null },
+        ],
+      },
+    ]);
+
+    await runAutoRefreshViewsTick({ sleep: noopSleep });
+
+    expect(providersMock.syncPostsForAccount).toHaveBeenCalledTimes(1);
+    expect(
+      (providersMock.syncPostsForAccount.mock.calls[0] as unknown[])[0],
+    ).toMatchObject({ id: "yt-1" });
+    expect(matchingMock.generateHashes).toHaveBeenCalledWith("meer");
+    // And the query itself never routes through campaigns.
+    const args = findManyArgs();
+    expect(JSON.stringify(args)).not.toContain("campaign");
+  });
+
+  it("selects users AND accounts with the same live, API-rail where clause", async () => {
+    await runAutoRefreshViewsTick({ sleep: noopSleep });
+    const args = findManyArgs();
+    const some = args.where.connectedAccounts.some;
+    const included = args.include.connectedAccounts.where;
+    for (const where of [some, included]) {
+      // Token-less rows (PARTNER handles, public-handle tracking) are excluded.
+      expect(where.accessToken).toEqual({ not: "" });
+      // A disconnected row is excluded.
+      expect(where.disconnectedAt).toBeNull();
+      // An expired token is excluded: only future expiry or no expiry pass.
+      expect(where.OR).toEqual([
+        { tokenExpiresAt: { gt: new Date("2026-07-26T09:00:00.000Z") } },
+        { tokenExpiresAt: null },
+      ]);
+    }
+    expect(included).toEqual(some);
+  });
+
+  it("syncs one account only once per user", async () => {
+    prismaMock.user.findMany.mockResolvedValue([
+      {
+        id: "dup",
+        connectedAccounts: [
+          { id: "acc-a", platform: "TIKTOK", username: "a" },
+          { id: "acc-a", platform: "TIKTOK", username: "a" },
+          { id: "acc-b", platform: "INSTAGRAM", username: "b" },
+        ],
+      },
+    ]);
+
+    await runAutoRefreshViewsTick({ sleep: noopSleep });
+
+    const ids = providersMock.syncPostsForAccount.mock.calls.map(
+      (c) => ((c as unknown[])[0] as { id: string }).id,
+    );
+    expect(ids).toEqual(["acc-a", "acc-b"]);
   });
 });
