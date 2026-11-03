@@ -4,7 +4,7 @@
  * Focus:
  *   - a cross-platform group (same unifiedVideoId) collapses to ONE video
  *   - the best (most-viewed) platform represents views/thumbnail/postedAt
- *   - engagement sums across the WHOLE group
+ *   - engagement takes each count's best platform, never the group sum
  *   - standalone posts (no unifiedVideoId) stand alone
  *   - newest-first ordering
  *   - empty input
@@ -67,12 +67,22 @@ describe("dedupVideos", () => {
     expect(v.thumbnail).toBe(
       "/api/thumbnail?id=pp-tt&type=PLATFORM_POST",
     );
-    // Engagement sums across BOTH platforms: 50+5 + 200+20 = 275.
-    expect(v.engagement).toBe(275);
+    // Engagement is each count's best platform: max likes 200 + max comments 20.
+    expect(v.engagement).toBe(220);
     // Both platforms listed, best-first.
     expect(v.platforms).toEqual(["TIKTOK", "INSTAGRAM"]);
     // Every member's postedAt is retained for the date-range logic.
     expect(v.members).toHaveLength(2);
+  });
+
+  it("505/662 cross-post: engagement is max per count (11 + 1), not the 16 sum", () => {
+    const out = dedupVideos([
+      row({ id: "tt", platform: "TIKTOK", viewCount: 505, likeCount: 11, commentCount: 1, unifiedVideoId: "uv-2" }),
+      row({ id: "yt", platform: "YOUTUBE", viewCount: 662, likeCount: 4, commentCount: 0, unifiedVideoId: "uv-2" }),
+    ]);
+    expect(out).toHaveLength(1);
+    expect(out[0].views).toBe(662);
+    expect(out[0].engagement).toBe(12);
   });
 
   it("keeps standalone posts (no unifiedVideoId) separate", () => {

@@ -59,7 +59,9 @@ export interface DedupedVideo {
 /**
  * Dedup raw PlatformPost rows into one DedupedVideo per UnifiedVideo group (or
  * per standalone post). The best (most-viewed) platform represents the video;
- * engagement sums across the whole group; `postedAt` is the best platform's.
+ * engagement takes each count's best platform (max likes + max comments + max
+ * shares + max saves), never the sum over copies (owner 2026-11-03);
+ * `postedAt` is the best platform's.
  */
 export function dedupVideos(rows: readonly RawPlatformPost[]): DedupedVideo[] {
   const groups = new Map<string, RawPlatformPost[]>();
@@ -74,10 +76,13 @@ export function dedupVideos(rows: readonly RawPlatformPost[]): DedupedVideo[] {
   for (const list of groups.values()) {
     const best = list.reduce((a, b) => (b.viewCount > a.viewCount ? b : a));
     const sorted = [...list].sort((a, b) => b.viewCount - a.viewCount);
-    const engagement = list.reduce(
-      (s, r) => s + r.likeCount + r.commentCount + r.shareCount + r.savedCount,
-      0,
-    );
+    const maxOf = (pick: (r: RawPlatformPost) => number) =>
+      Math.max(0, ...list.map(pick));
+    const engagement =
+      maxOf((r) => r.likeCount) +
+      maxOf((r) => r.commentCount) +
+      maxOf((r) => r.shareCount) +
+      maxOf((r) => r.savedCount);
     videos.push({
       videoId: best.unifiedVideoId ?? best.id,
       unifiedVideoId: best.unifiedVideoId,

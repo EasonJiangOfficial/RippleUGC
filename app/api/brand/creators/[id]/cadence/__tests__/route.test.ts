@@ -291,9 +291,9 @@ describe("GET cadence — calendar bucketing & dedup", () => {
     // ~182-day window; the higher-viewed TikTok sibling posted ~200 days ago —
     // BEFORE fetchFrom — so the windowed query never returns it. Without the
     // sibling backfill, dedup would treat the in-window IG row as the
-    // representative (1000 views) and mis-sum engagement. With the backfill the
+    // representative (1000 views) and miss the sibling's engagement. With the backfill the
     // whole group loads: ONE video, represented by TikTok (the higher views),
-    // engagement summed across both, displayed on the in-window IG day.
+    // engagement = each count's best platform, displayed on the in-window IG day.
     const igInWindow = pp({
       id: "ig",
       platform: "INSTAGRAM",
@@ -348,8 +348,10 @@ describe("GET cadence — calendar bucketing & dedup", () => {
     expect(v.platform).toBe("TIKTOK");
     expect(v.views).toBe(9000);
     expect(v.platforms).toEqual(["TIKTOK", "INSTAGRAM"]);
-    // Engagement sums across BOTH platforms: (10) + (100+5+2+3) = 120.
-    expect(v.engagement).toBe(120);
+    // Engagement is each count's best platform, never the sum (owner
+    // 2026-11-03): max(10,100) + max(0,5) + max(0,2) + max(0,3) = 110. Without
+    // the backfill it would be the IG row's 10.
+    expect(v.engagement).toBe(110);
     // Displayed on the IN-WINDOW member's day (IG, 06-10) — not the old day.
     expect(v.postedAt).toBe("2026-06-10T08:00:00.000Z");
     // Counted exactly ONCE in the calendar, on the in-window day.
