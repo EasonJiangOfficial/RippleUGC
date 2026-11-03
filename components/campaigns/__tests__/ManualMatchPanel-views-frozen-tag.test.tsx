@@ -10,7 +10,7 @@
  *
  * Without `viewFreezeDays` (the brand lens today) NO row is tagged.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 
 const state = vi.hoisted(() => ({
@@ -192,8 +192,18 @@ function renderPanel(viewFreezeDays: number | null | undefined) {
 }
 
 beforeEach(() => {
+  // Pin Date to a date far from any DST edge. differenceInDays counts local
+  // calendar days, so across a 25-hour fall-back day a 48h-old post is "1
+  // day" old and the 1-day-window case went red the week after DST ended.
+  // Only Date is faked; waitFor's timers stay real.
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-06-15T12:00:00Z"));
   vi.clearAllMocks();
   installFetch();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe("Views final tag — matched video rows", () => {
