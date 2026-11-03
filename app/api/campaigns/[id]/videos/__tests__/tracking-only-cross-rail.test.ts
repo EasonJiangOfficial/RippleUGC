@@ -79,7 +79,9 @@ describe("a clip on both the handle row and the login row", () => {
     expect(list).toHaveLength(1);
     expect(list[0].id).toBe("uv-1");
     expect(list[0].posts.map((p) => p.id).sort()).toEqual(["pp-login", "pp-tt"]);
-    expect(list[0].totalViews).toBe(1500);
+    // A video's views are its best platform (#1876): IG 1000 vs TikTok 500,
+    // with the handle row's 900 copy dropped as a cross-rail duplicate.
+    expect(list[0].totalViews).toBe(1000);
     const instagram = list.flatMap((v) => v.posts).filter((p) => p.platform === "INSTAGRAM");
     expect(instagram).toHaveLength(1);
   });
