@@ -16,6 +16,8 @@
  *
  * Reactivating is plan-cap aware: restoreCampaign refuses (409) when the user
  * is already at their active-campaign limit, surfacing an upgrade/archive hint.
+ * The cap check + restore run under the creator's deal-cap lock (inside
+ * restoreCampaign), the same lock a coach's create/restore takes.
  *
  * Owner-scoped: archiveCampaign/restoreCampaign only touch a row owned by the
  * resolved user, and the impersonation middleware blocks these non-GET writes

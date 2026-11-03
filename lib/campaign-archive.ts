@@ -509,6 +509,20 @@ export async function archiveCampaign(
 }
 
 /**
+ * Take the creator's DEAL-CAP lock (`deal-create:<id>`) on this transaction.
+ * It is the SAME lock createCreatorDeal and restoreMemberDeal take before they
+ * count, so a coach create/restore and the student's own restore serialize and
+ * cannot both pass a cap with room for one. Imported lazily: deal-write imports
+ * member-deal-edit, which imports this file (same cycle-dodge as lib/plan.ts).
+ * A db without `$executeRaw` (legacy mock) has no lock to take.
+ */
+async function lockDealCap(tx: ArchiveDb, userId: string): Promise<void> {
+  if (!tx.$executeRaw) return;
+  const { acquireDealCapLock } = await import("@/lib/campaigns/deal-write");
+  await acquireDealCapLock(tx as unknown as Prisma.TransactionClient, userId);
+}
+
+/**
  * Restore (un-archive) a single campaign — but only if doing so won't blow past
  * the user's current plan cap. Returns an error string when at the cap so the
  * caller can surface "upgrade or archive another first".
@@ -522,55 +536,72 @@ export async function restoreCampaign(
   if (!resolved) return { ok: false, error: "User not found" };
   const { campaignLimit } = resolved;
 
-  // Admin-retired campaigns (the admin archived the brand MASTER, cascading
-  // to replicas) must not be resurrected by the creator's one-click restore —
-  // the retirement was the brand/admin's decision, not the creator's.
-  const target = await db.campaign.findFirst({
-    where: { id: campaignId, userId, archivedAt: { not: null } },
-    select: {
-      archiveReason: true,
-      masterCampaignId: true,
-      isMaster: true,
-      isJoinable: true,
-      brand: { select: { orgType: true } },
-    },
-  });
-  if (target?.archiveReason === "ADMIN_RETIRED") {
-    return {
-      ok: false,
-      error: "This UGC deal was retired by the brand and can't be reactivated.",
-    };
-  }
-
-  // The plan cap only governs the creator's OWN campaigns. A joined
-  // brand/community program replica (masterCampaignId set) doesn't consume a
-  // plan slot, so restoring it is always allowed — never blocked by the cap.
-  const targetIsOpenMaster =
-    target != null &&
-    target.isMaster === true &&
-    target.isJoinable === true;
-  const isCapExempt =
-    target != null &&
-    (target.masterCampaignId != null ||
-      target.brand?.orgType === "COMMUNITY" ||
-      targetIsOpenMaster);
-  if (!isCapExempt && campaignLimit !== Infinity) {
-    const activeCount = await getActiveCampaignCount(userId, db);
-    if (activeCount >= campaignLimit) {
+  // The count and the un-archive run as ONE unit under the deal-cap lock (the
+  // lock createCreatorDeal / restoreMemberDeal take), so a coach create or
+  // restore racing this restore cannot both take the last slot. A db with no
+  // $transaction (legacy mock) runs unlocked.
+  const run = async (tx: ArchiveDb): Promise<{ ok: boolean; error?: string }> => {
+    await lockDealCap(tx, userId);
+    // Admin-retired campaigns (the admin archived the brand MASTER, cascading
+    // to replicas) must not be resurrected by the creator's one-click restore —
+    // the retirement was the brand/admin's decision, not the creator's.
+    const target = await tx.campaign.findFirst({
+      where: { id: campaignId, userId, archivedAt: { not: null } },
+      select: {
+        archiveReason: true,
+        masterCampaignId: true,
+        isMaster: true,
+        isJoinable: true,
+        brand: { select: { orgType: true } },
+      },
+    });
+    if (target?.archiveReason === "ADMIN_RETIRED") {
       return {
         ok: false,
-        error: `You're at your plan limit of ${campaignLimit} active UGC deal${
-          campaignLimit === 1 ? "" : "s"
-        }. Upgrade or archive another to restore this one.`,
+        error: "This UGC deal was retired by the brand and can't be reactivated.",
       };
     }
-  }
 
-  const { count } = await db.campaign.updateMany({
-    where: { id: campaignId, userId, archivedAt: { not: null } },
-    data: { archivedAt: null, archiveReason: null },
-  });
-  return { ok: count > 0 };
+    // The plan cap only governs the creator's OWN campaigns. A joined
+    // brand/community program replica (masterCampaignId set) doesn't consume a
+    // plan slot, so restoring it is always allowed — never blocked by the cap.
+    const targetIsOpenMaster =
+      target != null &&
+      target.isMaster === true &&
+      target.isJoinable === true;
+    const isCapExempt =
+      target != null &&
+      (target.masterCampaignId != null ||
+        target.brand?.orgType === "COMMUNITY" ||
+        targetIsOpenMaster);
+    if (!isCapExempt && campaignLimit !== Infinity) {
+      const activeCount = await getActiveCampaignCount(userId, tx);
+      if (activeCount >= campaignLimit) {
+        return {
+          ok: false,
+          error: `You're at your plan limit of ${campaignLimit} active UGC deal${
+            campaignLimit === 1 ? "" : "s"
+          }. Upgrade or archive another to restore this one.`,
+        };
+      }
+    }
+
+    const { count } = await tx.campaign.updateMany({
+      where: { id: campaignId, userId, archivedAt: { not: null } },
+      data: { archivedAt: null, archiveReason: null },
+    });
+    return { ok: count > 0 };
+  };
+  // Called WITH a transaction client (restoreMemberDeal passes its own, already
+  // holding the lock): a Prisma tx client has no `$connect` (nor a real
+  // `$transaction`), so run inline in the caller's transaction instead of
+  // nesting one. The lock is re-taken above; Postgres advisory locks re-enter.
+  if (db.$transaction && "$connect" in db) {
+    return (db.$transaction as PrismaClient["$transaction"])((tx) =>
+      run(tx as unknown as ArchiveDb),
+    );
+  }
+  return run(db);
 }
 
 export interface RestoreOnUpgradeResult {
@@ -611,14 +642,10 @@ export async function restoreCampaignsOnUpgrade(
   // mock, tx failure) must never break plan activation. We catch and return a
   // no-op rather than throw.
   const restoreUnderLock = async (tx: ArchiveDb): Promise<RestoreOnUpgradeResult> => {
-    // Transaction-scoped advisory lock keyed on a stable hash of the userId.
-    // Auto-released at COMMIT/ROLLBACK. `hashtextextended` yields a bigint;
-    // any concurrent restore for the same user blocks here until we commit.
-    if (tx.$executeRaw) {
-      await tx.$executeRaw(
-        Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${userId}, 0))`,
-      );
-    }
+    // The creator's deal-cap lock, shared with createCreatorDeal,
+    // restoreMemberDeal and restoreCampaign. Auto-released at COMMIT/ROLLBACK;
+    // any concurrent cap-checking write for the same user blocks here.
+    await lockDealCap(tx, userId);
 
     // Re-read the active count INSIDE the lock — this is the headroom the
     // restore is allowed to consume, accounting for any restore a concurrent

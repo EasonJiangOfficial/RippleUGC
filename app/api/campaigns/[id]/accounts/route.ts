@@ -27,7 +27,12 @@ import {
   refuseAdminControlledCampaignWrite,
   adminControlledCampaignWriteResponse,
 } from "@/lib/connected-account/campaign-bind-guard";
-import { PARTNER_PROVIDER, sameRailAsWhere } from "@/lib/connected-account/rails";
+import {
+  PARTNER_PROVIDER,
+  PUBLIC_HANDLE_PROVIDER,
+  sameRailAsWhere,
+} from "@/lib/connected-account/rails";
+import { isBrandSponsoredReplica } from "@/lib/campaigns/deal-write";
 import {
   countPendingDealTargets,
   decideCampaignAttach,
@@ -212,6 +217,7 @@ async function postHandler(req: NextRequest, { params }: Params) {
   // Verify campaign belongs to user
   const campaign = await prisma.campaign.findFirst({
     where: { id: campaignId, userId: userId! },
+    include: { brand: { select: { orgType: true } } },
   });
   if (!campaign) {
     return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
@@ -251,6 +257,21 @@ async function postHandler(req: NextRequest, { params }: Params) {
   });
   if (!account) {
     return NextResponse.json({ error: "Account not found" }, { status: 404 });
+  }
+
+  // A username is tracking-only and UNVERIFIED (a coach can add any handle for
+  // a student). It must never be bound to a brand-sponsored deal: the refresh
+  // engine would import that account's posts under the deal with a pay
+  // snapshot, paying for views the student has not proven they own. Fail
+  // closed (isBrandSponsoredReplica) when the brand's orgType did not load.
+  if (account.provider === PUBLIC_HANDLE_PROVIDER && isBrandSponsoredReplica(campaign)) {
+    return NextResponse.json(
+      {
+        error:
+          "A username-only account can't be attached to a brand-sponsored UGC deal. Connect the account with login first.",
+      },
+      { status: 403 },
+    );
   }
 
   // ─── BOTH ENDS OF THE MOVE, ONE QUESTION ──────────────────────────────────
