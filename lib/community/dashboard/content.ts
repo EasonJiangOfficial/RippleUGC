@@ -26,6 +26,7 @@ import {
   platformPostKey,
 } from "@/lib/platform-post-identity";
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
+import { metricReported } from "@/lib/platform-metric-support";
 import { orgCanonicalAccountWhere } from "@/lib/brand/member-visibility";
 import {
   groupSameVideo,
@@ -362,6 +363,10 @@ function rankDedupedVideos(
   // Each count is its best platform, never the sum (owner 2026-11-03).
   const maxLikes = new Map<string, number>();
   const maxComments = new Map<string, number>();
+  // Shares / saves: only copies whose platform REPORTS the metric compete
+  // (a YouTube 0 means "not reported", never "nobody shared it").
+  const maxShares = new Map<string, number>();
+  const maxSaves = new Map<string, number>();
   for (const r of rows) {
     // Un-unified posts key on the SHARED platform-post identity rather than a
     // second hand-rolled one — same rule the rest of the bundle now uses.
@@ -372,6 +377,8 @@ function rankDedupedVideos(
     if (!prev || r.viewCount > prev.viewCount) bestByVideo.set(key, r);
     maxLikes.set(key, Math.max(maxLikes.get(key) ?? 0, r.likeCount));
     maxComments.set(key, Math.max(maxComments.get(key) ?? 0, r.commentCount));
+    if (metricReported(r.platform, "shares")) maxShares.set(key, Math.max(maxShares.get(key) ?? 0, r.shareCount));
+    if (metricReported(r.platform, "saves")) maxSaves.set(key, Math.max(maxSaves.get(key) ?? 0, r.savedCount));
     const seen = platformsByVideo.get(key);
     if (seen) seen.add(r.platform);
     else platformsByVideo.set(key, new Set([r.platform]));
@@ -385,6 +392,8 @@ function rankDedupedVideos(
       ...rep,
       likeCount: maxLikes.get(key)!,
       commentCount: maxComments.get(key)!,
+      shareCount: maxShares.get(key) ?? 0,
+      savedCount: maxSaves.get(key) ?? 0,
       platforms: PLATFORMS.filter((p) => seen.has(p)),
     });
   }

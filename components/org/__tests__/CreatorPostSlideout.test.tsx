@@ -278,9 +278,10 @@ describe("<CreatorPostSlideout /> — metrics", () => {
   });
 
   // Owner 2026-10-28: "each block should be data from all the different
-  // platforms the video was posted on". Performance reads the VIDEO's totals
-  // (the tile's figure); "By platform" lists every copy, the opened one too.
-  it("Performance shows the video's combined totals; 'By platform' lists the opened platform too", async () => {
+  // platforms the video was posted on". Performance reads the VIDEO's best
+  // platform per count (owner 2026-11-03: never the sum); "By platform" lists
+  // every copy, the opened one too.
+  it("Performance shows the video's best-platform figures; 'By platform' lists the opened platform too", async () => {
     detailRes = () =>
       ok(
         detail({
