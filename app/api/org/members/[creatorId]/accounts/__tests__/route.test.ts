@@ -86,6 +86,14 @@ describe("POST · gate (nothing is written on any refusal)", () => {
     expect(world.accounts).toHaveLength(0);
   });
 
+  it("a brand org that HAS the student as a member, asking orgKind=brand -> 403, no write", async () => {
+    signIn("org-b", "BRAND");
+    const res = await POST(...req(ADD, { query: "?orgKind=brand" }));
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: "Forbidden" });
+    expect(world.accounts).toHaveLength(0);
+  });
+
   it("an admin 'Log in as' session -> 403", async () => {
     signIn("org-c", "BRAND");
     mockGuard.mockResolvedValueOnce(new Response(JSON.stringify({ error: "x" }), { status: 403 }));

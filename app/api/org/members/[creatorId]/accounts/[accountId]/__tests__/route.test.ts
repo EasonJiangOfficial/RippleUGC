@@ -101,6 +101,19 @@ describe("gate (nothing changes on any refusal)", () => {
     expect(acc("acc-track").disconnectedAt).toBeNull();
   });
 
+  it("a brand org that HAS the student as a member, asking orgKind=brand -> 403 on both verbs, no write", async () => {
+    signIn("org-b", "BRAND");
+    const query = "?orgKind=brand";
+    const patched = await assign("acc-login", "d-own", { query });
+    expect(patched.status).toBe(403);
+    expect(await patched.json()).toEqual({ error: "Forbidden" });
+    const removed = await remove("acc-track", { query });
+    expect(removed.status).toBe(403);
+    expect(await removed.json()).toEqual({ error: "Forbidden" });
+    expect(acc("acc-login").campaignId).toBeNull();
+    expect(acc("acc-track").disconnectedAt).toBeNull();
+  });
+
   it("an admin 'Log in as' session -> 403 on both verbs", async () => {
     signIn("org-c", "BRAND");
     mockGuard.mockResolvedValue(new Response(JSON.stringify({ error: "x" }), { status: 403 }));
