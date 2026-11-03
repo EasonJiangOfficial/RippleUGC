@@ -239,10 +239,12 @@ describe("saveYouTubeDirectConnection retires a tracking-only row (D10)", () => 
     expect(handle.disconnectedAt).toBeInstanceOf(Date);
     expect(handle.campaignId).toBeNull();
     expect(db.rows.find((r) => r.id === res.account.id)?.campaignId).toBe("camp_7");
-    // Same transaction, after the channel lock, isolated in a savepoint.
+    // Same transaction, after the channel lock, isolated in a savepoint that
+    // first takes the handle lock a coach add takes.
     expect(db.locks[0]).toContain("pg_advisory_xact_lock");
     expect(db.locks.slice(1)).toEqual([
       "SAVEPOINT retire_public_handle | ",
+      "SELECT pg_advisory_xact_lock(hashtext('public-handle'), hashtext(?)) | YOUTUBE:mychannel",
       "RELEASE SAVEPOINT retire_public_handle | ",
     ]);
   });
@@ -282,6 +284,7 @@ describe("saveYouTubeDirectConnection retires a tracking-only row (D10)", () => 
     expect(res.ok).toBe(true);
     expect(db.locks.slice(1)).toEqual([
       "SAVEPOINT retire_public_handle | ",
+      "SELECT pg_advisory_xact_lock(hashtext('public-handle'), hashtext(?)) | YOUTUBE:mychannel",
       "ROLLBACK TO SAVEPOINT retire_public_handle | ",
     ]);
     expect(db.rows.find((r) => r.id === "ca_handle")?.disconnectedAt).toBeNull();

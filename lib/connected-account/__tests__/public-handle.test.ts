@@ -6,6 +6,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { Prisma } from "@prisma/client";
 import {
   disconnectPublicHandleAccount,
+  HANDLE_KEY_TAKEN_MESSAGE,
+  TRACKING_ONLY_BRAND_DEAL_MESSAGE,
   upsertPublicHandleAccount,
 } from "@/lib/connected-account/public-handle";
 import { PUBLIC_HANDLE_PROVIDER } from "@/lib/connected-account/rails";
@@ -30,8 +32,10 @@ interface Campaign {
   id: string;
   userId: string;
   fulfilment: string;
-  archivedAt: null;
+  archivedAt: Date | null;
   masterCampaignId: null;
+  brandId?: string | null;
+  brand?: { orgType: string } | null;
 }
 
 let rows: Row[];
@@ -67,10 +71,10 @@ function matches(r: Row, where: Where): boolean {
     const have = (r as unknown as Record<string, unknown>)[key];
     if (want && typeof want === "object" && "equals" in (want as Where)) {
       const { equals, mode } = want as { equals: string; mode?: string };
-      const ok =
-        mode === "insensitive"
-          ? String(have).toLowerCase() === equals.toLowerCase()
-          : have === equals;
+      // Prisma sends `equals` + `insensitive` as an unescaped ILIKE, where `_`
+      // matches any one character; the fake does the same.
+      const ilike = new RegExp(`^${equals.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/_/g, ".")}$`, "i");
+      const ok = mode === "insensitive" ? ilike.test(String(have)) : have === equals;
       if (!ok) return false;
       continue;
     }
@@ -107,7 +111,12 @@ const tx = {
   $executeRaw: executeRaw,
   campaign: {
     findFirst: vi.fn(async ({ where }: { where: Where }) =>
-      campaigns.find((c) => c.id === where.id && c.userId === where.userId) ?? null,
+      campaigns.find(
+        (c) =>
+          c.id === where.id &&
+          c.userId === where.userId &&
+          (!("archivedAt" in where) || c.archivedAt === where.archivedAt),
+      ) ?? null,
     ),
     findMany: vi.fn(async ({ where }: { where: { id: { in: string[] } } }) =>
       campaigns.filter((c) => where.id.in.includes(c.id)),
@@ -158,6 +167,31 @@ beforeEach(() => {
     { id: "deal-1", userId: "student", fulfilment: "NORMAL", archivedAt: null, masterCampaignId: null },
     { id: "deal-other", userId: "someone-else", fulfilment: "NORMAL", archivedAt: null, masterCampaignId: null },
     { id: "deal-boosted", userId: "student", fulfilment: "BOOSTED", archivedAt: null, masterCampaignId: null },
+    {
+      id: "deal-brand",
+      userId: "student",
+      fulfilment: "NORMAL",
+      archivedAt: null,
+      masterCampaignId: null,
+      brandId: "brand-1",
+      brand: { orgType: "BRAND" },
+    },
+    {
+      id: "deal-community",
+      userId: "student",
+      fulfilment: "NORMAL",
+      archivedAt: null,
+      masterCampaignId: null,
+      brandId: "community-1",
+      brand: { orgType: "COMMUNITY" },
+    },
+    {
+      id: "deal-archived",
+      userId: "student",
+      fulfilment: "NORMAL",
+      archivedAt: new Date("2026-10-01T00:00:00Z"),
+      masterCampaignId: null,
+    },
   ];
 });
 
@@ -277,6 +311,63 @@ describe("upsertPublicHandleAccount", () => {
     });
     expect(out).toEqual({ kind: "invalid", error: "UGC deal not found." });
     expect(tx.connectedAccount.upsert).not.toHaveBeenCalled();
+  });
+
+  it("refuses a brand-sponsored deal: an unverified username never reaches brand pay", async () => {
+    const out = await upsertPublicHandleAccount(tx, {
+      userId: "student",
+      platform: "INSTAGRAM",
+      handle: "maya.posts",
+      campaignId: "deal-brand",
+    });
+    expect(out).toEqual({ kind: "invalid", error: TRACKING_ONLY_BRAND_DEAL_MESSAGE });
+    expect(tx.connectedAccount.upsert).not.toHaveBeenCalled();
+  });
+
+  it("allows a community replica", async () => {
+    const out = await upsertPublicHandleAccount(tx, {
+      userId: "student",
+      platform: "INSTAGRAM",
+      handle: "maya.posts",
+      campaignId: "deal-community",
+    });
+    expect(out).toMatchObject({ kind: "ok", account: { campaignId: "deal-community" } });
+  });
+
+  it("refuses an archived deal", async () => {
+    const out = await upsertPublicHandleAccount(tx, {
+      userId: "student",
+      platform: "INSTAGRAM",
+      handle: "maya.posts",
+      campaignId: "deal-archived",
+    });
+    expect(out).toEqual({ kind: "invalid", error: "UGC deal not found." });
+    expect(tx.connectedAccount.upsert).not.toHaveBeenCalled();
+  });
+
+  it("an underscore handle is not held by a dotted one (ILIKE wildcard)", async () => {
+    rows.push(row({ id: "theirs", userId: "someone-else", username: "john.doe" }));
+    rows.push(row({ id: "mine", userId: "student", username: "johnXdoe" }));
+    const out = await upsertPublicHandleAccount(tx, { userId: "student", platform: "INSTAGRAM", handle: "john_doe" });
+    expect(out.kind).toBe("ok");
+  });
+
+  it("never revives a retired legacy PARTNER row that holds the same key", async () => {
+    rows.push(
+      row({
+        id: "old-partner",
+        userId: "student",
+        platformUserId: "handle:maya.posts",
+        username: "maya.posts",
+        provider: "PARTNER",
+        accessToken: "",
+        disconnectedAt: new Date("2026-09-01T00:00:00Z"),
+      }),
+    );
+    const out = await upsertPublicHandleAccount(tx, { userId: "student", platform: "INSTAGRAM", handle: "maya.posts" });
+    expect(out).toEqual({ kind: "invalid", error: HANDLE_KEY_TAKEN_MESSAGE });
+    expect(tx.connectedAccount.upsert).not.toHaveBeenCalled();
+    expect(rows[0]).toMatchObject({ provider: "PARTNER", disconnectedAt: new Date("2026-09-01T00:00:00Z") });
   });
 
   it("routes the campaign write through the admin-controlled guard", async () => {

@@ -9,12 +9,15 @@
  *   needsReauthAt all null (so no token job ever selects it),
  *   platformUserId "handle:<lowercased>" (never collides with a real OAuth id).
  *
- * ⚠️ RUN `upsertPublicHandleAccount` INSIDE A SERIALIZABLE TRANSACTION
- * (`prisma.$transaction(fn, { isolationLevel: Serializable })`) and map a
- * retryable conflict (`isRetryableTxConflict`) to a 409. Its handle-scoped
- * advisory lock serializes two adds of the same handle; Serializable keeps the
- * campaign check and the write together. `disconnectPublicHandleAccount` is one
- * conditional update and needs only a transaction.
+ * ⚠️ RUN `upsertPublicHandleAccount` INSIDE A READ COMMITTED TRANSACTION (the
+ * default). Its handle-scoped advisory lock ({@link lockPublicHandle}) is the
+ * one that every login connect's retire takes too (public-handle-upgrade.ts),
+ * so a coach add and a login of the same handle serialize, and so do two adds
+ * of one handle by anyone. Under READ COMMITTED each statement after the lock
+ * sees every row committed before it; a SERIALIZABLE snapshot is taken at the
+ * lock statement, BEFORE the wait, and would miss a login that committed while
+ * it waited. `disconnectPublicHandleAccount` is one conditional update and
+ * needs only a transaction.
  *
  * ⛔ No password, cookie or token is ever written. ⛔ No trial-fingerprint row:
  * a synthetic id would pollute that table.
@@ -23,6 +26,7 @@ import type { Prisma, Platform } from "@prisma/client";
 import { normalizeHandle } from "@/lib/connected-account/handle-format";
 import { PUBLIC_HANDLE_PROVIDER } from "@/lib/connected-account/rails";
 import { refuseAdminControlledCampaignWrite } from "@/lib/connected-account/campaign-bind-guard";
+import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 
 export const PUBLIC_HANDLE_PLATFORM_USER_ID_PREFIX = "handle:";
 
@@ -57,8 +61,15 @@ const ACCOUNT_SELECT = {
   campaignId: true,
 } as const;
 
-/** Case-insensitive username match, with or without a stored leading `@`. */
-function sameHandleWhere(handle: string) {
+/**
+ * Case-insensitive username match, with or without a stored leading `@`.
+ *
+ * ⚠️ A CANDIDATE filter only: Prisma compiles `equals` + `insensitive` to an
+ * unescaped ILIKE, where `_` (legal in every trackable handle) is a wildcard,
+ * so `john_doe` also hits `john.doe`. Confirm every hit with
+ * {@link isSameHandle}.
+ */
+export function sameHandleWhere(handle: string) {
   return {
     OR: [
       { username: { equals: handle, mode: "insensitive" as const } },
@@ -66,6 +77,49 @@ function sameHandleWhere(handle: string) {
     ],
   };
 }
+
+/** Exact case-insensitive equality, ignoring one stored leading `@`. */
+export function isSameHandle(username: string | null | undefined, handle: string): boolean {
+  return (username ?? "").trim().replace(/^@/, "").toLowerCase() === handle.toLowerCase();
+}
+
+/**
+ * The handle's advisory lock. Taken by a coach add and by every login
+ * connect's retire, so the two never both miss each other (module doc).
+ */
+export async function lockPublicHandle(
+  tx: Prisma.TransactionClient,
+  platform: string,
+  handle: string,
+): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('public-handle'), hashtext(${`${platform}:${handle.toLowerCase()}`}))`;
+}
+
+export const TRACKING_ONLY_BRAND_DEAL_MESSAGE =
+  "A username-only account can't be attached to a brand-sponsored UGC deal. Connect the account with login first.";
+
+/**
+ * A tracking-only account is UNVERIFIED (a coach can add any handle), so it may
+ * never sit on a brand-sponsored deal: the feed engine would import its posts
+ * with that deal's pay snapshot, and the brand would pay for views the student
+ * never proved are theirs. Personal deals and community replicas only.
+ * Fails closed like `isBrandSponsoredReplica`: a brand-linked deal whose
+ * `brand.orgType` did not load counts as sponsored. Callers load `brand.orgType`.
+ */
+export function refusesTrackingOnlyOnBrandDeal(
+  account: { provider: string | null },
+  campaign: { brandId: string | null; brand?: { orgType?: string | null } | null },
+): boolean {
+  return (
+    account.provider === PUBLIC_HANDLE_PROVIDER &&
+    campaign.brandId != null &&
+    campaign.brand?.orgType !== COMMUNITY_ORG_TYPE
+  );
+}
+
+/** A legacy row (retired PARTNER) already holds this handle's storage key. */
+export const HANDLE_KEY_TAKEN_MESSAGE =
+  "This account can't be added by username. The student can log in to it from their Accounts page.";
 
 export async function upsertPublicHandleAccount(
   tx: Prisma.TransactionClient,
@@ -83,24 +137,33 @@ export async function upsertPublicHandleAccount(
   const platformUserId = publicHandlePlatformUserId(handle);
   const campaignId = input.campaignId ?? null;
 
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('public-handle'), hashtext(${`${platform}:${handle.toLowerCase()}`}))`;
+  await lockPublicHandle(tx, platform, handle);
 
   // D11: any LIVE row for this platform + handle, any provider.
-  const live = await tx.connectedAccount.findMany({
-    where: { platform, disconnectedAt: null, ...sameHandleWhere(handle) },
-    select: { userId: true },
-  });
+  const live = (
+    await tx.connectedAccount.findMany({
+      where: { platform, disconnectedAt: null, ...sameHandleWhere(handle) },
+      select: { userId: true, username: true },
+    })
+  ).filter((row) => isSameHandle(row.username, handle));
   if (live.some((row) => row.userId === input.userId)) {
     return { kind: "already-connected" };
   }
   if (live.length > 0) return { kind: "held-by-other-user" };
 
   if (campaignId) {
+    // ponytail: no row lock, so an archive racing this add can leave the row
+    // on a just-archived personal deal; the coach can move it off (assign
+    // accepts archived personal deals as the origin). Lock the deal row
+    // FOR SHARE if that ever matters.
     const campaign = await tx.campaign.findFirst({
-      where: { id: campaignId, userId: input.userId },
-      select: { id: true },
+      where: { id: campaignId, userId: input.userId, archivedAt: null },
+      select: { id: true, brandId: true, brand: { select: { orgType: true } } },
     });
     if (!campaign) return { kind: "invalid", error: "UGC deal not found." };
+    if (refusesTrackingOnlyOnBrandDeal({ provider: PUBLIC_HANDLE_PROVIDER }, campaign)) {
+      return { kind: "invalid", error: TRACKING_ONLY_BRAND_DEAL_MESSAGE };
+    }
   }
 
   const key = {
@@ -109,8 +172,13 @@ export async function upsertPublicHandleAccount(
   // A disconnected PUBLIC_HANDLE row for this handle is revived, not duplicated.
   const existing = await tx.connectedAccount.findUnique({
     where: key,
-    select: { id: true },
+    select: { id: true, provider: true },
   });
+  // A retired legacy PARTNER row with the same storage key stays retired: a
+  // revive would rewrite it as PUBLIC_HANDLE and bring its old posts back.
+  if (existing && existing.provider !== PUBLIC_HANDLE_PROVIDER) {
+    return { kind: "invalid", error: HANDLE_KEY_TAKEN_MESSAGE };
+  }
 
   if (campaignId) {
     const refusal = await refuseAdminControlledCampaignWrite(

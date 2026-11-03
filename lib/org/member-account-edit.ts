@@ -41,7 +41,11 @@ import { isRetryableTxConflict } from "@/lib/db/tx-conflict";
 import { platformLabel } from "@/lib/community/platform-labels";
 import { campaignPlatformTakenMessage } from "@/lib/accounts/campaign-slot-conflict";
 import { triggerMatchIfCampaignCrossPlatform } from "@/lib/matching/trigger";
-import { coachEditableDealWhere, type DealGate } from "@/lib/org/member-deal-edit";
+import {
+  coachArchivedDealWhere,
+  coachEditableDealWhere,
+  type DealGate,
+} from "@/lib/org/member-deal-edit";
 import {
   ACCOUNT_CHANGED,
   ACCOUNT_ON_LOCKED_DEAL,
@@ -111,6 +115,23 @@ async function isCoachEditableDeal(gate: DealGate, creatorId: string, campaignId
   return deal !== null;
 }
 
+/**
+ * The deal an account may be moved OFF (or removed from) by a coach: a
+ * coach-editable deal, or the same personal deal once archived. Archiving does
+ * not unbind accounts, so without the archived half an account left on an
+ * archived personal deal could never be moved again.
+ */
+async function isCoachOwnedOrigin(gate: DealGate, creatorId: string, campaignId: string): Promise<boolean> {
+  const deal = await prisma.campaign.findFirst({
+    where: {
+      id: campaignId,
+      OR: [coachEditableDealWhere(gate, creatorId), coachArchivedDealWhere(gate, creatorId)],
+    },
+    select: { id: true },
+  });
+  return deal !== null;
+}
+
 // ─── add by username ────────────────────────────────────────────────────────
 
 const addSchema = z
@@ -133,12 +154,14 @@ const isUniqueViolation = (err: unknown) =>
   typeof err === "object" && err !== null && (err as { code?: string }).code === "P2002";
 
 /**
- * Add one tracking-only account by username. The write runs SERIALIZABLE under
- * the handle's advisory lock (public-handle.ts). Two adds of one handle at once:
- * the loser's snapshot predates the winner's commit, so its insert conflicts;
- * it is replayed (at most twice) with a fresh snapshot, sees the winner's row
- * and answers "already connected". After commit, an advisory public-read probe (4s cap)
- * warns when nothing public was found; the row stays either way.
+ * Add one tracking-only account by username. The write runs READ COMMITTED
+ * under the handle's advisory lock (public-handle.ts), the lock a login
+ * connect's retire takes too. Two adds of one handle at once (by any coach, for
+ * any student) serialize on it: the second sees the first's committed row and
+ * answers "already connected" or "held by another user". A unique-key or
+ * serialization error is still replayed (at most twice). After commit, an
+ * advisory public-read probe (4s cap) warns when nothing public was found; the
+ * row stays either way.
  */
 export async function addStudentAccountByHandle(args: {
   gate: ActorGate;
@@ -170,9 +193,8 @@ export async function addStudentAccountByHandle(args: {
   let written: UpsertPublicHandleResult | null = null;
   for (let attempt = 0; written === null; attempt++) {
     try {
-      written = await prisma.$transaction(
-        (tx) => upsertPublicHandleAccount(tx, { userId: creatorId, platform, handle, campaignId }),
-        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      written = await prisma.$transaction((tx) =>
+        upsertPublicHandleAccount(tx, { userId: creatorId, platform, handle, campaignId }),
       );
     } catch (err) {
       if (!isRetryableTxConflict(err) && !isUniqueViolation(err)) throw err;
@@ -224,9 +246,15 @@ export type AssignStudentAccountResult =
 /**
  * Put one live account of the student on one of their coach-editable deals,
  * or take it off (`campaignId: null`). The account's CURRENT deal must be
- * coach-editable too: a coach never moves an account off a brand deal. A
- * Facebook Page keeps the one-Page-per-deal rule the student's own attach has.
- * The write is compare-and-set on the account's current deal.
+ * coach-editable too, or the same personal deal archived: a coach never moves
+ * an account off a brand deal. A Facebook Page keeps the one-Page-per-deal
+ * rule the student's own attach has, checked under the same Facebook row locks
+ * the student's Page switch takes. The write is compare-and-set on the
+ * account's current deal.
+ *
+ * ponytail: the target deal is checked before the write, not locked, so an
+ * archive racing the assign can leave the account on a just-archived personal
+ * deal; it can be moved off again (see isCoachOwnedOrigin).
  */
 export async function assignStudentAccount(args: {
   gate: ActorGate;
@@ -255,7 +283,7 @@ export async function assignStudentAccount(args: {
   if (!account) return { kind: "account-not-found" };
   if (account.campaignId === campaignId) return { kind: "ok", account: toStudentAccount(account) };
 
-  if (account.campaignId && !(await isCoachEditableDeal(gate, creatorId, account.campaignId))) {
+  if (account.campaignId && !(await isCoachOwnedOrigin(gate, creatorId, account.campaignId))) {
     return { kind: "locked", message: ACCOUNT_ON_LOCKED_DEAL };
   }
   if (campaignId && !(await isCoachEditableDeal(gate, creatorId, campaignId))) {
@@ -265,18 +293,37 @@ export async function assignStudentAccount(args: {
   const refusal = await refuseAdminControlledCampaignWrite([account.campaignId, campaignId], account.id);
   if (refusal) return { kind: "bind-refused", refusal };
 
-  if (campaignId && account.platform === "FACEBOOK") {
-    const holder = await prisma.connectedAccount.findFirst({
-      where: { campaignId, platform: "FACEBOOK", disconnectedAt: null, id: { not: account.id } },
-      select: { username: true },
-    });
-    if (holder) return { kind: "conflict", message: campaignPlatformTakenMessage("FACEBOOK", holder.username) };
-  }
+  const write = async (db: Prisma.TransactionClient | typeof prisma) =>
+    (
+      await db.connectedAccount.updateMany({
+        where: { ...studentAccountWhere(creatorId), id: account.id, campaignId: account.campaignId },
+        data: { campaignId },
+      })
+    ).count;
 
-  const { count } = await prisma.connectedAccount.updateMany({
-    where: { ...studentAccountWhere(creatorId), id: account.id, campaignId: account.campaignId },
-    data: { campaignId },
-  });
+  let count: number;
+  if (campaignId && account.platform === "FACEBOOK") {
+    // The holder check and the bind under the student's Page switch row locks
+    // (app/api/campaigns/[id]/accounts switchAccountSlot): two Page assigns to
+    // one deal at once serialize, and the second sees the first holder.
+    const outcome = await prisma.$transaction(async (tx): Promise<string | number> => {
+      await tx.$queryRaw`
+        SELECT id FROM "ConnectedAccount"
+        WHERE platform = 'FACEBOOK' AND ("userId" = ${creatorId} OR "campaignId" = ${campaignId})
+        ORDER BY id
+        FOR UPDATE`;
+      const holder = await tx.connectedAccount.findFirst({
+        where: { campaignId, platform: "FACEBOOK", disconnectedAt: null, id: { not: account.id } },
+        select: { username: true },
+      });
+      if (holder) return campaignPlatformTakenMessage("FACEBOOK", holder.username);
+      return write(tx);
+    });
+    if (typeof outcome === "string") return { kind: "conflict", message: outcome };
+    count = outcome;
+  } else {
+    count = await write(prisma);
+  }
   if (count === 0) return { kind: "conflict", message: ACCOUNT_CHANGED };
 
   if (campaignId) await triggerMatchIfCampaignCrossPlatform(creatorId, campaignId);
@@ -290,6 +337,7 @@ export type RemoveStudentAccountResult =
   | { kind: "ok" }
   | { kind: "account-not-found" }
   | { kind: "login-account"; message: string }
+  | { kind: "locked"; message: string }
   | { kind: "refused"; message: string };
 
 /**
@@ -310,6 +358,10 @@ export async function removeStudentAccount(args: {
   if (!account) return { kind: "account-not-found" };
   if (!isTrackingOnlyAccount(account)) {
     return { kind: "login-account", message: LOGIN_ACCOUNT_DISCONNECT_REFUSED };
+  }
+  // Removing also takes it off its deal: the same rule as moving it off.
+  if (account.campaignId && !(await isCoachOwnedOrigin(gate, creatorId, account.campaignId))) {
+    return { kind: "locked", message: ACCOUNT_ON_LOCKED_DEAL };
   }
 
   const result = await prisma.$transaction((tx) =>

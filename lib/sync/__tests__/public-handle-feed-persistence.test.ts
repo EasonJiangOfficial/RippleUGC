@@ -140,14 +140,18 @@ beforeEach(() => {
 });
 
 describe("per-write lock (eligibility)", () => {
-  it("admits PUBLIC_HANDLE on a non-BOOSTED deal or no deal, PARTNER only on BOOSTED, never a login row", async () => {
+  it("admits PUBLIC_HANDLE on no deal or a non-BOOSTED, non-brand-sponsored deal, PARTNER only on BOOSTED, never a login row", async () => {
     await persist();
     const lock = rawCalls().find((q) => q.text.includes('FROM "ConnectedAccount" a'))!;
     const text = lock.text.replace(/\s+/g, " ");
     expect(text).toContain('a."disconnectedAt" IS NULL');
     expect(text).toContain(`a."accessToken" = ''`);
     expect(text).toContain(`(a."provider" = 'PARTNER' AND c."fulfilment" = 'BOOSTED' AND c."archivedAt" IS NULL)`);
-    expect(text).toMatch(/a\."provider" = \$\d+ AND \(a\."campaignId" IS NULL OR c\."fulfilment" <> 'BOOSTED'\)/);
+    expect(text).toMatch(
+      /a\."provider" = \$\d+ AND \(a\."campaignId" IS NULL OR \(c\."fulfilment" <> 'BOOSTED' AND \(c\."brandId" IS NULL OR b\."orgType" = 'COMMUNITY'\)\)\)/,
+    );
+    // Never on a brand-sponsored deal: the brand org is joined to tell them apart.
+    expect(text).toContain('LEFT JOIN "User" b ON b."id" = c."brandId"');
     expect(lock.values).toContain("PUBLIC_HANDLE");
     expect(text).toContain("FOR UPDATE OF a");
   });

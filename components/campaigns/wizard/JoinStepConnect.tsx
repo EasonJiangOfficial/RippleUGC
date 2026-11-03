@@ -115,6 +115,10 @@ function parseAccounts(raw: unknown): readonly AccountRow[] {
     ) {
       continue;
     }
+    // A tracking-only account (added by username) can never post, and the
+    // finish-commit skips it, so it is never offered here: the student
+    // connects that account by login instead, which retires the username row.
+    if (a.trackingOnly === true) continue;
     const campaignId =
       typeof a.campaignId === "string" && a.campaignId !== "" ? a.campaignId : null;
     const campaign = a.campaign as { name?: unknown } | null | undefined;

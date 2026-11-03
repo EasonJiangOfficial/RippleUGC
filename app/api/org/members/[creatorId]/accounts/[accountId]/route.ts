@@ -81,6 +81,7 @@ export async function DELETE(req: NextRequest, { params }: Ctx) {
     case "account-not-found":
       return NextResponse.json(ACCOUNT_NOT_FOUND, { status: 404 });
     case "login-account":
+    case "locked":
     case "refused":
       return NextResponse.json({ error: result.message }, { status: 403 });
   }

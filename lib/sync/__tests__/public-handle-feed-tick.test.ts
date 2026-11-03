@@ -112,14 +112,29 @@ describe("eligibility", () => {
     accessToken: "",
     platform: "INSTAGRAM",
     campaignId: "deal",
-    campaign: { fulfilment: "NORMAL" },
+    campaign: { fulfilment: "NORMAL", brandId: null },
   };
   it.each([
     ["PUBLIC_HANDLE on a normal deal", base, true],
     ["PUBLIC_HANDLE on no deal", { ...base, campaignId: null, campaign: null }, true],
     ["PUBLIC_HANDLE on YouTube", { ...base, platform: "YOUTUBE" }, true],
     ["a disconnected PUBLIC_HANDLE row", { ...base, disconnectedAt: NOW }, false],
-    ["PUBLIC_HANDLE on a BOOSTED deal", { ...base, campaign: { fulfilment: "BOOSTED" } }, false],
+    ["PUBLIC_HANDLE on a BOOSTED deal", { ...base, campaign: { fulfilment: "BOOSTED", brandId: null } }, false],
+    [
+      "PUBLIC_HANDLE on a brand-sponsored deal",
+      { ...base, campaign: { fulfilment: "NORMAL", brandId: "brand-1", brand: { orgType: "BRAND" } } },
+      false,
+    ],
+    [
+      "PUBLIC_HANDLE on a brand deal whose org did not load",
+      { ...base, campaign: { fulfilment: "NORMAL", brandId: "brand-1", brand: null } },
+      false,
+    ],
+    [
+      "PUBLIC_HANDLE on a community replica",
+      { ...base, campaign: { fulfilment: "NORMAL", brandId: "community-1", brand: { orgType: "COMMUNITY" } } },
+      true,
+    ],
     ["PUBLIC_HANDLE on Facebook", { ...base, platform: "FACEBOOK" }, false],
     ["a PARTNER row on a BOOSTED deal (retired)", { ...base, provider: "PARTNER", campaign: { fulfilment: "BOOSTED" } }, false],
     ["a PARTNER row on a normal deal", { ...base, provider: "PARTNER" }, false],
@@ -137,7 +152,17 @@ describe("eligibility", () => {
       disconnectedAt: null,
       accessToken: "",
       platform: { in: ["INSTAGRAM", "TIKTOK", "YOUTUBE"] },
-      OR: [{ campaignId: null }, { campaign: { is: { fulfilment: { not: "BOOSTED" } } } }],
+      OR: [
+        { campaignId: null },
+        {
+          campaign: {
+            is: {
+              fulfilment: { not: "BOOSTED" },
+              OR: [{ brandId: null }, { brand: { is: { orgType: "COMMUNITY" } } }],
+            },
+          },
+        },
+      ],
     });
   });
 

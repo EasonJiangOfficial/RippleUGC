@@ -3,7 +3,8 @@
  * added by username) is a SOFT disconnect: no cascade wipe of its tracked
  * posts, no Post for Me call. A login account keeps the hard delete.
  *
- * PATCH rebinds a tracking-only account's deal like a login account's.
+ * PATCH rebinds a tracking-only account's deal like a login account's, except
+ * onto a brand-sponsored deal: an unverified username never reaches brand pay.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
@@ -140,7 +141,7 @@ describe("DELETE a tracking-only account", () => {
 describe("PATCH a tracking-only account's UGC deal", () => {
   it("rebinds it like a login account", async () => {
     mocks.findFirst.mockResolvedValue({ ...handleAccount, campaignId: null });
-    mocks.campaignFindFirst.mockResolvedValue({ id: "deal-2", userId: "student" });
+    mocks.campaignFindFirst.mockResolvedValue({ id: "deal-2", userId: "student", brandId: null, brand: null });
     mocks.update.mockResolvedValue({ id: "acc-handle", username: "maya.posts", campaignId: "deal-2", campaign: null });
 
     const res = await PATCH(
@@ -154,6 +155,64 @@ describe("PATCH a tracking-only account's UGC deal", () => {
     expect(mocks.update).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: "acc-handle" }, data: { campaignId: "deal-2" } }),
     );
+  });
+
+  const patchTo = (campaignId: string) =>
+    PATCH(
+      new NextRequest("http://localhost/api/accounts/acc-handle", {
+        method: "PATCH",
+        body: JSON.stringify({ campaignId }),
+      }),
+      params,
+    );
+
+  it("refuses a brand-sponsored deal with 403 and writes nothing", async () => {
+    mocks.findFirst.mockResolvedValue({ ...handleAccount, campaignId: null });
+    mocks.campaignFindFirst.mockResolvedValue({
+      id: "brand-deal",
+      userId: "student",
+      brandId: "brand-1",
+      brand: { orgType: "BRAND" },
+    });
+    const res = await patchTo("brand-deal");
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toMatch(/brand-sponsored/);
+    expect(mocks.update).not.toHaveBeenCalled();
+    // The deal read loads the brand's orgType the refusal needs.
+    expect(mocks.campaignFindFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ include: { brand: { select: { orgType: true } } } }),
+    );
+  });
+
+  it("fails closed when the brand's orgType did not load", async () => {
+    mocks.findFirst.mockResolvedValue({ ...handleAccount, campaignId: null });
+    mocks.campaignFindFirst.mockResolvedValue({ id: "brand-deal", userId: "student", brandId: "brand-1", brand: null });
+    expect((await patchTo("brand-deal")).status).toBe(403);
+    expect(mocks.update).not.toHaveBeenCalled();
+  });
+
+  it("allows a community replica (brand org of type COMMUNITY)", async () => {
+    mocks.findFirst.mockResolvedValue({ ...handleAccount, campaignId: null });
+    mocks.campaignFindFirst.mockResolvedValue({
+      id: "community-deal",
+      userId: "student",
+      brandId: "community-1",
+      brand: { orgType: "COMMUNITY" },
+    });
+    mocks.update.mockResolvedValue({ id: "acc-handle", username: "maya.posts", campaignId: "community-deal", campaign: null });
+    expect((await patchTo("community-deal")).status).toBe(200);
+  });
+
+  it("a login account may still go on a brand-sponsored deal", async () => {
+    mocks.findFirst.mockResolvedValue({ ...handleAccount, provider: "META_DIRECT", accessToken: "enc", campaignId: null });
+    mocks.campaignFindFirst.mockResolvedValue({
+      id: "brand-deal",
+      userId: "student",
+      brandId: "brand-1",
+      brand: { orgType: "BRAND" },
+    });
+    mocks.update.mockResolvedValue({ id: "acc-handle", username: "maya.posts", campaignId: "brand-deal", campaign: null });
+    expect((await patchTo("brand-deal")).status).toBe(200);
   });
 
   it("detaches it with null", async () => {

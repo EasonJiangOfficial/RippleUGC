@@ -181,14 +181,16 @@ async function lockEligibleAccount(
     }
   }
   // Eligible = a live token-less row that is either a (retired) PARTNER handle
-  // on an unarchived BOOSTED deal, or a tracking-only PUBLIC_HANDLE row on a
-  // non-BOOSTED deal or on no deal. A login row (any token) never qualifies:
-  // its own provider sync owns its posts.
+  // on an unarchived BOOSTED deal, or a tracking-only PUBLIC_HANDLE row on no
+  // deal or on a non-BOOSTED deal that is not brand-sponsored (no brand, or a
+  // COMMUNITY org's). A login row (any token) never qualifies: its own
+  // provider sync owns its posts.
   const binding = account.campaignId
     ? Prisma.sql`a."campaignId" = ${account.campaignId}`
     : Prisma.sql`a."campaignId" IS NULL`;
   const rows = await tx.$queryRaw<{ id: string }[]>`
     SELECT a."id" FROM "ConnectedAccount" a LEFT JOIN "Campaign" c ON c."id" = a."campaignId"
+    LEFT JOIN "User" b ON b."id" = c."brandId"
     WHERE a."id" = ${account.id} AND ${binding}
       AND a."userId" = ${account.userId}
       AND a."username" = ${account.username} AND a."platform" = ${account.platform}::"Platform"
@@ -196,7 +198,8 @@ async function lockEligibleAccount(
       AND (
         (a."provider" = 'PARTNER' AND c."fulfilment" = 'BOOSTED' AND c."archivedAt" IS NULL)
         OR (a."provider" = ${PUBLIC_HANDLE_PROVIDER}
-          AND (a."campaignId" IS NULL OR c."fulfilment" <> 'BOOSTED'))
+          AND (a."campaignId" IS NULL OR (c."fulfilment" <> 'BOOSTED'
+            AND (c."brandId" IS NULL OR b."orgType" = 'COMMUNITY'))))
       )
     FOR UPDATE OF a`;
   return rows.length === 1;

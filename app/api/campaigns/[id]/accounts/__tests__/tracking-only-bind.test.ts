@@ -104,6 +104,32 @@ describe("a tracking-only account", () => {
     expect(mocks.prisma.connectedAccount.findFirst).toHaveBeenCalledTimes(1);
   });
 
+  it("is refused (403) on a brand-sponsored deal, and nothing is written", async () => {
+    mocks.prisma.campaign.findFirst.mockResolvedValue({
+      id: CAMPAIGN,
+      userId: "student-1",
+      brandId: "brand-1",
+      brand: { orgType: "BRAND" },
+      masterCampaignId: "master-1",
+    });
+    const { res, body } = await assign();
+    expect(res.status).toBe(403);
+    expect(String(body.error)).toMatch(/brand-sponsored/);
+    expect(mocks.prisma.connectedAccount.update).not.toHaveBeenCalled();
+  });
+
+  it("binds to a community replica (brand org of type COMMUNITY)", async () => {
+    mocks.prisma.campaign.findFirst.mockResolvedValue({
+      id: CAMPAIGN,
+      userId: "student-1",
+      brandId: "community-1",
+      brand: { orgType: "COMMUNITY" },
+      masterCampaignId: "master-1",
+    });
+    const { res } = await assign();
+    expect(res.status).toBe(200);
+  });
+
   it("still 404s an account that is not the student's", async () => {
     mocks.prisma.connectedAccount.findFirst.mockReset().mockResolvedValue(null);
     const { res } = await assign();

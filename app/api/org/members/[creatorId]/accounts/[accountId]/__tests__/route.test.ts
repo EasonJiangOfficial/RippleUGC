@@ -212,6 +212,33 @@ describe("PATCH · assign and unassign", () => {
     expect(acc("acc-fb-2").campaignId).toBeNull();
   });
 
+  it("a Facebook Page assign checks the holder under the Page switch's row locks", async () => {
+    signIn("org-c", "BRAND");
+    expect((await assign("acc-fb-2", "d-own-2")).status).toBe(200);
+    const [strings, ...values] = mockPrisma.$queryRaw.mock.calls[0] as unknown as [TemplateStringsArray, ...unknown[]];
+    expect(strings.join("?").replace(/\s+/g, " ")).toContain(
+      `WHERE platform = 'FACEBOOK' AND ("userId" = ? OR "campaignId" = ?) ORDER BY id FOR UPDATE`,
+    );
+    expect(values).toEqual(["creator-1", "d-own-2"]);
+    expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it("moves an account off the student's ARCHIVED personal deal onto a live one", async () => {
+    signIn("org-c", "BRAND");
+    world.deals.push(fakeDeal({ id: "d-archived", name: "Old", archivedAt: new Date("2026-10-30T00:00:00Z") }));
+    acc("acc-login").campaignId = "d-archived";
+    const res = await assign("acc-login", "d-own");
+    expect(res.status).toBe(200);
+    expect(acc("acc-login").campaignId).toBe("d-own");
+  });
+
+  it("still never assigns ONTO an archived deal", async () => {
+    signIn("org-c", "BRAND");
+    world.deals.push(fakeDeal({ id: "d-archived", name: "Old", archivedAt: new Date("2026-10-30T00:00:00Z") }));
+    expect((await assign("acc-login", "d-archived")).status).toBe(404);
+    expect(acc("acc-login").campaignId).toBeNull();
+  });
+
   it.each([
     ["an unknown key", { campaignId: "d-own", provider: "META_DIRECT" }],
     ["no campaignId", {}],
@@ -234,6 +261,23 @@ describe("DELETE · remove", () => {
     expect(acc("acc-track").campaignId).toBeNull();
     // The row stays, so its PlatformPost history stays.
     expect(world.accounts.map((a) => a.id)).toContain("acc-track");
+  });
+
+  it("a tracking-only account on a deal the coach cannot edit is 403 and stays", async () => {
+    signIn("org-c", "BRAND");
+    acc("acc-track").campaignId = "d-sponsored";
+    const res = await remove("acc-track");
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toBe("This account is on a UGC deal you can't change.");
+    expect(acc("acc-track")).toMatchObject({ disconnectedAt: null, campaignId: "d-sponsored" });
+  });
+
+  it("a tracking-only account on the student's archived personal deal can be removed", async () => {
+    signIn("org-c", "BRAND");
+    world.deals.push(fakeDeal({ id: "d-archived", name: "Old", archivedAt: new Date("2026-10-30T00:00:00Z") }));
+    acc("acc-track").campaignId = "d-archived";
+    expect((await remove("acc-track")).status).toBe(200);
+    expect(acc("acc-track").campaignId).toBeNull();
   });
 
   it("a logged-in account is 403: only the student can disconnect it", async () => {

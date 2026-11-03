@@ -28,6 +28,11 @@ import { prisma } from "@/lib/prisma";
 import { normalizeHandle } from "@/lib/connected-account/handle-format";
 import { PUBLIC_HANDLE_PROVIDER } from "@/lib/connected-account/rails";
 import { refuseAdminControlledCampaignWrite } from "@/lib/connected-account/campaign-bind-guard";
+import {
+  isSameHandle,
+  lockPublicHandle,
+  sameHandleWhere,
+} from "@/lib/connected-account/public-handle";
 
 export interface RetirePublicHandleInput {
   userId: string;
@@ -67,20 +72,21 @@ export function loginHandle(
   return normalized.ok ? normalized.handle : null;
 }
 
-function liveHandleRows(db: Db, userId: string, platform: string, handle: string) {
-  return db.connectedAccount.findMany({
+async function liveHandleRows(db: Db, userId: string, platform: string, handle: string) {
+  const rows = await db.connectedAccount.findMany({
     where: {
       userId,
       platform: platform as never,
       provider: PUBLIC_HANDLE_PROVIDER,
       disconnectedAt: null,
-      OR: [
-        { username: { equals: handle, mode: "insensitive" } },
-        { username: { equals: `@${handle}`, mode: "insensitive" } },
-      ],
+      ...sameHandleWhere(handle),
     },
-    select: { id: true, campaignId: true },
+    select: { id: true, campaignId: true, username: true },
   });
+  // ILIKE treats `_` as a wildcard: keep exact matches only.
+  return rows
+    .filter((row) => isSameHandle(row.username, handle))
+    .map(({ id, campaignId }) => ({ id, campaignId }));
 }
 
 function warn(input: RetirePublicHandleInput, err: unknown): void {
@@ -94,12 +100,15 @@ function warn(input: RetirePublicHandleInput, err: unknown): void {
 
 /**
  * Run inside the caller's transaction (the YouTube direct connect, under its
- * advisory lock). The writes run in a SAVEPOINT, so a failure rolls back only
- * them and the caller's transaction still commits.
+ * advisory lock). Everything after the SAVEPOINT (the handle lock, the read,
+ * the writes) rolls back alone on failure, so the caller's transaction still
+ * commits.
  *
- * ponytail: the read runs outside the savepoint, so a failed READ still aborts
- * the caller's transaction. It reads the table the caller just upserted; wrap
- * it too if that ever fires.
+ * The handle lock is the one a coach add takes (public-handle.ts), and it is
+ * taken BEFORE the read: a coach add of this handle that is still in flight
+ * either commits first (this read then sees its row and retires it) or waits
+ * and then sees the login row (409 already connected). Read without the lock,
+ * both rows could stay live.
  */
 export async function retireMatchingPublicHandle(
   tx: Prisma.TransactionClient,
@@ -108,17 +117,14 @@ export async function retireMatchingPublicHandle(
   const handle = loginHandle(input.platform, input.username);
   if (!handle) return NONE;
 
-  let rows: Array<{ id: string; campaignId: string | null }>;
-  try {
-    rows = await liveHandleRows(tx, input.userId, input.platform, handle);
-  } catch (err) {
-    warn(input, err);
-    return FAILED;
-  }
-  if (rows.length === 0) return NONE;
-
   try {
     await tx.$executeRaw`SAVEPOINT retire_public_handle`;
+    await lockPublicHandle(tx, input.platform, handle);
+    const rows = await liveHandleRows(tx, input.userId, input.platform, handle);
+    if (rows.length === 0) {
+      await tx.$executeRaw`RELEASE SAVEPOINT retire_public_handle`;
+      return NONE;
+    }
 
     // Both ends of the move share one deal: the handle row leaves it, the
     // login row may join it. One guard call per row asks for both.
@@ -168,17 +174,15 @@ export async function retireMatchingPublicHandle(
 
 /**
  * For a connect that wrote its row outside a transaction (Instagram / TikTok
- * direct, Post for Me reconcile). One cheap read; a transaction opens only
- * when a tracking-only row actually matches.
+ * direct, Post for Me reconcile). Always one short transaction: the read must
+ * run under the handle lock (see {@link retireMatchingPublicHandle}), and an
+ * unlocked "nothing matches" pre-read is exactly the race it closes.
  */
 export async function retireMatchingPublicHandleAfterConnect(
   input: RetirePublicHandleInput,
 ): Promise<RetirePublicHandleResult> {
-  const handle = loginHandle(input.platform, input.username);
-  if (!handle) return NONE;
+  if (!loginHandle(input.platform, input.username)) return NONE;
   try {
-    const rows = await liveHandleRows(prisma, input.userId, input.platform, handle);
-    if (rows.length === 0) return NONE;
     return await prisma.$transaction((tx) => retireMatchingPublicHandle(tx, input));
   } catch (err) {
     warn(input, err);

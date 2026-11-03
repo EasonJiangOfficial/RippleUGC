@@ -193,6 +193,12 @@ export const mockPrisma = {
   },
   user: {
     findUnique: vi.fn(async ({ where }: { where: { id: string } }) => world.orgs[where.id] ?? world.students[where.id] ?? null),
+    /** The student row, optionally scoped to a roster membership. */
+    findFirst: vi.fn(async ({ where }: { where: { id: string; creatorMemberships?: { some: { brandId: string } } } }) => {
+      if (!world.students[where.id]) return null;
+      const brandId = where.creatorMemberships?.some.brandId;
+      return brandId === undefined || world.members.has(`${brandId}|${where.id}`) ? { id: where.id } : null;
+    }),
   },
   brandMembership: {
     findUnique: vi.fn(async ({ where }: { where: { brandId_creatorId: { brandId: string; creatorId: string } } }) => {
@@ -218,6 +224,11 @@ export const mockPrisma = {
       const hits = world.deals.filter((x) => matchDeal(x, where));
       for (const d of hits) {
         if (data.name !== undefined && nameTaken(d.userId, data.name, d.id)) throw P2002();
+        // The partial unique index (userId, name) WHERE archivedAt IS NULL
+        // also refuses an un-archive into a name an active deal now uses.
+        if (data.archivedAt === null && d.archivedAt !== null && nameTaken(d.userId, data.name ?? d.name, d.id)) {
+          throw P2002();
+        }
         Object.assign(d, data, { updatedAt: bump() });
       }
       return { count: hits.length };
@@ -273,6 +284,8 @@ export const mockPrisma = {
   },
   driveWatchFolder: { updateMany: vi.fn(async () => ({ count: 0 })) },
   $executeRaw: vi.fn(async () => 0),
+  /** Row locks only (FOR UPDATE / FOR SHARE): nothing to return. */
+  $queryRaw: vi.fn(async () => []),
   $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => {
     const run = txChain.then(() => fn(mockPrisma));
     txChain = run.catch(() => undefined);

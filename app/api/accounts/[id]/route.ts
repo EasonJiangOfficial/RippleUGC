@@ -9,7 +9,11 @@ import {
   isPublicHandleAccount,
   sameRailAsWhere,
 } from "@/lib/connected-account/rails";
-import { disconnectPublicHandleAccount } from "@/lib/connected-account/public-handle";
+import {
+  disconnectPublicHandleAccount,
+  refusesTrackingOnlyOnBrandDeal,
+  TRACKING_ONLY_BRAND_DEAL_MESSAGE,
+} from "@/lib/connected-account/public-handle";
 import { prisma } from "@/lib/prisma";
 import type { Platform } from "@prisma/client";
 import { z } from "zod";
@@ -98,9 +102,15 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   if (campaignId) {
     const campaign = await prisma.campaign.findFirst({
       where: { id: campaignId, userId: userId! },
+      include: { brand: { select: { orgType: true } } },
     });
     if (!campaign) {
       return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
+    }
+    // A username-only account is unverified: never on a brand-sponsored deal
+    // (the same refusal the attach route makes).
+    if (refusesTrackingOnlyOnBrandDeal(account, campaign)) {
+      return NextResponse.json({ error: TRACKING_ONLY_BRAND_DEAL_MESSAGE }, { status: 403 });
     }
 
 

@@ -46,10 +46,13 @@ function matches(r: Row, where: Where): boolean {
       const w = want as Where;
       if ("equals" in w) {
         const equals = String(w.equals);
-        const ok =
-          w.mode === "insensitive"
-            ? String(have).toLowerCase() === equals.toLowerCase()
-            : have === equals;
+        // Prisma sends `equals` + `insensitive` as an unescaped ILIKE: `_` is
+        // a one-character wildcard there, so the fake honours that too.
+        const ilike = new RegExp(
+          `^${equals.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/_/g, ".").replace(/%/g, ".*")}$`,
+          "i",
+        );
+        const ok = w.mode === "insensitive" ? ilike.test(String(have)) : have === equals;
         if (!ok) return false;
         continue;
       }
@@ -72,7 +75,7 @@ const tx = {
     findMany: async ({ where }: { where: Where }) =>
       state.rows
         .filter((r) => matches(r, where))
-        .map((r) => ({ id: r.id, campaignId: r.campaignId })),
+        .map((r) => ({ id: r.id, campaignId: r.campaignId, username: r.username })),
     findUnique: async ({ where }: { where: { id: string } }) => {
       const r = state.rows.find((x) => x.id === where.id);
       return r ? { accessToken: r.accessToken } : null;
@@ -110,6 +113,9 @@ import {
 } from "@/lib/connected-account/public-handle-upgrade";
 
 const NOW = new Date("2026-11-03T12:00:00Z");
+const SAVEPOINT = "SAVEPOINT retire_public_handle";
+const RELEASE = "RELEASE SAVEPOINT retire_public_handle";
+const HANDLE_LOCK = "SELECT pg_advisory_xact_lock(hashtext('public-handle'), hashtext(?))";
 
 function row(over: Partial<Row> & { id: string }): Row {
   return {
@@ -215,13 +221,28 @@ describe("retireMatchingPublicHandle", () => {
   it("is a no-op the second time", async () => {
     state.rows.push(row({ id: "h1", campaignId: "deal_a" }), login());
     await retire();
-    const raw = state.raw.length;
+    state.raw = [];
 
     const again = await retire({ now: new Date("2026-11-04T00:00:00Z") });
 
     expect(again).toEqual({ retiredAccountIds: [], movedCampaignId: null, failed: false });
     expect(find("h1").disconnectedAt).toEqual(NOW);
-    expect(state.raw.length).toBe(raw);
+    // Lock and read only; the savepoint closes with nothing written.
+    expect(state.raw).toEqual([SAVEPOINT, HANDLE_LOCK, RELEASE]);
+  });
+
+  it("an underscore matches only itself, not ILIKE's any-one-character", async () => {
+    state.rows.push(
+      row({ id: "dot", username: "maya.ugc", campaignId: "deal_a" }),
+      row({ id: "under", username: "maya_ugc", campaignId: "deal_b" }),
+      login(),
+    );
+
+    const res = await retire({ username: "maya_ugc" });
+
+    expect(res.retiredAccountIds).toEqual(["under"]);
+    expect(find("dot")).toMatchObject({ disconnectedAt: null, campaignId: "deal_a" });
+    expect(find("login").campaignId).toBe("deal_b");
   });
 
   it("never moves a handle row off an admin-controlled deal", async () => {
@@ -242,19 +263,26 @@ describe("retireMatchingPublicHandle", () => {
     const res = await retire();
 
     expect(res.failed).toBe(true);
-    expect(state.raw).toEqual([
-      "SAVEPOINT retire_public_handle",
-      "ROLLBACK TO SAVEPOINT retire_public_handle",
-    ]);
+    expect(state.raw).toEqual([SAVEPOINT, HANDLE_LOCK, "ROLLBACK TO SAVEPOINT retire_public_handle"]);
   });
 
-  it("wraps the writes in one savepoint", async () => {
+  it("takes the handle lock, then reads and writes, all inside one savepoint", async () => {
     state.rows.push(row({ id: "h1" }), login());
     await retire();
-    expect(state.raw).toEqual([
-      "SAVEPOINT retire_public_handle",
-      "RELEASE SAVEPOINT retire_public_handle",
-    ]);
+    expect(state.raw).toEqual([SAVEPOINT, HANDLE_LOCK, RELEASE]);
+  });
+
+  it("a failed READ rolls back its savepoint too, so the caller's transaction survives", async () => {
+    state.rows.push(row({ id: "h1" }), login());
+    const spy = vi.spyOn(tx.connectedAccount, "findMany").mockRejectedValueOnce(new Error("read failed"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const res = await retire();
+
+    expect(res.failed).toBe(true);
+    expect(state.raw).toEqual([SAVEPOINT, HANDLE_LOCK, "ROLLBACK TO SAVEPOINT retire_public_handle"]);
+    spy.mockRestore();
+    warn.mockRestore();
   });
 });
 
@@ -282,7 +310,7 @@ describe("loginHandle", () => {
 });
 
 describe("retireMatchingPublicHandleAfterConnect", () => {
-  it("opens no transaction when nothing matches", async () => {
+  it("reads under the handle lock even when nothing matches (no unlocked pre-read)", async () => {
     state.rows.push(login());
     const res = await retireMatchingPublicHandleAfterConnect({
       userId: "student",
@@ -291,6 +319,17 @@ describe("retireMatchingPublicHandleAfterConnect", () => {
       loginAccountId: "login",
     });
     expect(res.retiredAccountIds).toEqual([]);
+    expect(state.transactions).toBe(1);
+    expect(state.raw).toEqual([SAVEPOINT, HANDLE_LOCK, RELEASE]);
+  });
+
+  it("opens no transaction for a username that is not a handle", async () => {
+    await retireMatchingPublicHandleAfterConnect({
+      userId: "student",
+      platform: "YOUTUBE",
+      username: "Maya Vlogs",
+      loginAccountId: "login",
+    });
     expect(state.transactions).toBe(0);
   });
 

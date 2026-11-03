@@ -44,7 +44,12 @@ export const PUBLIC_HANDLE_FEED_ACCOUNTS_PER_TICK = 50;
 export const PUBLIC_HANDLE_FEED_INTERVAL_SEC = 60 * 60;
 export const PUBLIC_HANDLE_FEED_ATTRIBUTION = "system:public-handle-feed";
 
-/** Live tracking-only rows on a normal (non-BOOSTED) deal or on no deal. */
+/**
+ * Live tracking-only rows on no deal, or on a normal (non-BOOSTED) deal that is
+ * NOT brand-sponsored (personal deal, or a community replica). The bind routes
+ * already refuse a brand-sponsored deal; this is the second wall, so a row that
+ * reaches one by any writer is never scraped with that brand's pay snapshot.
+ */
 export const PUBLIC_HANDLE_FEED_WHERE = {
   provider: PUBLIC_HANDLE_PROVIDER,
   disconnectedAt: null,
@@ -52,7 +57,14 @@ export const PUBLIC_HANDLE_FEED_WHERE = {
   platform: { in: [...TRACKABLE_HANDLE_PLATFORMS] },
   OR: [
     { campaignId: null },
-    { campaign: { is: { fulfilment: { not: "BOOSTED" } } } },
+    {
+      campaign: {
+        is: {
+          fulfilment: { not: "BOOSTED" },
+          OR: [{ brandId: null }, { brand: { is: { orgType: "COMMUNITY" } } }],
+        },
+      },
+    },
   ],
 } satisfies Prisma.ConnectedAccountWhereInput;
 
