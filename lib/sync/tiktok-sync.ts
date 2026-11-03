@@ -32,6 +32,19 @@ interface TikTokVideo {
   like_count?: number;
   comment_count?: number;
   share_count?: number;
+  share_url?: string;
+}
+
+/**
+ * Public permalink for the cross-rail clip dedupe (lib/finances/cross-rail-dedupe.ts
+ * keys TikTok on the numeric id after /video/, so the handle is irrelevant).
+ * Prefers TikTok's share_url when it carries the id; vm.tiktok.com short links
+ * and a missing share_url fall back to the handle-less canonical form.
+ */
+function tiktokPermalink(video: TikTokVideo): string {
+  return video.share_url && /\/video\/\d+/.test(video.share_url)
+    ? video.share_url
+    : `https://www.tiktok.com/@_/video/${video.id}`;
 }
 
 // loadCampaignPaySnapshot moved to lib/sync/campaign-pay-snapshot.ts so the
@@ -51,7 +64,7 @@ async function fetchAllVideos(accessToken: string): Promise<TikTokVideo[]> {
 
     const res = await axios.post(`${TIKTOK_API}/video/list/`, body, {
       params: {
-        fields: "id,title,cover_image_url,create_time,view_count,like_count,comment_count,share_count",
+        fields: "id,title,cover_image_url,create_time,view_count,like_count,comment_count,share_count,share_url",
       },
       headers: {
         Authorization: `Bearer ${accessToken}`,
@@ -158,6 +171,7 @@ export async function syncTikTokPosts(
           connectedAccountId,
           platformPostId: video.id,
           platform: "TIKTOK",
+          permalinkUrl: tiktokPermalink(video),
           caption: video.title ?? null,
           ...platformPostThumbnailFields(
             mirroredThumbnailById.get(video.id) ?? NO_THUMBNAIL_MIRROR,
@@ -185,6 +199,7 @@ export async function syncTikTokPosts(
           ...paySnapshot,
         },
         update: {
+          permalinkUrl: tiktokPermalink(video),
           caption: video.title ?? null,
           ...platformPostThumbnailFields(
             mirroredThumbnailById.get(video.id) ?? NO_THUMBNAIL_MIRROR,

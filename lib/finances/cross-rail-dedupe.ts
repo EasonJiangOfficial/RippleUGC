@@ -45,8 +45,21 @@ export function clipKey(platform: string, permalink: string | null | undefined):
   const ig = path.match(/\/(?:p|reels?|tv)\/([^/]+)$/);
   if (platform === "INSTAGRAM" && ig) return `INSTAGRAM:${ig[1]}`;
   const host = url.hostname.toLowerCase().replace(/^(www|m)\./, "");
-  const id = platform === "YOUTUBE" ? url.searchParams.get("v") : null;
-  return `${platform}:${host}${path}${id ? `?v=${id}` : ""}`;
+  // YouTube serves one video as watch?v=ID, /shorts/ID, /embed/ID, /live/ID
+  // and youtu.be/ID; the id is case-sensitive.
+  if (platform === "YOUTUBE") {
+    const yt =
+      url.searchParams.get("v") ??
+      (host === "youtu.be"
+        ? path.match(/^\/([^/]+)$/)?.[1]
+        : path.match(/^\/(?:shorts|embed|live|v)\/([^/]+)$/)?.[1]);
+    if (yt) return `YOUTUBE:${yt}`;
+  }
+  // TikTok: the numeric video id is the clip; the @handle segment varies in
+  // case (and is absent from login-sync permalinks).
+  const tt = platform === "TIKTOK" ? path.match(/\/(?:video|photo)\/(\d+)$/) : null;
+  if (tt) return `TIKTOK:${tt[1]}`;
+  return `${platform}:${host}${path}`;
 }
 
 /**

@@ -334,6 +334,7 @@ export async function syncYouTubePosts(
           connectedAccountId,
           platformPostId: video.id,
           platform: "YOUTUBE",
+          permalinkUrl: `https://www.youtube.com/watch?v=${video.id}`,
           caption: video.snippet?.title ?? video.snippet?.description ?? null,
           ...platformPostThumbnailFields(
             mirroredThumbnailById.get(video.id) ?? NO_THUMBNAIL_MIRROR,
@@ -359,6 +360,7 @@ export async function syncYouTubePosts(
           ...paySnapshot,
         },
         update: {
+          permalinkUrl: `https://www.youtube.com/watch?v=${video.id}`,
           caption: video.snippet?.title ?? video.snippet?.description ?? null,
           ...platformPostThumbnailFields(
             mirroredThumbnailById.get(video.id) ?? NO_THUMBNAIL_MIRROR,
