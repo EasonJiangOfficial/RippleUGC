@@ -47,9 +47,11 @@ export async function saveYouTubeDirectConnection(args: {
   channelId: string;
   username: string;
   /**
-   * The channel's own handle (`snippet.customUrl`, "@name"), when known. The
-   * stored `username` is the channel TITLE, which never retires a tracking-only
-   * row (lib/connected-account/public-handle-upgrade.ts).
+   * The channel's own handle (`snippet.customUrl`, "@name"), when known. It is
+   * stored as the row's `username` (the title moves to `displayName`), because
+   * the tracking-only handle rows match login rows on `username`: retiring
+   * (public-handle-upgrade.ts), the D11 duplicate check (public-handle.ts) and
+   * the feed tick's handlesHeldByLogin skip (public-handle-refresh.ts).
    */
   handle?: string | null;
   accessToken: string;
@@ -57,7 +59,9 @@ export async function saveYouTubeDirectConnection(args: {
   expiresIn: number;
   campaignId: string | null;
 }): Promise<SaveYouTubeDirectResult> {
-  const { userId, channelId, username, campaignId } = args;
+  const { userId, channelId, campaignId } = args;
+  const username = args.handle ?? args.username;
+  const displayName = args.handle ? { displayName: args.username } : {};
   const accessToken = encrypt(args.accessToken);
   const refreshToken = args.refreshToken ? encrypt(args.refreshToken) : null;
   const tokenExpiresAt = addSeconds(new Date(), args.expiresIn);
@@ -95,6 +99,7 @@ export async function saveYouTubeDirectConnection(args: {
         platform: "YOUTUBE",
         platformUserId: channelId,
         username,
+        ...displayName,
         provider: "YOUTUBE_DIRECT",
         accessToken,
         refreshToken,
@@ -103,6 +108,7 @@ export async function saveYouTubeDirectConnection(args: {
       },
       update: {
         username,
+        ...displayName,
         provider: "YOUTUBE_DIRECT",
         accessToken,
         // Google may omit a refresh token on a repeat consent; keep ours then.
@@ -121,7 +127,7 @@ export async function saveYouTubeDirectConnection(args: {
     await retireMatchingPublicHandle(tx, {
       userId,
       platform: "YOUTUBE",
-      username: args.handle ?? username,
+      username,
       loginAccountId: account.id,
     });
 
