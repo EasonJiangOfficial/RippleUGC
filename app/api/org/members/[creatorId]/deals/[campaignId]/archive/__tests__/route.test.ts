@@ -127,6 +127,16 @@ describe("archive", () => {
   });
 });
 
+describe("archive · roster", () => {
+  it("a student who left the roster after the gate read is not archived", async () => {
+    signIn("org-c", "BRAND");
+    mockPrisma.brandMembership.findUnique.mockResolvedValueOnce({ id: "mem-1" });
+    world.members.delete("org-c|creator-1");
+    expect((await archive()).status).toBe(404);
+    expect(deal("d-live").archivedAt).toBeNull();
+  });
+});
+
 describe("restore", () => {
   it("restores with room under the student's cap", async () => {
     signIn("org-c", "BRAND");
@@ -172,6 +182,23 @@ describe("restore", () => {
     expect(mockPrisma.$executeRaw).toHaveBeenCalled();
     const sql = JSON.stringify(mockPrisma.$executeRaw.mock.calls[0]);
     expect(sql).toContain("deal-create:creator-1");
+  });
+
+  it("an active deal that now uses the archived deal's name -> 409, nothing restored", async () => {
+    signIn("org-c", "BRAND");
+    world.deals.push(fakeDeal({ id: "d-new-old", name: "Old" }));
+    const res = await restore({ campaignId: "d-old" });
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toBe("A UGC deal with this name already exists");
+    expect(deal("d-old").archivedAt).not.toBeNull();
+  });
+
+  it("a student who left the roster after the gate read is not restored", async () => {
+    signIn("org-c", "BRAND");
+    mockPrisma.brandMembership.findUnique.mockResolvedValueOnce({ id: "mem-1" });
+    world.members.delete("org-c|creator-1");
+    expect((await restore({ campaignId: "d-old" })).status).toBe(404);
+    expect(deal("d-old").archivedAt).not.toBeNull();
   });
 
   it.each([

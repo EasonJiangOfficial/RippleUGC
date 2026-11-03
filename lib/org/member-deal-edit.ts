@@ -30,6 +30,15 @@
  * SILENT (owner, 2026-10-29: "Silent"): no bell, email or Discord. One
  * console.info line names the org, the real actor, the student, the deal and
  * the fields, never their values.
+ *
+ * SEVERAL COMMUNITIES (D16). Nothing stops a student joining a second
+ * community: BrandMembership is unique only on (brandId, creatorId), and every
+ * join path (invite accept, join-campaign, finish-join-campaign) upserts the
+ * membership with no "already in a community" check. A student's personal
+ * deals belong to no community, so the deal set above has no community key:
+ * any coach of ANY community the student is on may act on all of them
+ * (today's semantics, by decision). The only per-community scope is the roster
+ * check ({@link onRoster}): the acting org must have the student right now.
  */
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
@@ -61,8 +70,12 @@ import { coachDealCapSentence } from "@/lib/org/coach-deal-copy";
 export const DEAL_NAME_TAKEN_MESSAGE = "A UGC deal with this name already exists";
 export const DEAL_CHANGED_MESSAGE = "This UGC deal changed since you opened it.";
 
-/** Per coach (the real signed-in person), for deal creates and account adds. */
-export const COACH_WRITE_RATE_LIMIT = { maxRequests: 30, windowSec: 3600 } as const;
+/**
+ * Per coach (the real signed-in person), for deal creates and account adds.
+ * Fails CLOSED: an account add runs a paid public-read probe and joins the
+ * paid hourly feed tick, so a Redis outage must not lift the cap.
+ */
+export const COACH_WRITE_RATE_LIMIT = { maxRequests: 30, windowSec: 3600, failClosed: true } as const;
 
 export type DealGate = { orgId: string; orgKind: OrgKind };
 type ActorGate = DealGate & { userId: string };
@@ -126,9 +139,18 @@ export function coachArchivedDealWhere(gate: DealGate, creatorId: string): Prism
   return { userId: creatorId, isMaster: false, brandId: null, archivedAt: { not: null } };
 }
 
-/** A write lands only while the student is still on this org's roster. */
+/** The student is still on this org's roster (as a User where). */
+function rosterUserWhere(gate: DealGate): Prisma.UserWhereInput {
+  return { creatorMemberships: { some: { brandId: gate.orgId } } };
+}
+
+/**
+ * A write lands only while the student is still on this org's roster. Every
+ * coach write re-checks it at write time (the gate's read is earlier), so a
+ * student who leaves mid-request is not written to.
+ */
 function onRoster(gate: DealGate): Prisma.CampaignWhereInput {
-  return { user: { creatorMemberships: { some: { brandId: gate.orgId } } } };
+  return { user: rosterUserWhere(gate) };
 }
 
 /** Every deal of this student the coach may edit, by name. */
@@ -308,7 +330,11 @@ export async function createMemberDeal(args: {
   const parsed = createSchema.safeParse(args.body);
   if (!parsed.success) return { kind: "invalid", error: zodSentence(parsed.error) };
 
-  const result = await createCreatorDeal({ ownerUserId: creatorId, ...parsed.data });
+  const result = await createCreatorDeal({
+    ownerUserId: creatorId,
+    ownerWhere: rosterUserWhere(gate),
+    ...parsed.data,
+  });
   switch (result.kind) {
     case "ok":
       logCoachWrite("create", gate, creatorId, `deal=${result.campaign.id}`);
@@ -333,10 +359,13 @@ export async function archiveMemberDeal(args: {
 }): Promise<{ kind: "ok" } | { kind: "not-found" }> {
   const { gate, creatorId, campaignId } = args;
   const deal = await prisma.campaign.findFirst({
-    where: { ...coachEditableDealWhere(gate, creatorId), id: campaignId },
+    where: { ...coachEditableDealWhere(gate, creatorId), ...onRoster(gate), id: campaignId },
     select: { id: true },
   });
   if (!deal) return { kind: "not-found" };
+  // ponytail: the roster is checked one read before the archive write, not in
+  // it (archiveCampaign is the student's own path). Scope that write too if a
+  // millisecond leave-and-archive ever matters.
   const { ok } = await archiveCampaign(creatorId, campaignId);
   if (!ok) return { kind: "not-found" };
   logCoachWrite("archive", gate, creatorId, `deal=${campaignId}`);
@@ -369,7 +398,7 @@ export async function restoreMemberDeal(args: {
     result = await prisma.$transaction(async (tx): Promise<MemberDealRestoreResult> => {
       await acquireDealCapLock(tx, creatorId);
       const target = await tx.campaign.findFirst({
-        where: { ...coachArchivedDealWhere(gate, creatorId), id: campaignId },
+        where: { ...coachArchivedDealWhere(gate, creatorId), ...onRoster(gate), id: campaignId },
         select: { masterCampaignId: true, brandId: true, isMaster: true, isJoinable: true },
     });
     if (!target) return { kind: "not-found" };

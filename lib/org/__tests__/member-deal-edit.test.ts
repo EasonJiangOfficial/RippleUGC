@@ -11,6 +11,7 @@ const mockPrisma = vi.hoisted(() => ({
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
 import {
+  COACH_WRITE_RATE_LIMIT,
   coachArchivedDealWhere,
   coachArchivedDeals,
   coachEditableDealWhere,
@@ -120,6 +121,12 @@ describe("coachEditableDealWhere", () => {
     const args = mockPrisma.campaign.findMany.mock.calls[0][0];
     expect(args.select).toEqual({ id: true, name: true, archivedAt: true });
     expect(args.orderBy).toEqual({ archivedAt: "desc" });
+  });
+});
+
+describe("COACH_WRITE_RATE_LIMIT (D14)", () => {
+  it("is 30 an hour and fails CLOSED when Redis is down", () => {
+    expect(COACH_WRITE_RATE_LIMIT).toEqual({ maxRequests: 30, windowSec: 3600, failClosed: true });
   });
 });
 

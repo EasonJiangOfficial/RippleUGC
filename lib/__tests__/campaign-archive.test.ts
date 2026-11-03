@@ -23,7 +23,9 @@ import {
   reconcileDowngrade,
   restoreCampaign,
   restoreCampaignsOnUpgrade,
+  RESTORE_NAME_TAKEN_MESSAGE,
 } from "@/lib/campaign-archive";
+import { DEAL_NAME_TAKEN_MESSAGE } from "@/lib/org/member-deal-edit";
 
 // A mock Prisma surface — only the methods campaign-archive touches.
 // Includes `driveWatchFolder` + `$transaction` so the archive paths (which now
@@ -438,6 +440,59 @@ describe("archiveCampaign / restoreCampaign", () => {
       where: { id: "c2", userId: "u1", archivedAt: { not: null } },
       data: { archivedAt: null, archiveReason: null },
     });
+  });
+});
+
+// The production branch: a REAL client (it has `$connect`) makes restoreCampaign
+// open its own transaction and take the deal-cap lock inside it.
+describe("restoreCampaign on a real client", () => {
+  function realClient() {
+    const db = makeDb();
+    const order: string[] = [];
+    const client = Object.assign(db, {
+      $connect: vi.fn(),
+      $executeRaw: vi.fn(async (sql: { values?: unknown[] }) => {
+        order.push(`lock:${(sql.values ?? []).join(",")}`);
+        return 1;
+      }),
+    });
+    db.campaign.count.mockImplementation(async () => {
+      order.push("count");
+      return 1;
+    });
+    return { client, order };
+  }
+
+  it("takes the student's deal-cap lock before it counts (the D3 race)", async () => {
+    const { client, order } = realClient();
+    client.user.findUnique.mockResolvedValue(MAX_USER);
+    client.campaign.updateMany.mockResolvedValue({ count: 1 });
+
+    const r = await restoreCampaign("u1", "c2", asDb(client));
+
+    expect(r.ok).toBe(true);
+    expect(client.$transaction).toHaveBeenCalledTimes(1);
+    expect(order).toEqual(["lock:deal-create:u1", "count"]);
+  });
+
+  it("an active deal with the same name is a refusal with a message (409), not a throw (500)", async () => {
+    const { client } = realClient();
+    client.user.findUnique.mockResolvedValue(MAX_USER);
+    client.campaign.updateMany.mockRejectedValue(
+      Object.assign(new Error("Unique constraint failed"), { code: "P2002" }),
+    );
+
+    const r = await restoreCampaign("u1", "c2", asDb(client));
+
+    expect(r).toEqual({ ok: false, error: RESTORE_NAME_TAKEN_MESSAGE });
+    expect(RESTORE_NAME_TAKEN_MESSAGE).toBe(DEAL_NAME_TAKEN_MESSAGE);
+  });
+
+  it("any other error still throws", async () => {
+    const { client } = realClient();
+    client.user.findUnique.mockResolvedValue(MAX_USER);
+    client.campaign.updateMany.mockRejectedValue(new Error("db down"));
+    await expect(restoreCampaign("u1", "c2", asDb(client))).rejects.toThrow("db down");
   });
 });
 

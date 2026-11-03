@@ -23,6 +23,8 @@ const mocks = vi.hoisted(() => ({
     brandInvite: { findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
     brandMembership: { upsert: vi.fn() },
     user: { findUnique: vi.fn(), updateMany: vi.fn() },
+    $executeRaw: vi.fn(async () => 1),
+    $transaction: vi.fn(async (fn: (tx: unknown) => unknown) => fn(mocks.prisma)),
   },
 }));
 

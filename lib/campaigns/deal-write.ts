@@ -21,6 +21,7 @@ import {
 import { syncDriveCustomTimesForCampaigns } from "@/lib/drive/custom-times";
 import { DEAL_CHANGED_MESSAGE } from "@/lib/org/member-deal-edit";
 import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
+import { acquireDealCapLock, dealCapLockKey } from "@/lib/campaign/deal-cap-scope";
 import {
   dealCreateSchema,
   dealPatchSchema,
@@ -120,25 +121,10 @@ export function isBrandSponsoredReplica(campaign: {
 
 // ─── create ─────────────────────────────────────────────────────────────────
 
-/**
- * The per-creator deal-cap lock. Every path that checks a creator's cap and
- * then adds an active deal for them takes it FIRST in its transaction, before
- * the count, so a coach and the student adding a deal at the same moment
- * cannot both pass a cap with room for one. Released at COMMIT/ROLLBACK.
- * Same idiom as lib/campaign/join-creator-lock.ts.
- */
-export function dealCapLockKey(ownerUserId: string): string {
-  return `deal-create:${ownerUserId}`;
-}
-
-export async function acquireDealCapLock(
-  tx: Prisma.TransactionClient,
-  ownerUserId: string,
-): Promise<void> {
-  await tx.$executeRaw(
-    Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${dealCapLockKey(ownerUserId)}, 0))`,
-  );
-}
+// The per-creator deal-cap lock lives beside the cap's own scope
+// (lib/campaign/deal-cap-scope.ts), so light callers (invite accept, archive)
+// take it without loading this module.
+export { acquireDealCapLock, dealCapLockKey };
 
 /**
  * The create response's account projection. A bare
@@ -188,7 +174,15 @@ export type CreateCreatorDealResult =
   /** The owner user does not exist. */
   | { kind: "not-found" };
 
-export type CreateCreatorDealInput = { ownerUserId: string } & DealCreate;
+export type CreateCreatorDealInput = {
+  ownerUserId: string;
+  /**
+   * Re-checked on the owner's user row INSIDE the transaction, after the lock:
+   * no match is `not-found`. A coach create passes the roster membership, so a
+   * student who left the community after the gate read gets no new deal.
+   */
+  ownerWhere?: Prisma.UserWhereInput;
+} & DealCreate;
 
 /**
  * Create a personal UGC deal owned by `ownerUserId`. The cap check, the name
@@ -197,7 +191,7 @@ export type CreateCreatorDealInput = { ownerUserId: string } & DealCreate;
 export async function createCreatorDeal(
   input: CreateCreatorDealInput,
 ): Promise<CreateCreatorDealResult> {
-  const { ownerUserId, ...fields } = input;
+  const { ownerUserId, ownerWhere, ...fields } = input;
   const parsed = dealCreateSchema.safeParse(fields);
   if (!parsed.success) return { kind: "invalid", error: parsed.error.flatten().fieldErrors };
   const { name } = parsed.data;
@@ -210,6 +204,13 @@ export async function createCreatorDeal(
       // FIRST, before the count: the second of two concurrent creates waits
       // here and then counts the first one's committed row.
       await acquireDealCapLock(tx, ownerUserId);
+
+      if (
+        ownerWhere &&
+        !(await tx.user.findFirst({ where: { ...ownerWhere, id: ownerUserId }, select: { id: true } }))
+      ) {
+        return { kind: "not-found" };
+      }
 
       const check = await canCreateCampaign(ownerUserId, tx);
       if (!check.allowed) {

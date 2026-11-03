@@ -22,7 +22,7 @@
  * Pure: no Prisma client, no server imports, so every join path can import it
  * without dragging in the archive service.
  */
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 
@@ -99,4 +99,26 @@ export function countsTowardDealCap(userId: string, row: DealCapRow): boolean {
   if (row.brandId == null) return true;
   if (row.brandId === userId) return false;
   return row.brandOrgType !== COMMUNITY_ORG_TYPE;
+}
+
+/**
+ * The per-creator deal-cap lock. Every path that checks a creator's cap and
+ * then adds an active deal for them takes it FIRST in its transaction, before
+ * the count, so a coach and the student adding a deal at the same moment
+ * cannot both pass a cap with room for one. Released at COMMIT/ROLLBACK.
+ * Same idiom as lib/campaign/join-creator-lock.ts. Takers: createCreatorDeal,
+ * restoreMemberDeal, restoreCampaign, restoreCampaignsOnUpgrade and the
+ * brand-org invite accept.
+ */
+export function dealCapLockKey(ownerUserId: string): string {
+  return `deal-create:${ownerUserId}`;
+}
+
+export async function acquireDealCapLock(
+  tx: Pick<Prisma.TransactionClient, "$executeRaw">,
+  ownerUserId: string,
+): Promise<void> {
+  await tx.$executeRaw(
+    Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${dealCapLockKey(ownerUserId)}, 0))`,
+  );
 }

@@ -59,7 +59,7 @@ import {
   type EffectivePlanUser,
   type Plan,
 } from "@/lib/plan";
-import { ownActiveCampaignWhere } from "@/lib/campaign/deal-cap-scope";
+import { acquireDealCapLock, ownActiveCampaignWhere } from "@/lib/campaign/deal-cap-scope";
 
 /** Reason an archive was created. */
 export const ARCHIVE_REASON = {
@@ -512,13 +512,11 @@ export async function archiveCampaign(
  * Take the creator's DEAL-CAP lock (`deal-create:<id>`) on this transaction.
  * It is the SAME lock createCreatorDeal and restoreMemberDeal take before they
  * count, so a coach create/restore and the student's own restore serialize and
- * cannot both pass a cap with room for one. Imported lazily: deal-write imports
- * member-deal-edit, which imports this file (same cycle-dodge as lib/plan.ts).
- * A db without `$executeRaw` (legacy mock) has no lock to take.
+ * cannot both pass a cap with room for one. A db without `$executeRaw`
+ * (legacy mock) has no lock to take.
  */
 async function lockDealCap(tx: ArchiveDb, userId: string): Promise<void> {
   if (!tx.$executeRaw) return;
-  const { acquireDealCapLock } = await import("@/lib/campaigns/deal-write");
   await acquireDealCapLock(tx as unknown as Prisma.TransactionClient, userId);
 }
 
@@ -597,12 +595,27 @@ export async function restoreCampaign(
   // `$transaction`), so run inline in the caller's transaction instead of
   // nesting one. The lock is re-taken above; Postgres advisory locks re-enter.
   if (db.$transaction && "$connect" in db) {
-    return (db.$transaction as PrismaClient["$transaction"])((tx) =>
-      run(tx as unknown as ArchiveDb),
-    );
+    try {
+      return await (db.$transaction as PrismaClient["$transaction"])((tx) =>
+        run(tx as unknown as ArchiveDb),
+      );
+    } catch (err) {
+      // An ACTIVE deal already uses this name (a coach or the student made a
+      // new deal with an archived one's name): the (userId, name) partial
+      // unique index refuses the un-archive. Our own transaction already rolled
+      // back, so this is a plain 409, not a 500. A caller's transaction (the
+      // inline branch below) is aborted by the error, so it catches it itself.
+      if ((err as { code?: string } | null)?.code === "P2002") {
+        return { ok: false, error: RESTORE_NAME_TAKEN_MESSAGE };
+      }
+      throw err;
+    }
   }
   return run(db);
 }
+
+/** The words of member-deal-edit.ts DEAL_NAME_TAKEN_MESSAGE (a test pins them equal). */
+export const RESTORE_NAME_TAKEN_MESSAGE = "A UGC deal with this name already exists";
 
 export interface RestoreOnUpgradeResult {
   restoredCount: number;

@@ -134,6 +134,17 @@ describe("POST · the create", () => {
     expect(terms.map((t) => t.id)).toContain(deal.id);
   });
 
+  it("a student who left the roster after the gate read gets no deal (re-checked in the write)", async () => {
+    signIn("mgr-1");
+    world.seats = [{ userId: "mgr-1", brandId: "org-c", role: "MANAGER", orgType: "COMMUNITY" }];
+    // The gate's membership read still sees them; by the write they are gone.
+    mockPrisma.brandMembership.findUnique.mockResolvedValueOnce({ id: "mem-1" });
+    world.members.delete("org-c|creator-1");
+    const res = await POST(...req(GOOD));
+    expect(res.status).toBe(404);
+    nothingCreated();
+  });
+
   it("Silent: no notification; the log names the coach, not the values", async () => {
     signIn("org-c", "BRAND");
     const info = vi.spyOn(console, "info").mockImplementation(() => {});
