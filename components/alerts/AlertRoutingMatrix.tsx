@@ -48,6 +48,9 @@ interface WinsChannelResponse {
 
 const TARGET_WINS = "wins";
 const TARGET_CREATORS = "creators";
+/** Every routing picker's width (fits a typical "#channel" label). */
+const ROUTING_PICKER_WIDTH = "w-48 max-w-full";
+
 const SENTINEL_LABEL: Record<string, string> = {
   [TARGET_WINS]: "Wins channel",
   [TARGET_CREATORS]: "Each creator's channel",
@@ -338,6 +341,26 @@ function RoutingRow({
   onChange,
 }: RoutingRowProps) {
   const isWin = alertGroup(type) === "wins";
+  const listed = [
+    isWin
+      ? { value: TARGET_WINS, label: SENTINEL_LABEL[TARGET_WINS] }
+      : { value: TARGET_CREATORS, label: SENTINEL_LABEL[TARGET_CREATORS] },
+    ...channels.map((c) => ({ value: c.id, label: `#${c.name}` })),
+  ];
+  // A saved target missing from the list (the other group's sentinel, a
+  // failed listing, a deleted channel) still reads as set, never a blank
+  // trigger.
+  const options =
+    config.target && !listed.some((o) => o.value === config.target)
+      ? [
+          ...listed,
+          {
+            value: config.target,
+            label: SENTINEL_LABEL[config.target] ?? "Saved channel (unavailable)",
+          },
+        ]
+      : listed;
+  const selectedLabel = options.find((o) => o.value === config.target)?.label;
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 border border-[var(--hairline)] px-3 py-2">
@@ -351,27 +374,11 @@ function RoutingRow({
           value={config.target}
           disabled={saving || !config.autoPing}
           onValueChange={(v) => onChange(type, { ...config, target: v })}
-          className="w-auto min-w-0 max-w-[20rem] sm:min-w-[180px]"
-          options={(() => {
-            const listed = [
-              isWin
-                ? { value: TARGET_WINS, label: SENTINEL_LABEL[TARGET_WINS] }
-                : { value: TARGET_CREATORS, label: SENTINEL_LABEL[TARGET_CREATORS] },
-              ...channels.map((c) => ({ value: c.id, label: `#${c.name}` })),
-            ];
-            // A saved target missing from the list (the other group's
-            // sentinel, a failed listing, a deleted channel) still reads as
-            // set, never a blank trigger.
-            return config.target && !listed.some((o) => o.value === config.target)
-              ? [
-                  ...listed,
-                  {
-                    value: config.target,
-                    label: SENTINEL_LABEL[config.target] ?? "Saved channel (unavailable)",
-                  },
-                ]
-              : listed;
-          })()}
+          // One fixed width on every row, so the pickers read as one aligned
+          // column; a long label truncates and shows in full on hover.
+          className={ROUTING_PICKER_WIDTH}
+          title={selectedLabel}
+          options={options}
         />
         {/* The canonical Toggle. This row used to hand-roll its own switch
             (map §3A #13) — same role/aria/testId contract, one implementation. */}

@@ -50,7 +50,7 @@ const DAYS = [
 // V2.1 field — raised fill, 1px load-bearing `--input-border`, radius 0, and a
 // focus state that is an accent border plus a 1px accent ring. This used to be
 // a hand-rolled copy of all four, repeated verbatim in three sibling editors.
-const inputCls = "glass-input w-full px-3 py-2 text-body-sm";
+export const inputCls = "glass-input w-full px-3 py-2 text-body-sm";
 // Labels are micro-caps mono in `muted` (visual spec § Inputs).
 const labelCls = "mb-1 block font-mono text-micro uppercase text-themed-muted";
 
@@ -208,8 +208,9 @@ export function CreatorInfoCard({
                 <div className="flex gap-2">
                   <SelectField
                     aria-label="Meeting day of week"
-                    // h-auto + stretch: same height as the TimeField beside it.
-                    className="h-auto self-stretch"
+                    // h-auto + stretch: same height as the TimeField beside it;
+                    // text-body-sm: same type size as this form's inputs.
+                    className="h-auto self-stretch text-body-sm"
                     value={day}
                     onValueChange={setDay}
                     options={[

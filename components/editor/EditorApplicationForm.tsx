@@ -48,9 +48,10 @@ import {
 import { EDIT_REQUEST_DELIVERY_WINDOW_HOURS } from "@/lib/editor/windows";
 import { COUNTRY_LIST, type CountryCode } from "@/lib/i18n/locales";
 import { EDITOR_COUNTRY_KEYS } from "@/lib/editor/application";
+import type { MessageKey } from "@/lib/i18n/catalogue";
 import { useEditorT } from "@/lib/i18n/useEditorLocale";
 
-type Errors = Partial<Record<keyof EditorApplicationAnswers, string>>;
+type ErrorKeys = Partial<Record<keyof EditorApplicationAnswers, MessageKey<"workspace">>>;
 
 const MAX_LINKS = 5;
 
@@ -188,8 +189,15 @@ export function EditorApplicationForm({
    * asked here, once, and never again.
    */
   const [country, setCountry] = useState<string>(initialAnswers?.country ?? "");
-  const [errors, setErrors] = useState<Errors>({});
+  // Message KEYS, translated at render: a string captured at submit time
+  // stays in the language of that moment, so English errors sat on the Urdu
+  // page after the locale changed (and in the harness, which submits on mount
+  // before the stored locale loads).
+  const [errorKeys, setErrors] = useState<ErrorKeys>({});
   const t = useEditorT("workspace");
+  const errors = Object.fromEntries(
+    Object.entries(errorKeys).map(([field, key]) => [field, t(key)]),
+  ) as Partial<Record<keyof EditorApplicationAnswers, string>>;
   const optionalLabel = t("application.question.optional");
   // ⚠️ ASKED FOR WITHOUT VARS ON PURPOSE — see lib/i18n/en/workspace.ts. The
   // address is a styled <span>, so the sentence is split on its own token and
@@ -223,23 +231,23 @@ export function EditorApplicationForm({
     if (working) return;
 
     const cleanedLinks = links.map((l) => l.trim()).filter(Boolean);
-    const next: Errors = {};
+    const next: ErrorKeys = {};
 
     if (cleanedLinks.length === 0) {
-      next.portfolioUrls = t("application.error.portfolioRequired");
+      next.portfolioUrls = "application.error.portfolioRequired";
     } else if (!cleanedLinks.every(isHttpUrl)) {
-      next.portfolioUrls = t("application.error.portfolioScheme");
+      next.portfolioUrls = "application.error.portfolioScheme";
     }
-    if (!country) next.country = t("application.error.countryRequired");
-    if (!years) next.yearsEditing = t("application.error.pickOne");
-    if (software.length === 0) next.software = t("application.error.softwareRequired");
+    if (!country) next.country = "application.error.countryRequired";
+    if (!years) next.yearsEditing = "application.error.pickOne";
+    if (software.length === 0) next.software = "application.error.softwareRequired";
     if (software.includes("OTHER") && !softwareOther.trim()) {
-      next.softwareOther = t("application.error.softwareOther");
+      next.softwareOther = "application.error.softwareOther";
     }
-    if (!capacity) next.weeklyVideoCapacity = t("application.error.pickOne");
-    if (!turnaround) next.turnaround = t("application.error.pickOne");
+    if (!capacity) next.weeklyVideoCapacity = "application.error.pickOne";
+    if (!turnaround) next.turnaround = "application.error.pickOne";
     if (discord.trim().length < 2) {
-      next.discordHandle = t("application.error.discordRequired");
+      next.discordHandle = "application.error.discordRequired";
     }
 
     setErrors(next);
