@@ -360,11 +360,17 @@ export async function restoreMemberDeal(args: {
   campaignId: string;
 }): Promise<MemberDealRestoreResult> {
   const { gate, creatorId, campaignId } = args;
-  const result = await prisma.$transaction(async (tx): Promise<MemberDealRestoreResult> => {
-    await acquireDealCapLock(tx, creatorId);
-    const target = await tx.campaign.findFirst({
-      where: { ...coachArchivedDealWhere(gate, creatorId), id: campaignId },
-      select: { masterCampaignId: true, brandId: true, isMaster: true, isJoinable: true },
+  // An active deal may already use the archived deal's name (create allows reusing
+  // an archived name): the (userId, name) partial unique index then throws P2002 on
+  // the un-archive. Catch it outside the transaction (it is already rolled back)
+  // and answer with the same name-taken sentence, mapped to 409 by the route.
+  let result: MemberDealRestoreResult;
+  try {
+    result = await prisma.$transaction(async (tx): Promise<MemberDealRestoreResult> => {
+      await acquireDealCapLock(tx, creatorId);
+      const target = await tx.campaign.findFirst({
+        where: { ...coachArchivedDealWhere(gate, creatorId), id: campaignId },
+        select: { masterCampaignId: true, brandId: true, isMaster: true, isJoinable: true },
     });
     if (!target) return { kind: "not-found" };
 
@@ -381,7 +387,13 @@ export async function restoreMemberDeal(args: {
     const restored = await restoreCampaign(creatorId, campaignId, tx);
     if (restored.ok) return { kind: "ok" };
     return restored.error ? { kind: "refused", message: restored.error } : { kind: "not-found" };
-  });
+    });
+  } catch (err) {
+    if (typeof err === "object" && err !== null && (err as { code?: string }).code === "P2002") {
+      return { kind: "refused", message: DEAL_NAME_TAKEN_MESSAGE };
+    }
+    throw err;
+  }
   if (result.kind === "ok") logCoachWrite("restore", gate, creatorId, `deal=${campaignId}`);
   return result;
 }
