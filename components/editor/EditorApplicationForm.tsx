@@ -102,7 +102,7 @@ function Question({
       ) : null}
       {children}
       {error ? (
-        <p role="alert" className="mt-1.5 text-xs font-medium text-[var(--color-danger)]">
+        <p role="alert" className="mt-1.5 text-start text-xs font-medium text-[var(--color-danger)]">
           {/* bdi: English copy on an RTL page keeps its full stop on the right. */}
           <bdi>{error}</bdi>
         </p>
@@ -446,7 +446,7 @@ export function EditorApplicationForm({
           />
         )}
         {errors.softwareOther ? (
-          <p role="alert" className="mt-1.5 text-xs font-medium text-[var(--color-danger)]">
+          <p role="alert" className="mt-1.5 text-start text-xs font-medium text-[var(--color-danger)]">
             <bdi>{errors.softwareOther}</bdi>
           </p>
         ) : null}

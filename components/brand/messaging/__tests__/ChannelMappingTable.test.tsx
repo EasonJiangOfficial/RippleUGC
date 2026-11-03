@@ -80,12 +80,12 @@ describe("ChannelMappingTable", () => {
     setup();
     expect(
       openOptions(screen.getByTestId("channel-select-creator-1")).map((o) => o.textContent),
-    ).toEqual(["No channel", "alice-reviews", "bob-reviews"]);
+    ).toEqual(["No channel", "#alice-reviews", "#bob-reviews"]);
   });
 
   it("PUTs the right (creator, channel) when a channel is selected", async () => {
     setup();
-    await pickOption(screen.getByTestId("channel-select-creator-1"), "alice-reviews");
+    await pickOption(screen.getByTestId("channel-select-creator-1"), "#alice-reviews");
 
     await waitFor(() => {
       const put = fetchMock.mock.calls.find(
@@ -106,7 +106,7 @@ describe("ChannelMappingTable", () => {
   it("DELETEs the mapping when '— No channel —' is selected", async () => {
     setup([{ creatorUserId: "creator-1", channelId: "chan-a", channelName: "alice-reviews" }]);
 
-    expect(selectedText(screen.getByTestId("channel-select-creator-1"))).toBe("alice-reviews");
+    expect(selectedText(screen.getByTestId("channel-select-creator-1"))).toBe("#alice-reviews");
     await pickOption(screen.getByTestId("channel-select-creator-1"), "No channel");
 
     await waitFor(() => {

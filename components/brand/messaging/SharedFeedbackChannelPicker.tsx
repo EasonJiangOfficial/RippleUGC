@@ -139,7 +139,7 @@ export function SharedFeedbackChannelPicker({
           { value: OFF, label: "Off (no shared feedback)" },
           ...options.map((c) => ({
             value: c.id,
-            label: platform === "SLACK" ? `#${c.name}` : c.name,
+            label: `#${c.name}`,
           })),
         ]}
       />

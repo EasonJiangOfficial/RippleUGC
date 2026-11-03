@@ -496,7 +496,9 @@ export function SendClipsToEditorButton({
         stopPropagation
         aria-label="Choose where these clips go"
         data-testid="send-clips-editor-picker"
-        className="h-8 w-auto min-w-0 px-2 py-1 text-xs"
+        // The panel stacks the picker full width over a full-width h-9 send
+        // button, so it takes the standard trigger; inline it stays compact.
+        className={size === "panel" ? undefined : "h-8 w-auto min-w-0 px-2 py-1 text-xs"}
         options={destinations.map((d) => ({ value: d.id, label: d.label }))}
       />
     ) : null;

@@ -193,9 +193,9 @@ export function SelectField({
           className={className}
           {...(stopPropagation ? stopHandlers : null)}
         >
-          {/* truncate: the base trigger is nowrap, so its line-clamp never draws
-              an ellipsis and a long label is cut mid-letter. */}
-          <SelectValue className="truncate" placeholder={placeholder} />
+          {/* Truncation is on the base trigger's [&>span]: Radix drops
+              SelectValue's className. */}
+          <SelectValue placeholder={placeholder} />
         </SelectTrigger>
         <SelectContent
           className={contentClassName}

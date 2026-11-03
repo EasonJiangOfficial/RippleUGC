@@ -16,10 +16,14 @@ const SelectTrigger = React.forwardRef<
   React.ElementRef<typeof SelectPrimitive.Trigger>,
   React.ComponentPropsWithoutRef<typeof SelectPrimitive.Trigger>
 >(({ className, children, ...props }, ref) => (
+  // Truncation lives on `[&>span]` (the value span Radix renders), not on
+  // SelectValue: Radix 2.3.x drops SelectValue's className, so a class there
+  // never reaches the DOM. `min-w-0` lets the trigger and its span shrink in
+  // a flex row, so a long label ends in an ellipsis instead of a cut letter.
   <SelectPrimitive.Trigger
     ref={ref}
     className={cn(
-      "flex h-9 w-full items-center justify-between gap-2 whitespace-nowrap rounded-md border border-input bg-[var(--input-bg)] px-3 py-2 text-[13px] tracking-[-0.006em] text-[var(--input-text)] transition-[border-color,box-shadow] duration-state ease-state data-[placeholder]:text-[var(--input-placeholder)] focus:outline-none focus:border-[var(--input-focus-border)] focus:ring-1 focus:ring-ring aria-[invalid=true]:border-[var(--color-danger)] disabled:cursor-not-allowed disabled:bg-[var(--field-disabled-bg)] disabled:text-[var(--text-faint)] disabled:opacity-60 [&>span]:line-clamp-1",
+      "flex h-9 w-full items-center justify-between gap-2 whitespace-nowrap rounded-md border border-input bg-[var(--input-bg)] px-3 py-2 text-[13px] tracking-[-0.006em] text-[var(--input-text)] transition-[border-color,box-shadow] duration-state ease-state data-[placeholder]:text-[var(--input-placeholder)] focus:outline-none focus:border-[var(--input-focus-border)] focus:ring-1 focus:ring-ring aria-[invalid=true]:border-[var(--color-danger)] disabled:cursor-not-allowed disabled:bg-[var(--field-disabled-bg)] disabled:text-[var(--text-faint)] disabled:opacity-60 min-w-0 [&>span]:min-w-0 [&>span]:truncate",
       className
     )}
     {...props}

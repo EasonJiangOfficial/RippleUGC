@@ -13,8 +13,8 @@ import { TimeField } from "@/components/ui/TimeField";
 
 const vaInputCls =
   "h-9 w-full rounded-lg border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-2.5 text-sm text-themed outline-none focus:border-[var(--color-primary)]";
-const cicInputCls =
-  "w-full rounded-lg border border-themed surface-secondary px-3 py-2 text-sm text-themed placeholder:text-themed-dim focus:border-[var(--color-primary)] focus:outline-none";
+// components/community/CreatorInfoCard.tsx `inputCls`, verbatim.
+const cicInputCls = "glass-input w-full px-3 py-2 text-body-sm";
 const labelCls =
   "text-[10px] font-medium uppercase tracking-wide text-[var(--glass-text-muted)]";
 
@@ -141,6 +141,7 @@ export function RetiredNativeTimeInputsHarness() {
           <div className="flex gap-2">
             <SelectField
               aria-label="Meeting day of week"
+              className="h-auto self-stretch"
               value={meetingDay}
               onValueChange={setMeetingDay}
               options={[

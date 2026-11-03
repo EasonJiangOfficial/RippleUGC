@@ -288,6 +288,15 @@ describe("SelectField: groups and disabled options", () => {
 });
 
 describe("SelectField: trigger props", () => {
+  it("truncates the picked label on the trigger's own value span (Radix drops SelectValue's className)", () => {
+    render(<Controlled initial="d1" />);
+    // jsdom has no layout, so this pins the classes that draw the ellipsis.
+    expect(trigger().className).toContain("[&>span]:truncate");
+    expect(trigger().className).toContain("[&>span]:min-w-0");
+    expect(trigger().className).toMatch(/(?:^|\s)min-w-0(?:\s|$)/);
+    expect(trigger().querySelector(":scope > span")?.textContent).toBe("Teamily");
+  });
+
   it("puts id, aria-*, data-testid and title on the trigger so labels resolve", () => {
     render(
       <>

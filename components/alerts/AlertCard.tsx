@@ -310,7 +310,7 @@ export function AlertCard({
                 onValueChange={setPingChannelId}
                 placeholder="Choose a channel…"
                 className="w-auto min-w-[160px] max-w-[220px]"
-                options={discordChannels.map((c) => ({ value: c.id, label: c.name }))}
+                options={discordChannels.map((c) => ({ value: c.id, label: `#${c.name}` }))}
               />
               <button
                 type="button"

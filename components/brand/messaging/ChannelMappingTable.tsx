@@ -144,10 +144,14 @@ export function ChannelMappingTable({
         </p>
       )}
       <div className="rounded-xl border border-themed overflow-hidden">
-        <table className="w-full text-sm">
+        {/* table-fixed: a long channel or creator name must not widen the
+            table past the card on a 390px phone (the card clips it, so the
+            picker's chevron and the creator name went off-screen). The
+            picker truncates instead, and a long creator name wraps. */}
+        <table className="w-full table-fixed text-sm">
           <thead>
             <tr className="border-b border-themed bg-[var(--surface-hover)]">
-              <th className="text-left font-medium text-themed-muted px-4 py-2.5">
+              <th className="w-2/5 text-left font-medium text-themed-muted px-4 py-2.5">
                 Creator
               </th>
               <th className="text-left font-medium text-themed-muted px-4 py-2.5">
@@ -166,7 +170,7 @@ export function ChannelMappingTable({
                   data-testid="channel-mapping-row"
                   className="border-b border-themed last:border-b-0"
                 >
-                  <td className="px-4 py-2.5 text-themed">
+                  <td className="px-4 py-2.5 text-themed [overflow-wrap:anywhere]">
                     {messagingCreatorName(creator)}
                   </td>
                   <td className="px-4 py-2.5">
@@ -181,7 +185,7 @@ export function ChannelMappingTable({
                         { value: NO_CHANNEL, label: "No channel" },
                         ...options.map((c) => ({
                           value: c.id,
-                          label: platform === "SLACK" ? `#${c.name}` : c.name,
+                          label: `#${c.name}`,
                         })),
                       ]}
                     />

@@ -208,6 +208,8 @@ export function CreatorInfoCard({
                 <div className="flex gap-2">
                   <SelectField
                     aria-label="Meeting day of week"
+                    // h-auto + stretch: same height as the TimeField beside it.
+                    className="h-auto self-stretch"
                     value={day}
                     onValueChange={setDay}
                     options={[

@@ -61,7 +61,7 @@ function Controls({ prefix }: { prefix: string }) {
   const [reference, setReference] = React.useState("");
 
   return (
-    <div className="grid gap-5 sm:grid-cols-2">
+    <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
       <Row label="Reference: raw shadcn Select (PlannerSlideout)" testId={`${prefix}-reference`}>
         <Select value={reference || undefined} onValueChange={setReference}>
           <SelectTrigger aria-label="Reference deal">

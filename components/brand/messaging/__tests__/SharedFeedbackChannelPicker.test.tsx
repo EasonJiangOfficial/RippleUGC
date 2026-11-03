@@ -63,7 +63,7 @@ describe("SharedFeedbackChannelPicker", () => {
     const { onChanged } = setup();
     const select = screen.getByTestId("feedback-channel-select-discord");
 
-    await pickOption(select, "creator-feedback");
+    await pickOption(select, "#creator-feedback");
 
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
     expect(fetchMock).toHaveBeenCalledWith(
@@ -80,7 +80,7 @@ describe("SharedFeedbackChannelPicker", () => {
       feedbackChannelName: "creator-feedback",
     });
     const select = screen.getByTestId("feedback-channel-select-discord");
-    expect(selectedText(select)).toBe("creator-feedback");
+    expect(selectedText(select)).toBe("#creator-feedback");
 
     await pickOption(select, "Off (no shared feedback)");
 
@@ -98,19 +98,19 @@ describe("SharedFeedbackChannelPicker", () => {
       feedbackChannelName: "old-channel",
     });
     const select = screen.getByTestId("feedback-channel-select-discord");
-    expect(selectedText(select)).toBe("old-channel");
-    expect(screen.getByText("old-channel")).toBeInTheDocument();
+    expect(selectedText(select)).toBe("#old-channel");
+    expect(screen.getByText("#old-channel")).toBeInTheDocument();
     expect(select).not.toBeDisabled();
     expect(openOptions(select).map((o) => o.textContent)).toEqual([
       "Off (no shared feedback)",
-      "old-channel",
+      "#old-channel",
     ]);
   });
 
   it("a failed save does NOT call onChanged", async () => {
     fetchMock.mockResolvedValue(jsonRes({ error: "No DISCORD workspace connected" }, false, 404));
     const { onChanged } = setup();
-    await pickOption(screen.getByTestId("feedback-channel-select-discord"), "general");
+    await pickOption(screen.getByTestId("feedback-channel-select-discord"), "#general");
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     await waitFor(() =>
       expect(screen.getByTestId("feedback-channel-select-discord")).not.toBeDisabled(),
