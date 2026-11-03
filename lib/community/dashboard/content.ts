@@ -499,8 +499,8 @@ function toTopVideo(
 /**
  * Serialize one VIDEO for the per-creator Videos card: the representative
  * copy's identity (row id, link, thumbnail, caption, handle) carrying the
- * video's TOTALS across every platform it went out on, every platform, and
- * the date it was first posted.
+ * video's BEST-platform figures (max per count over the platforms it went out
+ * on, never a sum), every platform, and the date it was first posted.
  */
 function toCreatorTopVideo(
   g: SameVideoGroup<CreatorVideoRow>,
@@ -518,7 +518,7 @@ function toCreatorTopVideo(
   };
 }
 
-/** The total each per-creator sort ranks on; an unreported metric sorts last. */
+/** The best-platform figure each per-creator sort ranks on; an unreported metric sorts last. */
 function creatorSortValue(g: SameVideoGroup<CreatorVideoRow>, sort: CreatorVideosSort): number {
   switch (sort) {
     case "recent":
@@ -537,7 +537,7 @@ function creatorSortValue(g: SameVideoGroup<CreatorVideoRow>, sort: CreatorVideo
 }
 
 /**
- * Per-creator order: the sort's total desc, then first-posted desc, then the
+ * Per-creator order: the sort's figure desc, then first-posted desc, then the
  * representative's row id asc. A TOTAL order, so offset paging never repeats
  * or skips a tile. "Newest" (`recent`) is the first-posted date alone.
  */
@@ -772,8 +772,8 @@ export interface TopVideosQuery {
   /**
    * PER-CREATOR routes only (contract D, owner 2026-10-28: one block per
    * video). Rows are grouped into VIDEOS by {@link groupSameVideo} over the
-   * creator's whole lens, each video's counts are its totals across every
-   * platform, and each row also carries `shares`, `saves` and `platforms`.
+   * creator's whole lens, each video's counts are its best platform copy's
+   * (max, never a sum), and each row also carries `shares`, `saves` and `platforms`.
    * Every sort breaks a full tie on first-posted desc, then the representative
    * row `id` asc (a total order). The dashboard routes omit it, so their order
    * and their payload keys stay byte-identical.

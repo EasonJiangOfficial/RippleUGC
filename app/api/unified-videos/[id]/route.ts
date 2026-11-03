@@ -58,9 +58,11 @@ export async function GET(
     createdAt: uv.createdAt,
     platformPosts: posts,
     aggregated: {
-      totalViews: posts.reduce((sum, p) => sum + p.viewCount, 0),
-      totalLikes: posts.reduce((sum, p) => sum + p.likeCount, 0),
-      totalComments: posts.reduce((sum, p) => sum + p.commentCount, 0),
+      // A cross-posted video's figures are its BEST platform copy's, never the sum
+      // (owner 2026-11-03; lib/org/video-group.ts). Field names kept for clients.
+      totalViews: Math.max(0, ...posts.map((p) => p.viewCount)),
+      totalLikes: Math.max(0, ...posts.map((p) => p.likeCount)),
+      totalComments: Math.max(0, ...posts.map((p) => p.commentCount)),
       platformCount: new Set(posts.map((p) => p.platform)).size,
       postCount: posts.length,
     },

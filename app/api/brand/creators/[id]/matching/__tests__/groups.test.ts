@@ -349,10 +349,11 @@ describe("GET /api/brand/creators/[id]/matching — scope + payload", () => {
         onCampaign: true,
       }),
     ]);
+    // Best platform per count, never the sum (owner 2026-11-03).
     expect(item.aggregated).toEqual({
-      totalViews: 350,
-      totalLikes: 14,
-      totalComments: 3,
+      totalViews: 250,
+      totalLikes: 9,
+      totalComments: 2,
       platformCount: 2,
       postCount: 2,
     });

@@ -2,8 +2,8 @@
 
 /**
  * CreatorPostSlideout — one member video as a coach sees it: the opened copy
- * playing inside Ripple, the video's totals across every platform (the Videos
- * card tile's figure), a per-platform breakdown, the opened copy's views
+ * playing inside Ripple, the video's best-platform figures (max per count,
+ * never a sum; the Videos card tile's figure), a per-platform breakdown, the opened copy's views
  * sparkline, and the feedback thread with its composer.
  *
  * Owner, 2026-10-23: "I should be able to click on the post and it'll give me a
@@ -624,8 +624,8 @@ function ByPlatform({
 }
 
 /**
- * Performance: the VIDEO's totals across every platform (`combined`, the same
- * figure as the Videos card tile) when it went out on more than one, else this
+ * Performance: the VIDEO's best-platform figures (`combined`: max per count,
+ * never a sum; the same figure as the Videos card tile) when it went out on more than one, else this
  * post's own counts.
  */
 function MetricsBlock({

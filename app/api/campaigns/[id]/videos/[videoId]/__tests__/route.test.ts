@@ -107,7 +107,31 @@ describe("GET /api/campaigns/[id]/videos/[videoId]", () => {
       "TIKTOK",
       "YOUTUBE",
     ]);
-    expect(body.totalViews).toBe(11_100 + 823 + 55_500);
+    // A video's views are its best platform's, never the sum (owner 2026-11-03).
+    expect(body.totalViews).toBe(55_500);
+  });
+
+  it("owner's case: TikTok 505 + YouTube 662 returns the max, never 1,167", async () => {
+    mockPrisma.campaign.findFirst.mockResolvedValueOnce({
+      id: "c1",
+      name: "Campaign One",
+      color: "#fff",
+      connectedAccounts: [{ id: "acc-tt" }, { id: "acc-yt" }],
+    });
+    mockPrisma.unifiedVideo.findFirst.mockResolvedValueOnce({
+      id: "uv-1",
+      label: "matched",
+      links: [
+        { id: "l-tt", platformPost: platformPostDetail({ id: "tt", platform: "TIKTOK", viewCount: 505, likeCount: 11, commentCount: 1, connectedAccountId: "acc-tt" }) },
+        { id: "l-yt", platformPost: platformPostDetail({ id: "yt", platform: "YOUTUBE", viewCount: 662, likeCount: 4, commentCount: 0, connectedAccountId: "acc-yt" }) },
+      ],
+    });
+
+    const body = await (await GET(makeRequest(), { params })).json();
+
+    expect(body).toMatchObject({ totalViews: 662, totalLikes: 11, totalComments: 1 });
+    // The per-platform rows keep their own numbers.
+    expect(body.posts.map((p: { viewCount: number }) => p.viewCount).sort()).toEqual([505, 662]);
   });
 
   it("drops unified-video members that belong to a different campaign", async () => {
@@ -138,8 +162,8 @@ describe("GET /api/campaigns/[id]/videos/[videoId]", () => {
       "INSTAGRAM",
       "YOUTUBE",
     ]);
-    // The foreign TikTok member's views are excluded from the totals.
-    expect(body.totalViews).toBe(11_100 + 55_500);
+    // The foreign TikTok member is excluded; the best remaining platform wins.
+    expect(body.totalViews).toBe(55_500);
   });
 
   it("scopes the unified lookup to the campaign's connected accounts", async () => {
