@@ -261,6 +261,18 @@ describe("aggregateTopVideos · ranking + dedup", () => {
     expect(page.total).toBe(2);
   });
 
+  it("each figure is its best platform, never the sum (owner 2026-11-03: TT 505/11/1 + YT 662/4/0)", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      post({ id: "tt", platform: "TIKTOK", viewCount: 505, likeCount: 11, commentCount: 1, userId: "solo", unifiedVideoId: "uv-1" }),
+      post({ id: "yt", platform: "YOUTUBE", viewCount: 662, likeCount: 4, commentCount: 0, userId: "solo", unifiedVideoId: "uv-1" }),
+    ]);
+    const page = await aggregateTopVideos(["solo"], IDENTS, { range: "all" }, "brand-z");
+    expect(page.videos).toHaveLength(1);
+    const v = page.videos[0];
+    expect(v.platformPostId).toBe("yt"); // identity = most-viewed copy
+    expect([v.views, v.likes, v.comments]).toEqual([662, 11, 1]);
+  });
+
   it("does NOT merge the same UnifiedVideo across different creators", async () => {
     mockPrisma.platformPost.findMany.mockResolvedValue([
       post({ id: "p-alice", viewCount: 100, userId: "alice", unifiedVideoId: "uv-x" }),

@@ -141,7 +141,8 @@ export function PostCard({
   publishHandoff = null,
 }: PostCardProps) {
   const router = useRouter();
-  const totalViews = targets.reduce((s, t) => s + (t.viewCount ?? 0), 0);
+  // Best platform, never the sum of a cross-posted video's copies.
+  const totalViews = targets.reduce((m, t) => Math.max(m, t.viewCount ?? 0), 0);
   const targetlessStatusArgs = {
     status,
     videoId: video?.id ?? null,

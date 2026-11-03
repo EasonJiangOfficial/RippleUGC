@@ -175,8 +175,9 @@ export async function GET(req: NextRequest) {
     graphEntries.push({
       date: sp.scheduledAt.toISOString(),
       status: sp.status,
+      // One video: its best platform, never the sum of its copies.
       views: usableTargets.reduce(
-        (sum, t) => sum + (t.platformPost?.viewCount ?? 0),
+        (max, t) => Math.max(max, t.platformPost?.viewCount ?? 0),
         0,
       ),
       platforms,
@@ -206,7 +207,8 @@ export async function GET(req: NextRequest) {
     const earliest = new Date(
       Math.min(...group.map((p) => p.postedAt.getTime())),
     );
-    const totalViews = group.reduce((s, p) => s + (p.viewCount ?? 0), 0);
+    // The video's best platform, never the sum of its cross-posted copies.
+    const totalViews = group.reduce((m, p) => Math.max(m, p.viewCount ?? 0), 0);
     const platforms = [...new Set(group.map((p) => p.platform.toLowerCase()))];
 
     graphEntries.push({

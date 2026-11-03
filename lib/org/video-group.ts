@@ -6,8 +6,8 @@
  *
  * The Videos card (lib/community/dashboard/content.ts, per-creator path) and
  * the coach slideout (lib/org/post-detail.ts) both group a creator's synced
- * rows here, so the tile's numbers and the slideout's combined numbers are the
- * same sum over the same rows.
+ * rows here, so the tile's numbers and the slideout's numbers are the same
+ * best-platform figures over the same rows.
  *
  * Two rows are the same VIDEO when they are joined, transitively, by any of:
  *  - the same clip: one permalink ({@link clipKey}, the rule the calendar and
@@ -23,7 +23,13 @@
  * apart, which is also how a manual unmatch is respected.
  *
  * Within one clip the copies are the SAME post, so the most-viewed copy counts
- * and the rest are dropped (max, never sum). Across clips the counts add up.
+ * and the rest are dropped (max, never sum). Across clips the video's figures
+ * are its BEST platform copy, never the sum. Owner, 2026-11-03: "for views on a
+ * vid dont combine them it should be the max out of teh platfroms". Each count
+ * (views, likes, comments, shares, saves) is the max over the clips; that is
+ * the same best-per-video rule creator totals and pay use
+ * (bestViewsByVideo, lib/community/dashboard/top-creators.ts; video.bestViews,
+ * lib/pay-aggregate.ts). The per-clip rows in `clips` stay each platform's own.
  *
  * PURE: no Prisma, no I/O, no mutation of inputs.
  */
@@ -50,13 +56,14 @@ export interface SameVideoInputRow {
   scheduledPostId: string | null;
 }
 
+/** A video's figures: each is the best platform copy's (max), never a sum. */
 export interface VideoTotals {
   views: number;
   likes: number;
   comments: number;
-  /** Summed over the clips whose platform reports shares; null when none does. */
+  /** Best (max) over the clips whose platform reports shares; null when none does. */
   shares: number | null;
-  /** Summed over the clips whose platform reports saves; null when none does. */
+  /** Best (max) over the clips whose platform reports saves; null when none does. */
   saves: number | null;
   /** (likes + comments) / views; null at 0 views. */
   engagementRate: number | null;
@@ -148,14 +155,14 @@ function mostViewed<R extends SameVideoInputRow>(rows: readonly R[], preferHighe
 
 const time = (d: Date | null): number => d?.getTime() ?? 0;
 
-/** Sum of a metric over the clips whose platform reports it; null when none does. */
-function reportedSum<R extends SameVideoInputRow>(
+/** Max of a metric over the clips whose platform reports it; null when none does. */
+function reportedMax<R extends SameVideoInputRow>(
   clips: readonly R[],
   metric: "shares" | "saves",
 ): number | null {
   const reporting = clips.filter((c) => metricReported(c.platform, metric));
   if (reporting.length === 0) return null;
-  return reporting.reduce((n, c) => n + (metric === "shares" ? c.shareCount : c.savedCount), 0);
+  return Math.max(...reporting.map((c) => (metric === "shares" ? c.shareCount : c.savedCount)));
 }
 
 /**
@@ -211,9 +218,9 @@ export function groupSameVideo<R extends SameVideoInputRow>(rows: readonly R[]):
       (min, d) => (min === null || d.getTime() < min.getTime() ? d : min),
       null,
     );
-    const views = clips.reduce((n, c) => n + c.viewCount, 0);
-    const likes = clips.reduce((n, c) => n + c.likeCount, 0);
-    const comments = clips.reduce((n, c) => n + c.commentCount, 0);
+    const views = Math.max(...clips.map((c) => c.viewCount));
+    const likes = Math.max(...clips.map((c) => c.likeCount));
+    const comments = Math.max(...clips.map((c) => c.commentCount));
     out.push({
       memberIds: members.map((m) => m.id).sort(),
       representative,
@@ -227,8 +234,8 @@ export function groupSameVideo<R extends SameVideoInputRow>(rows: readonly R[]):
         views,
         likes,
         comments,
-        shares: reportedSum(clips, "shares"),
-        saves: reportedSum(clips, "saves"),
+        shares: reportedMax(clips, "shares"),
+        saves: reportedMax(clips, "saves"),
         engagementRate: views > 0 ? (likes + comments) / views : null,
       },
       clips,

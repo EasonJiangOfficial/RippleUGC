@@ -13,8 +13,8 @@
  * `BrandTopVideos` / `LatestPostsSection` cards and their dashboards are not
  * touched. One 9:16 tile per VIDEO, never one per platform (owner 2026-10-28):
  * the per-creator top-videos routes (contract D) group every copy of a video
- * (lib/org/video-group.ts) and the tile shows the video's totals across all of
- * them. Newest first, 12 per page; the UGC deal filter is the first control,
+ * (lib/org/video-group.ts) and the tile shows each figure's best platform (the
+ * max over its copies, never a sum; owner 2026-11-03). Newest first, 12 per page; the UGC deal filter is the first control,
  * then sort and range. Clicking a tile opens {@link CreatorPostSlideout}; the
  * platform pill on the thumbnail is a SEPARATE anchor that opens the
  * representative copy's live post (it is never nested inside the tile button).
@@ -122,8 +122,8 @@ const RANGE_OPTIONS: ReadonlyArray<{ value: TopVideosRange; label: string }> = [
 ];
 
 /**
- * The tile's figure: the VIDEO's total for the sorted metric, across every
- * platform it went out on. The route sends null for shares / saves when no
+ * The tile's figure: the VIDEO's best platform for the sorted metric (the max
+ * over the platforms it went out on, never a sum). The route sends null for shares / saves when no
  * platform of the video reports them (lib/platform-metric-support.ts), and
  * only then the tile reads "—".
  */

@@ -367,12 +367,13 @@ export interface TopVideo {
    *  `lib/campaigns/creator-analytics/aggregate.ts`). */
   creatorEmail?: string | null;
   postedAt: string; // ISO
-  /** PER-CREATOR routes only: the video's shares summed over every platform
-   *  copy whose platform reports shares; null when none does (YouTube). On
-   *  those routes `views`, `likes` and `comments` are the video's totals too
-   *  (lib/org/video-group.ts); the dashboards keep one post's counts. */
+  /** PER-CREATOR routes only: the video's best shares over the platform
+   *  copies whose platform reports shares; null when none does (YouTube).
+   *  Every count on a video is its best platform, never the sum (owner
+   *  2026-11-03): `views`, `likes` and `comments` are each the max over the
+   *  copies (lib/org/video-group.ts, and rankDedupedVideos on the dashboards). */
   shares?: number | null;
-  /** PER-CREATOR routes only: saves summed over the copies whose platform
+  /** PER-CREATOR routes only: the best saves over the copies whose platform
    *  reports saves; null when none does (YouTube, TikTok). */
   saves?: number | null;
   /** EVERY platform this video was posted to (every copy of the same video,

@@ -26,6 +26,7 @@ import {
   platformPostKey,
 } from "@/lib/platform-post-identity";
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
+import { metricReported } from "@/lib/platform-metric-support";
 import { orgCanonicalAccountWhere } from "@/lib/brand/member-visibility";
 import {
   groupSameVideo,
@@ -359,6 +360,13 @@ function rankDedupedVideos(
 ): ContentPostRow[] {
   const bestByVideo = new Map<string, ContentPostRow>();
   const platformsByVideo = new Map<string, Set<DashboardPlatform>>();
+  // Each count is its best platform, never the sum (owner 2026-11-03).
+  const maxLikes = new Map<string, number>();
+  const maxComments = new Map<string, number>();
+  // Shares / saves: only copies whose platform REPORTS the metric compete
+  // (a YouTube 0 means "not reported", never "nobody shared it").
+  const maxShares = new Map<string, number>();
+  const maxSaves = new Map<string, number>();
   for (const r of rows) {
     // Un-unified posts key on the SHARED platform-post identity rather than a
     // second hand-rolled one — same rule the rest of the bundle now uses.
@@ -367,6 +375,10 @@ function rankDedupedVideos(
       : `post::${platformPostKey(r)}`;
     const prev = bestByVideo.get(key);
     if (!prev || r.viewCount > prev.viewCount) bestByVideo.set(key, r);
+    maxLikes.set(key, Math.max(maxLikes.get(key) ?? 0, r.likeCount));
+    maxComments.set(key, Math.max(maxComments.get(key) ?? 0, r.commentCount));
+    if (metricReported(r.platform, "shares")) maxShares.set(key, Math.max(maxShares.get(key) ?? 0, r.shareCount));
+    if (metricReported(r.platform, "saves")) maxSaves.set(key, Math.max(maxSaves.get(key) ?? 0, r.savedCount));
     const seen = platformsByVideo.get(key);
     if (seen) seen.add(r.platform);
     else platformsByVideo.set(key, new Set([r.platform]));
@@ -376,7 +388,14 @@ function rankDedupedVideos(
   const reps: ContentPostRow[] = [];
   for (const [key, rep] of bestByVideo) {
     const seen = platformsByVideo.get(key)!;
-    reps.push({ ...rep, platforms: PLATFORMS.filter((p) => seen.has(p)) });
+    reps.push({
+      ...rep,
+      likeCount: maxLikes.get(key)!,
+      commentCount: maxComments.get(key)!,
+      shareCount: maxShares.get(key) ?? 0,
+      savedCount: maxSaves.get(key) ?? 0,
+      platforms: PLATFORMS.filter((p) => seen.has(p)),
+    });
   }
 
   return reps.sort((a, b) => {
@@ -499,8 +518,8 @@ function toTopVideo(
 /**
  * Serialize one VIDEO for the per-creator Videos card: the representative
  * copy's identity (row id, link, thumbnail, caption, handle) carrying the
- * video's TOTALS across every platform it went out on, every platform, and
- * the date it was first posted.
+ * video's BEST-platform figures (max per count over the platforms it went out
+ * on, never a sum), every platform, and the date it was first posted.
  */
 function toCreatorTopVideo(
   g: SameVideoGroup<CreatorVideoRow>,
@@ -518,7 +537,7 @@ function toCreatorTopVideo(
   };
 }
 
-/** The total each per-creator sort ranks on; an unreported metric sorts last. */
+/** The best-platform figure each per-creator sort ranks on; an unreported metric sorts last. */
 function creatorSortValue(g: SameVideoGroup<CreatorVideoRow>, sort: CreatorVideosSort): number {
   switch (sort) {
     case "recent":
@@ -537,7 +556,7 @@ function creatorSortValue(g: SameVideoGroup<CreatorVideoRow>, sort: CreatorVideo
 }
 
 /**
- * Per-creator order: the sort's total desc, then first-posted desc, then the
+ * Per-creator order: the sort's figure desc, then first-posted desc, then the
  * representative's row id asc. A TOTAL order, so offset paging never repeats
  * or skips a tile. "Newest" (`recent`) is the first-posted date alone.
  */
@@ -772,8 +791,8 @@ export interface TopVideosQuery {
   /**
    * PER-CREATOR routes only (contract D, owner 2026-10-28: one block per
    * video). Rows are grouped into VIDEOS by {@link groupSameVideo} over the
-   * creator's whole lens, each video's counts are its totals across every
-   * platform, and each row also carries `shares`, `saves` and `platforms`.
+   * creator's whole lens, each video's counts are its best platform copy's
+   * (max, never a sum), and each row also carries `shares`, `saves` and `platforms`.
    * Every sort breaks a full tie on first-posted desc, then the representative
    * row `id` asc (a total order). The dashboard routes omit it, so their order
    * and their payload keys stay byte-identical.
@@ -865,7 +884,7 @@ export async function aggregateTopVideos(
 
   if (query.perCreator) {
     // The whole lens, undated: a video is in the window when ANY of its copies
-    // is, and its totals cover every copy, so the window and the deal filter
+    // is, and its figures are each count's best platform (max), so the window and the deal filter
     // apply to whole videos AFTER grouping, never to rows before it.
     const raw = await prisma.platformPost.findMany({
       where: {

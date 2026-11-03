@@ -533,6 +533,24 @@ describe("getPublicCreatorProfile · default (portfolio-less) profile", () => {
     ]);
   });
 
+  it("a de-duped tile shows each figure's best platform, never the sum (owner 2026-11-03)", async () => {
+    wirePortfolioLess();
+    wireReads({
+      accounts: [],
+      stats: [statsRow()],
+      display: [],
+      trending: [
+        displayPost({ id: "yt", platform: "YOUTUBE", viewCount: 662, likeCount: 4, commentCount: 0, unifiedVideoLink: { unifiedVideoId: "uv-1" } }),
+        displayPost({ id: "tt", platform: "TIKTOK", viewCount: 505, likeCount: 11, commentCount: 1, unifiedVideoLink: { unifiedVideoId: "uv-1" } }),
+      ],
+    });
+    const profile = await getPublicCreatorProfile("katie");
+    expect(profile!.trendingVideos).toHaveLength(1);
+    const v = profile!.trendingVideos[0];
+    expect(v.postId).toBe("yt");
+    expect([v.views, v.likes, v.comments]).toEqual([662, 11, 1]);
+  });
+
   it("includes campaign brands (from campaigns + memberships), name + logo only", async () => {
     wirePortfolioLess();
     wireReads({

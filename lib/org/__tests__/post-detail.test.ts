@@ -337,14 +337,15 @@ describe("loadPostDetail", () => {
       expect(mockPrisma.postFeedback.findMany.mock.calls[0][0].where.platformPostId).toEqual({
         in: ["pp-1", "pp-tt", "pp-fb"],
       });
+      // Best platform per count, never the sum (owner 2026-11-03).
       expect(d.combined).toEqual({
-        views: 1740,
-        likes: 62,
-        comments: 13,
-        shares: 5 + 9 + 1,
-        // TikTok reports no saves: Instagram 7, Facebook 0.
+        views: 1000,
+        likes: 40,
+        comments: 10,
+        shares: Math.max(5, 9, 1),
+        // TikTok reports no saves: max(Instagram 7, Facebook 0).
         saves: 7,
-        engagementRate: 75 / 1740,
+        engagementRate: 50 / 1000,
       });
       // The opened copy keeps its own counts.
       expect(d.post.metrics.views).toBe(1000);
@@ -387,18 +388,19 @@ describe("loadPostDetail", () => {
         shares: tile.shares,
         saves: tile.saves,
       });
-      expect(tile.views).toBe(1740);
+      expect(tile.views).toBe(1000);
     });
 
     // The brand Videos card hides brand-marked-irrelevant posts
-    // (hideMarkedIrrelevant); the brand slideout's totals must sum the same rows.
+    // (hideMarkedIrrelevant); the brand slideout's figures must read the same rows.
+    // The irrelevant leg out-views the rest, so counting it would show.
     it("BRAND: combined equals the brand tile when one copy is marked irrelevant", async () => {
       const tt = row({ id: "pp-tt", platform: "TIKTOK", platformPostId: "7301", viewCount: 700, likeCount: 20, shareCount: 9, scheduledPostTarget: { scheduledPostId: "sp-1" } });
       const fb = row({
         id: "pp-fb",
         platform: "FACEBOOK",
         platformPostId: "fb1",
-        viewCount: 40,
+        viewCount: 4000,
         likeCount: 2,
         facebookCrosspostTarget: { scheduledPostId: "sp-1" },
         markedIrrelevantAt: new Date("2026-10-24T09:00:00.000Z"),
@@ -408,7 +410,7 @@ describe("loadPostDetail", () => {
 
       // The irrelevant leg is neither counted nor listed, but its feedback still reads.
       expect(d.copies.map((c) => c.postId)).toEqual(["pp-tt"]);
-      expect(d.combined).toMatchObject({ views: 1700, likes: 60, shares: 14 });
+      expect(d.combined).toMatchObject({ views: 1000, likes: 40, shares: 9 });
       expect(mockPrisma.postFeedback.findMany.mock.calls[0][0].where.platformPostId).toEqual({
         in: ["pp-1", "pp-tt", "pp-fb"],
       });
@@ -447,18 +449,19 @@ describe("loadPostDetail", () => {
         shares: tile.shares,
         saves: tile.saves,
       });
-      expect(tile.views).toBe(1700);
+      expect(tile.views).toBe(1000);
     });
 
     it("COMMUNITY: a brand-marked-irrelevant copy still counts (the community tile keeps it)", async () => {
       mockPrisma.platformPost.findMany
         .mockResolvedValueOnce([
-          row({ id: "pp-fb", platform: "FACEBOOK", platformPostId: "fb1", viewCount: 40, facebookCrosspostTarget: { scheduledPostId: "sp-1" }, markedIrrelevantAt: new Date("2026-10-24T09:00:00.000Z") }),
+          row({ id: "pp-fb", platform: "FACEBOOK", platformPostId: "fb1", viewCount: 4000, facebookCrosspostTarget: { scheduledPostId: "sp-1" }, markedIrrelevantAt: new Date("2026-10-24T09:00:00.000Z") }),
         ])
         .mockResolvedValue([]);
       const d = await loadPostDetail(COMMUNITY, "creator-1", makePost());
       expect(d.copies.map((c) => c.postId)).toEqual(["pp-fb"]);
-      expect(d.combined?.views).toBe(1040);
+      // It out-views the opened copy, so the best-platform figure is its.
+      expect(d.combined?.views).toBe(4000);
     });
 
     it("two rail copies of ANOTHER platform's clip list once, the most-viewed", async () => {

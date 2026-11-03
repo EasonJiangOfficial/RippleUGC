@@ -130,11 +130,13 @@ describe("creator video sorts", () => {
   // MOVED to the 2026-10-28 ruling (owner: "each block should be data from all
   // the different platforms the video was posted on"). Was: the row carried
   // the representative TikTok copy's own counts (views 900, shares 4, saves 2).
-  // Now the row carries the VIDEO's totals: views 900+100+50, shares from the
-  // platforms that report them (TT 4 + IG 0; YouTube reports none), saves from
-  // Instagram only (TikTok and YouTube report none), and a YouTube-only video
-  // reads null for both.
-  it("rows carry the video's totals across platforms, shares, saves and every platform", async () => {
+  // Now the row carries the VIDEO's figures. MOVED again 2026-11-03 (owner:
+  // "for views on a vid dont combine them it should be the max out of teh
+  // platfroms"): each count is the BEST platform's, never the sum. Views
+  // max(900, 100, 50), shares max over the platforms that report them (TT 4,
+  // IG 0; YouTube reports none), saves from Instagram only (TikTok and YouTube
+  // report none), and a YouTube-only video reads null for both.
+  it("rows carry the video's best-platform figures, shares, saves and every platform", async () => {
     mockPrisma.platformPost.findMany.mockResolvedValue([
       post({ id: "tt", platform: "TIKTOK", views: 900, likes: 9, comments: 3, shares: 4, saves: 2, unified: "uv" }),
       post({ id: "yt", platform: "YOUTUBE", views: 100, likes: 1, unified: "uv" }),
@@ -149,9 +151,9 @@ describe("creator video sorts", () => {
       postId: "tt",
       platformPostId: "tt",
       platform: "TIKTOK",
-      views: 1050,
-      likes: 15,
-      comments: 4,
+      views: 900,
+      likes: 9,
+      comments: 3,
       shares: 4,
       saves: 0,
       platforms: ["INSTAGRAM", "TIKTOK", "YOUTUBE"],
@@ -167,7 +169,7 @@ describe("creator video sorts", () => {
     ]);
     const page = await aggregateTopVideos(["solo"], IDENTS, { range: "all", perCreator: true });
     expect(page.total).toBe(1);
-    expect(page.videos[0]).toMatchObject({ postId: "tt", views: 40, platforms: ["INSTAGRAM", "TIKTOK"] });
+    expect(page.videos[0]).toMatchObject({ postId: "tt", views: 30, platforms: ["INSTAGRAM", "TIKTOK"] });
   });
 
   it("Newest orders videos by the date they were FIRST posted, across copies", async () => {
@@ -183,7 +185,7 @@ describe("creator video sorts", () => {
     expect(page.videos[1].postedAt).toBe("2026-03-01T00:00:00.000Z");
   });
 
-  it("a video is in the range when ANY copy is, and it keeps every copy's counts", async () => {
+  it("a video is in the range when ANY copy is, and it keeps its best copy's counts", async () => {
     mockPrisma.platformPost.findMany.mockResolvedValue([
       post({ id: "old-ig", views: 500, unified: "uv", at: "2026-01-01T00:00:00Z" }),
       post({ id: "new-tt", platform: "TIKTOK", views: 7, unified: "uv", at: "2026-06-09T00:00:00Z" }),
@@ -197,7 +199,7 @@ describe("creator video sorts", () => {
     // The read itself is undated: the window applies to whole videos.
     expect(mockPrisma.platformPost.findMany.mock.calls[0][0].where.postedAt).toBeUndefined();
     expect(page.total).toBe(1);
-    expect(page.videos[0]).toMatchObject({ postId: "old-ig", views: 507 });
+    expect(page.videos[0]).toMatchObject({ postId: "old-ig", views: 500 });
   });
 
   it("campaignId keeps the videos whose most-viewed copy is on that UGC deal, never splitting one", async () => {
@@ -207,7 +209,7 @@ describe("creator video sorts", () => {
       post({ id: "b", views: 50, deal: "deal-2" }),
     ]);
     const one = await aggregateTopVideos(["solo"], IDENTS, { range: "all", perCreator: true, campaignId: "deal-1" });
-    expect(one.videos.map((v) => [v.postId, v.views])).toEqual([["a-ig", 910]]);
+    expect(one.videos.map((v) => [v.postId, v.views])).toEqual([["a-ig", 900]]);
     const two = await aggregateTopVideos(["solo"], IDENTS, { range: "all", perCreator: true, campaignId: "deal-2" });
     expect(two.videos.map((v) => v.postId)).toEqual(["b"]);
     // The deal never narrows the read; it filters whole videos after grouping.
@@ -237,9 +239,23 @@ describe("creator video sorts", () => {
       expect(p1.total).toBe(5);
       expect(p1.nextOffset).toBe(3);
       expect(p2.nextOffset).toBeNull();
-      // v1 totals 20 and ties v2/v3 on views and date: representative id asc.
-      expect([...p1.videos, ...p2.videos].map((v) => v.postId)).toEqual(["v1-tt", "v2", "v3", "v4", "v5"]);
+      // v1's best platform is 10 (never the 20 sum), so it ranks under v2/v3.
+      expect([...p1.videos, ...p2.videos].map((v) => v.postId)).toEqual(["v2", "v3", "v1-tt", "v4", "v5"]);
     }
+  });
+
+  it("sort=views ranks a cross-posted video by its best platform, never the sum", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      post({ id: "x-tt", platform: "TIKTOK", views: 505, likes: 11, comments: 1, unified: "uv-x" }),
+      post({ id: "x-yt", platform: "YOUTUBE", views: 662, likes: 4, unified: "uv-x" }),
+      post({ id: "solo", views: 1000 }),
+    ]);
+    const page = await aggregateTopVideos(["solo"], IDENTS, { range: "all", sort: "views", perCreator: true });
+    // Summed, x would be 1,167 and lead; its best platform is 662.
+    expect(page.videos.map((v) => [v.postId, v.views, v.likes, v.comments])).toEqual([
+      ["solo", 1000, 0, 0],
+      ["x-yt", 662, 11, 1],
+    ]);
   });
 });
 

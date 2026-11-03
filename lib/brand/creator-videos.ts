@@ -15,6 +15,17 @@
  */
 
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
+import { metricReported } from "@/lib/platform-metric-support";
+
+/**
+ * Max of a share / save count over the copies whose platform REPORTS it (a
+ * YouTube 0 means "not reported", so it never competes). 0 when none reports,
+ * since `engagement` is a plain sum.
+ */
+function reportedMax(rows: readonly RawPlatformPost[], metric: "shares" | "saves"): number {
+  const pick = (r: RawPlatformPost) => (metric === "shares" ? r.shareCount : r.savedCount);
+  return Math.max(0, ...rows.filter((r) => metricReported(r.platform, metric)).map(pick));
+}
 
 /** A raw PlatformPost row as selected by the route (only the fields we need). */
 export interface RawPlatformPost {
@@ -39,7 +50,11 @@ export interface DedupedVideo {
   platform: string;
   /** Best platform's view count. */
   views: number;
-  /** Sum of likes+comments+shares+saves across all platforms in the group. */
+  /**
+   * Best platform per count, never the sum over copies: max likes + max
+   * comments + max shares + max saves, where shares / saves only count copies
+   * whose platform reports that metric (owner 2026-11-03).
+   */
   engagement: number;
   /** Best platform's thumbnail/media URL. */
   thumbnail: string | null;
@@ -59,7 +74,9 @@ export interface DedupedVideo {
 /**
  * Dedup raw PlatformPost rows into one DedupedVideo per UnifiedVideo group (or
  * per standalone post). The best (most-viewed) platform represents the video;
- * engagement sums across the whole group; `postedAt` is the best platform's.
+ * engagement takes each count's best platform (max likes + max comments + max
+ * shares + max saves), never the sum over copies (owner 2026-11-03);
+ * `postedAt` is the best platform's.
  */
 export function dedupVideos(rows: readonly RawPlatformPost[]): DedupedVideo[] {
   const groups = new Map<string, RawPlatformPost[]>();
@@ -74,10 +91,13 @@ export function dedupVideos(rows: readonly RawPlatformPost[]): DedupedVideo[] {
   for (const list of groups.values()) {
     const best = list.reduce((a, b) => (b.viewCount > a.viewCount ? b : a));
     const sorted = [...list].sort((a, b) => b.viewCount - a.viewCount);
-    const engagement = list.reduce(
-      (s, r) => s + r.likeCount + r.commentCount + r.shareCount + r.savedCount,
-      0,
-    );
+    const maxOf = (pick: (r: RawPlatformPost) => number) =>
+      Math.max(0, ...list.map(pick));
+    const engagement =
+      maxOf((r) => r.likeCount) +
+      maxOf((r) => r.commentCount) +
+      reportedMax(list, "shares") +
+      reportedMax(list, "saves");
     videos.push({
       videoId: best.unifiedVideoId ?? best.id,
       unifiedVideoId: best.unifiedVideoId,
