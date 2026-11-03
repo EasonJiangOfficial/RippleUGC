@@ -145,12 +145,21 @@ export async function aggregateCampaignCreatorLeaderboard(
     acc.interactions += likes + comments;
     acc.platforms.add(p.platform);
 
-    // One drill-down row per UnifiedVideo (cross-platform copies collapse to the
-    // best-views row); a post with no unified link is its own group. This keeps
+    // One drill-down row per UnifiedVideo (cross-platform copies collapse to one
+    // row: the best-views copy's identity, each count's max over the copies); a post with no unified link is its own group. This keeps
     // the drill-down list length equal to the de-duped videoCount.
     const groupKey = p.unifiedVideoLink?.unifiedVideoId ?? `solo:${p.id}`;
     const prevGroup = acc.videoGroups.get(groupKey);
-    if (!prevGroup || views > prevGroup.views) {
+    // One video's figures: each count is its best platform copy's, never the
+    // sum (owner 2026-11-03). Views pick the representative copy; likes and
+    // comments each take their own max over the group.
+    const gLikes = Math.max(likes, prevGroup?.video.likes ?? 0);
+    const gComments = Math.max(comments, prevGroup?.video.comments ?? 0);
+    if (prevGroup && views <= prevGroup.views) {
+      prevGroup.video.likes = gLikes;
+      prevGroup.video.comments = gComments;
+      prevGroup.video.engagementRate = engagementRate(gLikes + gComments, prevGroup.views);
+    } else {
       acc.videoGroups.set(groupKey, {
         views,
         video: {
@@ -162,9 +171,9 @@ export async function aggregateCampaignCreatorLeaderboard(
           thumbnailUrl: selfHealingThumbUrl(p.id, "PLATFORM_POST", p.mediaUrl),
           caption: p.caption ?? null,
           views,
-          likes,
-          comments,
-          engagementRate: engagementRate(likes + comments, views),
+          likes: gLikes,
+          comments: gComments,
+          engagementRate: engagementRate(gLikes + gComments, views),
           postedAt: p.postedAt ? p.postedAt.toISOString() : null,
         },
       });

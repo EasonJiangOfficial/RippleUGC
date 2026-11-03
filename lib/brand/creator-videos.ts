@@ -15,6 +15,17 @@
  */
 
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
+import { metricReported } from "@/lib/platform-metric-support";
+
+/**
+ * Max of a share / save count over the copies whose platform REPORTS it (a
+ * YouTube 0 means "not reported", so it never competes). 0 when none reports,
+ * since `engagement` is a plain sum.
+ */
+function reportedMax(rows: readonly RawPlatformPost[], metric: "shares" | "saves"): number {
+  const pick = (r: RawPlatformPost) => (metric === "shares" ? r.shareCount : r.savedCount);
+  return Math.max(0, ...rows.filter((r) => metricReported(r.platform, metric)).map(pick));
+}
 
 /** A raw PlatformPost row as selected by the route (only the fields we need). */
 export interface RawPlatformPost {
@@ -39,7 +50,11 @@ export interface DedupedVideo {
   platform: string;
   /** Best platform's view count. */
   views: number;
-  /** Sum of likes+comments+shares+saves across all platforms in the group. */
+  /**
+   * Best platform per count, never the sum over copies: max likes + max
+   * comments + max shares + max saves, where shares / saves only count copies
+   * whose platform reports that metric (owner 2026-11-03).
+   */
   engagement: number;
   /** Best platform's thumbnail/media URL. */
   thumbnail: string | null;
@@ -81,8 +96,8 @@ export function dedupVideos(rows: readonly RawPlatformPost[]): DedupedVideo[] {
     const engagement =
       maxOf((r) => r.likeCount) +
       maxOf((r) => r.commentCount) +
-      maxOf((r) => r.shareCount) +
-      maxOf((r) => r.savedCount);
+      reportedMax(list, "shares") +
+      reportedMax(list, "saves");
     videos.push({
       videoId: best.unifiedVideoId ?? best.id,
       unifiedVideoId: best.unifiedVideoId,

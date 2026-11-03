@@ -85,6 +85,15 @@ describe("dedupVideos", () => {
     expect(out[0].engagement).toBe(12);
   });
 
+  it("a YouTube copy's shares / saves never win: only reporting platforms count", () => {
+    const out = dedupVideos([
+      row({ id: "tt", platform: "TIKTOK", viewCount: 505, shareCount: 2, savedCount: 9, unifiedVideoId: "uv-3" }),
+      row({ id: "yt", platform: "YOUTUBE", viewCount: 662, shareCount: 50, savedCount: 50, unifiedVideoId: "uv-3" }),
+    ]);
+    // Shares: TikTok's 2 (YouTube reports none). Saves: nobody reports -> 0.
+    expect(out[0].engagement).toBe(2);
+  });
+
   it("keeps standalone posts (no unifiedVideoId) separate", () => {
     const out = dedupVideos([
       row({ id: "a", viewCount: 100, postedAt: new Date("2026-05-02T00:00:00Z") }),
@@ -96,7 +105,8 @@ describe("dedupVideos", () => {
 
   it("sums engagement from like/comment/share/saved", () => {
     const out = dedupVideos([
-      row({ id: "x", likeCount: 1, commentCount: 2, shareCount: 3, savedCount: 4 }),
+      // Instagram reports all four counts (TikTok reports no saves).
+      row({ id: "x", platform: "INSTAGRAM", likeCount: 1, commentCount: 2, shareCount: 3, savedCount: 4 }),
     ]);
     expect(out[0].engagement).toBe(10);
   });
