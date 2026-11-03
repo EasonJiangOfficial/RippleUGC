@@ -197,8 +197,24 @@ describe("GET /api/campaigns/[id]/videos", () => {
     // The YouTube member carries its own view count.
     const yt = group.posts.find((p: { platform: string }) => p.platform === "YOUTUBE");
     expect(yt.viewCount).toBe(5_000);
-    // Aggregate includes YouTube views.
-    expect(group.totalViews).toBe(11_100 + 823 + 5_000);
+    // The video's views are its best platform's (IG 11,100), never the sum
+    // (owner 2026-11-03).
+    expect(group.totalViews).toBe(11_100);
+  });
+
+  it("owner's case: a TikTok 505 + YouTube 662 card returns the max, never 1,167", async () => {
+    mockPrisma.campaign.findFirst.mockResolvedValueOnce({
+      connectedAccounts: [{ id: "acc-tt" }, { id: "acc-yt" }],
+    });
+    mockPrisma.platformPost.findMany.mockResolvedValueOnce([
+      platformPost({ id: "tt", platform: "TIKTOK", viewCount: 505, likeCount: 11, commentCount: 1, unifiedVideoLink: { unifiedVideoId: "uv-x" } }),
+      platformPost({ id: "yt", platform: "YOUTUBE", viewCount: 662, likeCount: 4, commentCount: 0, unifiedVideoLink: { unifiedVideoId: "uv-x" } }),
+    ]);
+
+    const body = await (await GET(makeRequest(), { params })).json();
+
+    expect(body.videos).toHaveLength(1);
+    expect(body.videos[0]).toMatchObject({ totalViews: 662, totalLikes: 11, totalComments: 1 });
   });
 
   it("renders an unmatched YouTube post as a standalone single card", async () => {

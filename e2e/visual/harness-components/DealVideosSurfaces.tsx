@@ -101,7 +101,7 @@ function group(i: number) {
     createdAt: daysAgo(3 + i * 6),
     platformPosts: posts,
     aggregated: {
-      totalViews: posts.reduce((n, p) => n + p.viewCount, 0),
+      totalViews: posts.reduce((n, p) => Math.max(n, p.viewCount), 0),
       totalLikes: 0,
       totalComments: 0,
       platformCount: 2,
@@ -168,7 +168,7 @@ function fixture(c: Case) {
   const video = (id: string, posts: ReturnType<typeof asPost>[]) => ({
     id,
     posts,
-    totalViews: posts.reduce((n, p) => n + p.viewCount, 0),
+    totalViews: posts.reduce((n, p) => Math.max(n, p.viewCount), 0),
     totalLikes: 0,
     totalComments: 0,
     caption: posts[0]?.caption ?? null,

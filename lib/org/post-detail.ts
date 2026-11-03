@@ -227,8 +227,8 @@ export interface PostDetailPayload {
     metrics: PostDetailMetrics;
   };
   /**
-   * The VIDEO's totals across every platform copy (lib/org/video-group.ts),
-   * the same sum the Videos card tile shows. Null (or absent from an older
+   * The VIDEO's figures: each count is its best platform copy's (max, never a
+   * sum; lib/org/video-group.ts), the same figure the Videos card tile shows. Null (or absent from an older
    * payload) when the opened post is the video's only copy.
    */
   combined?: PostDetailMetrics | null;
@@ -435,12 +435,12 @@ export async function loadSameVideoRows(
  * The opened post's video as {@link groupSameVideo} resolves it over the
  * group read: its `copies` are the OTHER clips (one row per clip, its
  * most-viewed rail copy, oldest first; a rail duplicate of the opened clip is
- * the same post, never a copy of it), and `combined` is the video's totals
- * when it has any other copy.
+ * the same post, never a copy of it), and `combined` is the video's
+ * best-platform figures (max per count, never a sum) when it has any other copy.
  *
  * BRAND: a brand-marked-irrelevant copy is dropped BEFORE grouping, exactly
  * as the brand Videos card's read drops it (`hideMarkedIrrelevant`,
- * lib/community/dashboard/content.ts), so `combined` sums the tile's rows and
+ * lib/community/dashboard/content.ts), so `combined` reads the tile's rows and
  * such a copy can never bridge two videos. Feedback still reads the whole
  * group ({@link loadSameVideoRows}). The opened post itself always counts.
  *

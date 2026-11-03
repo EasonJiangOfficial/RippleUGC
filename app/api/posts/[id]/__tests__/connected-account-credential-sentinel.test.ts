@@ -271,13 +271,14 @@ describe("GET /api/posts/[id] — connectedAccount credential sentinel", () => {
 
 describe("GET /api/posts/[id] — exact Facebook cross-post analytics", () => {
   const snapshot = { paymentPerVideoSnapshot: 10, basePayMinViewsSnapshot: 100, viewBonusesSnapshot: [], viewBonusModeSnapshot: "ADD", cpmRateSnapshot: null, cpmViewUnitSnapshot: null, cpmCapViewsSnapshot: null, cpmTiersSnapshot: null, cpmModeSnapshot: null, cpmMinViewsSnapshot: null, tierEvaluationModeSnapshot: null, manualEarningsOverride: null };
-  it("returns distinct IG and Facebook metrics, sums reach, and qualifies pay by the highest leg", async () => {
+  it("returns distinct IG and Facebook metrics, takes the best leg as the video's views (never the sum), and qualifies pay by the highest leg", async () => {
     campaignOverride = { id: "campaign-1", name: "Campaign", color: "#000", paymentPerVideo: 10, basePayMinViews: 100, viewBonuses: [], viewBonusMode: "ADD", cpmRate: null, cpmViewUnit: null, cpmCapViews: null, cpmTiers: null, cpmMode: null, cpmMinViews: null, tierEvaluationMode: null, viewAggregationMode: "HIGHEST", brandId: null, brand: null };
     const fb = { id: "fb-row", platform: "FACEBOOK", connectedAccountId: "ca-1", platformPostId: "fb-id", viewCount: 40, likeCount: 3, commentCount: 1, mediaUrl: null, permalinkUrl: "https://facebook.com/reel/fb/?tracking=secret", ...snapshot };
     targetOverride = { id: "t-1", platformPostId: "ig-id", connectedAccountId: "ca-1", status: "PUBLISHED", igFacebookCrosspost: true, connectedAccount: { id: "ca-1", platform: "INSTAGRAM", username: "creator_ig" }, facebookCrosspostPlatformPost: fb };
     platformPostFindManyMock.mockImplementation(async ({ where }) => where.connectedAccount ? [] : [{ ...fb, id: "ig-row", platform: "INSTAGRAM", platformPostId: "ig-id", viewCount: 60, permalinkUrl: "https://instagram.com/reel/ig/" }]);
     const body = await (await GET(req(), params)).json();
-    expect(body.totalViews).toBe(100);
+    // Owner 2026-11-03: a video's views are its best platform, never 60 + 40.
+    expect(body.totalViews).toBe(60);
     expect(body.targets[0]).toMatchObject({ metrics: { viewCount: 60 }, facebookAnalytics: { viewCount: 40, permalinkUrl: "https://facebook.com/reel/fb/" } });
     expect(body.targets[0]).not.toHaveProperty("facebookCrosspostPlatformPost");
     expect(body.revenue).toMatchObject({ base: 0, total: 0 });

@@ -71,6 +71,7 @@ import { deferFailedAccount } from "@/lib/refresh/account-retry";
 import { generateHashes } from "@/lib/matching/hash";
 import { matchByCaption } from "@/lib/matching/caption-match";
 import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
+import { sameRailWhere } from "@/lib/connected-account/rails";
 import { withCronLock } from "@/lib/cron-lock";
 import {
   getSiteSettings,
@@ -323,6 +324,28 @@ function isSameUtcDay(a: Date, b: Date): boolean {
   );
 }
 
+/**
+ * Daily view + post sync for EVERY live login account, whether or not it is
+ * on a UGC deal.
+ *
+ * ⚠️ WHY NOT "ACCOUNTS ON A DEAL" (2026-11-03). This used to select users
+ * through `user.campaigns -> campaign.connectedAccounts`, so an account bound
+ * to no deal was never synced. On 2026-10-24 (19:45-19:48Z) four bulk
+ * detaches, when the deals those accounts sat on were deleted, set
+ * campaignId NULL on 123 accounts of 37 users, and from then on those
+ * accounts were silently skipped: a student's page showed videos 15 days old
+ * while his channel had posted since. Measured fleet-wide on 2026-11-03: in
+ * the prior two days only 2 of ~190 unbound live accounts (43 users) had
+ * synced at all. Nothing in this loop reads anything per deal — only site
+ * settings — so the deal join was never a real input, only a filter that
+ * went wrong.
+ *
+ * "Live" = not disconnected, token not expired, and on the API rail
+ * (`sameRailWhere(true)`: a real access token). Token-less rows — PARTNER
+ * handles and public-handle tracking rows — are not this lane's job (the
+ * tracking rows have their own sync); here they were a silent no-op that
+ * still cost a 2 s pacing sleep each.
+ */
 async function runAutoRefreshViewsJob(
   settings: SiteSettings,
   options: AutoRefreshRunOptions,
@@ -332,40 +355,21 @@ async function runAutoRefreshViewsJob(
   let totalSynced = 0;
   let totalErrors = 0;
 
+  const liveAccountWhere: Prisma.ConnectedAccountWhereInput = {
+    disconnectedAt: null,
+    OR: [{ tokenExpiresAt: { gt: new Date() } }, { tokenExpiresAt: null }],
+    ...sameRailWhere(true),
+  };
+
   const users = await prisma.user.findMany({
-    where: {
-      campaigns: {
-        some: {
-          connectedAccounts: {
-            some: {
-              disconnectedAt: null,
-              OR: [
-                { tokenExpiresAt: { gt: new Date() } },
-                { tokenExpiresAt: null },
-              ],
-            },
-          },
-        },
-      },
-    },
+    where: { connectedAccounts: { some: liveAccountWhere } },
     // STABLE base order — `rotateForDay` below is only meaningful if the
     // underlying sequence is the same from day to day. An unordered findMany
     // makes the rotation a no-op dressed up as fairness.
     orderBy: { id: "asc" },
     include: {
-      campaigns: {
-        include: {
-          connectedAccounts: {
-            where: {
-              disconnectedAt: null,
-              OR: [
-                { tokenExpiresAt: { gt: new Date() } },
-                { tokenExpiresAt: null },
-              ],
-            },
-          },
-        },
-      },
+      // Stable account order too, so a run's sync order is reproducible.
+      connectedAccounts: { where: liveAccountWhere, orderBy: { id: "asc" } },
     },
   });
 
@@ -410,30 +414,30 @@ async function runAutoRefreshViewsJob(
     totalUsers++;
     const syncedAccountIds = new Set<string>();
 
-    for (const campaign of user.campaigns) {
-      for (const account of campaign.connectedAccounts) {
-        if (syncedAccountIds.has(account.id)) continue;
-        syncedAccountIds.add(account.id);
+    for (const account of user.connectedAccounts) {
+      // Belt-and-braces: the relation already yields each row once, but one
+      // account must never be synced (and paced) twice in a user's pass.
+      if (syncedAccountIds.has(account.id)) continue;
+      syncedAccountIds.add(account.id);
 
-        const label = `${account.platform} @${account.username}`;
-        try {
-          const result = await syncPostsForAccount(account, {
-            viewFreezeDays: settings.viewFreezeDays,
-          });
-          totalSynced += result.synced;
-          if (result.errors > 0) totalErrors += result.errors;
-          await sleep(2000);
-        } catch (err) {
-          totalErrors++;
-          if (err instanceof PfmFeedRetryDeferred) {
-            try {
-              await deferFailedAccount(account, err.notBefore, now.toISOString().slice(0, 10));
-            } catch (enqueueError) {
-              console.error("[auto-refresh-views] Failed to persist account retry:", enqueueError);
-            }
+      const label = `${account.platform} @${account.username}`;
+      try {
+        const result = await syncPostsForAccount(account, {
+          viewFreezeDays: settings.viewFreezeDays,
+        });
+        totalSynced += result.synced;
+        if (result.errors > 0) totalErrors += result.errors;
+        await sleep(2000);
+      } catch (err) {
+        totalErrors++;
+        if (err instanceof PfmFeedRetryDeferred) {
+          try {
+            await deferFailedAccount(account, err.notBefore, now.toISOString().slice(0, 10));
+          } catch (enqueueError) {
+            console.error("[auto-refresh-views] Failed to persist account retry:", enqueueError);
           }
-          console.error(`[auto-refresh-views] Error syncing ${label}:`, err);
         }
+        console.error(`[auto-refresh-views] Error syncing ${label}:`, err);
       }
     }
 

@@ -3,8 +3,9 @@
  * (owner 2026-10-28: "each block should be data from all the different
  * platforms the video was posted on. It shouldn't be a block per platform").
  *
- * Pins the three edges, max-not-sum inside a clip, the "not reported" rule in
- * the totals, and parity with the two groupings that already exist: pay's
+ * Pins the three edges, max-not-sum inside a clip AND across clips (owner
+ * 2026-11-03: a video's figures are its best platform's, never the sum), the
+ * "not reported" rule in the totals, and parity with the two groupings that already exist: pay's
  * connected components (lib/video-identity.ts) and the coach calendar's
  * `listDoneVideos` (lib/targets/daily-target.ts).
  */
@@ -38,7 +39,7 @@ function row(over: Partial<SameVideoInputRow> & { id: string }): SameVideoInputR
 }
 
 describe("groupSameVideo", () => {
-  it("IG + TT + YT legs of one Ripple post, no UnifiedVideo, are ONE video with summed totals", () => {
+  it("IG + TT + YT legs of one Ripple post, no UnifiedVideo, are ONE video with best-platform totals", () => {
     const groups = groupSameVideo([
       row({ id: "ig", platform: "INSTAGRAM", viewCount: 100, likeCount: 10, commentCount: 1, shareCount: 3, savedCount: 5, scheduledPostId: "sp-1" }),
       row({ id: "tt", platform: "TIKTOK", viewCount: 1000, likeCount: 50, commentCount: 5, shareCount: 7, savedCount: 9, scheduledPostId: "sp-1", campaignId: "deal-tt" }),
@@ -51,15 +52,16 @@ describe("groupSameVideo", () => {
     expect(g.representative.id).toBe("tt");
     // The deal is the most-viewed copy's (the calendar's rule).
     expect(g.dealId).toBe("deal-tt");
+    // Each count is the max over the platforms, never the sum.
     expect(g.totals).toEqual({
-      views: 1500,
-      likes: 80,
-      comments: 8,
-      // YouTube reports no shares: TT 7 + IG 3.
-      shares: 10,
+      views: 1000,
+      likes: 50,
+      comments: 5,
+      // YouTube reports no shares: max(TT 7, IG 3); YT's 11 never counts.
+      shares: 7,
       // YouTube and TikTok report no saves: IG 5 only.
       saves: 5,
-      engagementRate: 88 / 1500,
+      engagementRate: 55 / 1000,
     });
     expect(g.clips.map((c) => c.id)).toEqual(["ig", "tt", "yt"]);
   });
@@ -72,8 +74,9 @@ describe("groupSameVideo", () => {
     ]);
     expect(groups).toHaveLength(1);
     expect(groups[0].memberIds).toEqual(["partner", "pfm", "tt"]);
-    expect(groups[0].totals.views).toBe(1000);
-    expect(groups[0].totals.likes).toBe(34);
+    // Within the clip: max (900). Across clips: max(900, 100), never 1000.
+    expect(groups[0].totals.views).toBe(900);
+    expect(groups[0].totals.likes).toBe(30);
     expect(groups[0].clips.map((c) => c.id)).toEqual(["pfm", "tt"]);
     expect(groups[0].clipMemberIds).toEqual([["partner", "pfm"], ["tt"]]);
   });
@@ -95,7 +98,7 @@ describe("groupSameVideo", () => {
     ]);
     expect(groups).toHaveLength(1);
     expect(groups[0].platforms).toEqual(["INSTAGRAM", "FACEBOOK"]);
-    expect(groups[0].totals.views).toBe(340);
+    expect(groups[0].totals.views).toBe(300);
   });
 
   it("rows with no UGC deal still group through the scheduled edge", () => {
@@ -121,6 +124,31 @@ describe("groupSameVideo", () => {
       row({ id: "b", platform: "TIKTOK", permalinkUrl: "https://www.tiktok.com/" }),
     ]);
     expect(groups).toHaveLength(2);
+  });
+
+  it("owner's case: TikTok 505 + YouTube 662 is Views 662, Likes 11, Comments 1 (max, never 1,167)", () => {
+    const [g] = groupSameVideo([
+      row({ id: "tt", platform: "TIKTOK", viewCount: 505, likeCount: 11, commentCount: 1, unifiedVideoId: "uv" }),
+      row({ id: "yt", platform: "YOUTUBE", viewCount: 662, likeCount: 4, commentCount: 0, unifiedVideoId: "uv" }),
+    ]);
+    expect(g.totals).toMatchObject({ views: 662, likes: 11, comments: 1, engagementRate: 12 / 662 });
+    // The per-platform rows stay each platform's own numbers.
+    expect(g.clips.map((c) => [c.platform, c.viewCount])).toEqual([["TIKTOK", 505], ["YOUTUBE", 662]]);
+  });
+
+  it("a single-platform video's totals are that copy's own numbers", () => {
+    const [g] = groupSameVideo([
+      row({ id: "ig", viewCount: 120, likeCount: 9, commentCount: 2, shareCount: 3, savedCount: 4 }),
+    ]);
+    expect(g.totals).toEqual({ views: 120, likes: 9, comments: 2, shares: 3, saves: 4, engagementRate: 11 / 120 });
+  });
+
+  it("shares and saves stay null when no copy's platform reports them, even cross-posted", () => {
+    const [g] = groupSameVideo([
+      row({ id: "yt", platform: "YOUTUBE", viewCount: 50, shareCount: 8, savedCount: 8, unifiedVideoId: "uv" }),
+      row({ id: "yt2", platform: "YOUTUBE", viewCount: 70, shareCount: 9, savedCount: 9, unifiedVideoId: "uv", permalinkUrl: "https://youtube.com/shorts/abc" }),
+    ]);
+    expect(g.totals).toMatchObject({ views: 70, shares: null, saves: null });
   });
 
   it("a YouTube-only video reports no shares and no saves; 0 views gives no engagement rate", () => {

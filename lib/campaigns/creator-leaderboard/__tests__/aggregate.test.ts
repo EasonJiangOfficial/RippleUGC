@@ -263,6 +263,32 @@ describe("aggregateCampaignCreatorLeaderboard — metric correctness", () => {
     expect(rows.map((r) => r.rank)).toEqual([1, 2]);
   });
 
+  it("owner case 505/11/1 + 662/4/0: the cross-post row shows 662 / 11 / 1, never sums", async () => {
+    mockPrisma.user.findMany.mockResolvedValue([{ id: A, name: "Alice", image: null }]);
+    const tt = post("tt", A, 505, {
+      platform: "TIKTOK",
+      likeCount: 11,
+      commentCount: 1,
+      unifiedVideoLink: { unifiedVideoId: "uv-owner" },
+    });
+    const yt = post("yt", A, 662, {
+      platform: "YOUTUBE",
+      likeCount: 4,
+      commentCount: 0,
+      unifiedVideoLink: { unifiedVideoId: "uv-owner" },
+    });
+    setPosts([tt, yt], [toDedup(tt, "uv-owner"), toDedup(yt, "uv-owner")]);
+
+    const rows = await aggregateCampaignCreatorLeaderboard(CAMPAIGN, [A], VIEWER);
+    expect(rows[0].videos).toHaveLength(1);
+    const v = rows[0].videos[0];
+    expect(v.id).toBe("yt"); // most-viewed copy represents the video
+    expect(v.views).toBe(662);
+    expect(v.likes).toBe(11);
+    expect(v.comments).toBe(1);
+    expect(v.engagementRate).toBeCloseTo(12 / 662, 6);
+  });
+
   it("orders each creator's drill-down videos newest-first with per-video engagement", async () => {
     mockPrisma.user.findMany.mockResolvedValue([{ id: A, name: "Alice", image: null }]);
     const old = post("old", A, 1000, {

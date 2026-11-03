@@ -486,7 +486,8 @@ function toVideo(p: PostRow): MarketplaceVideo {
 
 /**
  * Collapse cross-platform copies of one clip (sharing a UnifiedVideo) down to a
- * single representative — the highest-view instance — so a grid never repeats
+ * single representative — the highest-view instance, carrying each count's
+ * best-platform figure (max, never a sum) — so a grid never repeats
  * the same thumbnail. Standalone (unlinked) posts each stay distinct (keyed by
  * their own id). Input order is otherwise preserved (the caller already ranked
  * it), so the first-seen representative wins ties. Mirrors the de-dup the
@@ -503,8 +504,15 @@ function dedupeVideoRows(rows: readonly PostRow[]): PostRow[] {
     if (!prev) {
       bestByKey.set(key, r);
       order.push(key);
-    } else if (r.viewCount > prev.viewCount) {
-      bestByKey.set(key, r);
+    } else {
+      // Each count is its best platform, never the sum (owner 2026-11-03);
+      // identity fields stay the most-viewed copy's.
+      const best = r.viewCount > prev.viewCount ? r : prev;
+      bestByKey.set(key, {
+        ...best,
+        likeCount: Math.max(prev.likeCount, r.likeCount),
+        commentCount: Math.max(prev.commentCount, r.commentCount),
+      });
     }
   }
   return order.map((k) => bestByKey.get(k)!);
