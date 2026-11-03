@@ -978,8 +978,9 @@ export default function PostDetailPage() {
 
   if (!post) return null;
 
-  const totalLikes = post.targets.reduce((s, t) => s + (t.metrics?.likeCount ?? 0), 0);
-  const totalComments = post.targets.reduce((s, t) => s + (t.metrics?.commentCount ?? 0), 0);
+  // Best platform, never the sum of a cross-posted video's copies.
+  const totalLikes = post.targets.reduce((m, t) => Math.max(m, t.metrics?.likeCount ?? 0), 0);
+  const totalComments = post.targets.reduce((m, t) => Math.max(m, t.metrics?.commentCount ?? 0), 0);
   // Task #129 — a targetless SCHEDULED post can never publish (worker's
   // `targets.length > 0` precondition), so this page must not claim
   // SCHEDULED. Reuses the SAME mid-pipeline predicate

@@ -79,7 +79,8 @@ function PlatformHandle({ target }: { target: PostCardTarget }) {
 function RecentPostRow({ post }: { post: PostCardProps }) {
   const router = useRouter();
   const target = primaryTarget(post.targets);
-  const totalViews = post.targets.reduce((s, t) => s + (t.viewCount ?? 0), 0);
+  // Best platform, never the sum of a cross-posted video's copies.
+  const totalViews = post.targets.reduce((m, t) => Math.max(m, t.viewCount ?? 0), 0);
   const isScheduled = post.status === "SCHEDULED";
 
   const thumb = (

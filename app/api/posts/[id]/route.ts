@@ -765,15 +765,15 @@ async function getHandler(_req: NextRequest, { params }: Params) {
     };
   });
 
-  // Compute total views across all targets — shown in the UI as the
-  // post's combined reach.
+  // The video's views: its BEST platform's count, never the sum of its
+  // cross-posted copies (owner 2026-11-03). Same figure as bestPlatformViews.
   // `PostTarget.viewCount` is NOT a fallback here. PR #1553 deleted its only
   // writer, so the column is write-dead: 8301 of 8303 rows hold 0 and the two
   // that don't are QA fixtures. Reading it added nothing and, on
   // `bestPlatformViews` below, re-opened the money path #1553 closed —
   // `PlatformPost.viewCount` is the sole source of truth for views.
   const totalViews = enrichedTargets.reduce(
-    (sum, t) => sum + (t.metrics?.viewCount ?? 0) + (t.facebookAnalytics?.viewCount ?? 0),
+    (max, t) => Math.max(max, t.metrics?.viewCount ?? 0, t.facebookAnalytics?.viewCount ?? 0),
     0
   );
 

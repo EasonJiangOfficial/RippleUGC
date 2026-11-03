@@ -151,3 +151,34 @@ describe("GET /api/posts/graph-data — impersonation tenant scope", () => {
     expect(mocks.prisma.campaign.findMany).not.toHaveBeenCalled();
   });
 });
+
+describe("GET /api/posts/graph-data — one video's views are its best platform", () => {
+  it("a 505 TikTok / 662 YouTube video plots 662, for a unified group and for a scheduled post", async () => {
+    mocks.resolveActingUserId.mockResolvedValue({
+      actingUserId: MEMBER, sessionUserId: MEMBER, scopeOrgId: null, impersonating: false, error: null,
+    });
+    mocks.prisma.scheduledPost.findMany.mockResolvedValue([
+      {
+        id: "sp-x",
+        scheduledAt: new Date("2026-05-01T00:00:00Z"),
+        status: "PUBLISHED",
+        campaignId: "campA",
+        targets: [
+          { platformPost: { id: "s1", viewCount: 505 }, connectedAccountId: "accA", connectedAccount: { platform: "TIKTOK" } },
+          { platformPost: { id: "s2", viewCount: 662 }, connectedAccountId: "accB", connectedAccount: { platform: "YOUTUBE" } },
+        ],
+      },
+    ]);
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      { ...pp("g1", "accA", 505), unifiedVideoLink: { unifiedVideoId: "uv-1" } },
+      { ...pp("g2", "accB", 662), platform: "YOUTUBE", unifiedVideoLink: { unifiedVideoId: "uv-1" } },
+      pp("solo", "accA", 505),
+    ]);
+
+    const body: Array<{ source: string; views: number }> = await (await GET(req())).json();
+    expect(body.find((e) => e.source === "scheduled")!.views).toBe(662);
+    const synced = body.filter((e) => e.source === "synced").map((e) => e.views).sort((a, b) => a - b);
+    // The unified group is ONE point at 662 (not 1167); the single-platform video is unchanged.
+    expect(synced).toEqual([505, 662]);
+  });
+});

@@ -248,7 +248,7 @@ describe("deriveSlideoutArgs", () => {
 });
 
 describe("totalViewsForPost", () => {
-  it("sums target view counts", () => {
+  it("takes the best platform's views, never the sum (owner 2026-11-03)", () => {
     const p = makePost({
       targets: [
         { viewCount: 100, connectedAccount: { platform: "instagram" } },
@@ -256,7 +256,18 @@ describe("totalViewsForPost", () => {
         { viewCount: null, connectedAccount: { platform: "youtube" } },
       ],
     });
-    expect(totalViewsForPost(p)).toBe(350);
+    expect(totalViewsForPost(p)).toBe(250);
+  });
+  it("a 505 / 662 cross-post shows 662; a single platform is unchanged", () => {
+    const two = makePost({
+      targets: [
+        { viewCount: 505, connectedAccount: { platform: "tiktok" } },
+        { viewCount: 662, connectedAccount: { platform: "youtube" } },
+      ],
+    });
+    expect(totalViewsForPost(two)).toBe(662);
+    const one = makePost({ targets: [{ viewCount: 505, connectedAccount: { platform: "tiktok" } }] });
+    expect(totalViewsForPost(one)).toBe(505);
   });
   it("returns 0 for empty targets", () => {
     expect(totalViewsForPost(makePost())).toBe(0);

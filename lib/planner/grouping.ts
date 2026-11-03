@@ -259,7 +259,8 @@ export function deriveSlideoutArgs(post: PlannerPost, todayFallback: string): Sl
 
 export function totalViewsForPost(post: PlannerPost): number {
   if (!post.targets || post.targets.length === 0) return 0;
-  return post.targets.reduce((acc, t) => acc + (t.viewCount ?? 0), 0);
+  // Best platform, never the sum of a cross-posted video's copies.
+  return post.targets.reduce((acc, t) => Math.max(acc, t.viewCount ?? 0), 0);
 }
 
 export function platformsForPost(post: PlannerPost): string[] {

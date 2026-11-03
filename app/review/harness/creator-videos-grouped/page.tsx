@@ -61,10 +61,11 @@ function fixture(
   copies: Copy[],
 ): Fixture {
   const rep = copies.reduce((a, b) => (b.views > a.views ? b : a));
-  const sum = (k: "views" | "likes" | "comments") => copies.reduce((n, c) => n + c[k], 0);
+  // Best platform, never the sum (production rule, lib/org/video-group.ts).
+  const best = (k: "views" | "likes" | "comments") => copies.reduce((n, c) => Math.max(n, c[k]), 0);
   const reported = (k: "shares" | "saves") => {
     const r = copies.filter((c) => c[k] != null);
-    return r.length ? r.reduce((n, c) => n + (c[k] ?? 0), 0) : null;
+    return r.length ? r.reduce((n, c) => Math.max(n, c[k] ?? 0), 0) : null;
   };
   const order: DashboardPlatform[] = ["INSTAGRAM", "TIKTOK", "YOUTUBE", "FACEBOOK"];
   return {
@@ -82,9 +83,9 @@ function fixture(
             ? `https://www.youtube.com/shorts/yt${i}`
             : `https://www.instagram.com/reel/ig${i}/`,
       caption,
-      views: sum("views"),
-      likes: sum("likes"),
-      comments: sum("comments"),
+      views: best("views"),
+      likes: best("likes"),
+      comments: best("comments"),
       shares: reported("shares"),
       saves: reported("saves"),
       platforms: order.filter((p) => copies.some((c) => c.platform === p)),
