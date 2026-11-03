@@ -596,8 +596,10 @@ CONTACT_EMAIL ENGAGEMENT_HEADLESS ENGAGEMENT_RECORD_VIDEO INSTAGRAM_APP_ID INSTA
 
 - `INSTAGRAM_APP_*`, `SLACK_*`, `NEXT_PUBLIC_COOKIE_BRIDGE_EXTENSION_ID`, `CONVEX_*`,
   `ENGAGEMENT_*` — surfaces outside this campaign's eight subsystems.
-- `MEDIA_CDN_URL` — unset so media resolves to MinIO rather than a CDN in front of
-  the production bucket.
+- `MEDIA_CDN_URL` — unset so media never resolves to the CDN in front of the
+  production bucket. ⚠️ It does NOT make the browser read MinIO: with it unset,
+  `getPublicUrl` (`lib/storage-url.ts`) builds `https://ripple-qa.s3.<region>.amazonaws.com/…`.
+  See §16, "Media in a lane's browser".
 - `OPENAI_BASE_URL`, `POST_FOR_ME_USE_REDIRECT_OVERRIDE` — redirect knobs that would
   compete with the guard. The guard is the single seam.
 - `RESEND_ULTRA_WAITLIST_SEGMENT_ID`, `VERCEL_OIDC_TOKEN`, `CONTACT_EMAIL`,
@@ -1832,6 +1834,110 @@ ISOLATION PROOF GREEN            (real exit code 0)
 stub port `4100`, so under `QA_STUB_PORT=4105` its rewrite case fails on
 `4105 !== 4100`. That is the test being lane-agnostic, not a regression —
 `scripts/qa/infra/qa.sh vitest …` with no lane values is the way to run it.
+
+### Lane knobs a hunter sets (2026-10-29)
+
+**`WORKER_ROLES` is yours.** Export it before `up.sh` / `qa.sh` and it wins over
+the `.env.qa` default (`publish`). Before 2026-10-29 `env.sh` sourced `.env.qa`
+under `set -a` *after* reading the caller's value, so
+`WORKER_ROLES=housekeeping up.sh` silently ran a `publish` worker. Unset or empty
+still falls back to `.env.qa`; the guard still refuses a value that means ALL
+roles. Check the banner: `roles=housekeeping`.
+
+**ffmpeg needs no flags.** The guard allows the lockfile-pinned
+`node_modules/@ffmpeg-installer/<platform>-<arch>/ffmpeg` exactly as it allows
+the pinned ffprobe: that one real file in this worktree's `node_modules`, the
+installed `package.json` matching the lockfile version, not a symlink, owned by
+you. So do **not** set `QA_CHILD_ALLOW=ffmpeg FFMPEG_PATH=/opt/homebrew/bin/ffmpeg`
+— that runs the Homebrew binary with no argument rail at all. Measured: a
+`QA_LANE=qainfra` lane with `QA_WORKER=1 WORKER_ROLES=housekeeping` and neither
+variable set rendered a real `video-filmstrip` job (`{"ok":true,…,"frames":20}`,
+sprite present in MinIO).
+
+**What the pinned ffmpeg may run: the worker's argv, token for token.**
+`FFMPEG_SHAPES` in `scripts/qa/guard/qa-preflight.cjs` is an exact-shape
+allow-list built from the real call sites (filmstrip frame + tile, cover crop,
+ASR extract + split, Instagram remux + re-encode, lesson transcode + remux).
+Only numeric parameters are free. Every `-i` must be an existing local file (or
+a `%0Nd` frame pattern) and every output an absolute path, both inside this
+worktree or the temp dir as it was when the guard loaded; each `-i` gets
+`-protocol_whitelist file,pipe`. Anything else is refused before ffmpeg starts —
+`-filter_complex`, `-filter_complex_script`, `-filter_script`, `-f lavfi`,
+`-f tee`, `-attach`, `amovie=`/`movie@x=`, a no-slash `http:host:port/x`,
+`unix:` outputs, outputs outside those dirs. ⚠️ A NEW ffmpeg call site is refused
+in QA until its shape is added there; `scripts/qa/guard/__tests__/qa-ffmpeg-shapes.test.ts`
+builds every shape from the real code and fails when a call site drifts.
+
+⛔ The first version of this rail (2026-10-29, `e3d920475`) was a DENYLIST. An
+independent verifier reached a loopback listener through it with
+`-filter_complex "amovie='http\:127.0.0.1\:<port>/a.mp3'"`, a named
+`movie@x=`, and a `-filter_complex_script` file: filtergraph sources open their
+own inputs, so the whitelist in front of `-i` never applies to them.
+
+**The rail follows the binary, not the path.** A hard link (same dev+ino) or a
+byte-identical copy (same size, then same sha256) of the pinned ffmpeg or
+ffprobe is railed wherever it sits — including `node_modules/.bin/`, which the
+allow-list admits by path. A copy anywhere outside `node_modules` is refused
+outright (the name `ffmpeg` is not on the allow-list). Ceilings, stated: the
+pinned binary itself is not hashed against anything external (the lockfile's
+sha512 is of the npm tarball, not of the extracted file), and a MODIFIED copy is
+a different binary that the ordinary allow-list judges — which still admits any
+file under `node_modules/.bin/` or a toolchain package directory (the round-3
+ceiling: `node_modules` is user-writable).
+
+### Media in a lane's browser — the CSP and the S3 host
+
+Two app facts, neither changed for QA:
+
+1. The production CSP (`middleware.ts`: `connect-src 'self' https:`,
+   `img-src 'self' data: https:`, `media-src 'self' https: blob:`) blocks the
+   browser's presigned PUT to MinIO on `http://localhost:9000`. The upload dies
+   as `TypeError: Failed to fetch`.
+2. `getPublicUrl` has no `MEDIA_CDN_URL` in a lane, so every read URL is
+   `https://ripple-qa.s3.<region>.amazonaws.com/<key>`. The guard's browser
+   rail aborts that host, so images, video and the filmstrip never load.
+
+**The recipe (measured 2026-10-29):** `bypassCSP: true` on the context, plus a
+route that serves the S3 host from MinIO through the app's own signed client:
+
+```ts
+// in a spec run by `scripts/qa/infra/qa.sh playwright …`
+import { downloadFile } from "@/lib/storage";
+test.use({ bypassCSP: true });
+test.beforeEach(async ({ context }) => {
+  await context.route(/^https:\/\/ripple-qa\.s3\.[^/]+\.amazonaws\.com\//, async (route) => {
+    const key = decodeURIComponent(new URL(route.request().url()).pathname.slice(1));
+    let blob: Blob;
+    try { blob = await downloadFile(key); }
+    catch { return route.fulfill({ status: 404, headers: { "access-control-allow-origin": "*" } }); }
+    await route.fulfill({
+      status: 200,
+      contentType: blob.type || "application/octet-stream",
+      body: Buffer.from(await blob.arrayBuffer()),
+      headers: { "access-control-allow-origin": "*" },
+    });
+  });
+});
+```
+
+Playwright runs the newest route first, so this one answers the S3 host and
+the guard's `**/*` catch-all still aborts every other non-loopback request.
+
+Measured with `chromium.launch()` + `browser.newContext({ bypassCSP })` under
+`qa.sh tsx` (the guard rails that context), on a loopback page that sends the
+production CSP lines (the `@playwright/test` fixture form above was not run):
+
+```
+bypassCSP=false: {"put":"ERR Failed to fetch","get":"404 not in MinIO"}
+bypassCSP=true:  {"put":200,"get":"200 hello-from-browser"}
+```
+
+**Why not `MEDIA_CDN_URL=http://127.0.0.1:9000/ripple-qa`.** `isValidMediaCdnOrigin`
+accepts it (dotted host), but the MinIO bucket has no anonymous-read policy
+(`curl` on a real key: `403`), the CSP still blocks `http:` images without
+`bypassCSP`, and it changes every server-side media URL in the lane (the URLs
+sent to the PFM stub, stored cover paths), so findings would not match
+production. Use the route.
 
 ### How many lanes this box takes: FOUR, and memory is the ceiling
 
