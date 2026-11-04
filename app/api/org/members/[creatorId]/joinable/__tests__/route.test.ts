@@ -128,6 +128,18 @@ describe("GET joinable · the student's open deals", () => {
         "viewBonuses",
         "defaultHashtags",
         "dailyVideos",
+        // The rest of the master's pay (DEAL_EDITABLE_FIELDS).
+        "viewBonusMode",
+        "cpmTiers",
+        "cpmMode",
+        "cpmMinViews",
+        "tierEvaluationMode",
+        "viewAggregationMode",
+        "viewFreezeDays",
+        "retainerEnabled",
+        "retainerAmount",
+        "flatRateEnabled",
+        "flatRateAmount",
       ].sort(),
     );
     expect(brand).toMatchObject({
@@ -145,6 +157,46 @@ describe("GET joinable · the student's open deals", () => {
       brandLabel: "Ripple UGC deal",
       brandSponsored: false,
       logoUrl: null,
+    });
+  });
+
+  it("carries EVERY pay value of the master, so the coach's form shows what the replica will get", async () => {
+    signIn("org-c", "BRAND");
+    Object.assign(world.deals.find((d) => d.id === "m-open")!, {
+      viewBonusMode: "ADD",
+      cpmRate: 2,
+      cpmMode: "REPLACE",
+      cpmMinViews: 5000,
+      cpmTiers: [{ views: 10_000, ratePerUnit: 3 }],
+      tierEvaluationMode: "COMBINED_FLAT",
+      viewAggregationMode: "COMBINED",
+      viewFreezeDays: 30,
+      retainerEnabled: true,
+      retainerAmount: 500,
+      flatRateEnabled: true,
+      flatRateAmount: 75,
+    });
+    const { deals } = (await (await list()).json()) as { deals: JoinableDeal[] };
+    expect(deals.find((d) => d.id === "m-open")).toMatchObject({
+      viewBonusMode: "ADD",
+      cpmMode: "REPLACE",
+      cpmMinViews: 5000,
+      cpmTiers: [{ views: 10_000, ratePerUnit: 3 }],
+      tierEvaluationMode: "COMBINED_FLAT",
+      viewAggregationMode: "COMBINED",
+      viewFreezeDays: 30,
+      retainerEnabled: true,
+      retainerAmount: 500,
+      flatRateEnabled: true,
+      flatRateAmount: 75,
+    });
+    // An untouched master: the schema defaults, tiers as an empty list.
+    expect(deals.find((d) => d.id === "m-brand")).toMatchObject({
+      viewBonusMode: "REPLACE",
+      cpmTiers: [],
+      viewFreezeDays: null,
+      retainerEnabled: false,
+      retainerAmount: null,
     });
   });
 

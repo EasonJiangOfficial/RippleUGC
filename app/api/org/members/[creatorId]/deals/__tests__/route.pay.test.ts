@@ -46,7 +46,7 @@ import { POST } from "@/app/api/org/members/[creatorId]/deals/route";
 import { DEAL_EDITABLE_FIELDS } from "@/lib/campaigns/deal-fields";
 import { FLAT_DECREASING_RATE_MESSAGE } from "@/lib/pay-validation";
 import { ACCOUNT_ON_LOCKED_DEAL } from "@/lib/org/coach-deal-copy";
-import { coachEditableDeals } from "@/lib/org/member-deal-edit";
+import { coachEditableDeals, DEAL_CHANGED_MESSAGE } from "@/lib/org/member-deal-edit";
 import { fakeAccount, fakeDeal, mockPrisma, resetWorld, world } from "@/lib/org/__tests__/coach-world";
 
 function signIn(id: string | null, role = "CREATOR") {
@@ -194,6 +194,24 @@ describe("POST create · pay and accounts in one request", () => {
     expect(bindErrors).toEqual([{ accountId: "acc-login", error: ACCOUNT_ON_LOCKED_DEAL }]);
     expect(world.deals.some((d) => d.id === deal.id)).toBe(true);
     mockPrisma.connectedAccount.findFirst.mockImplementation(findFirst);
+  });
+
+  it("the pay write loses its compare-and-set: 201 with payError, the deal stays with default pay, accounts still bind", async () => {
+    // The create is a campaign.create; the pay is the one updateMany after it.
+    mockPrisma.campaign.updateMany.mockImplementationOnce(async () => ({ count: 0 }));
+    const res = await create({ ...BASE, ...PAY, accountIds: ["acc-login"] });
+    expect(res.status).toBe(201);
+    const { deal, bindErrors, payError } = await res.json();
+    expect(payError).toBe(DEAL_CHANGED_MESSAGE);
+    expect(bindErrors).toEqual([]);
+    expect(deal).toMatchObject({ name: BASE.name, paymentPerVideo: null, retainerEnabled: false });
+    expect(world.deals.find((d) => d.id === deal.id)).toMatchObject({ paymentPerVideo: null, retainerEnabled: false });
+    expect(acc("acc-login").campaignId).toBe(deal.id);
+  });
+
+  it("a pay that saves has no payError key", async () => {
+    const body = await (await create({ ...BASE, ...PAY })).json();
+    expect(body).not.toHaveProperty("payError");
   });
 
   it("the pay is the coach's create, logged by field name, never by value", async () => {

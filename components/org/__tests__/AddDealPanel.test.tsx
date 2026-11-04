@@ -49,6 +49,17 @@ function joinable(over: Partial<JoinableDeal> & Pick<JoinableDeal, "id" | "name"
     cpmViewUnit: 1000,
     cpmCapViews: null,
     viewBonuses: [],
+    viewBonusMode: "REPLACE",
+    cpmTiers: [],
+    cpmMode: "ADD",
+    cpmMinViews: null,
+    tierEvaluationMode: "PER_VIDEO",
+    viewAggregationMode: "HIGHEST",
+    viewFreezeDays: null,
+    retainerEnabled: false,
+    retainerAmount: null,
+    flatRateEnabled: false,
+    flatRateAmount: null,
     defaultHashtags: null,
     dailyVideos: 1,
     ...over,
@@ -77,6 +88,16 @@ const CAMPUS = joinable({
   cpmRate: 1.5,
   cpmCapViews: 500_000,
   defaultHashtags: "#studytok #campus",
+});
+// A retainer and a 30-day freeze: neither is on the creator card, both are the master's.
+const PAID = joinable({
+  id: "m-paid",
+  name: "Retainer Crew",
+  paymentPerVideo: 12,
+  retainerEnabled: true,
+  retainerAmount: 500,
+  viewFreezeDays: 30,
+  defaultHashtags: "#crew",
 });
 const SNACK = joinable({ id: "m-snack", name: "Snack Swap", brandLabel: "Crunchly", brandSponsored: true });
 const JOINABLE = [GLOW, CAMPUS, SNACK];
@@ -356,6 +377,45 @@ describe("joining a deal that is not sponsored", () => {
     expect(toast.success).toHaveBeenCalledWith("UGC deal joined");
   });
 
+  it("a changed hashtag line is sent as defaultHashtags; clearing it sends null", async () => {
+    const { writes } = installFetch((c) => (c.url === JOIN_URL ? json({ error: "nope" }, 400) : undefined));
+    render(<CreatorIdentityBlock {...props()} />);
+    const tab = await joinTab(await openPanel());
+    pick(tab, "Campus Creators");
+    fireEvent.change(within(tab).getByLabelText("Hashtags & @mentions"), { target: { value: "#finals #campus" } });
+    fireEvent.click(within(tab).getByRole("button", { name: "Join for Maya" }));
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0].body).toEqual({ masterId: "m-campus", edits: { defaultHashtags: "#finals #campus" } });
+
+    fireEvent.change(within(tab).getByLabelText("Hashtags & @mentions"), { target: { value: "" } });
+    fireEvent.click(within(tab).getByRole("button", { name: "Join for Maya" }));
+    await waitFor(() => expect(writes()).toHaveLength(2));
+    expect(writes()[1].body).toEqual({ masterId: "m-campus", edits: { defaultHashtags: null } });
+  });
+
+  it("shows the master's REAL pay, sends nothing when left alone, and sends a choice that equals the form default", async () => {
+    const { writes } = installFetch((c) => (c.url === JOIN_URL ? json({ error: "nope" }, 400) : undefined), [PAID]);
+    render(<CreatorIdentityBlock {...props()} />);
+    const tab = await joinTab(await openPanel());
+    pick(tab, "Retainer Crew");
+
+    // Not the form's defaults: the master's retainer and freeze window.
+    expect(within(tab).getByRole("button", { name: "Retainer" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(tab).getByLabelText("Retainer amount")).toHaveValue("500");
+    expect(within(tab).getByLabelText("View freeze days")).toHaveValue("30");
+
+    fireEvent.click(within(tab).getByRole("button", { name: "Join for Maya" }));
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0].body).toEqual({ masterId: "m-paid" });
+
+    // Retainer off IS the form's default value. It must still be sent, or the
+    // replica silently keeps the master's retainer.
+    fireEvent.click(within(tab).getByRole("button", { name: "Retainer" }));
+    fireEvent.click(within(tab).getByRole("button", { name: "Join for Maya" }));
+    await waitFor(() => expect(writes()).toHaveLength(2));
+    expect(writes()[1].body).toEqual({ masterId: "m-paid", edits: { retainerEnabled: false, retainerAmount: null } });
+  });
+
   it("a changed pay field is sent", async () => {
     const { writes } = installFetch((c) => (c.url === JOIN_URL ? json({ error: "nope" }, 400) : undefined));
     render(<CreatorIdentityBlock {...props()} />);
@@ -480,6 +540,30 @@ describe("Create your own", () => {
     await waitFor(() => expect(writes()).toHaveLength(1));
     expect(writes()[0].body).not.toHaveProperty("accountIds");
     expect(writes()[0].body).not.toHaveProperty("defaultHashtags");
+  });
+
+  it("the pay write was lost: the deal is added, but the panel says the pay did not save", async () => {
+    const created = coachDeal({ id: "d-new", name: "Back to School", updatedAt: V2 });
+    const sentence = "This UGC deal changed since you opened it.";
+    installFetch((c) => (c.url === CREATE_URL ? json({ deal: created, bindErrors: [], payError: sentence }, 201) : undefined));
+    const onDealsChanged = vi.fn();
+    render(<CreatorIdentityBlock {...props({ onDealsChanged })} />);
+    const tab = await createTab();
+    fireEvent.change(within(tab).getByLabelText("Name"), { target: { value: "Back to School" } });
+    fireEvent.change(within(tab).getByLabelText("Base pay per video"), { target: { value: "25" } });
+    fireEvent.click(within(tab).getByRole("button", { name: "Add UGC deal" }));
+
+    const dialog = screen.getByRole("dialog", { name: "Add a UGC deal for Maya" });
+    const result = await within(dialog).findByTestId("add-deal-bind-errors");
+    expect(result).toHaveTextContent("Back to School is added, but its pay did not save.");
+    expect(within(result).getByTestId("add-deal-pay-error")).toHaveTextContent(sentence);
+    expect(result).not.toHaveTextContent("These accounts did not move");
+    // The deal exists: the page refetches now, and the panel did not close as a success.
+    expect(onDealsChanged).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("dialog", { name: "Add a UGC deal for Maya" })).toBeInTheDocument();
+    // Done opens the editor, where the pay can be set.
+    fireEvent.click(within(result).getByRole("button", { name: "Done" }));
+    expect(await screen.findByRole("dialog", { name: "Back to School" })).toBeInTheDocument();
   });
 
   it("the student's plan cap keeps the panel open with the server's sentence and turns the button off", async () => {

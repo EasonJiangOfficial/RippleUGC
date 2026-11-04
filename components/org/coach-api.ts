@@ -17,31 +17,8 @@ export interface ArchivedDeal {
   archivedAt: string;
 }
 
-/**
- * One open UGC deal the student can join, as GET .../joinable lists it: the
- * creator's own join-card shape plus `brandSponsored`, `defaultHashtags` and
- * `dailyVideos`. Mirrors the contract's JoinableDeal (lib/org/coach-joinable-types.ts,
- * the API unit's file); structural, so the two stay assignable.
- */
-export interface JoinableDeal {
-  id: string;
-  name: string;
-  description: string | null;
-  color: string;
-  logoUrl: string | null;
-  brandLabel: string;
-  niche: string | null;
-  /** The brand sets the terms: name, hashtags, posts per day and pay are read-only. */
-  brandSponsored: boolean;
-  paymentPerVideo: number | null;
-  basePayMinViews: number;
-  cpmRate: number | null;
-  cpmViewUnit: number;
-  cpmCapViews: number | null;
-  viewBonuses: { views: number; bonus: number }[];
-  defaultHashtags: string | null;
-  dailyVideos: number;
-}
+/** One open UGC deal the student can join, as GET .../joinable lists it (the server's own type). */
+export type { JoinableDeal } from "@/lib/org/coach-joinable-types";
 
 /** A picked account the server could not move onto the new deal. */
 export interface BindError {
@@ -53,6 +30,11 @@ export interface BindError {
 export interface AddedDealBody {
   deal?: Partial<CoachDeal> & { id: string; name: string; brandSponsored?: boolean };
   bindErrors?: unknown;
+  /**
+   * A create only: the deal is made but its pay did not save (the student
+   * changed it mid-request). One plain sentence; the deal has default pay.
+   */
+  payError?: unknown;
 }
 
 /** `bindErrors` as the server sent it, keeping only well-formed rows. */

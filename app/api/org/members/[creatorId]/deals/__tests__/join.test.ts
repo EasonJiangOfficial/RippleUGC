@@ -58,6 +58,7 @@ import { DEAL_EDITABLE_FIELDS } from "@/lib/campaigns/deal-fields";
 import { TRACKING_ONLY_BRAND_DEAL_MESSAGE } from "@/lib/connected-account/public-handle";
 import { ACCOUNT_ON_LOCKED_DEAL } from "@/lib/org/coach-deal-copy";
 import { coachEditableDeals } from "@/lib/org/member-deal-edit";
+import { stampCreatorNicheFromCampaign } from "@/lib/campaign/niche-stamp";
 import { fakeAccount, fakeDeal, mockPrisma, resetWorld, world } from "@/lib/org/__tests__/coach-world";
 
 function signIn(id: string | null, role = "CREATOR") {
@@ -304,6 +305,96 @@ describe("POST join · the join runs for the STUDENT", () => {
     expect(logged).toMatch(/join org=org-c actor=org-c creator=creator-1 master=m-open deal=/);
     expect(logged).not.toContain("15");
     info.mockRestore();
+  });
+});
+
+describe("POST join · never LINKS a deal the student already has", () => {
+  // The creator's own join re-points a same-name deal onto the master and
+  // overwrites its pay. For a coach that would put a tracking-only account on
+  // a brand-sponsored deal and rewrite a deal the coach can't edit.
+  const RENAME_REFUSED = "Maya already has a UGC deal with this name. Rename theirs first, then join.";
+
+  it.each([
+    ["a personal deal with a tracking-only account on it", "d-own", { paymentPerVideo: 99 }],
+    ["the student's own brand deal (no master)", "d-sponsored", { paymentPerVideo: 99 }],
+  ])("%s, same name as a brand deal -> 409, the row and its accounts untouched", async (_l, dealId, over) => {
+    signIn("org-c", "BRAND");
+    const before = Object.assign(world.deals.find((d) => d.id === dealId)!, { name: "Acme Glow", ...over });
+    acc("acc-track").campaignId = dealId;
+    const snapshot = { ...before };
+    const res = await join({ masterId: "m-brand" });
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toBe(RENAME_REFUSED);
+    expect(world.deals.find((d) => d.id === dealId)).toEqual(snapshot);
+    expect(acc("acc-track").campaignId).toBe(dealId);
+    expect(replicasOf("m-brand")).toHaveLength(0);
+    nothingJoined();
+  });
+
+  it("a standalone deal: the student's own same-name deal keeps its pay", async () => {
+    signIn("org-c", "BRAND");
+    Object.assign(world.deals.find((d) => d.id === "d-own")!, { name: "Lift Off", paymentPerVideo: 99 });
+    const res = await join({ masterId: "m-open", edits: { dailyVideos: 4 } });
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toBe(RENAME_REFUSED);
+    expect(world.deals.find((d) => d.id === "d-own")).toMatchObject({ paymentPerVideo: 99, masterCampaignId: null });
+  });
+
+  it("an EDITED name that matches one of theirs is refused the same way", async () => {
+    signIn("org-c", "BRAND");
+    const res = await join({ masterId: "m-open", edits: { name: "Glow" } });
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toBe(RENAME_REFUSED);
+    expect(world.deals.find((d) => d.id === "d-own")).toMatchObject({ name: "Glow", masterCampaignId: null });
+    nothingJoined();
+  });
+
+  it("renaming theirs first makes the join a plain create", async () => {
+    signIn("org-c", "BRAND");
+    Object.assign(world.deals.find((d) => d.id === "d-own")!, { name: "Lift Off" });
+    expect((await join({ masterId: "m-open" })).status).toBe(409);
+    world.deals.find((d) => d.id === "d-own")!.name = "Lift Off (mine)";
+    expect((await join({ masterId: "m-open" })).status).toBe(201);
+    expect(replicasOf("m-open")).toHaveLength(1);
+  });
+});
+
+describe("POST join · a retry after a half-finished join", () => {
+  it("the replica committed, a post-commit step threw: the retry binds the accounts instead of 409", async () => {
+    signIn("org-c", "BRAND");
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(stampCreatorNicheFromCampaign).mockRejectedValueOnce(new Error("stamp down"));
+    await expect(join({ masterId: "m-open", accountIds: ["acc-login"] })).rejects.toThrow("stamp down");
+    expect(replicasOf("m-open")).toHaveLength(1);
+    expect(acc("acc-login").campaignId).toBeNull();
+
+    const retry = await join({ masterId: "m-open", accountIds: ["acc-login", "acc-track"] });
+    expect(retry.status).toBe(201);
+    const { deal, bindErrors } = await retry.json();
+    expect(bindErrors).toEqual([]);
+    expect(deal.id).toBe(replicasOf("m-open")[0].id);
+    expect(replicasOf("m-open")).toHaveLength(1);
+    expect(acc("acc-login").campaignId).toBe(deal.id);
+    expect(acc("acc-track").campaignId).toBe(deal.id);
+    error.mockRestore();
+  });
+
+  it("a brand replica binds on the retry too, and a tracking-only account is still refused per account", async () => {
+    signIn("org-c", "BRAND");
+    expect((await join({ masterId: "m-brand" })).status).toBe(201);
+    const retry = await join({ masterId: "m-brand", accountIds: ["acc-login", "acc-track"] });
+    expect(retry.status).toBe(201);
+    const { deal, bindErrors } = await retry.json();
+    expect(Object.keys(deal).sort()).toEqual(["brandSponsored", "id", "name", "updatedAt"]);
+    expect(bindErrors).toEqual([{ accountId: "acc-track", error: TRACKING_ONLY_BRAND_DEAL_MESSAGE }]);
+    expect(acc("acc-login").campaignId).toBe(deal.id);
+    expect(replicasOf("m-brand")).toHaveLength(1);
+  });
+
+  it("a retry with no accounts has nothing to do: still 409", async () => {
+    signIn("org-c", "BRAND");
+    expect((await join({ masterId: "m-open" })).status).toBe(201);
+    expect((await join({ masterId: "m-open" })).status).toBe(409);
   });
 });
 

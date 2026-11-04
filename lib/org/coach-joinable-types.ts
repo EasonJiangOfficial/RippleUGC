@@ -4,9 +4,34 @@
  *
  * ⛔ CLIENT-SAFE: types only. No prisma, no next, no server module.
  */
+import type { DealEditableValues } from "@/lib/campaigns/deal-fields";
+
+/**
+ * The master's pay values the creator card leaves out: the rest of
+ * DEAL_EDITABLE_FIELDS' pay. With the card's six they are the master's whole
+ * pay, so a coach's form shows, and diffs against, what the replica gets.
+ */
+export type JoinableDealMorePay = Pick<
+  DealEditableValues,
+  | "viewBonusMode"
+  | "cpmTiers"
+  | "cpmMode"
+  | "cpmMinViews"
+  | "tierEvaluationMode"
+  | "viewAggregationMode"
+  | "viewFreezeDays"
+  | "retainerEnabled"
+  | "retainerAmount"
+  | "flatRateEnabled"
+  | "flatRateAmount"
+>;
 
 /** One open UGC deal the STUDENT can join: the creator join card, plus the terms a coach prefills. */
-export interface JoinableDeal {
+// ponytail: optional only so the creator card mapper (toCoachJoinableDeal in
+// lib/campaign/joinable-list.ts) and the review-harness fixtures still type.
+// The coach list (coachJoinableDeals) always sends all of them; make them
+// required once those carry them.
+export interface JoinableDeal extends Partial<JoinableDealMorePay> {
   id: string;
   name: string;
   description: string | null;

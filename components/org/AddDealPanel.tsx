@@ -159,24 +159,46 @@ const NEW_PAY: PayStructureValues = {
   flatRateAmount: null,
 };
 
-/** The pay form's starting values for an open deal: what the list carries, defaults for the rest. */
-function payOf(j: JoinableDeal): PayStructureValues {
+/**
+ * The pay form's starting values for an open deal: the master's real pay, as
+ * an untouched form would submit it. A lane that is off reads as the form
+ * clears it (CPM off: no rate, tiers, cap or floor, per-video tiers; retainer
+ * or flat rate off: no amount), and an unset freeze window as the default the
+ * field shows. So a form left alone diffs to nothing, and the replica keeps
+ * the master's values.
+ */
+export function payOf(j: JoinableDeal): PayStructureValues {
+  // The server always sends the whole pay (coachJoinableDeals); a row without
+  // it reads as the form's defaults.
+  const tiers = j.cpmTiers ?? [];
+  const cpmOn = (j.cpmRate !== null && j.cpmRate > 0) || tiers.length > 0;
+  const retainerOn = j.retainerEnabled ?? false;
+  const flatOn = j.flatRateEnabled ?? false;
   return {
-    ...NEW_PAY,
     paymentPerVideo: j.paymentPerVideo,
     basePayMinViews: j.basePayMinViews,
     viewBonuses: j.viewBonuses,
-    cpmRate: j.cpmRate,
+    viewBonusMode: j.viewBonusMode ?? NEW_PAY.viewBonusMode,
+    cpmRate: cpmOn ? j.cpmRate : null,
     cpmViewUnit: j.cpmViewUnit,
-    cpmCapViews: j.cpmCapViews,
+    cpmCapViews: cpmOn ? j.cpmCapViews : null,
+    cpmMinViews: cpmOn ? (j.cpmMinViews ?? null) : null,
+    cpmTiers: cpmOn ? tiers : [],
+    cpmMode: j.cpmMode ?? NEW_PAY.cpmMode,
+    tierEvaluationMode: cpmOn ? (j.tierEvaluationMode ?? NEW_PAY.tierEvaluationMode) : "PER_VIDEO",
+    viewAggregationMode: j.viewAggregationMode ?? NEW_PAY.viewAggregationMode,
+    viewFreezeDays: j.viewFreezeDays ?? DEFAULT_VIEW_FREEZE_DAYS,
+    retainerEnabled: retainerOn,
+    retainerAmount: retainerOn ? (j.retainerAmount ?? null) : null,
+    flatRateEnabled: flatOn,
+    flatRateAmount: flatOn ? (j.flatRateAmount ?? null) : null,
   };
 }
 
 /**
- * Only the pay fields the coach changed. The list does not carry every pay
- * field of an open deal (bonus mode, retainer, flat rate...), so the form
- * shows defaults for those; sending them unchanged would overwrite the deal's
- * own values. A field left alone is left to the deal.
+ * Only the pay fields that differ from `from` (the deal's own pay, {@link payOf}).
+ * A field left alone is left to the deal; a choice the coach makes that differs
+ * from the deal's is always sent, whatever the form's defaults are.
  */
 export function changedPay(body: Record<string, unknown>, from: PayStructureValues): Record<string, unknown> {
   const before = from as unknown as Record<string, unknown>;
@@ -217,7 +239,10 @@ export function AddDealPanel(p: AddDealPanelProps) {
   const [tab, setTab] = useState<AddTab>("join");
   const [saving, setSaving] = useState(false);
   // The deal is added, and some picked accounts did not move: say which.
-  const [result, setResult] = useState<{ added: AddedDeal; bindErrors: BindError[] } | null>(null);
+  // `payError`: a create whose pay did not save; the deal exists with default pay.
+  const [result, setResult] = useState<{ added: AddedDeal; bindErrors: BindError[]; payError: string | null } | null>(
+    null,
+  );
 
   const send: Send = async (url, body, ctx) => {
     setSaving(true);
@@ -227,8 +252,11 @@ export function AddDealPanel(p: AddDealPanelProps) {
     const added = toAdded(res.body.deal, ctx.joined, ctx.sponsored);
     if (!added) return { ok: false, error: ctx.fallback(res.status) };
     const bindErrors = readBindErrors(res.body.bindErrors);
+    const payError = typeof res.body.payError === "string" && res.body.payError ? res.body.payError : null;
     p.onAdded(added);
-    if (bindErrors.length > 0) setResult({ added, bindErrors });
+    // The deal exists either way (the page refetches), but a lost pay write is
+    // not a success: stay on screen and say so before the panel closes.
+    if (bindErrors.length > 0 || payError) setResult({ added, bindErrors, payError });
     else p.onFinished(added);
     return { ok: true };
   };
@@ -890,11 +918,13 @@ function AccountsCard({
 function BindResult({
   added,
   bindErrors,
+  payError,
   accounts,
   onDone,
 }: {
   added: AddedDeal;
   bindErrors: BindError[];
+  payError: string | null;
   accounts: readonly StudentAccount[];
   onDone: () => void;
 }) {
@@ -902,18 +932,23 @@ function BindResult({
     const a = accounts.find((x) => x.id === id);
     return a ? formatHandle(a.username) : "An account";
   };
+  const warn =
+    "rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_8%,transparent)] px-4 py-3 text-body-sm";
   return (
     <div className="space-y-4" data-testid="add-deal-bind-errors">
       <div role="status" className="space-y-1">
-        <p className="text-body-sm font-semibold text-themed">{`${added.name} is ${added.joined ? "joined" : "added"}.`}</p>
-        <p className="text-body-sm text-themed-muted">These accounts did not move:</p>
+        <p className="text-body-sm font-semibold text-themed">{`${added.name} is ${added.joined ? "joined" : "added"}${payError ? ", but its pay did not save" : ""}.`}</p>
+        {bindErrors.length > 0 && <p className="text-body-sm text-themed-muted">These accounts did not move:</p>}
       </div>
+      {payError && (
+        <p role="alert" className={warn} data-testid="add-deal-pay-error">
+          <span className="text-themed">{payError}</span>
+          <span className="text-themed-muted"> It has the default pay. Open the UGC deal to set it.</span>
+        </p>
+      )}
       <ul className="space-y-2">
         {bindErrors.map((b) => (
-          <li
-            key={b.accountId}
-            className="rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_8%,transparent)] px-4 py-3 text-body-sm"
-          >
+          <li key={b.accountId} className={warn}>
             <span className="font-medium text-themed">{handleOf(b.accountId)}</span>
             <span className="text-themed-muted">{`: ${b.error}`}</span>
           </li>
