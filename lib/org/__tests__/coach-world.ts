@@ -38,7 +38,8 @@ export type FakeAccount = Record<string, unknown> & {
 export const world = {
   seats: [] as Seat[],
   orgs: {} as Record<string, { role: string; orgType: string; brandName: string | null; name: string | null }>,
-  students: {} as Record<string, { name: string | null; email: string; adminRole?: string | null }>,
+  /** `role` feeds the join's creator-capable check (set it to "CREATOR" to join). */
+  students: {} as Record<string, { name: string | null; email: string; adminRole?: string | null; role?: string }>,
   members: new Set<string>(),
   deals: [] as FakeDeal[],
   accounts: [] as FakeAccount[],
@@ -154,15 +155,24 @@ const dealRelations: Relations = {
 export const matchDeal = (d: FakeDeal, where: Record<string, unknown>) => matchRow(d, where, dealRelations);
 export const matchAccount = (a: FakeAccount, where: Record<string, unknown>) => matchRow(a, where, {});
 
+/** A deal's `brand` relation: the org it names in `world.orgs`, or null. */
+function brandOf(row: Record<string, unknown>) {
+  const org = typeof row.brandId === "string" ? world.orgs[row.brandId] : undefined;
+  return org ? { orgType: org.orgType, brandName: org.brandName, name: org.name } : null;
+}
+
 function pick(row: Record<string, unknown>, select: Record<string, unknown>) {
   return Object.fromEntries(
-    Object.entries(select).map(([k, v]) => [k, v === true ? row[k] : k === "brand" ? null : []]),
+    Object.entries(select).map(([k, v]) => [
+      k,
+      v === true ? row[k] : k === "brand" ? brandOf(row) : k === "niche" ? (row.niche ?? null) : [],
+    ]),
   );
 }
 
 function dealShape(d: FakeDeal, args: { select?: Record<string, unknown>; include?: Record<string, unknown> }) {
   if (args.select) return pick(d, args.select);
-  return { ...d, brand: null, connectedAccounts: [] };
+  return { ...d, brand: brandOf(d), connectedAccounts: [] };
 }
 
 function bump(): Date {
@@ -204,6 +214,12 @@ export const mockPrisma = {
     findUnique: vi.fn(async ({ where }: { where: { brandId_creatorId: { brandId: string; creatorId: string } } }) => {
       const k = where.brandId_creatorId;
       return world.members.has(`${k.brandId}|${k.creatorId}`) ? { id: "mem-1" } : null;
+    }),
+    /** A join's membership upsert (finishJoinOpenCampaign): adds the roster row. */
+    upsert: vi.fn(async ({ where }: { where: { brandId_creatorId: { brandId: string; creatorId: string } } }) => {
+      const k = where.brandId_creatorId;
+      world.members.add(`${k.brandId}|${k.creatorId}`);
+      return { id: "mem-1" };
     }),
   },
   campaign: {

@@ -16,14 +16,15 @@
  * WHICH DEALS ({@link coachEditableDealWhere}): the student's own deal rows
  * with `brandId = null` that are not masters. That is their personal deals and
  * their replicas of standalone masters, exactly what they edit themself. No
- * account needs to be on the deal: a deal the coach just made has none.
+ * account needs to be on the deal: a deal the coach just made may have none.
  * Refused (404, before any write): brand-sponsored deals, a community's own
  * program rows (brandId set), masters, another creator's ids. Archived rows are
  * listed separately ({@link coachArchivedDeals}) for restore only.
  *
  * ONE WRITE PATH: create and edit go through lib/campaigns/deal-write.ts, the
  * same functions the student's own POST and PATCH run, so the two doors can
- * never accept different values. A coach edit is compare-and-set on
+ * never accept different values (a create's pay is written by the edit
+ * function, right after the create). A coach edit is compare-and-set on
  * `expectedUpdatedAt`; the student's own edit stays last-write-wins. The plan
  * cap is the STUDENT's, checked under the student's deal-cap lock.
  *
@@ -61,6 +62,7 @@ import {
   toDealEditableValues,
   type DealFieldErrors,
 } from "@/lib/campaigns/deal-write";
+import { FLAT_DECREASING_RATE_MESSAGE, violatesFlatMonotonicRates } from "@/lib/pay-validation";
 import { archiveCampaign, restoreCampaign } from "@/lib/campaign-archive";
 import { countsTowardDealCap } from "@/lib/campaign/deal-cap-scope";
 import { dealCapStatus } from "@/lib/plan";
@@ -190,32 +192,77 @@ export async function findCoachEditableDeal(
 // ─── parse ──────────────────────────────────────────────────────────────────
 
 /**
- * The student's own field rules (`dealPatchSchema`), strict, plus the version.
- * Two coach-side narrowings, never a widening: a name is trimmed and may not be
- * blank (the create path refuses a blank name too), and a cleared description
- * may arrive as null (the editor sends it) and is stored as "", as the
- * student's own clear stores it.
+ * The student's own field rules (`dealPatchSchema`) for every field a coach
+ * writes. Two coach-side narrowings, never a widening: a name is trimmed and
+ * may not be blank (the create path refuses a blank name too), and a cleared
+ * description may arrive as null (the editor sends it) and is stored as "", as
+ * the student's own clear stores it.
  */
-const editSchema = dealPatchSchema
-  .pick(EDITABLE_TRUE)
-  .extend({
-    name: z.string().trim().min(1, "Name is required").max(80).optional(),
-    description: z
-      .string()
-      .max(500)
-      .nullable()
-      .optional()
-      .transform((v) => (v === null ? "" : v)),
-    expectedUpdatedAt: z.string().datetime(),
-  })
+const coachDealFieldsSchema = dealPatchSchema.pick(EDITABLE_TRUE).extend({
+  name: z.string().trim().min(1, "Name is required").max(80).optional(),
+  description: z
+    .string()
+    .max(500)
+    .nullable()
+    .optional()
+    .transform((v) => (v === null ? "" : v)),
+});
+
+/** The coach's edit: those fields, strict, plus the version. */
+const editSchema = coachDealFieldsSchema
+  .extend({ expectedUpdatedAt: z.string().datetime() })
   .strict()
   .refine((v) => DEAL_EDITABLE_FIELDS.some((f) => v[f] !== undefined), "Nothing to change");
 
 export type MemberDealEditInput = z.infer<typeof editSchema>;
 
-const createSchema = dealCreateSchema.strict();
+/**
+ * A coach's edits to an open deal they join FOR a student (lib/org/member-deal-join.ts):
+ * the same fields and bounds as the coach's edit, strict. The creator join
+ * route's own body (app/api/campaigns/joinable/[id]/join) mirrors these same
+ * `dealPatchSchema` bounds, so a coach-joined replica and a self-joined one
+ * accept the same values; the coach never writes the student's private notes.
+ */
+export const coachJoinEditsSchema = coachDealFieldsSchema.strict();
 
-function zodSentence(error: z.ZodError): string {
+/** The fields of a new deal that are pay: every editable field the create's own five leave out. */
+const CREATE_FIELDS = ["name", "description", "color", "defaultHashtags", "dailyVideos"] as const;
+const DEAL_PAY_FIELDS = DEAL_EDITABLE_FIELDS.filter(
+  (f): f is Exclude<DealEditableField, (typeof CREATE_FIELDS)[number]> =>
+    !(CREATE_FIELDS as readonly string[]).includes(f),
+);
+const PAY_TRUE = Object.fromEntries(DEAL_PAY_FIELDS.map((f) => [f, true])) as {
+  [K in (typeof DEAL_PAY_FIELDS)[number]]: true;
+};
+
+/** Account ids the coach picked (at most 50 on one create or join): optional, deduplicated. */
+export const accountIdsSchema = z
+  .array(z.string().min(1))
+  .max(50)
+  .optional()
+  .transform((ids) => (ids ? [...new Set(ids)] : []));
+
+/**
+ * A new deal: the create's five fields, every pay field (the student's own
+ * PATCH rules) and the accounts to put on it. Strict.
+ */
+const createSchema = dealCreateSchema
+  .extend(dealPatchSchema.pick(PAY_TRUE).shape)
+  .extend({ accountIds: accountIdsSchema })
+  .strict();
+
+export type MemberDealCreateBody = z.infer<typeof createSchema>;
+export type MemberDealCreateInput = Omit<MemberDealCreateBody, "accountIds">;
+
+export function parseMemberDealCreate(
+  body: unknown,
+): { input: MemberDealCreateBody; error: null } | { input: null; error: string } {
+  const parsed = createSchema.safeParse(body);
+  return parsed.success ? { input: parsed.data, error: null } : { input: null, error: zodSentence(parsed.error) };
+}
+
+/** A coach body's first zod issue as one sentence (the 400's `error`). */
+export function zodSentence(error: z.ZodError): string {
   const issue = error.issues[0];
   if (issue?.code === "unrecognized_keys") return `Unknown field: ${issue.keys.join(", ")}`;
   const path = issue?.path.join(".");
@@ -305,13 +352,15 @@ export async function applyMemberDealEdit(args: {
 // ─── create ─────────────────────────────────────────────────────────────────
 
 export type MemberDealCreateResult =
-  | { kind: "ok"; deal: CoachDealTerms }
+  /** `payError`: the deal was made but its pay did not save (it changed or left the roster mid-request). */
+  | { kind: "ok"; deal: CoachDealTerms; payError?: string }
   | { kind: "invalid"; error: string }
   | { kind: "name-taken" }
   | { kind: "cap"; message: string }
   | { kind: "not-found" };
 
-async function studentName(creatorId: string, db: Pick<typeof prisma, "user"> = prisma): Promise<string> {
+/** The student's display name, for a third-person sentence. */
+export async function studentName(creatorId: string, db: Pick<typeof prisma, "user"> = prisma): Promise<string> {
   const user = await db.user.findUnique({ where: { id: creatorId }, select: { name: true, email: true } });
   return user ? resolveCreatorDisplayName(user.name, user.email) : "This student";
 }
@@ -319,26 +368,63 @@ async function studentName(creatorId: string, db: Pick<typeof prisma, "user"> = 
 /**
  * A new personal UGC deal owned by the STUDENT, under the student's plan cap
  * (createCreatorDeal: cap check and create in one transaction under the
- * student's deal-cap lock).
+ * student's deal-cap lock), then its pay through the student's own edit path
+ * (applyCreatorDealPatch). The pay is checked BEFORE the create, so a bad pay
+ * structure makes no deal. Accounts are lib/org/member-deal-join.ts's.
  */
 export async function createMemberDeal(args: {
   gate: ActorGate;
   creatorId: string;
-  body: unknown;
+  input: MemberDealCreateInput;
 }): Promise<MemberDealCreateResult> {
-  const { gate, creatorId } = args;
-  const parsed = createSchema.safeParse(args.body);
-  if (!parsed.success) return { kind: "invalid", error: zodSentence(parsed.error) };
+  const { gate, creatorId, input } = args;
+  const given = (fields: readonly (keyof MemberDealCreateInput)[]) =>
+    Object.fromEntries(fields.filter((f) => input[f] !== undefined).map((f) => [f, input[f]]));
+  const create = given(CREATE_FIELDS) as Pick<MemberDealCreateInput, (typeof CREATE_FIELDS)[number]>;
+  const pay = given(DEAL_PAY_FIELDS);
+  const payFields = Object.keys(pay);
+
+  // The same COMBINED_FLAT guard applyCreatorDealPatch runs, on the same
+  // resulting values: a new row has no CPM rate or tiers of its own.
+  if (
+    input.tierEvaluationMode === "COMBINED_FLAT" &&
+    violatesFlatMonotonicRates({ cpmRate: input.cpmRate ?? null, cpmTiers: input.cpmTiers ?? null })
+  ) {
+    return { kind: "invalid", error: FLAT_DECREASING_RATE_MESSAGE };
+  }
 
   const result = await createCreatorDeal({
     ownerUserId: creatorId,
     ownerWhere: rosterUserWhere(gate),
-    ...parsed.data,
+    ...create,
   });
   switch (result.kind) {
-    case "ok":
-      logCoachWrite("create", gate, creatorId, `deal=${result.campaign.id}`);
-      return { kind: "ok", deal: toDealTerms(result.campaign) };
+    case "ok": {
+      logCoachWrite(
+        "create",
+        gate,
+        creatorId,
+        `deal=${result.campaign.id}${payFields.length ? ` pay=${payFields.join(",")}` : ""}`,
+      );
+      if (payFields.length === 0) return { kind: "ok", deal: toDealTerms(result.campaign) };
+      const patched = await applyCreatorDealPatch({
+        ownerUserId: creatorId,
+        campaignId: result.campaign.id,
+        body: pay,
+        // Compare-and-set on the version just made, like every coach edit.
+        expectedUpdatedAt: result.campaign.updatedAt,
+        scopeWhere: { ...coachEditableDealWhere(gate, creatorId), ...onRoster(gate) },
+      });
+      if (patched.kind === "ok") return { kind: "ok", deal: toDealTerms(patched.campaign) };
+      // ponytail: create then pay is two writes (createCreatorDeal takes no
+      // pay). Only a mid-request change (the student edited it, or left the
+      // roster) can land here; the deal stays, and the coach is told.
+      return {
+        kind: "ok",
+        deal: toDealTerms(result.campaign),
+        payError: patched.kind === "invalid" ? fieldErrorSentence(patched.error) : DEAL_CHANGED_MESSAGE,
+      };
+    }
     case "cap":
       return { kind: "cap", message: coachDealCapSentence(await studentName(creatorId), result) };
     case "invalid":

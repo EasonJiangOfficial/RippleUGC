@@ -1,0 +1,398 @@
+/**
+ * POST /api/org/members/[creatorId]/deals/join — a community coach joins an
+ * open UGC deal FOR a student (owner, 2026-11-04: "why isn't there a selector
+ * of pre-existing open deals?").
+ *
+ * Real: the gate, the student's open list (lib/campaign/joinable-list.ts), the
+ * creator's own commit (lib/campaign/finish-join-campaign.ts) and the coach's
+ * account bind (lib/org/member-account-edit.ts), against the fake in
+ * lib/org/__tests__/coach-world.ts. Stubbed: the admin act-as guard, Redis
+ * (an in-memory counter), the cross-platform match enqueue and the join's
+ * best-effort inspiration / niche side effects.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
+
+const mockGetServerSession = vi.hoisted(() => vi.fn());
+vi.mock("next-auth", () => ({
+  getServerSession: (...args: unknown[]) => mockGetServerSession(...args),
+}));
+vi.mock("@/lib/auth", () => ({ authOptions: { providers: [] } }));
+
+const mockGuard = vi.hoisted(() => vi.fn(async (): Promise<Response | null> => null));
+vi.mock("@/lib/admin/impersonation", async (orig) => ({
+  ...(await orig<typeof import("@/lib/admin/impersonation")>()),
+  guardAdminImpersonation: () => mockGuard(),
+}));
+
+vi.mock("@/lib/prisma", async () => ({ prisma: (await import("@/lib/org/__tests__/coach-world")).mockPrisma }));
+vi.mock("@/lib/rate-limit", async () => ({
+  checkRateLimit: (await import("@/lib/org/__tests__/coach-world")).fakeCheckRateLimit,
+}));
+vi.mock("@/lib/plan", async (orig) => {
+  const real = await orig<typeof import("@/lib/plan")>();
+  const { fakeDealCapStatus } = await import("@/lib/org/__tests__/coach-world");
+  return {
+    ...real,
+    canCreateCampaign: async (userId: string) => {
+      const cap = (await fakeDealCapStatus(userId)) as Parameters<typeof real.dealCapRefusalReason>[0];
+      return cap.allowed ? { allowed: true } : { allowed: false, reason: real.dealCapRefusalReason(cap), cap };
+    },
+    dealCapStatus: fakeDealCapStatus,
+  };
+});
+vi.mock("@/lib/matching/trigger", () => ({ triggerMatchIfCampaignCrossPlatform: vi.fn(async () => undefined) }));
+vi.mock("@/lib/brand-inspiration", () => ({
+  autoAddBrandCreatorsAsInspirationSources: vi.fn(async () => undefined),
+  syncGroupInspirationForCreator: vi.fn(async () => undefined),
+}));
+vi.mock("@/lib/campaign/niche-stamp", () => ({ stampCreatorNicheFromCampaign: vi.fn(async () => undefined) }));
+vi.mock("@/lib/storage", () => ({ createSignedDownloadUrl: vi.fn(async (p: string) => `signed://${p}`) }));
+
+import { POST } from "@/app/api/org/members/[creatorId]/deals/join/route";
+import { POST as CREATE } from "@/app/api/org/members/[creatorId]/deals/route";
+import { IMPERSONATION_ROUTE_CLASSES } from "@/lib/community/impersonation-route-classes";
+import { assertNotImpersonatingMutation } from "@/lib/community/mutation-guard";
+import { IMPERSONATION_COOKIE } from "@/lib/community/cookie";
+import { DEAL_EDITABLE_FIELDS } from "@/lib/campaigns/deal-fields";
+import { TRACKING_ONLY_BRAND_DEAL_MESSAGE } from "@/lib/connected-account/public-handle";
+import { ACCOUNT_ON_LOCKED_DEAL } from "@/lib/org/coach-deal-copy";
+import { coachEditableDeals } from "@/lib/org/member-deal-edit";
+import { fakeAccount, fakeDeal, mockPrisma, resetWorld, world } from "@/lib/org/__tests__/coach-world";
+
+function signIn(id: string | null, role = "CREATOR") {
+  mockGetServerSession.mockResolvedValue(id ? { user: { id, role } } : null);
+}
+
+function req(body: unknown, opts: { creatorId?: string; query?: string; path?: string } = {}) {
+  const creatorId = opts.creatorId ?? "creator-1";
+  return [
+    new NextRequest(
+      `http://localhost/api/org/members/${creatorId}/deals${opts.path ?? "/join"}${opts.query ?? "?orgKind=community"}`,
+      {
+        method: "POST",
+        body: typeof body === "string" ? body : JSON.stringify(body),
+        headers: { "Content-Type": "application/json" },
+      },
+    ),
+    { params: Promise.resolve({ creatorId }) },
+  ] as const;
+}
+
+const join = (body: unknown, opts?: { creatorId?: string; query?: string }) => POST(...req(body, opts));
+const replicasOf = (masterId: string) => world.deals.filter((d) => d.masterCampaignId === masterId);
+const nothingJoined = () => expect(mockPrisma.campaign.create).not.toHaveBeenCalled();
+const acc = (id: string) => world.accounts.find((a) => a.id === id)!;
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  resetWorld();
+  world.students["creator-1"].role = "CREATOR";
+  world.students["creator-2"].role = "CREATOR";
+  world.deals = [
+    // A brand's open deal: the brand sets the terms.
+    fakeDeal({
+      id: "m-brand",
+      userId: "org-b",
+      brandId: "org-b",
+      isMaster: true,
+      isJoinable: true,
+      name: "Acme Glow",
+      defaultHashtags: "#acme",
+      dailyVideos: 2,
+      paymentPerVideo: 25,
+    }),
+    // A standalone open deal: no brand, the joiner sets the terms.
+    fakeDeal({ id: "m-open", userId: "admin-1", isMaster: true, isJoinable: true, name: "Lift Off", paymentPerVideo: 10 }),
+    // Another community's open program: never on a coach's list.
+    fakeDeal({ id: "m-comm", userId: "org-c2", brandId: "org-c2", isMaster: true, isJoinable: true, name: "Catalyst" }),
+    // A master that is not open.
+    fakeDeal({ id: "m-closed", userId: "admin-1", isMaster: true, isJoinable: false, name: "Closed" }),
+    // The student's own personal deal, and one on a brand.
+    fakeDeal({ id: "d-own", name: "Glow" }),
+    fakeDeal({ id: "d-sponsored", name: "Acme Old", brandId: "org-b" }),
+  ];
+  world.accounts = [
+    fakeAccount({ id: "acc-login", username: "maya" }),
+    fakeAccount({
+      id: "acc-track",
+      platform: "TIKTOK",
+      username: "maya.tt",
+      provider: "PUBLIC_HANDLE",
+      accessToken: "",
+      platformUserId: "handle:maya.tt",
+    }),
+    fakeAccount({ id: "acc-on-own", platform: "YOUTUBE", username: "mayayt", campaignId: "d-own" }),
+    fakeAccount({ id: "acc-on-brand", platform: "YOUTUBE", username: "mayabrand", campaignId: "d-sponsored" }),
+    fakeAccount({ id: "acc-sam", userId: "creator-2", username: "sam" }),
+  ];
+});
+
+describe("POST join · gate (nothing is joined on any refusal)", () => {
+  it("no session -> 401", async () => {
+    signIn(null);
+    expect((await join({ masterId: "m-open" })).status).toBe(401);
+    nothingJoined();
+  });
+
+  it("a coach of a community the student is not in -> 403", async () => {
+    signIn("org-c2", "BRAND");
+    expect((await join({ masterId: "m-open" })).status).toBe(403);
+    nothingJoined();
+  });
+
+  it("a brand org -> 403, on either orgKind", async () => {
+    signIn("org-b", "BRAND");
+    expect((await join({ masterId: "m-open" }, { query: "?orgKind=brand" })).status).toBe(403);
+    expect((await join({ masterId: "m-open" })).status).toBe(403);
+    nothingJoined();
+  });
+
+  it("an admin 'Log in as' session -> 403 from guardAdminImpersonation", async () => {
+    signIn("org-c", "BRAND");
+    mockGuard.mockResolvedValueOnce(new Response(JSON.stringify({ error: "x" }), { status: 403 }));
+    expect((await join({ masterId: "m-open" })).status).toBe(403);
+    nothingJoined();
+  });
+
+  it("a missing or repeated orgKind -> 400", async () => {
+    signIn("org-c", "BRAND");
+    expect((await join({ masterId: "m-open" }, { query: "" })).status).toBe(400);
+    expect((await join({ masterId: "m-open" }, { query: "?orgKind=community&orgKind=brand" })).status).toBe(400);
+    nothingJoined();
+  });
+
+  it("the student themself -> 403", async () => {
+    signIn("creator-1");
+    world.seats = [{ userId: "creator-1", brandId: "org-c", role: "MANAGER", orgType: "COMMUNITY" }];
+    expect((await join({ masterId: "m-open" })).status).toBe(403);
+    nothingJoined();
+  });
+});
+
+describe("POST join · the join runs for the STUDENT", () => {
+  it("a brand deal: 201, the student's replica (not the coach's), the brand's terms, no editor fields", async () => {
+    signIn("mgr-1");
+    world.seats = [{ userId: "mgr-1", brandId: "org-c", role: "MANAGER", orgType: "COMMUNITY" }];
+    const res = await join({ masterId: "m-brand" });
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(Object.keys(body.deal).sort()).toEqual(["brandSponsored", "id", "name", "updatedAt"]);
+    expect(body.deal).toMatchObject({ name: "Acme Glow", brandSponsored: true });
+    expect(body.bindErrors).toEqual([]);
+
+    const [replica] = replicasOf("m-brand");
+    expect(replicasOf("m-brand")).toHaveLength(1);
+    expect(replica).toMatchObject({
+      id: body.deal.id,
+      userId: "creator-1",
+      brandId: "org-b",
+      isMaster: false,
+      defaultHashtags: "#acme",
+      dailyVideos: 2,
+      paymentPerVideo: 25,
+    });
+    expect(world.deals.some((d) => d.masterCampaignId === "m-brand" && d.userId === "mgr-1")).toBe(false);
+    // The student is now on the brand's roster (the join's membership upsert).
+    expect(world.members.has("org-b|creator-1")).toBe(true);
+    // A brand deal is not the coach's to edit.
+    const editable = await coachEditableDeals({ orgId: "org-c", orgKind: "COMMUNITY" }, "creator-1");
+    expect(editable.map((d) => d.id)).not.toContain(body.deal.id);
+  });
+
+  it("a standalone deal: the coach's edits land on the replica, the master is untouched, and it is editable", async () => {
+    signIn("org-c", "BRAND");
+    const res = await join({
+      masterId: "m-open",
+      edits: { name: "Lift Off (Maya)", dailyVideos: 3, paymentPerVideo: 15, defaultHashtags: "#lift" },
+    });
+    expect(res.status).toBe(201);
+    const { deal } = await res.json();
+    expect(deal.brandSponsored).toBe(false);
+    expect(Object.keys(deal).sort()).toEqual(["brandSponsored", "id", "updatedAt", ...DEAL_EDITABLE_FIELDS].sort());
+    expect(deal).toMatchObject({ name: "Lift Off (Maya)", dailyVideos: 3, paymentPerVideo: 15, defaultHashtags: "#lift" });
+
+    const master = world.deals.find((d) => d.id === "m-open")!;
+    expect(master).toMatchObject({ name: "Lift Off", paymentPerVideo: 10, dailyVideos: 1 });
+    const replica = world.deals.find((d) => d.id === deal.id)!;
+    expect(replica).toMatchObject({ userId: "creator-1", masterCampaignId: "m-open", brandId: null });
+    // The detail payload's editor version matches the response's.
+    const editable = await coachEditableDeals({ orgId: "org-c", orgKind: "COMMUNITY" }, "creator-1");
+    expect(editable.find((d) => d.id === deal.id)?.updatedAt).toBe(deal.updatedAt);
+  });
+
+  it("a second join of the same deal -> 409, one replica", async () => {
+    signIn("org-c", "BRAND");
+    expect((await join({ masterId: "m-brand" })).status).toBe(201);
+    const again = await join({ masterId: "m-brand" });
+    expect(again.status).toBe(409);
+    expect((await again.json()).error).toBe("Maya is already on this UGC deal.");
+    expect(replicasOf("m-brand")).toHaveLength(1);
+  });
+
+  it("two joins at once: one 201, one 409, one replica (the per-creator lock)", async () => {
+    signIn("org-c", "BRAND");
+    const [a, b] = await Promise.all([join({ masterId: "m-open" }), join({ masterId: "m-open" })]);
+    expect([a.status, b.status].sort()).toEqual([201, 409]);
+    expect(replicasOf("m-open")).toHaveLength(1);
+  });
+
+  it("a brand deal with edits -> 400 'The brand sets this UGC deal's terms.', nothing joined", async () => {
+    signIn("org-c", "BRAND");
+    const res = await join({ masterId: "m-brand", edits: { dailyVideos: 5 } });
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe("The brand sets this UGC deal's terms.");
+    nothingJoined();
+  });
+
+  it("a brand deal with an empty edits object is no edits: 201", async () => {
+    signIn("org-c", "BRAND");
+    expect((await join({ masterId: "m-brand", edits: {} })).status).toBe(201);
+  });
+
+  it("a join never counts toward the student's cap: at the cap, it still joins", async () => {
+    signIn("org-c", "BRAND");
+    world.caps["creator-1"] = { plan: "LITE", limit: 1 };
+    expect((await join({ masterId: "m-open" })).status).toBe(201);
+    // The create door, at the same cap, still refuses in the third person.
+    const created = await CREATE(...req({ name: "New one" }, { path: "" }));
+    expect(created.status).toBe(403);
+    expect((await created.json()).error).toBe(
+      "Maya is on Ripple Lite, which includes 1 UGC deal, and they have 1. They can upgrade, or you can archive one.",
+    );
+  });
+
+  it.each([
+    ["an unknown deal", "m-nope"],
+    ["another community's program", "m-comm"],
+    ["a deal that is not open", "m-closed"],
+    ["the student's own personal deal", "d-own"],
+  ])("%s -> 404, nothing joined", async (_l, masterId) => {
+    signIn("org-c", "BRAND");
+    const res = await join({ masterId });
+    expect(res.status).toBe(404);
+    expect((await res.json()).error).toBe("UGC deal not found");
+    nothingJoined();
+  });
+
+  it("a student who is not a creator account sees no open deals: 404", async () => {
+    signIn("org-c", "BRAND");
+    world.students["creator-1"].role = "BRAND";
+    expect((await join({ masterId: "m-open" })).status).toBe(404);
+    nothingJoined();
+  });
+
+  it.each([
+    ["no masterId", {}],
+    ["an unknown key", { masterId: "m-open", userId: "org-c" }],
+    ["an unknown edit (the student's private notes)", { masterId: "m-open", edits: { notes: "x" } }],
+    ["31 posts a day", { masterId: "m-open", edits: { dailyVideos: 31 } }],
+    ["a negative pay", { masterId: "m-open", edits: { paymentPerVideo: -1 } }],
+    ["non-JSON", "nope"],
+  ])("400s %s, nothing joined", async (_l, body) => {
+    signIn("org-c", "BRAND");
+    expect((await join(body)).status).toBe(400);
+    nothingJoined();
+  });
+
+  it("Silent: no notification; the log names the coach and the student, not the values", async () => {
+    signIn("org-c", "BRAND");
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    expect((await join({ masterId: "m-open", edits: { paymentPerVideo: 15 } })).status).toBe(201);
+    expect(mockPrisma.notification.create).not.toHaveBeenCalled();
+    const logged = info.mock.calls.flat().join(" ");
+    expect(logged).toMatch(/join org=org-c actor=org-c creator=creator-1 master=m-open deal=/);
+    expect(logged).not.toContain("15");
+    info.mockRestore();
+  });
+});
+
+describe("POST join · accounts", () => {
+  it("a brand deal: the login account binds; the tracking-only one is refused per account; the join stays", async () => {
+    signIn("org-c", "BRAND");
+    const res = await join({ masterId: "m-brand", accountIds: ["acc-login", "acc-track"] });
+    expect(res.status).toBe(201);
+    const { deal, bindErrors } = await res.json();
+    expect(bindErrors).toEqual([{ accountId: "acc-track", error: TRACKING_ONLY_BRAND_DEAL_MESSAGE }]);
+    expect(acc("acc-login").campaignId).toBe(deal.id);
+    expect(acc("acc-track").campaignId).toBeNull();
+    expect(replicasOf("m-brand")).toHaveLength(1);
+  });
+
+  it("a standalone deal takes a tracking-only account", async () => {
+    signIn("org-c", "BRAND");
+    const res = await join({ masterId: "m-open", accountIds: ["acc-track"] });
+    const { deal, bindErrors } = await res.json();
+    expect(bindErrors).toEqual([]);
+    expect(acc("acc-track").campaignId).toBe(deal.id);
+  });
+
+  it("an account on another of the student's deals moves to the joined one", async () => {
+    signIn("org-c", "BRAND");
+    const res = await join({ masterId: "m-brand", accountIds: ["acc-on-own"] });
+    const { deal, bindErrors } = await res.json();
+    expect(bindErrors).toEqual([]);
+    expect(acc("acc-on-own").campaignId).toBe(deal.id);
+  });
+
+  it("an account on a brand deal, another student's account and an unknown id are refused per account", async () => {
+    signIn("org-c", "BRAND");
+    const res = await join({ masterId: "m-open", accountIds: ["acc-on-brand", "acc-sam", "acc-nope"] });
+    expect(res.status).toBe(201);
+    const { bindErrors } = await res.json();
+    expect(bindErrors).toEqual([
+      { accountId: "acc-on-brand", error: ACCOUNT_ON_LOCKED_DEAL },
+      { accountId: "acc-sam", error: "Account not found." },
+      { accountId: "acc-nope", error: "Account not found." },
+    ]);
+    expect(acc("acc-on-brand").campaignId).toBe("d-sponsored");
+    expect(acc("acc-sam").campaignId).toBeNull();
+    expect(replicasOf("m-open")).toHaveLength(1);
+  });
+
+  it("a bind that throws is reported, and the join stays", async () => {
+    signIn("org-c", "BRAND");
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    mockPrisma.connectedAccount.updateMany.mockRejectedValueOnce(new Error("db down"));
+    const res = await join({ masterId: "m-open", accountIds: ["acc-login"] });
+    expect(res.status).toBe(201);
+    expect((await res.json()).bindErrors).toEqual([
+      { accountId: "acc-login", error: "This account could not be added. Try again." },
+    ]);
+    expect(replicasOf("m-open")).toHaveLength(1);
+    error.mockRestore();
+  });
+});
+
+describe("POST join · rate limit (30 an hour per coach, shared with the create)", () => {
+  it("the 31st write in the hour is 429, and another coach is not limited", async () => {
+    signIn("org-c", "BRAND");
+    for (let i = 0; i < 15; i++) expect((await join({})).status).toBe(400);
+    for (let i = 0; i < 15; i++) expect((await CREATE(...req({}, { path: "" }))).status).toBe(400);
+    const res = await join({ masterId: "m-open" });
+    expect(res.status).toBe(429);
+    expect(res.headers.get("Retry-After")).toBe("3600");
+    nothingJoined();
+
+    signIn("mgr-1");
+    world.seats = [{ userId: "mgr-1", brandId: "org-c", role: "MANAGER", orgType: "COMMUNITY" }];
+    expect((await join({ masterId: "m-open" })).status).toBe(201);
+  });
+});
+
+describe("View-as", () => {
+  it("is mutation-only, exports only POST, and the middleware 403s it", async () => {
+    expect(IMPERSONATION_ROUTE_CLASSES["app/api/org/members/[creatorId]/deals/join/route.ts"]).toBe(
+      "mutation-only (middleware-blocked)",
+    );
+    const mod = await import("@/app/api/org/members/[creatorId]/deals/join/route");
+    expect(Object.keys(mod)).toEqual(["POST"]);
+    const blocked = assertNotImpersonatingMutation(
+      new NextRequest("http://localhost/api/org/members/creator-1/deals/join?orgKind=community", {
+        method: "POST",
+        headers: { cookie: `${IMPERSONATION_COOKIE}=tok` },
+      }),
+    );
+    expect(blocked?.status).toBe(403);
+  });
+});

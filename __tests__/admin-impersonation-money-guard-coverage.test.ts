@@ -369,6 +369,12 @@ const PAY_WRITE_HELPERS: Record<string, string> = {
     "lib/campaigns/deal-write.ts — THE write path for every pay field of a creator's own UGC deal",
   applyMemberDealEdit:
     "lib/org/member-deal-edit.ts — a community coach's edit of a student's deal, pay included; calls applyCreatorDealPatch",
+  createMemberDeal:
+    "lib/org/member-deal-edit.ts — a community coach's new deal for a student, pay included; calls applyCreatorDealPatch",
+  createMemberDealWithAccounts:
+    "lib/org/member-deal-join.ts — the coach's create with pay and accounts in one request; calls createMemberDeal",
+  joinMemberDeal:
+    "lib/org/member-deal-join.ts — a community coach joins an open deal for a student with pay edits; calls finishJoinOpenCampaign",
 };
 
 describe("every route that writes deal pay through a helper calls guardAdminImpersonation()", () => {
@@ -385,6 +391,9 @@ describe("every route that writes deal pay through a helper calls guardAdminImpe
     const seen = doors.map((d) => d.door);
     expect(seen).toContain("app/api/campaigns/[id]/route.ts PATCH");
     expect(seen).toContain("app/api/org/members/[creatorId]/deals/[campaignId]/route.ts PATCH");
+    // The coach's "Add a UGC deal" popup: create with pay, and join with pay edits.
+    expect(seen).toContain("app/api/org/members/[creatorId]/deals/route.ts POST");
+    expect(seen).toContain("app/api/org/members/[creatorId]/deals/join/route.ts POST");
   });
 
   it("no pay-writing door is reachable in an admin act-as session", () => {
