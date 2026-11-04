@@ -194,7 +194,10 @@ describe("POST · the create", () => {
   });
 
   it.each([
-    ["an unknown key", { ...GOOD, paymentPerVideo: 10 }, "Unknown field: paymentPerVideo"],
+    // Pay fields are accepted since the popup (route.pay.test.ts); a field
+    // outside DEAL_EDITABLE_FIELDS still is not.
+    ["an unknown key", { ...GOOD, budgetCap: 10 }, "Unknown field: budgetCap"],
+    ["the student's private notes", { ...GOOD, notes: "x" }, "Unknown field: notes"],
     ["an ownership key", { ...GOOD, userId: "org-c" }, "Unknown field: userId"],
     ["no name", { dailyVideos: 2 }, null],
     ["a blank name", { name: "   " }, null],

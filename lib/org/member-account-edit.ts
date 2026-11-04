@@ -11,7 +11,10 @@
  *  - add an Instagram, TikTok or YouTube account by username
  *    (lib/connected-account/public-handle.ts writes the row);
  *  - assign or unassign ANY live account of the student to and from the
- *    student's coach-editable deals (lib/org/member-deal-edit.ts);
+ *    student's coach-editable deals (lib/org/member-deal-edit.ts), and put
+ *    picked accounts on a deal made or joined for the student
+ *    (lib/org/member-deal-join.ts; a tracking-only account never goes on a
+ *    brand-sponsored deal);
  *  - remove a tracking-only account (soft disconnect, history kept).
  * A coach can NEVER disconnect a logged-in account: only the student can.
  *
@@ -28,9 +31,12 @@ import { prisma } from "@/lib/prisma";
 import { normalizeHandle } from "@/lib/connected-account/handle-format";
 import {
   disconnectPublicHandleAccount,
+  refusesTrackingOnlyOnBrandDeal,
+  TRACKING_ONLY_BRAND_DEAL_MESSAGE,
   upsertPublicHandleAccount,
   type UpsertPublicHandleResult,
 } from "@/lib/connected-account/public-handle";
+import type { AccountBindError } from "@/lib/org/coach-joinable-types";
 import { isTrackingOnlyAccount, PARTNER_PROVIDER } from "@/lib/connected-account/rails";
 import {
   refuseAdminControlledCampaignWrite,
@@ -245,16 +251,7 @@ export type AssignStudentAccountResult =
 
 /**
  * Put one live account of the student on one of their coach-editable deals,
- * or take it off (`campaignId: null`). The account's CURRENT deal must be
- * coach-editable too, or the same personal deal archived: a coach never moves
- * an account off a brand deal. A Facebook Page keeps the one-Page-per-deal
- * rule the student's own attach has, checked under the same Facebook row locks
- * the student's Page switch takes. The write is compare-and-set on the
- * account's current deal.
- *
- * ponytail: the target deal is checked before the write, not locked, so an
- * archive racing the assign can leave the account on a just-archived personal
- * deal; it can be moved off again (see isCoachOwnedOrigin).
+ * or take it off (`campaignId: null`). Rules: {@link moveStudentAccount}.
  */
 export async function assignStudentAccount(args: {
   gate: ActorGate;
@@ -274,20 +271,64 @@ export async function assignStudentAccount(args: {
           : `campaignId: ${issue?.message ?? "Invalid body"}`,
     };
   }
-  const { campaignId } = parsed.data;
+  return moveStudentAccount({
+    gate,
+    creatorId,
+    accountId,
+    campaignId: parsed.data.campaignId,
+    targetWhere: coachEditableDealWhere(gate, creatorId),
+  });
+}
 
-  const account = await prisma.connectedAccount.findFirst({
+const findStudentAccount = (creatorId: string, accountId: string) =>
+  prisma.connectedAccount.findFirst({
     where: { ...studentAccountWhere(creatorId), id: accountId },
     select: STUDENT_ACCOUNT_SELECT,
   });
+
+/** The account sits on a deal a coach can't change (a brand deal, another org's program). */
+async function onLockedDeal(gate: DealGate, creatorId: string, account: AccountRow): Promise<boolean> {
+  return account.campaignId !== null && !(await isCoachOwnedOrigin(gate, creatorId, account.campaignId));
+}
+
+/**
+ * Move one live account of the student onto `campaignId` (a deal matching
+ * `targetWhere`), or off its deal (`null`). The account's CURRENT deal must be
+ * coach-editable too, or the same personal deal archived: a coach never moves
+ * an account off a brand deal. A tracking-only account never goes on a
+ * brand-sponsored deal (refusesTrackingOnlyOnBrandDeal). Both ends ask the
+ * shared bind guard. A Facebook Page keeps the one-Page-per-deal rule the
+ * student's own attach has, checked under the same Facebook row locks the
+ * student's Page switch takes. The write is compare-and-set on the account's
+ * current deal.
+ *
+ * ponytail: the target deal is checked before the write, not locked, so an
+ * archive racing the assign can leave the account on a just-archived personal
+ * deal; it can be moved off again (see isCoachOwnedOrigin).
+ */
+async function moveStudentAccount(args: {
+  gate: ActorGate;
+  creatorId: string;
+  accountId: string;
+  campaignId: string | null;
+  targetWhere: Prisma.CampaignWhereInput;
+}): Promise<AssignStudentAccountResult> {
+  const { gate, creatorId, accountId, campaignId } = args;
+
+  const account = await findStudentAccount(creatorId, accountId);
   if (!account) return { kind: "account-not-found" };
   if (account.campaignId === campaignId) return { kind: "ok", account: toStudentAccount(account) };
 
-  if (account.campaignId && !(await isCoachOwnedOrigin(gate, creatorId, account.campaignId))) {
-    return { kind: "locked", message: ACCOUNT_ON_LOCKED_DEAL };
-  }
-  if (campaignId && !(await isCoachEditableDeal(gate, creatorId, campaignId))) {
-    return { kind: "deal-not-found" };
+  if (await onLockedDeal(gate, creatorId, account)) return { kind: "locked", message: ACCOUNT_ON_LOCKED_DEAL };
+  if (campaignId) {
+    const target = await prisma.campaign.findFirst({
+      where: { ...args.targetWhere, id: campaignId },
+      select: { id: true, brandId: true, brand: { select: { orgType: true } } },
+    });
+    if (!target) return { kind: "deal-not-found" };
+    if (refusesTrackingOnlyOnBrandDeal(account, target)) {
+      return { kind: "locked", message: TRACKING_ONLY_BRAND_DEAL_MESSAGE };
+    }
   }
 
   const refusal = await refuseAdminControlledCampaignWrite([account.campaignId, campaignId], account.id);
@@ -324,11 +365,107 @@ export async function assignStudentAccount(args: {
   } else {
     count = await write(prisma);
   }
-  if (count === 0) return { kind: "conflict", message: ACCOUNT_CHANGED };
+  if (count === 0) {
+    // Lost the compare-and-set. A concurrent bind of this account to the SAME
+    // deal (a double submit) already did what was asked: say so, not "changed".
+    const now = await findStudentAccount(creatorId, accountId);
+    if (now && now.campaignId === campaignId) return { kind: "ok", account: toStudentAccount(now) };
+    return { kind: "conflict", message: ACCOUNT_CHANGED };
+  }
 
   if (campaignId) await triggerMatchIfCampaignCrossPlatform(creatorId, campaignId);
   log("assign", gate, creatorId, `account=${account.id} from=${account.campaignId ?? "none"} to=${campaignId ?? "none"}`);
   return { kind: "ok", account: toStudentAccount({ ...account, campaignId }) };
+}
+
+// ─── accounts on a new deal ─────────────────────────────────────────────────
+
+export type AccountRefusal = Exclude<AssignStudentAccountResult, { kind: "ok" } | { kind: "invalid" } | { kind: "deal-not-found" }>;
+
+/**
+ * The refusals a coach can know BEFORE the deal exists, for accounts headed to
+ * a new deal: each is a live account of the student, none sits on a deal a
+ * coach can't change, its current deal lets it go, a tracking-only account is
+ * not headed to a brand-sponsored deal (`target`: the deal it will copy, a
+ * joined master; a new personal deal has no brand), and at most one is a
+ * Facebook Page. The first refusal, or null. Nothing is written.
+ */
+export async function refuseStudentAccountsForNewDeal(args: {
+  gate: DealGate;
+  creatorId: string;
+  accountIds: readonly string[];
+  target?: { brandId: string | null; brand?: { orgType?: string | null } | null };
+}): Promise<AccountRefusal | null> {
+  const { gate, creatorId } = args;
+  let facebook: AccountRow | null = null;
+  for (const id of args.accountIds) {
+    const account = await findStudentAccount(creatorId, id);
+    if (!account) return { kind: "account-not-found" };
+    if (await onLockedDeal(gate, creatorId, account)) return { kind: "locked", message: ACCOUNT_ON_LOCKED_DEAL };
+    if (args.target && refusesTrackingOnlyOnBrandDeal(account, args.target)) {
+      return { kind: "locked", message: TRACKING_ONLY_BRAND_DEAL_MESSAGE };
+    }
+    const refusal = await refuseAdminControlledCampaignWrite([account.campaignId], account.id);
+    if (refusal) return { kind: "bind-refused", refusal };
+    if (account.platform === "FACEBOOK") {
+      if (facebook) return { kind: "conflict", message: campaignPlatformTakenMessage("FACEBOOK", facebook.username) };
+      facebook = account;
+    }
+  }
+  return null;
+}
+
+function bindErrorSentence(result: Exclude<AssignStudentAccountResult, { kind: "ok" }>): string {
+  switch (result.kind) {
+    case "account-not-found":
+      return "Account not found.";
+    case "deal-not-found":
+      return "UGC deal not found.";
+    case "invalid":
+      return result.error;
+    case "bind-refused":
+      return result.refusal.message;
+    case "locked":
+    case "conflict":
+      return result.message;
+  }
+}
+
+/**
+ * Put each picked account on a deal that was just made or joined for the
+ * student, one at a time, through {@link moveStudentAccount}: every rule of a
+ * coach's assign, both ends of the bind guard and the Facebook row locks. An
+ * account on another coach-editable deal MOVES. A refusal is reported per
+ * account and never undoes the committed deal.
+ *
+ * `targetWhere` is which deals may be the target. The default is the
+ * coach-editable set; a join passes the student's own live replica, which a
+ * brand deal's replica is not part of.
+ */
+export async function bindStudentAccountsToDeal(args: {
+  gate: ActorGate;
+  creatorId: string;
+  campaignId: string;
+  accountIds: readonly string[];
+  targetWhere?: Prisma.CampaignWhereInput;
+}): Promise<{ accounts: StudentAccount[]; bindErrors: AccountBindError[] }> {
+  const { gate, creatorId, campaignId } = args;
+  const targetWhere = args.targetWhere ?? coachEditableDealWhere(gate, creatorId);
+  const accounts: StudentAccount[] = [];
+  const bindErrors: AccountBindError[] = [];
+  for (const accountId of new Set(args.accountIds)) {
+    let result: AssignStudentAccountResult;
+    try {
+      result = await moveStudentAccount({ gate, creatorId, accountId, campaignId, targetWhere });
+    } catch (err) {
+      console.error(`[member-account-edit] bind failed account=${accountId} deal=${campaignId}:`, err);
+      bindErrors.push({ accountId, error: "This account could not be added. Try again." });
+      continue;
+    }
+    if (result.kind === "ok") accounts.push(result.account);
+    else bindErrors.push({ accountId, error: bindErrorSentence(result) });
+  }
+  return { accounts, bindErrors };
 }
 
 // ─── remove ─────────────────────────────────────────────────────────────────

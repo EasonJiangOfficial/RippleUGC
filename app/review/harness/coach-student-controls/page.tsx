@@ -5,16 +5,23 @@ import { HARNESS_STATES, type HarnessState } from "./states";
 
 /**
  * Visual-verification harness for a coach's controls on a student's page: the
- * REAL CreatorIdentityBlock, CreatorDealEditor, AddDealSheet,
+ * REAL CreatorIdentityBlock, CreatorDealEditor, AddDealPanel,
  * ArchivedDealsSheet and CreatorAccountsPanel over an in-memory fake of the
- * K3 routes. `?state=` picks what is open:
+ * K3 routes and the coach join routes. `?state=` picks what is open:
  *
  *   chips          deal chips (one with no account), tracking-only chips
  *   editor         the deal editor slideout
  *   editor-revenue the editor with Revenue Tracking open for editing
  *   conflict       a save answered 409, reloaded with the newer version
- *   add-deal       the Add UGC deal sheet, a name typed
- *   cap            the sheet refused by the student's plan cap
+ *   join-list      Add a UGC deal: the Join tab's open deals
+ *   join-sponsored a brand-sponsored deal picked: its terms, read-only
+ *   join-open      a not-sponsored deal picked: editable, prefilled
+ *   join-empty     no open deals to join
+ *   accounts-brand-disabled  the Accounts section of a brand-sponsored join
+ *   bind-errors    joined, but one picked account did not move
+ *   add-deal       Create your own, a name typed
+ *   create-full    Create your own, every section filled in
+ *   cap            Create refused by the student's plan cap
  *   accounts       the Accounts panel: login + tracking-only rows
  *   handle-error   Add by username with an invalid username
  *   handle-warning Add by username answered with "couldn't find" (link pasted)

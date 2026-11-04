@@ -1,18 +1,26 @@
 /**
  * POST /api/org/members/[creatorId]/deals?orgKind=community
- *   Body (strict) { name, description?, color?, defaultHashtags?, dailyVideos? }.
- *   201 { deal: { id, updatedAt, ...DealEditableValues } }.
+ *   Body (strict) { name, description?, color?, defaultHashtags?, dailyVideos?,
+ *   ...every pay field the student edits (DEAL_EDITABLE_FIELDS), accountIds? }.
+ *   201 { deal: { id, updatedAt, ...DealEditableValues }, bindErrors, payError? }.
  *
- * A community coach adds a personal UGC deal FOR a student: the student owns
- * it and the student's plan cap applies. Rules: lib/org/member-deal-edit.ts.
+ * A community coach adds a personal UGC deal FOR a student, with its pay and
+ * accounts, in one request ("Create your own" in the Add a UGC deal popup).
+ * The student owns it and the student's plan cap applies. Rules:
+ * lib/org/member-deal-join.ts and lib/org/member-deal-edit.ts.
  *
  * Order, every refusal before any write:
  *  1. `requireOrgMemberGate`: 400 orgKind, 401 no session, 403 staff seat /
  *     wrong org kind / the student themself / not a member;
  *  2. `guardAdminImpersonation`: an admin "Log in as" session is 403;
  *  3. a brand gate is 403: the brand twin stays read-only;
- *  4. 30 creates per coach per hour, else 429;
- *  5. 400 bad body, 409 name taken, 403 { code: "DEAL_CAP" } at the student's cap.
+ *  4. 30 creates or joins per coach per hour, else 429;
+ *  5. 400 bad body or pay; a picked account: 404 not the student's, 403 on a
+ *     deal the coach can't change (or held by the bind guard), 409 a second
+ *     Facebook Page;
+ *  6. 409 name taken, 403 { code: "DEAL_CAP" } at the student's cap.
+ * An account that fails to bind after the create is in `bindErrors`; the deal
+ * stays.
  *
  * No GET handler; under "View as" the middleware 403s this POST. Silent.
  */
@@ -20,11 +28,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireOrgMemberGate } from "@/lib/org/post-detail";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { checkRateLimit } from "@/lib/rate-limit";
-import {
-  COACH_WRITE_RATE_LIMIT,
-  createMemberDeal,
-  DEAL_NAME_TAKEN_MESSAGE,
-} from "@/lib/org/member-deal-edit";
+import { COACH_WRITE_RATE_LIMIT, DEAL_NAME_TAKEN_MESSAGE } from "@/lib/org/member-deal-edit";
+import { accountRefusalResponse, createMemberDealWithAccounts } from "@/lib/org/member-deal-join";
 import { COACH_DEAL_RATE_LIMITED, DEAL_CAP_CODE } from "@/lib/org/coach-deal-copy";
 
 export async function POST(
@@ -51,12 +56,25 @@ export async function POST(
     );
   }
 
-  const result = await createMemberDeal({ gate, creatorId, body: await req.json().catch(() => null) });
+  const result = await createMemberDealWithAccounts({
+    gate,
+    creatorId,
+    body: await req.json().catch(() => null),
+  });
   switch (result.kind) {
     case "ok":
-      return NextResponse.json({ deal: result.deal }, { status: 201 });
+      return NextResponse.json(
+        {
+          deal: result.deal,
+          bindErrors: result.bindErrors,
+          ...(result.payError ? { payError: result.payError } : {}),
+        },
+        { status: 201 },
+      );
     case "invalid":
       return NextResponse.json({ error: result.error }, { status: 400 });
+    case "account-refused":
+      return accountRefusalResponse(result.refusal);
     case "name-taken":
       return NextResponse.json({ error: DEAL_NAME_TAKEN_MESSAGE }, { status: 409 });
     case "cap":
