@@ -28,25 +28,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireOrgMemberGate } from "@/lib/org/post-detail";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { checkRateLimit } from "@/lib/rate-limit";
-import { adminControlledCampaignWriteResponse } from "@/lib/connected-account/campaign-bind-guard";
 import { COACH_WRITE_RATE_LIMIT, DEAL_NAME_TAKEN_MESSAGE } from "@/lib/org/member-deal-edit";
-import { createMemberDealWithAccounts } from "@/lib/org/member-deal-join";
-import type { AccountRefusal } from "@/lib/org/member-account-edit";
+import { accountRefusalResponse, createMemberDealWithAccounts } from "@/lib/org/member-deal-join";
 import { COACH_DEAL_RATE_LIMITED, DEAL_CAP_CODE } from "@/lib/org/coach-deal-copy";
-
-/** The coach assign route's statuses and sentences, for a picked account. */
-function accountRefusalResponse(refusal: AccountRefusal): NextResponse {
-  switch (refusal.kind) {
-    case "account-not-found":
-      return NextResponse.json({ error: "Account not found" }, { status: 404 });
-    case "locked":
-      return NextResponse.json({ error: refusal.message }, { status: 403 });
-    case "bind-refused":
-      return adminControlledCampaignWriteResponse(refusal.refusal);
-    case "conflict":
-      return NextResponse.json({ error: refusal.message }, { status: 409 });
-  }
-}
 
 export async function POST(
   req: NextRequest,

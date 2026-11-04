@@ -272,7 +272,7 @@ describe("POST join · the join runs for the STUDENT", () => {
     signIn("org-c", "BRAND");
     const res = await join({ masterId });
     expect(res.status).toBe(404);
-    expect((await res.json()).error).toBe("UGC deal not found");
+    expect((await res.json()).error).toBe("This UGC deal is no longer open.");
     nothingJoined();
   });
 
@@ -398,15 +398,126 @@ describe("POST join · a retry after a half-finished join", () => {
   });
 });
 
+describe("POST join · a retry binds only on a deal the coach could have joined", () => {
+  it.each([
+    ["another community's program", "m-comm"],
+    ["a master that is not open", "m-closed"],
+  ])("a replica of %s the student holds -> 404, no account moves", async (_l, masterId) => {
+    signIn("org-c", "BRAND");
+    world.deals.push(fakeDeal({ id: "r-held", name: "Held", masterCampaignId: masterId, paymentPerVideo: 99 }));
+    const res = await join({ masterId, accountIds: ["acc-login", "acc-on-own"] });
+    expect(res.status).toBe(404);
+    expect(acc("acc-login").campaignId).toBeNull();
+    expect(acc("acc-on-own").campaignId).toBe("d-own");
+  });
+
+  it("the student's own brand replica of a master closed since: 404, nothing moves onto the brand deal", async () => {
+    signIn("org-c", "BRAND");
+    world.deals.find((d) => d.id === "m-brand")!.isJoinable = false;
+    world.deals.push(fakeDeal({ id: "r-brand-self", name: "Acme Glow", brandId: "org-b", masterCampaignId: "m-brand" }));
+    const res = await join({ masterId: "m-brand", accountIds: ["acc-login", "acc-on-own"] });
+    expect(res.status).toBe(404);
+    expect(acc("acc-login").campaignId).toBeNull();
+    expect(acc("acc-on-own").campaignId).toBe("d-own");
+  });
+
+  it("a held brand deal with edits -> 400 'The brand sets this UGC deal's terms.', nothing moves", async () => {
+    signIn("org-c", "BRAND");
+    expect((await join({ masterId: "m-brand" })).status).toBe(201);
+    const res = await join({ masterId: "m-brand", edits: { name: "X" }, accountIds: ["acc-login"] });
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe("The brand sets this UGC deal's terms.");
+    expect(acc("acc-login").campaignId).toBeNull();
+  });
+
+  it("a retry with OTHER edits is not a retry: 409, the replica keeps its terms, no account moves", async () => {
+    signIn("org-c", "BRAND");
+    expect((await join({ masterId: "m-open", edits: { paymentPerVideo: 15 } })).status).toBe(201);
+    const res = await join({ masterId: "m-open", edits: { paymentPerVideo: 999 }, accountIds: ["acc-login"] });
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toBe("Maya is already on this UGC deal.");
+    expect(replicasOf("m-open")[0].paymentPerVideo).toBe(15);
+    expect(acc("acc-login").campaignId).toBeNull();
+  });
+
+  it("a retry with the SAME edits binds", async () => {
+    signIn("org-c", "BRAND");
+    const edits = { name: "Lift Off (Maya)", paymentPerVideo: 15, viewBonuses: [{ views: 1000, bonus: 5 }] };
+    expect((await join({ masterId: "m-open", edits })).status).toBe(201);
+    const res = await join({ masterId: "m-open", edits, accountIds: ["acc-login"] });
+    expect(res.status).toBe(201);
+    expect(acc("acc-login").campaignId).toBe(replicasOf("m-open")[0].id);
+  });
+
+  it("two joins at once with other edits: one 201, one 409, the first one's terms", async () => {
+    signIn("org-c", "BRAND");
+    const [a, b] = await Promise.all([
+      join({ masterId: "m-open", edits: { name: "A1" }, accountIds: ["acc-login"] }),
+      join({ masterId: "m-open", edits: { name: "B1" }, accountIds: ["acc-on-own"] }),
+    ]);
+    expect([a.status, b.status].sort()).toEqual([201, 409]);
+    expect(replicasOf("m-open")).toHaveLength(1);
+    const won = a.status === 201 ? { name: "A1", acc: "acc-login" } : { name: "B1", acc: "acc-on-own" };
+    expect(replicasOf("m-open")[0].name).toBe(won.name);
+    expect(acc(won.acc).campaignId).toBe(replicasOf("m-open")[0].id);
+  });
+
+  it("two joins at once with the same accounts: both 201, no false 'changed' bind error", async () => {
+    signIn("org-c", "BRAND");
+    const [a, b] = await Promise.all([
+      join({ masterId: "m-open", accountIds: ["acc-login", "acc-on-own"] }),
+      join({ masterId: "m-open", accountIds: ["acc-login", "acc-on-own"] }),
+    ]);
+    expect([a.status, b.status]).toEqual([201, 201]);
+    expect((await a.json()).bindErrors).toEqual([]);
+    expect((await b.json()).bindErrors).toEqual([]);
+    const [replica] = replicasOf("m-open");
+    expect(replicasOf("m-open")).toHaveLength(1);
+    expect(acc("acc-login").campaignId).toBe(replica.id);
+    expect(acc("acc-on-own").campaignId).toBe(replica.id);
+  });
+});
+
+describe("POST join · a same-name deal made after the check", () => {
+  it("the in-transaction link refusal holds: 409, their deal is not re-pointed", async () => {
+    signIn("org-c", "BRAND");
+    Object.assign(world.deals.find((d) => d.id === "d-own")!, { name: "Lift Off", paymentPerVideo: 99 });
+    // The held and same-name checks miss it, as if it was made just after them.
+    mockPrisma.campaign.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce(null);
+    const res = await join({ masterId: "m-open" });
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toBe("Maya already has a UGC deal with this name. Rename theirs first, then join.");
+    expect(world.deals.find((d) => d.id === "d-own")).toMatchObject({ paymentPerVideo: 99, masterCampaignId: null });
+    expect(replicasOf("m-open")).toHaveLength(0);
+  });
+
+  it("a unique-name violation at the insert is 409, not 500", async () => {
+    signIn("org-c", "BRAND");
+    mockPrisma.campaign.create.mockRejectedValueOnce(Object.assign(new Error("Unique constraint"), { code: "P2002" }));
+    const res = await join({ masterId: "m-open" });
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toBe("Maya already has a UGC deal with this name. Rename theirs first, then join.");
+  });
+});
+
 describe("POST join · accounts", () => {
-  it("a brand deal: the login account binds; the tracking-only one is refused per account; the join stays", async () => {
+  it("a brand deal: a tracking-only account is refused BEFORE the join: 403, nothing joined", async () => {
     signIn("org-c", "BRAND");
     const res = await join({ masterId: "m-brand", accountIds: ["acc-login", "acc-track"] });
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toBe(TRACKING_ONLY_BRAND_DEAL_MESSAGE);
+    expect(acc("acc-login").campaignId).toBeNull();
+    expect(acc("acc-track").campaignId).toBeNull();
+    nothingJoined();
+  });
+
+  it("a brand deal: the login account binds", async () => {
+    signIn("org-c", "BRAND");
+    const res = await join({ masterId: "m-brand", accountIds: ["acc-login"] });
     expect(res.status).toBe(201);
     const { deal, bindErrors } = await res.json();
-    expect(bindErrors).toEqual([{ accountId: "acc-track", error: TRACKING_ONLY_BRAND_DEAL_MESSAGE }]);
+    expect(bindErrors).toEqual([]);
     expect(acc("acc-login").campaignId).toBe(deal.id);
-    expect(acc("acc-track").campaignId).toBeNull();
     expect(replicasOf("m-brand")).toHaveLength(1);
   });
 
@@ -426,19 +537,18 @@ describe("POST join · accounts", () => {
     expect(acc("acc-on-own").campaignId).toBe(deal.id);
   });
 
-  it("an account on a brand deal, another student's account and an unknown id are refused per account", async () => {
+  it.each([
+    ["an account on a brand deal", "acc-on-brand", 403, ACCOUNT_ON_LOCKED_DEAL],
+    ["another student's account", "acc-sam", 404, "Account not found"],
+    ["an unknown id", "acc-nope", 404, "Account not found"],
+  ])("%s is refused BEFORE the join, as the create does: nothing joined", async (_l, accountId, status, error) => {
     signIn("org-c", "BRAND");
-    const res = await join({ masterId: "m-open", accountIds: ["acc-on-brand", "acc-sam", "acc-nope"] });
-    expect(res.status).toBe(201);
-    const { bindErrors } = await res.json();
-    expect(bindErrors).toEqual([
-      { accountId: "acc-on-brand", error: ACCOUNT_ON_LOCKED_DEAL },
-      { accountId: "acc-sam", error: "Account not found." },
-      { accountId: "acc-nope", error: "Account not found." },
-    ]);
+    const res = await join({ masterId: "m-open", accountIds: ["acc-login", accountId] });
+    expect(res.status).toBe(status);
+    expect((await res.json()).error).toBe(error);
+    expect(acc("acc-login").campaignId).toBeNull();
     expect(acc("acc-on-brand").campaignId).toBe("d-sponsored");
-    expect(acc("acc-sam").campaignId).toBeNull();
-    expect(replicasOf("m-open")).toHaveLength(1);
+    nothingJoined();
   });
 
   it("a bind that throws is reported, and the join stays", async () => {

@@ -14,12 +14,15 @@
  * A coach never LINKS: if the student already has an active deal with the name
  * the replica would take, the join is refused ("rename theirs first") before the
  * creator's link branch can re-point it. A retry of a join whose replica already
- * committed binds the picked accounts (idempotent), as the creator route does.
+ * committed binds the picked accounts (idempotent), as the creator route does,
+ * but only on a deal still on the student's open list (held deals kept) and
+ * only when the replica already carries the edits asked for.
  *
  * CREATE ({@link createMemberDealWithAccounts}): createMemberDeal
  * (lib/org/member-deal-edit.ts) with the pay and accounts in the same request.
- * The account refusals a coach can know before the deal exists are answered
- * first, so a refused account makes no deal.
+ *
+ * Both answer the account refusals a coach can know before the deal exists
+ * first, so a refused account makes no deal and no replica.
  *
  * ACCOUNTS: both put the picked accounts on the new deal through the coach's
  * own assign rules (lib/org/member-account-edit.ts bindStudentAccountsToDeal).
@@ -28,6 +31,8 @@
  *
  * SILENT (owner, 2026-10-29): no bell, email or Discord. One console.info line.
  */
+import { isDeepStrictEqual } from "node:util";
+import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { finishJoinOpenCampaign } from "@/lib/campaign/finish-join-campaign";
@@ -54,11 +59,27 @@ import {
   type AccountRefusal,
 } from "@/lib/org/member-account-edit";
 import type { AccountBindError, JoinableDeal } from "@/lib/org/coach-joinable-types";
+import { adminControlledCampaignWriteResponse } from "@/lib/connected-account/campaign-bind-guard";
 
 type ActorGate = DealGate & { userId: string };
 
 export const BRAND_SETS_TERMS_MESSAGE = "The brand sets this UGC deal's terms.";
-export const UGC_DEAL_NOT_FOUND = "UGC deal not found";
+/** The join's 404: the deal is not on the student's open list (closed, gone, or never theirs to join). */
+export const UGC_DEAL_NOT_OPEN = "This UGC deal is no longer open.";
+
+/** The coach assign route's statuses and sentences, for a picked account (create and join). */
+export function accountRefusalResponse(refusal: AccountRefusal): NextResponse {
+  switch (refusal.kind) {
+    case "account-not-found":
+      return NextResponse.json({ error: "Account not found" }, { status: 404 });
+    case "locked":
+      return NextResponse.json({ error: refusal.message }, { status: 403 });
+    case "bind-refused":
+      return adminControlledCampaignWriteResponse(refusal.refusal);
+    case "conflict":
+      return NextResponse.json({ error: refusal.message }, { status: 409 });
+  }
+}
 
 /**
  * The open deals this student can join, for the coach's picker. Only a
@@ -120,7 +141,8 @@ export type MemberDealJoinResult =
   | { kind: "not-found" }
   | { kind: "already-joined"; message: string }
   | { kind: "name-taken"; message: string }
-  | { kind: "refused"; message: string };
+  | { kind: "refused"; message: string }
+  | { kind: "account-refused"; refusal: AccountRefusal };
 
 /**
  * Join one open deal FOR the student (module doc). Every refusal before the
@@ -138,24 +160,25 @@ export async function joinMemberDeal(args: {
   const { masterId, accountIds } = parsed.data;
   const edits = parsed.data.edits ?? {};
 
-  const [master] = await listJoinableDeals(creatorId, { onlyId: masterId });
-  if (!master) {
-    // Off the list because the student already holds it: say so, not 404. A
-    // retry that picks accounts still binds them: the first attempt may have
-    // died after the replica committed (the join's post-commit steps can throw).
-    const held = await prisma.campaign.findFirst({
-      where: { userId: creatorId, masterCampaignId: masterId, archivedAt: null },
-      select: { ...COACH_DEAL_SELECT, brandId: true, brand: { select: { orgType: true } } },
-    });
-    if (!held) return { kind: "not-found" };
-    if (accountIds.length === 0) return { kind: "already-joined", message: await alreadyJoined(creatorId) };
-    return answerJoin({ gate, creatorId, masterId, replica: held, sponsored: isBrandSponsoredCampaign(held), accountIds, status: "already-joined" });
-  }
+  // The student's open list, held deals kept: a deal they could never join (a
+  // community, a closed or archived master) is 404 even if they hold a replica
+  // of it, so a retry below can only bind on a deal a coach could have joined.
+  const [master] = await listJoinableDeals(creatorId, { onlyId: masterId, includeHeld: true });
+  if (!master) return { kind: "not-found" };
 
   const sponsored = isBrandSponsoredCampaign(master);
   if (sponsored && Object.values(edits).some((v) => v !== undefined)) {
     return { kind: "invalid", error: BRAND_SETS_TERMS_MESSAGE };
   }
+
+  // Already held. A retry that picks accounts still binds them: the first
+  // attempt may have died after the replica committed (the join's post-commit
+  // steps can throw).
+  const held = await prisma.campaign.findFirst({
+    where: { userId: creatorId, masterCampaignId: master.id, isMaster: false, archivedAt: null },
+    select: COACH_DEAL_SELECT,
+  });
+  if (held) return retryJoin({ gate, creatorId, masterId: master.id, replica: held, sponsored, accountIds, edits });
 
   // The creator's join LINKS a same-name deal of the student's (re-points it
   // onto the master, overwrites its pay, keeps every account on it) instead of
@@ -174,7 +197,23 @@ export async function joinMemberDeal(args: {
   });
   if (clash) return { kind: "name-taken", message: await nameTaken(creatorId) };
 
-  const joined = await finishJoinOpenCampaign({ creatorId, masterCampaignId: master.id, edits, refuseLink: true });
+  // The account refusals a coach can know before the join, as the create does:
+  // a refused account makes no replica (a join is the harder write to undo).
+  const refusal = await refuseStudentAccountsForNewDeal({ gate, creatorId, accountIds, target: master });
+  if (refusal) return { kind: "account-refused", refusal };
+
+  let joined: Awaited<ReturnType<typeof finishJoinOpenCampaign>>;
+  try {
+    joined = await finishJoinOpenCampaign({ creatorId, masterCampaignId: master.id, edits, refuseLink: true });
+  } catch (err) {
+    // A same-name deal made between the check above and the insert (the
+    // create takes a different lock than the join): the partial unique refuses
+    // it and the transaction rolls back. Say so, not 500.
+    if ((err as { code?: string } | null)?.code === "P2002") {
+      return { kind: "name-taken", message: await nameTaken(creatorId) };
+    }
+    throw err;
+  }
   if (!joined.ok) {
     switch (joined.code) {
       case "MASTER_NOT_FOUND":
@@ -191,8 +230,9 @@ export async function joinMemberDeal(args: {
         return { kind: "refused", message: `${await studentName(creatorId)} can't join this UGC deal.` };
     }
   }
-  if (joined.status === "already-joined" && accountIds.length === 0) {
-    return { kind: "already-joined", message: await alreadyJoined(creatorId) };
+  // A concurrent join committed first (the in-transaction prior-replica check).
+  if (joined.status === "already-joined") {
+    return retryJoin({ gate, creatorId, masterId: master.id, replica: joined.campaign, sponsored, accountIds, edits });
   }
   // refuseLink makes the join itself answer NAME_CONFLICT for a same-name row
   // that appears after the check above, so "linked" cannot happen here; kept
@@ -203,6 +243,38 @@ export async function joinMemberDeal(args: {
     );
   }
   return answerJoin({ gate, creatorId, masterId: master.id, replica: joined.campaign, sponsored, accountIds, status: joined.status });
+}
+
+/**
+ * The student already holds this deal. Binding the picked accounts is the only
+ * thing left to do, and only when the replica already carries every edit asked
+ * for (a true retry). Otherwise it is a second join with other terms, and 409
+ * says the deal is already theirs instead of a success that dropped the edits.
+ */
+async function retryJoin(args: {
+  gate: ActorGate;
+  creatorId: string;
+  masterId: string;
+  replica: CoachDealRow;
+  sponsored: boolean;
+  accountIds: string[];
+  edits: Record<string, unknown>;
+}): Promise<MemberDealJoinResult> {
+  const { replica, accountIds, edits } = args;
+  if (accountIds.length === 0 || !carriesEdits(edits, replica)) {
+    return { kind: "already-joined", message: await alreadyJoined(args.creatorId) };
+  }
+  return answerJoin({ ...args, status: "already-joined" });
+}
+
+/** [] and null are the same empty tier list on a deal row. */
+const emptyAsNull = (v: unknown) => (Array.isArray(v) && v.length === 0 ? null : v);
+
+function carriesEdits(edits: Record<string, unknown>, replica: CoachDealRow): boolean {
+  const have = toDealTerms(replica) as unknown as Record<string, unknown>;
+  return Object.entries(edits).every(
+    ([k, v]) => v === undefined || isDeepStrictEqual(emptyAsNull(v), emptyAsNull(have[k])),
+  );
 }
 
 /** Bind the picked accounts to the student's replica, then shape the answer. */

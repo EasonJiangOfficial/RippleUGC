@@ -475,7 +475,7 @@ export function CreatorIdentityBlock({
 
       {coach && editor && editorDeal && (
         <CreatorDealEditor
-          key={editor.key}
+          key={`editor-${editor.key}`}
           creatorId={creatorId}
           deal={editorDeal}
           open={editor.open}
@@ -491,7 +491,7 @@ export function CreatorIdentityBlock({
 
       {coach && adder && (
         <AddDealPanel
-          key={adder.key}
+          key={`adder-${adder.key}`}
           creatorId={creatorId}
           firstName={firstName}
           open={adder.open}

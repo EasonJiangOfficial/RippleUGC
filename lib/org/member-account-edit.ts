@@ -365,7 +365,13 @@ async function moveStudentAccount(args: {
   } else {
     count = await write(prisma);
   }
-  if (count === 0) return { kind: "conflict", message: ACCOUNT_CHANGED };
+  if (count === 0) {
+    // Lost the compare-and-set. A concurrent bind of this account to the SAME
+    // deal (a double submit) already did what was asked: say so, not "changed".
+    const now = await findStudentAccount(creatorId, accountId);
+    if (now && now.campaignId === campaignId) return { kind: "ok", account: toStudentAccount(now) };
+    return { kind: "conflict", message: ACCOUNT_CHANGED };
+  }
 
   if (campaignId) await triggerMatchIfCampaignCrossPlatform(creatorId, campaignId);
   log("assign", gate, creatorId, `account=${account.id} from=${account.campaignId ?? "none"} to=${campaignId ?? "none"}`);
@@ -378,14 +384,17 @@ export type AccountRefusal = Exclude<AssignStudentAccountResult, { kind: "ok" } 
 
 /**
  * The refusals a coach can know BEFORE the deal exists, for accounts headed to
- * a new personal deal: each is a live account of the student, none sits on a
- * deal a coach can't change, its current deal lets it go, and at most one is a
+ * a new deal: each is a live account of the student, none sits on a deal a
+ * coach can't change, its current deal lets it go, a tracking-only account is
+ * not headed to a brand-sponsored deal (`target`: the deal it will copy, a
+ * joined master; a new personal deal has no brand), and at most one is a
  * Facebook Page. The first refusal, or null. Nothing is written.
  */
 export async function refuseStudentAccountsForNewDeal(args: {
   gate: DealGate;
   creatorId: string;
   accountIds: readonly string[];
+  target?: { brandId: string | null; brand?: { orgType?: string | null } | null };
 }): Promise<AccountRefusal | null> {
   const { gate, creatorId } = args;
   let facebook: AccountRow | null = null;
@@ -393,6 +402,9 @@ export async function refuseStudentAccountsForNewDeal(args: {
     const account = await findStudentAccount(creatorId, id);
     if (!account) return { kind: "account-not-found" };
     if (await onLockedDeal(gate, creatorId, account)) return { kind: "locked", message: ACCOUNT_ON_LOCKED_DEAL };
+    if (args.target && refusesTrackingOnlyOnBrandDeal(account, args.target)) {
+      return { kind: "locked", message: TRACKING_ONLY_BRAND_DEAL_MESSAGE };
+    }
     const refusal = await refuseAdminControlledCampaignWrite([account.campaignId], account.id);
     if (refusal) return { kind: "bind-refused", refusal };
     if (account.platform === "FACEBOOK") {

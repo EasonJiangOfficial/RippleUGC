@@ -14,7 +14,8 @@
  *     coach can edit; accounts the server did not move are listed
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, within, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, screen, within, fireEvent, waitFor } from "@testing-library/react";
+import { PREVIEW_LOAD_TIMEOUT_MS } from "@/components/campaigns/wizard/join-wizard-core";
 import { DEFAULT_COLOR } from "@/components/ui/ColorPicker";
 import { DEAL_EDITABLE_FIELDS } from "@/lib/campaigns/deal-fields";
 import type { JoinableDeal, StudentAccount } from "@/components/org/coach-api";
@@ -214,6 +215,9 @@ describe("one slideout, the creator's two tabs", () => {
     expect(rows[0]).toHaveTextContent("$30/video · min 1K views");
     expect(rows[1]).toHaveTextContent("$1.5 per 1K views · cap 500K");
     expect(rows[2]).toHaveTextContent("No base pay set");
+    // The creator's card shows the view bonuses in the list too.
+    expect(rows[0]).toHaveTextContent("Bonuses: 50K → +$20 · 250K → +$75");
+    expect(rows[1]).not.toHaveTextContent("Bonuses");
 
     const search = within(tab).getByRole("searchbox", { name: "Search open UGC deals" });
     fireEvent.change(search, { target: { value: "beauty" } });
@@ -251,6 +255,42 @@ describe("one slideout, the creator's two tabs", () => {
   });
 });
 
+describe("the open list never hangs, and a prefill over the hashtag limit can be trimmed", () => {
+  it("a list request that never answers ends in the error card with Retry", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      installFetch((c) => (c.url === JOINABLE_URL ? (new Promise<Response>(() => {}) as unknown as Response) : undefined));
+      render(<CreatorIdentityBlock {...props()} />);
+      const dialog = await openPanel();
+      const tab = within(dialog).getByRole("tabpanel", { name: "Join a UGC deal" });
+      expect(within(tab).getByText("Loading open UGC deals…")).toBeInTheDocument();
+      await act(async () => {
+        vi.advanceTimersByTime(PREVIEW_LOAD_TIMEOUT_MS);
+      });
+      expect(within(tab).getByText("Couldn't load open UGC deals.")).toBeInTheDocument();
+      expect(within(tab).getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a master with more than 5 hashtags: removing one is allowed, adding one is not", async () => {
+    const many = joinable({ id: "m-many", name: "Many Tags", defaultHashtags: "#aa #bb #cc #dd #ee #ff" });
+    installFetch(undefined, [many]);
+    render(<CreatorIdentityBlock {...props()} />);
+    const tab = await joinTab(await openPanel());
+    pick(tab, "Many Tags");
+    const input = within(tab).getByLabelText("Hashtags & @mentions");
+    fireEvent.change(input, { target: { value: "#aa #bb #cc #dd #ee #ff #gg" } });
+    expect(input).toHaveValue("#aa #bb #cc #dd #ee #ff");
+    // One character at a time: still six tags, but not more than before.
+    fireEvent.change(input, { target: { value: "#aa #bb #cc #dd #ee #f" } });
+    expect(input).toHaveValue("#aa #bb #cc #dd #ee #f");
+    fireEvent.change(input, { target: { value: "#aa #bb #cc #dd #ee" } });
+    expect(input).toHaveValue("#aa #bb #cc #dd #ee");
+  });
+});
+
 describe("joining a brand-sponsored deal", () => {
   it("shows the brand's terms read-only and sends no edits", async () => {
     const { writes } = installFetch((c) =>
@@ -264,9 +304,16 @@ describe("joining a brand-sponsored deal", () => {
 
     const terms = within(tab).getByTestId("sponsored-terms");
     expect(terms).toHaveTextContent("The brand sets these terms.");
-    expect(terms).toHaveTextContent("$30/video · min 1K views");
-    expect(terms).toHaveTextContent("50K → +$20 · 250K → +$75");
     expect(terms).toHaveTextContent("#lumiskin #ad");
+    // The whole pay structure, read-only, once: not on the picked row as well.
+    const pay = within(tab).getByTestId("sponsored-pay");
+    expect(pay).toHaveTextContent("$30.00 / video · from 1,000 views");
+    expect(pay).toHaveTextContent("50K");
+    expect(within(pay).queryAllByRole("textbox")).toHaveLength(0);
+    expect(within(pay).queryAllByRole("spinbutton")).toHaveLength(0);
+    const row = within(tab).getByTestId("joinable-picked");
+    expect(row).not.toHaveTextContent("$30");
+    expect(row).not.toHaveTextContent("50K");
     expect(within(terms).getByText("Posts per day").nextSibling).toHaveTextContent("2");
     // Nothing to edit: no name, no pay form, no inputs in the terms.
     expect(within(tab).queryByLabelText("Name")).toBeNull();
@@ -307,6 +354,55 @@ describe("joining a brand-sponsored deal", () => {
     fireEvent.click(within(tab).getByRole("button", { name: "Join for Maya" }));
     await waitFor(() => expect(writes()).toHaveLength(1));
     expect(writes()[0].body).toEqual({ masterId: "m-glow", accountIds: ["a-ig"] });
+  });
+
+  it("a retainer and tiered CPM the brand pays are shown, not 'No base pay set'", async () => {
+    const tiered = joinable({
+      id: "m-tier",
+      name: "Tiered Brand",
+      brandSponsored: true,
+      cpmTiers: [{ views: 1000, ratePerUnit: 2 }],
+      retainerEnabled: true,
+      retainerAmount: 500,
+    });
+    installFetch(undefined, [tiered]);
+    render(<CreatorIdentityBlock {...props()} />);
+    const tab = await joinTab(await openPanel());
+    pick(tab, "Tiered Brand");
+    const pay = within(tab).getByTestId("sponsored-pay");
+    expect(pay).toHaveTextContent("$500.00");
+    expect(pay).toHaveTextContent(/CPM/);
+  });
+
+  it("an account picked while usable but no longer usable at send is dropped", async () => {
+    const { writes } = installFetch((c) =>
+      c.url === JOIN_URL
+        ? json({ deal: { id: "r-glow", name: "Glow Serum Launch", brandSponsored: true, updatedAt: V2 } }, 201)
+        : undefined,
+    );
+    const free: StudentAccount = { id: "a-new", platform: "INSTAGRAM", username: "maya.new", kind: "LOGIN", campaignId: null };
+    const { rerender } = render(<CreatorIdentityBlock {...props({ studentAccounts: [...ACCOUNTS, free] })} />);
+    const tab = await joinTab(await openPanel());
+    pick(tab, "Glow Serum Launch");
+    fireEvent.click(within(tab).getByRole("checkbox", { name: /@maya\.chen/ }));
+    fireEvent.click(within(tab).getByRole("checkbox", { name: /@maya\.new/ }));
+    // A refetch: the new account is now tracking-only (re-added by handle).
+    rerender(<CreatorIdentityBlock {...props({ studentAccounts: [...ACCOUNTS, { ...free, kind: "TRACKING" }] })} />);
+    fireEvent.click(within(tab).getByRole("button", { name: "Join for Maya" }));
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0].body).toEqual({ masterId: "m-glow", accountIds: ["a-ig"] });
+  });
+
+  it("a tracking-only account on another deal still says which one", async () => {
+    installFetch();
+    const onDeal: StudentAccount = { ...ACCOUNTS[1], campaignId: "d1" };
+    render(<CreatorIdentityBlock {...props({ studentAccounts: [ACCOUNTS[0], onDeal, ACCOUNTS[2]] })} />);
+    const tab = await joinTab(await openPanel());
+    pick(tab, "Glow Serum Launch");
+    const accounts = within(tab).getByTestId("add-deal-accounts");
+    const row = within(accounts).getByRole("checkbox", { name: /@maya\.clips/ }).closest("li")!;
+    expect(row).toHaveAttribute("data-state", "tracking-blocked");
+    expect(row).toHaveTextContent("On Spring Push");
   });
 
   it("success: no editor (a brand's deal), the panel closes and the new chip is selected", async () => {
@@ -462,6 +558,8 @@ describe("joining a deal that is not sponsored", () => {
 
     const result = await within(dialog).findByTestId("add-deal-bind-errors");
     expect(result).toHaveTextContent("Campus Creators is joined.");
+    // A partial add says so in the panel; no success toast beside it.
+    expect(toast.success).not.toHaveBeenCalled();
     expect(result).toHaveTextContent("@maya.chen: This account changed since you opened it.");
     // The deal exists: the page refetches now, before Done.
     expect(onDealsChanged).toHaveBeenCalledTimes(1);
@@ -486,6 +584,7 @@ describe("Create your own", () => {
 
     const add = within(tab).getByRole("button", { name: "Add UGC deal" });
     expect(add).toBeDisabled();
+    const consoleError = vi.spyOn(console, "error");
     fireEvent.change(within(tab).getByLabelText("Name"), { target: { value: " Back to School " } });
     fireEvent.click(within(tab).getByRole("button", { name: "More posts per day" }));
     fireEvent.change(within(tab).getByLabelText("Hashtags & @mentions"), { target: { value: "#bts" } });
@@ -522,6 +621,9 @@ describe("Create your own", () => {
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add a UGC deal for Maya" })).toBeNull());
     expect(onDealsChanged).toHaveBeenCalledTimes(1);
     expect(toast.success).toHaveBeenCalledWith("UGC deal added");
+    // The editor and the add panel are siblings: their keys never collide.
+    expect(consoleError.mock.calls.flat().join(" ")).not.toMatch(/same key/);
+    consoleError.mockRestore();
     // The reload brings the new deal: its chip is the editable one, selected.
     rerender(<CreatorIdentityBlock {...props({ onDealsChanged, dealTerms: [SPRING, created] })} />);
     const chip = screen.getByRole("button", { name: "Edit Back to School" });

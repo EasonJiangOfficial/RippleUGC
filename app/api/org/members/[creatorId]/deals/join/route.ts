@@ -16,8 +16,13 @@
  *  4. 30 creates or joins per coach per hour (shared with the create), else 429;
  *  5. 400 bad body, or edits on a brand-sponsored deal ("The brand sets this
  *     UGC deal's terms."), or a bad pay structure; 404 a deal not on the
- *     student's open list; 409 already joined, or a name the student uses.
- * An account that fails to bind after the join is in `bindErrors`; the join
+ *     student's open list ("This UGC deal is no longer open."); 409 already
+ *     joined (a retry with other terms too), or a name the student uses;
+ *  6. a picked account, before the join: 404 not the student's, 403 on a deal
+ *     the coach can't change or tracking-only on a brand-sponsored deal (or
+ *     held by the bind guard), 409 a second Facebook Page.
+ * A retry of a committed join (same terms) binds the picked accounts. An
+ * account that fails to bind after the join is in `bindErrors`; the join
  * stays. A join never counts toward the student's plan cap.
  *
  * No GET handler; under "View as" the middleware 403s this POST. Silent.
@@ -27,7 +32,7 @@ import { requireOrgMemberGate } from "@/lib/org/post-detail";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { COACH_WRITE_RATE_LIMIT } from "@/lib/org/member-deal-edit";
-import { joinMemberDeal, UGC_DEAL_NOT_FOUND } from "@/lib/org/member-deal-join";
+import { accountRefusalResponse, joinMemberDeal, UGC_DEAL_NOT_OPEN } from "@/lib/org/member-deal-join";
 import { COACH_DEAL_RATE_LIMITED } from "@/lib/org/coach-deal-copy";
 
 export async function POST(
@@ -61,11 +66,13 @@ export async function POST(
     case "invalid":
       return NextResponse.json({ error: result.error }, { status: 400 });
     case "not-found":
-      return NextResponse.json({ error: UGC_DEAL_NOT_FOUND }, { status: 404 });
+      return NextResponse.json({ error: UGC_DEAL_NOT_OPEN }, { status: 404 });
     case "already-joined":
     case "name-taken":
       return NextResponse.json({ error: result.message }, { status: 409 });
     case "refused":
       return NextResponse.json({ error: result.message }, { status: 403 });
+    case "account-refused":
+      return accountRefusalResponse(result.refusal);
   }
 }

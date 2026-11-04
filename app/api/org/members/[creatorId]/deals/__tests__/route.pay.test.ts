@@ -209,6 +209,20 @@ describe("POST create · pay and accounts in one request", () => {
     expect(acc("acc-login").campaignId).toBe(deal.id);
   });
 
+  it("the student leaves the roster between the create and the pay: 201 with payError, the deal keeps default pay", async () => {
+    const createImpl = mockPrisma.campaign.create.getMockImplementation()!;
+    mockPrisma.campaign.create.mockImplementationOnce(async (args) => {
+      const row = await createImpl(args);
+      world.members.delete("org-c|creator-1");
+      return row;
+    });
+    const res = await create({ ...BASE, ...PAY });
+    expect(res.status).toBe(201);
+    const { deal, payError } = await res.json();
+    expect(payError).toBe(DEAL_CHANGED_MESSAGE);
+    expect(world.deals.find((d) => d.id === deal.id)).toMatchObject({ paymentPerVideo: null, retainerEnabled: false });
+  });
+
   it("a pay that saves has no payError key", async () => {
     const body = await (await create({ ...BASE, ...PAY })).json();
     expect(body).not.toHaveProperty("payError");

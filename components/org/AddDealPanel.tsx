@@ -59,6 +59,7 @@ import { readableForeground } from "@/lib/brand-theme";
 import { formatCompactCount } from "@/lib/format-views";
 import { formatHandle } from "@/lib/platform-display";
 import { DEFAULT_VIEW_FREEZE_DAYS } from "@/lib/view-freeze-defaults";
+import { PREVIEW_LOAD_TIMEOUT_MS } from "@/components/campaigns/wizard/join-wizard-core";
 
 type AddTab = "join" | "create";
 /** The creator's own tab labels (CampaignsPageContent's CREATE_MODAL_TABS). */
@@ -309,12 +310,22 @@ function JoinTab(p: Shared & { onCreateInstead: () => void }) {
 
   useEffect(() => {
     let live = true;
+    // A request that never answers ends in the error card with Retry, as the
+    // creator's join wizard does (PREVIEW_LOAD_TIMEOUT_MS), not an endless "Loading".
+    const timer = setTimeout(() => {
+      if (!live) return;
+      live = false;
+      setList({ kind: "error" });
+    }, PREVIEW_LOAD_TIMEOUT_MS);
     void coachRequest<{ deals?: JoinableDeal[] }>(coachUrls.joinable(creatorId), "GET", undefined, "").then((res) => {
       if (!live) return;
+      live = false;
+      clearTimeout(timer);
       setList(res.ok && Array.isArray(res.body.deals) ? { kind: "ready", deals: res.body.deals } : { kind: "error" });
     });
     return () => {
       live = false;
+      clearTimeout(timer);
     };
   }, [creatorId, attempt]);
 
@@ -399,8 +410,13 @@ function JoinTab(p: Shared & { onCreateInstead: () => void }) {
   );
 }
 
-/** The creator's join card, as a pick: logo or color tile, name, niche, brand, pay. */
+/**
+ * The creator's join card, as a pick: logo or color tile, name, niche, brand,
+ * pay and view bonuses. Once picked, the pay and bonuses live in the section
+ * below only (one home per figure).
+ */
 function JoinableRow({ deal: j, onPick, onChange }: { deal: JoinableDeal; onPick?: () => void; onChange?: () => void }) {
+  const bonuses = onPick ? bonusSummary(j) : null;
   const body = (
     <>
       <ImageWithFallback
@@ -430,7 +446,16 @@ function JoinableRow({ deal: j, onPick, onChange }: { deal: JoinableDeal; onPick
           )}
         </span>
         <span className="block truncate text-xs text-themed-dim">{j.brandLabel}</span>
-        <span className="nums mt-0.5 block text-xs text-themed">{joinPaySummary(j)}</span>
+        {onPick && (
+          <span className="nums mt-0.5 block text-xs text-themed">
+            <Segments text={joinPaySummary(j)} />
+          </span>
+        )}
+        {bonuses && (
+          <span className="nums mt-0.5 block text-xs text-themed-muted">
+            <Segments text={`Bonuses: ${bonuses}`} />
+          </span>
+        )}
       </span>
     </>
   );
@@ -457,6 +482,20 @@ function JoinableRow({ deal: j, onPick, onChange }: { deal: JoinableDeal; onPick
         Change
       </Button>
     </div>
+  );
+}
+
+/** A " · " list that wraps between its parts, never inside a figure. */
+function Segments({ text }: { text: string }) {
+  return (
+    <>
+      {text.split(" · ").map((part, i) => (
+        <span key={i} className="whitespace-nowrap">
+          {i > 0 && " · "}
+          {part}
+        </span>
+      ))}
+    </>
   );
 }
 
@@ -505,7 +544,6 @@ function JoinPicked({ deal: j, ...p }: Shared & { deal: JoinableDeal }) {
     );
   }
 
-  const bonuses = bonusSummary(j);
   const usable = selectable(p.accounts, true, p.movableDealIds);
   return (
     <div className="space-y-4">
@@ -513,13 +551,19 @@ function JoinPicked({ deal: j, ...p }: Shared & { deal: JoinableDeal }) {
         <DealSectionHeader icon={<Building2 className="h-4 w-4" />} title="Terms" />
         <p className="mt-3 text-body-sm text-themed-muted">{SPONSORED_TERMS_NOTE}</p>
         <dl className="mt-4 grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2">
-          <Term label="Pay">{joinPaySummary(j)}</Term>
-          <Term label="View bonuses">{bonuses ?? <span className="text-themed-dim">None</span>}</Term>
           <Term label="Hashtags & @mentions">
             {j.defaultHashtags?.trim() || <span className="text-themed-dim">None</span>}
           </Term>
           <Term label="Posts per day">{j.dailyVideos}</Term>
         </dl>
+      </Card>
+      {/* The whole pay structure, read-only: the creator's brand-sponsored join
+          shows its pay step the same way (app/campaigns/join, readOnly). */}
+      <Card className="p-5" data-testid="sponsored-pay">
+        <DealSectionHeader money icon={<DollarSign className="h-4 w-4" />} title="Revenue Tracking" />
+        <div className="mt-4">
+          <PayStructureForm initial={payOf(j)} saving={false} readOnly onSubmit={() => undefined} />
+        </div>
       </Card>
       <AccountsCard
         accounts={p.accounts}
@@ -697,7 +741,10 @@ function DealForm({
                 id={`${idPrefix}-tags`}
                 value={draft.hashtags}
                 onChange={(e) => {
-                  if (countHashtags(e.target.value) <= MAX_HASHTAGS) set({ hashtags: e.target.value });
+                  // Over the limit only refuses a change that ADDS a tag: a
+                  // deal prefilled with more can still be trimmed down.
+                  const n = countHashtags(e.target.value);
+                  if (n <= MAX_HASHTAGS || n <= countHashtags(draft.hashtags)) set({ hashtags: e.target.value });
                 }}
                 placeholder="#brand #ugc @brand"
                 className="glass-input h-10 w-full px-3 text-body-sm"
@@ -802,7 +849,7 @@ type AccountState =
   | { kind: "free" }
   | { kind: "moves"; dealName: string }
   | { kind: "locked"; dealName: string | null }
-  | { kind: "tracking-blocked" };
+  | { kind: "tracking-blocked"; dealName: string | null };
 
 function accountState(
   a: StudentAccount,
@@ -814,7 +861,9 @@ function accountState(
   if (a.campaignId !== null && !movable.has(a.campaignId)) {
     return { kind: "locked", dealName: dealNames.get(a.campaignId) ?? null };
   }
-  if (sponsored && a.kind === "TRACKING") return { kind: "tracking-blocked" };
+  if (sponsored && a.kind === "TRACKING") {
+    return { kind: "tracking-blocked", dealName: a.campaignId ? (dealNames.get(a.campaignId) ?? "another UGC deal") : null };
+  }
   if (a.campaignId !== null) return { kind: "moves", dealName: dealNames.get(a.campaignId) ?? "another UGC deal" };
   return { kind: "free" };
 }
@@ -879,7 +928,9 @@ function AccountsCard({
                   ? checked
                     ? `On ${state.dealName}; it will move here.`
                     : `On ${state.dealName}`
-                  : null;
+                  : state.kind === "tracking-blocked" && state.dealName
+                    ? `On ${state.dealName}`
+                    : null;
             return (
               <li key={a.id} data-testid="pick-account-row" data-state={state.kind}>
                 <label
@@ -890,7 +941,7 @@ function AccountsCard({
                     checked={checked}
                     disabled={disabled}
                     onChange={(e) => toggle(a.id, e.target.checked)}
-                    className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-[var(--color-primary)] disabled:cursor-not-allowed"
+                    className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-[var(--color-primary)] disabled:cursor-not-allowed disabled:opacity-40"
                   />
                   <span className="min-w-0 flex-1">
                     <span className="flex min-w-0 items-center gap-2">

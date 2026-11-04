@@ -86,11 +86,14 @@ async function signLogo(logo: string | null): Promise<string | null> {
  * The open masters `userId` may join, newest first (at most 100). Empty, with
  * no deal query, for an account that is not creator-capable (a dedicated VA, a
  * BRAND owner who never opted into a creator account). `onlyId` narrows the
- * query to one master, through the same rules.
+ * query to one master, through the same rules. `includeHeld` keeps the masters
+ * the user already holds: every other rule still applies (open, master-shaped,
+ * never a community), so a coach's retry of a join can only bind on a replica
+ * of a deal the student could have joined.
  */
 export async function listJoinableDeals(
   userId: string,
-  opts: { onlyId?: string } = {},
+  opts: { onlyId?: string; includeHeld?: boolean } = {},
 ): Promise<JoinableMasterRow[]> {
   // Dual-account F2: creator-capable = classic CREATOR OR a BRAND owner/community
   // leader who opted into a creator account (isCreatorEnabled).
@@ -141,7 +144,7 @@ export async function listJoinableDeals(
       // them (owner report 2026-07-02: "no open campaigns show up"). Self-joins
       // are instead rejected at join-time (join-campaign OWN_CAMPAIGN guard),
       // which prevents the self-relink without making the list look empty.
-      .filter((m) => !joinedMasterIds.has(m.id) && !linkedNames.has(m.name))
+      .filter((m) => opts.includeHeld || (!joinedMasterIds.has(m.id) && !linkedNames.has(m.name)))
       // Communities are reachable exclusively via the Sidebar's Communities
       // section, never this open-join picker (see module docstring).
       .filter((m) => m.brand?.orgType !== COMMUNITY_ORG_TYPE)
