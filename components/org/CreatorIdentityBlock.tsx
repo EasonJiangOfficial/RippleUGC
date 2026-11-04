@@ -31,7 +31,11 @@
  *  - every deal in `dealTerms` (the student's coach-editable deals, with or
  *    without an account) is a chip button that opens CreatorDealEditor;
  *    every other deal chip stays a plain span;
- *  - "UGC deal" (+) opens AddDealSheet; "Archived (n)" opens the restore list;
+ *  - "UGC deal" (+) opens AddDealPanel: join one of the open deals the student
+ *    can join, or create one, accounts included; the new deal's chip is then
+ *    selected (owner, 2026-11-04: "match the same type of flow as when you
+ *    create a normal UGC campaign ... on the creator side");
+ *  - "Archived (n)" opens the restore list;
  *  - "Accounts" opens CreatorAccountsPanel (add by username, assign, remove).
  * A tracking-only account's chip says so: it reads posts and views, it never
  * posts. View-as shows every chip and no control.
@@ -66,7 +70,8 @@ import { formatCompactCount } from "@/lib/format-views";
 import { computeProgressLogFreshness } from "@/lib/org/progress-log";
 import { useToast } from "@/lib/toast-context";
 import { CreatorDealEditor } from "@/components/org/CreatorDealEditor";
-import { AddDealSheet, ArchivedDealsSheet } from "@/components/org/CoachDealSheets";
+import { ArchivedDealsSheet } from "@/components/org/CoachDealSheets";
+import { AddDealPanel } from "@/components/org/AddDealPanel";
 import { CreatorAccountsPanel, TRACKING_TITLE } from "@/components/org/CreatorAccountsPanel";
 import type { ArchivedDeal, CoachDeal, StudentAccount } from "@/components/org/coach-api";
 import type { CreatorNowFacts } from "@/lib/org/creator-now";
@@ -218,11 +223,13 @@ export function CreatorIdentityBlock({
 
   // Every deal chip: the lens's deals, then any coach-editable deal that has
   // no account yet (no Videos filter lists it, so `deals` misses it).
+  // A deal the coach just added stays selected. One the payload does not list
+  // yet (a brand-sponsored join with no account) still gets its chip.
+  const [selectedDeal, setSelectedDeal] = useState<{ id: string; name: string } | null>(null);
   const listed = new Set(deals.map((d) => d.id));
-  const dealChips = [
-    ...deals,
-    ...(community ? dealTerms.filter((d) => !listed.has(d.id)).map((d) => ({ id: d.id, name: d.name })) : []),
-  ];
+  const extra = community ? dealTerms.filter((d) => !listed.has(d.id)).map((d) => ({ id: d.id, name: d.name })) : [];
+  const dealChips = [...deals, ...extra];
+  if (coach && selectedDeal && !dealChips.some((d) => d.id === selectedDeal.id)) dealChips.push(selectedDeal);
 
   // Every handle chip. A tracking-only account is marked, and added when the
   // creator's account list does not carry it.
@@ -248,8 +255,11 @@ export function CreatorIdentityBlock({
   // The payload's copy once it has one (a newer version after a reload).
   const editorDeal = editor ? (dealTerms.find((d) => d.id === editor.deal.id) ?? editor.deal) : null;
 
-  const [sheet, setSheet] = useState<{ kind: "add" | "archived"; anchor: HTMLElement } | null>(null);
+  const [sheet, setSheet] = useState<{ kind: "archived"; anchor: HTMLElement } | null>(null);
   const closeSheet = useCallback(() => setSheet(null), []);
+  // Same mount rule as the editor: stays mounted to play its exit, `key` remounts it fresh.
+  const [adder, setAdder] = useState<{ open: boolean; key: number } | null>(null);
+  const closeAdder = useCallback(() => setAdder((a) => (a ? { ...a, open: false } : a)), []);
   const [accountsOpen, setAccountsOpen] = useState(false);
   const closeAccounts = useCallback(() => setAccountsOpen(false), []);
 
@@ -257,17 +267,23 @@ export function CreatorIdentityBlock({
   const firstEditableId = dealChips.find((d) => editable.has(d.id))?.id ?? null;
   // On a phone line 2 is a sideways scroller and the deal chips sit after the
   // handles, so the first editable chip (and its pencil) started off-screen.
-  // Scroll just far enough to show it whole; the wrapping row never overflows.
-  useEffect(() => {
+  // Scroll just far enough to show it whole, clear of the edge fade; the
+  // wrapping row never overflows. The just-added deal's chip, once selected,
+  // is revealed the same way.
+  const revealChip = (id: string | null) => {
     const row = chipRow.current;
-    if (!row || !firstEditableId || row.scrollWidth <= row.clientWidth) return;
-    const chip = row.querySelector<HTMLElement>(`[data-deal-id="${CSS.escape(firstEditableId)}"]`);
+    if (!row || !id || row.scrollWidth <= row.clientWidth) return;
+    const chip = row.querySelector<HTMLElement>(`[data-deal-id="${CSS.escape(id)}"]`);
     if (!chip) return;
     const pad = parseFloat(getComputedStyle(row).paddingRight) || 0;
     const overshoot = chip.getBoundingClientRect().right - (row.getBoundingClientRect().right - pad);
     if (overshoot > 0) row.scrollLeft += overshoot;
-  }, [firstEditableId]);
+  };
+  useEffect(() => revealChip(firstEditableId), [firstEditableId]);
+  useEffect(() => revealChip(selectedDeal?.id ?? null), [selectedDeal]);
   const displayName = name?.trim() || (username ? formatHandle(username) : "Unknown creator");
+  const firstName = name?.trim().split(/\s+/)[0] || (username ? formatHandle(username) : "them");
+  const dealNames = new Map([...archivedDeals, ...dealChips].map((d) => [d.id, d.name] as const));
   const tracker = now?.tracker;
   const phase = tracker?.phase?.label ?? null;
   const light = tracker?.light ?? null;
@@ -378,6 +394,9 @@ export function CreatorIdentityBlock({
           )}
           {dealChips.map((d) => {
             const deal = editable.get(d.id);
+            const selected = coach && selectedDeal?.id === d.id;
+            // Inset: the phone row scrolls, and its overflow would clip an outer ring.
+            const ring = selected ? " ring-2 ring-inset ring-[color-mix(in_srgb,var(--color-primary)_55%,transparent)]" : "";
             return (
               <li key={d.id} className={CHIP_ITEM}>
                 {deal ? (
@@ -388,16 +407,22 @@ export function CreatorIdentityBlock({
                     aria-haspopup="dialog"
                     aria-expanded={editor?.open === true && editor.deal.id === d.id}
                     onClick={() => openEditor(deal)}
-                    className={`${CHIP} transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`}
+                    className={`${CHIP}${ring} transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`}
                     data-testid="deal-chip-edit"
                     data-deal-id={d.id}
+                    data-selected={selected || undefined}
                   >
                     <Handshake className="h-3.5 w-3.5 shrink-0 text-themed-dim" aria-hidden />
                     <span className="truncate">{d.name}</span>
                     <Pencil className="h-3 w-3 shrink-0 text-themed-dim" aria-hidden />
                   </button>
                 ) : (
-                  <span className={CHIP} title={d.name}>
+                  <span
+                    className={`${CHIP}${ring}`}
+                    title={d.name}
+                    data-deal-id={d.id}
+                    data-selected={selected || undefined}
+                  >
                     <Handshake className="h-3.5 w-3.5 shrink-0 text-themed-dim" aria-hidden />
                     <span className="truncate">{d.name}</span>
                   </span>
@@ -411,8 +436,8 @@ export function CreatorIdentityBlock({
                 type="button"
                 aria-label="Add UGC deal"
                 aria-haspopup="dialog"
-                aria-expanded={sheet?.kind === "add"}
-                onClick={(e) => setSheet({ kind: "add", anchor: e.currentTarget })}
+                aria-expanded={adder?.open === true}
+                onClick={() => setAdder((a) => ({ open: true, key: (a?.key ?? 0) + 1 }))}
                 className={ACTION_CHIP}
                 data-testid="add-deal"
               >
@@ -464,16 +489,25 @@ export function CreatorIdentityBlock({
         />
       )}
 
-      {coach && sheet?.kind === "add" && (
-        <AddDealSheet
+      {coach && adder && (
+        <AddDealPanel
+          key={adder.key}
           creatorId={creatorId}
-          anchor={sheet.anchor}
-          onClose={closeSheet}
-          onCreated={(deal) => {
-            setSheet(null);
-            toast.success("UGC deal added");
-            openEditor(deal);
+          firstName={firstName}
+          open={adder.open}
+          onClose={closeAdder}
+          accounts={studentAccounts}
+          movableDealIds={new Set([...dealTerms, ...archivedDeals].map((d) => d.id))}
+          dealNames={dealNames}
+          onAdded={(added) => {
+            setSelectedDeal({ id: added.id, name: added.name });
+            toast.success(added.joined ? "UGC deal joined" : "UGC deal added");
             onDealsChanged?.();
+          }}
+          onFinished={(added) => {
+            closeAdder();
+            // A brand-sponsored join has no editor: the coach can't edit a brand's deal.
+            if (added.deal) openEditor(added.deal);
           }}
         />
       )}
@@ -499,7 +533,7 @@ export function CreatorIdentityBlock({
           onClose={closeAccounts}
           accounts={studentAccounts}
           editableDeals={dealTerms}
-          dealNames={new Map(dealChips.map((d) => [d.id, d.name]))}
+          dealNames={dealNames}
           archivedDeals={archivedDeals}
           onChanged={() => onStale?.()}
         />

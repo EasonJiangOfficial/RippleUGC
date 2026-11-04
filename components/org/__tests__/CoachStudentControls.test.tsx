@@ -6,7 +6,7 @@
  * through the real CreatorIdentityBlock over a stubbed fetch (contract K3):
  *
  *   - the editor's compare-and-set: a 409 reloads and the newer version wins
- *   - Add UGC deal: POST, then the editor opens; the plan cap's sentence shows
+ *   - Add UGC deal: see AddDealPanel.test.tsx (join or create, one slideout)
  *   - Add by username: checked with normalizeHandle before any request; the
  *     server's warning and refusals show as written
  *   - assign, remove (tracking-only only), archive, restore
@@ -162,57 +162,8 @@ describe("the deal editor's compare-and-set", () => {
   });
 });
 
-describe("Add UGC deal", () => {
-  it("POSTs name, posts per day and hashtags, then opens the editor for the new deal", async () => {
-    const created = coachDeal({ id: "d-new", name: "Back to School", dailyVideos: 2, defaultHashtags: "#bts", updatedAt: V2 });
-    const { writes } = installFetch((c) => (c.method === "POST" ? json({ deal: created }, 201) : undefined));
-    const onDealsChanged = vi.fn();
-    render(<CreatorIdentityBlock {...props({ onDealsChanged })} />);
-    fireEvent.click(screen.getByRole("button", { name: "Add UGC deal" }));
-    const sheet = await screen.findByRole("dialog", { name: "Add UGC deal" });
-    const add = within(sheet).getByRole("button", { name: "Add UGC deal" });
-    expect(add).toBeDisabled();
-    fireEvent.change(within(sheet).getByLabelText("Name"), { target: { value: " Back to School " } });
-    fireEvent.click(within(sheet).getByRole("button", { name: "More posts per day" }));
-    fireEvent.change(within(sheet).getByLabelText("Hashtags & @mentions"), { target: { value: "#bts" } });
-    fireEvent.click(add);
-
-    expect(await screen.findByRole("dialog", { name: "Back to School" })).toBeInTheDocument();
-    expect(writes()[0]).toEqual({
-      url: "/api/org/members/maya-1/deals?orgKind=community",
-      method: "POST",
-      body: { name: "Back to School", dailyVideos: 2, defaultHashtags: "#bts" },
-    });
-    expect(onDealsChanged).toHaveBeenCalledTimes(1);
-    expect(toast.success).toHaveBeenCalledWith("UGC deal added");
-    expect(screen.queryByRole("dialog", { name: "Add UGC deal" })).toBeNull();
-  });
-
-  it("the student's plan cap keeps the sheet open with the server's sentence", async () => {
-    const sentence = "Maya is on Lite, which includes 1 UGC deal, and they have 1. They can upgrade, or you can archive one.";
-    installFetch((c) => (c.method === "POST" ? json({ error: sentence, code: "DEAL_CAP" }, 403) : undefined));
-    const onDealsChanged = vi.fn();
-    render(<CreatorIdentityBlock {...props({ onDealsChanged })} />);
-    fireEvent.click(screen.getByRole("button", { name: "Add UGC deal" }));
-    const sheet = await screen.findByRole("dialog", { name: "Add UGC deal" });
-    fireEvent.change(within(sheet).getByLabelText("Name"), { target: { value: "Back to School" } });
-    fireEvent.click(within(sheet).getByRole("button", { name: "Add UGC deal" }));
-    expect(await within(sheet).findByRole("alert")).toHaveTextContent(sentence);
-    expect(onDealsChanged).not.toHaveBeenCalled();
-    // Another press can only fail the same way: the button is off, and the
-    // sheet says where archiving happens.
-    expect(within(sheet).getByRole("button", { name: "Add UGC deal" })).toBeDisabled();
-    expect(within(sheet).getByTestId("add-deal-cap-hint")).toHaveTextContent("open that UGC deal from its chip");
-  });
-
-  it("the Add sheet opens on its Name field, not the close button", async () => {
-    installFetch();
-    render(<CreatorIdentityBlock {...props()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Add UGC deal" }));
-    const sheet = await screen.findByRole("dialog", { name: "Add UGC deal" });
-    await waitFor(() => expect(within(sheet).getByLabelText("Name")).toHaveFocus());
-  });
-
+// Adding a deal (join or create) is AddDealPanel.test.tsx.
+describe("Archived UGC deals", () => {
   it("the Archived sheet shows when each deal was archived", async () => {
     installFetch();
     render(<CreatorIdentityBlock {...props()} />);

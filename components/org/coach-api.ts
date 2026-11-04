@@ -17,6 +17,55 @@ export interface ArchivedDeal {
   archivedAt: string;
 }
 
+/**
+ * One open UGC deal the student can join, as GET .../joinable lists it: the
+ * creator's own join-card shape plus `brandSponsored`, `defaultHashtags` and
+ * `dailyVideos`. Mirrors the contract's JoinableDeal (lib/org/coach-joinable-types.ts,
+ * the API unit's file); structural, so the two stay assignable.
+ */
+export interface JoinableDeal {
+  id: string;
+  name: string;
+  description: string | null;
+  color: string;
+  logoUrl: string | null;
+  brandLabel: string;
+  niche: string | null;
+  /** The brand sets the terms: name, hashtags, posts per day and pay are read-only. */
+  brandSponsored: boolean;
+  paymentPerVideo: number | null;
+  basePayMinViews: number;
+  cpmRate: number | null;
+  cpmViewUnit: number;
+  cpmCapViews: number | null;
+  viewBonuses: { views: number; bonus: number }[];
+  defaultHashtags: string | null;
+  dailyVideos: number;
+}
+
+/** A picked account the server could not move onto the new deal. */
+export interface BindError {
+  accountId: string;
+  error: string;
+}
+
+/** The success body of a coach create or join. */
+export interface AddedDealBody {
+  deal?: Partial<CoachDeal> & { id: string; name: string; brandSponsored?: boolean };
+  bindErrors?: unknown;
+}
+
+/** `bindErrors` as the server sent it, keeping only well-formed rows. */
+export function readBindErrors(raw: unknown): BindError[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((r) => {
+    const row = r as { accountId?: unknown; error?: unknown };
+    return typeof row?.accountId === "string" && typeof row.error === "string"
+      ? [{ accountId: row.accountId, error: row.error }]
+      : [];
+  });
+}
+
 /** A live account of the student. TRACKING = added by username, it cannot post. */
 export interface StudentAccount {
   id: string;
@@ -31,6 +80,8 @@ const lens = "?orgKind=community";
 
 export const coachUrls = {
   deals: (creatorId: string) => `/api/org/members/${enc(creatorId)}/deals${lens}`,
+  joinable: (creatorId: string) => `/api/org/members/${enc(creatorId)}/joinable${lens}`,
+  join: (creatorId: string) => `/api/org/members/${enc(creatorId)}/deals/join${lens}`,
   deal: (creatorId: string, dealId: string) =>
     `/api/org/members/${enc(creatorId)}/deals/${enc(dealId)}${lens}`,
   archive: (creatorId: string, dealId: string) =>
@@ -50,7 +101,7 @@ export type CoachResult<T> =
  */
 export async function coachRequest<T>(
   url: string,
-  method: "POST" | "PATCH" | "DELETE",
+  method: "GET" | "POST" | "PATCH" | "DELETE",
   body: unknown,
   /** The sentence when the server sends none; per status when it is a function. */
   fallback: string | ((status: number) => string),

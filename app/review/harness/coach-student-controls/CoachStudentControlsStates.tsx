@@ -10,7 +10,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { CreatorIdentityBlock, type CreatorIdentityAccount } from "@/components/org/CreatorIdentityBlock";
-import type { ArchivedDeal, CoachDeal, StudentAccount } from "@/components/org/coach-api";
+import type { ArchivedDeal, CoachDeal, JoinableDeal, StudentAccount } from "@/components/org/coach-api";
 import type { CreatorNowFacts } from "@/lib/org/creator-now";
 
 import { HARNESS_STATES, type HarnessState } from "./states";
@@ -69,8 +69,89 @@ function seed() {
     { id: "a-tt", platform: "TIKTOK", username: "maya.clips", kind: "TRACKING", campaignId: null },
     { id: "a-yt", platform: "YOUTUBE", username: "mayamakes", kind: "TRACKING", campaignId: "d-study" },
   ];
-  return { deals, archived, accounts, cap: false, conflict: false, n: 0 };
+  // Brand-sponsored deals the student joined: not coach-editable, so not in dealTerms.
+  const joinedBrand: { id: string; name: string }[] = [];
+  return { deals, archived, accounts, joinedBrand, cap: false, conflict: false, bindFail: false, noJoinable: false, n: 0 };
 }
+
+/** The open deals the student can join (GET .../joinable). Logos are null: no network. */
+const JOINABLE: JoinableDeal[] = [
+  {
+    id: "m-glow",
+    name: "Glow Serum Launch",
+    description: "Morning routine with the serum on screen.",
+    color: "#e11d48",
+    logoUrl: null,
+    brandLabel: "Lumi Skin",
+    niche: "Beauty",
+    brandSponsored: true,
+    paymentPerVideo: 30,
+    basePayMinViews: 1000,
+    cpmRate: null,
+    cpmViewUnit: 1000,
+    cpmCapViews: null,
+    viewBonuses: [
+      { views: 50_000, bonus: 20 },
+      { views: 250_000, bonus: 75 },
+    ],
+    defaultHashtags: "#lumiskin #glowserum #ad @lumiskin",
+    dailyVideos: 2,
+  },
+  {
+    id: "m-campus",
+    name: "Campus Creators",
+    description: null,
+    color: "#7c3aed",
+    logoUrl: null,
+    brandLabel: "Ripple UGC deal",
+    niche: "Education",
+    brandSponsored: false,
+    paymentPerVideo: null,
+    basePayMinViews: 0,
+    cpmRate: 1.5,
+    cpmViewUnit: 1000,
+    cpmCapViews: 500_000,
+    viewBonuses: [],
+    defaultHashtags: "#studytok #campus",
+    dailyVideos: 1,
+  },
+  {
+    id: "m-dorm",
+    name: "Back-to-School Dorm Essentials Holiday Mega Series",
+    description: null,
+    color: "#f59e0b",
+    logoUrl: null,
+    brandLabel: "Nest & Co. Home Goods International",
+    niche: "Lifestyle",
+    brandSponsored: true,
+    paymentPerVideo: 12.5,
+    basePayMinViews: 0,
+    cpmRate: null,
+    cpmViewUnit: 1000,
+    cpmCapViews: null,
+    viewBonuses: [],
+    defaultHashtags: null,
+    dailyVideos: 3,
+  },
+  {
+    id: "m-snack",
+    name: "Snack Swap Challenge",
+    description: null,
+    color: "#0ea5e9",
+    logoUrl: null,
+    brandLabel: "Crunchly",
+    niche: null,
+    brandSponsored: true,
+    paymentPerVideo: null,
+    basePayMinViews: 0,
+    cpmRate: null,
+    cpmViewUnit: 1000,
+    cpmCapViews: null,
+    viewBonuses: [],
+    defaultHashtags: "#crunchly",
+    dailyVideos: 1,
+  },
+];
 
 let store = seed();
 
@@ -108,6 +189,8 @@ function payload() {
     campaignOptions: [
       { id: "d-spring", name: store.deals.find((d) => d.id === "d-spring")?.name ?? "Spring Push" },
       { id: "d-acme", name: "Acme Q4 Launch" },
+      // A joined brand deal is listed once an account is on it.
+      ...store.joinedBrand.filter((j) => store.accounts.some((a) => a.campaignId === j.id)),
     ],
     dealTerms: store.deals,
     archivedDeals: store.archived,
@@ -124,6 +207,8 @@ function installFakeServer(state: HarnessState) {
   store = seed();
   store.cap = state === "cap";
   store.conflict = state === "conflict";
+  store.bindFail = state === "bind-errors";
+  store.noJoinable = state === "join-empty";
   const real = window.fetch.bind(window);
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -140,14 +225,63 @@ function installFakeServer(state: HarnessState) {
     if (path === "/api/org/member-statuses") return json({ statuses: [] });
 
     const base = `/api/org/members/${CREATOR_ID}`;
+    // Moves the picked accounts onto `dealId`; the bind-errors state refuses @maya.chen.
+    const bind = (dealId: string) => {
+      const ids = Array.isArray(body.accountIds) ? (body.accountIds as string[]) : [];
+      const failed: string[] = store.bindFail ? ids.filter((id) => id === "a-ig") : [];
+      store.accounts = store.accounts.map((a) =>
+        ids.includes(a.id) && !failed.includes(a.id) ? { ...a, campaignId: dealId } : a,
+      );
+      return failed.map((accountId) => ({ accountId, error: "This account changed since you opened it." }));
+    };
+    if (path === `${base}/joinable` && method === "GET") {
+      const held = new Set([...store.deals, ...store.joinedBrand].map((d) => d.id));
+      return json({ deals: store.noJoinable ? [] : JOINABLE.filter((j) => !held.has(`r-${j.id}`)) });
+    }
+    if (path === `${base}/deals/join` && method === "POST") {
+      const m = JOINABLE.find((j) => j.id === body.masterId);
+      if (!m) return json({ error: "This UGC deal is no longer open." }, 404);
+      const id = `r-${m.id}`;
+      if ([...store.deals, ...store.joinedBrand].some((d) => d.id === id)) {
+        return json({ error: "They already have this UGC deal." }, 409);
+      }
+      if (m.brandSponsored) {
+        store.joinedBrand = [...store.joinedBrand, { id, name: m.name }];
+        const bindErrors = bind(id);
+        return json({ deal: { id, name: m.name, brandSponsored: true, updatedAt: stamp() }, bindErrors }, 201);
+      }
+      const edits = (body.edits ?? {}) as Partial<CoachDeal>;
+      const deal: CoachDeal = {
+        ...BASE_DEAL,
+        name: m.name,
+        color: m.color,
+        defaultHashtags: m.defaultHashtags,
+        dailyVideos: m.dailyVideos,
+        paymentPerVideo: m.paymentPerVideo,
+        basePayMinViews: m.basePayMinViews,
+        cpmRate: m.cpmRate,
+        cpmViewUnit: m.cpmViewUnit,
+        cpmCapViews: m.cpmCapViews,
+        viewBonuses: m.viewBonuses,
+        ...edits,
+        id,
+        updatedAt: stamp(),
+      };
+      store.deals = [...store.deals, deal];
+      const bindErrors = bind(id);
+      return json({ deal: { ...deal, brandSponsored: false }, bindErrors }, 201);
+    }
     if (path === `${base}/deals` && method === "POST") {
       if (store.cap) return json({ error: CAP_SENTENCE, code: "DEAL_CAP" }, 403);
       const name = String(body.name ?? "").trim();
       if (store.deals.some((d) => d.name.toLowerCase() === name.toLowerCase())) {
         return json({ error: "A UGC deal with this name already exists" }, 409);
       }
+      const { accountIds: _ids, ...fields } = body;
+      void _ids;
       const deal: CoachDeal = {
         ...BASE_DEAL,
+        ...(fields as Partial<CoachDeal>),
         id: `d-new-${store.n}`,
         name,
         updatedAt: stamp(),
@@ -155,7 +289,7 @@ function installFakeServer(state: HarnessState) {
         defaultHashtags: typeof body.defaultHashtags === "string" ? body.defaultHashtags : null,
       };
       store.deals = [...store.deals, deal];
-      return json({ deal }, 201);
+      return json({ deal, bindErrors: bind(deal.id) }, 201);
     }
     const archive = path.match(new RegExp(`^${base}/deals/([^/]+)/archive$`));
     if (archive) {
@@ -233,10 +367,13 @@ function installFakeServer(state: HarnessState) {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** `text` matches the whole text; `~text` matches text it contains. */
 async function find(selector: string, text?: string): Promise<HTMLElement> {
+  const has = (el: HTMLElement) =>
+    !text || (text.startsWith("~") ? (el.textContent ?? "").includes(text.slice(1)) : el.textContent?.trim() === text);
   for (let i = 0; i < 60; i++) {
     const all = Array.from(document.querySelectorAll<HTMLElement>(selector));
-    const hit = text ? all.find((el) => el.textContent?.trim() === text) : all[0];
+    const hit = all.find(has);
     if (hit) return hit;
     await sleep(50);
   }
@@ -257,9 +394,64 @@ async function type(selector: string, value: string) {
   await sleep(100);
 }
 
+/** A row's checkbox, by text in the row. */
+async function check(rowSelector: string, text: string) {
+  (await find(rowSelector, text)).querySelector<HTMLInputElement>('input[type="checkbox"]')?.click();
+  await sleep(100);
+}
+
+async function scrollTo(selector: string) {
+  (await find(selector)).scrollIntoView({ block: "start" });
+  await sleep(150);
+}
+
+const ADD = '[data-testid="add-deal-panel"]';
+const JOIN_TAB = `${ADD} [role="tabpanel"][aria-label="Join a UGC deal"]`;
+const CREATE_TAB = `${ADD} [role="tabpanel"][aria-label="Create your own"]`;
+
+async function openAdd(tab: "join" | "create" = "join") {
+  await click('[data-testid="add-deal"]');
+  if (tab === "create") await click(`${ADD} [role="tab"]`, "Create your own");
+}
+
 async function drive(state: HarnessState) {
   const panel = '[data-testid="accounts-panel"]';
   switch (state) {
+    case "join-list":
+      await openAdd();
+      await find(`${JOIN_TAB} [data-testid="joinable-row"]`);
+      return;
+    case "join-empty":
+      await openAdd();
+      await find('[data-testid="join-empty"]');
+      return;
+    case "join-sponsored":
+      await openAdd();
+      return click(`${JOIN_TAB} [data-testid="joinable-row"]`, "~Glow Serum Launch");
+    case "join-open":
+      await openAdd();
+      return click(`${JOIN_TAB} [data-testid="joinable-row"]`, "~Campus Creators");
+    case "accounts-brand-disabled":
+      await openAdd();
+      await click(`${JOIN_TAB} [data-testid="joinable-row"]`, "~Glow Serum Launch");
+      return scrollTo(`${JOIN_TAB} [data-testid="add-deal-accounts"]`);
+    case "bind-errors":
+      await openAdd();
+      await click(`${JOIN_TAB} [data-testid="joinable-row"]`, "~Campus Creators");
+      await check(`${JOIN_TAB} [data-testid="pick-account-row"]`, "~@maya.chen");
+      await check(`${JOIN_TAB} [data-testid="pick-account-row"]`, "~@maya.clips");
+      await click(`${JOIN_TAB} button`, "Join for Maya");
+      await find('[data-testid="add-deal-bind-errors"]');
+      return;
+    case "create-full":
+      await openAdd("create");
+      await type(`${CREATE_TAB} input[placeholder="e.g. Study Content"]`, "Back to School");
+      await click(`${CREATE_TAB} button[aria-label="More posts per day"]`);
+      await type(`${CREATE_TAB} input[placeholder="#brand #ugc @brand"]`, "#bts #dorm @acme");
+      await type(`${CREATE_TAB} input[aria-label="Base pay per video"]`, "25");
+      await check(`${CREATE_TAB} [data-testid="pick-account-row"]`, "~@maya.chen");
+      await check(`${CREATE_TAB} [data-testid="pick-account-row"]`, "~@maya.clips");
+      return;
     case "editor":
       return click('[aria-label="Edit Spring Push"]');
     case "editor-revenue":
@@ -270,12 +462,13 @@ async function drive(state: HarnessState) {
       await type('[data-testid="deal-details-card"] input', "Spring Push v2");
       return click('[data-testid="deal-details-card"] button[type="submit"]');
     case "add-deal":
-      await click('[data-testid="add-deal"]');
-      return type('[data-testid="add-deal-sheet"] input', "Back to School");
+      await openAdd("create");
+      return type(`${CREATE_TAB} input[placeholder="e.g. Study Content"]`, "Back to School");
     case "cap":
-      await click('[data-testid="add-deal"]');
-      await type('[data-testid="add-deal-sheet"] input', "Back to School");
-      return click('[data-testid="add-deal-sheet"] button[type="submit"]');
+      await openAdd("create");
+      await type(`${CREATE_TAB} input[placeholder="e.g. Study Content"]`, "Back to School");
+      await click(`${CREATE_TAB} button`, "Add UGC deal");
+      return scrollTo(`${CREATE_TAB} [data-testid="add-deal-error"]`);
     case "accounts":
       return click('[data-testid="manage-accounts"]');
     case "handle-error":
