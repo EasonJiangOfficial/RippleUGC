@@ -79,6 +79,8 @@ const LINK_BUTTON =
 
 /** A deal the coach just added or joined for the student. */
 export interface AddedDeal {
+  /** True when the deal exists but an account bind or the pay write did not land; the panel says which. */
+  partial?: boolean;
   id: string;
   name: string;
   /** Joined, not created. */
@@ -253,10 +255,11 @@ export function AddDealPanel(p: AddDealPanelProps) {
     if (!added) return { ok: false, error: ctx.fallback(res.status) };
     const bindErrors = readBindErrors(res.body.bindErrors);
     const payError = typeof res.body.payError === "string" && res.body.payError ? res.body.payError : null;
-    p.onAdded(added);
+    const partial = bindErrors.length > 0 || Boolean(payError);
+    p.onAdded({ ...added, partial });
     // The deal exists either way (the page refetches), but a lost pay write is
     // not a success: stay on screen and say so before the panel closes.
-    if (bindErrors.length > 0 || payError) setResult({ added, bindErrors, payError });
+    if (partial) setResult({ added, bindErrors, payError });
     else p.onFinished(added);
     return { ok: true };
   };

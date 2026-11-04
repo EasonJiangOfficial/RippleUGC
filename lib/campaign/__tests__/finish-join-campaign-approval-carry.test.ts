@@ -318,6 +318,32 @@ describe("finishJoinOpenCampaign — brand-approval-carry (LINK/UPDATE path)", (
     expect(upd.data.postIntervalMin).toBe(90);
   });
 
+  it("refuseLink: an eligible same-name row is refused with NAME_CONFLICT, never re-pointed", async () => {
+    txMasterFindFirstMock.mockResolvedValue(brandMaster());
+    txExistingFindFirstMock.mockResolvedValue({
+      id: "own-standalone",
+      userId: CREATOR,
+      name: "Acme Open",
+      brandId: null,
+      masterCampaignId: null,
+      isMaster: false,
+      archivedAt: null,
+      requireApproval: false,
+      approvalMode: "NONE",
+      postIntervalMin: 15,
+    });
+
+    const r = await finishJoinOpenCampaign({
+      creatorId: CREATOR,
+      masterCampaignId: MASTER_ID,
+      refuseLink: true,
+    });
+
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.code).toBe("NAME_CONFLICT");
+    expect(txCampaignUpdateMock).not.toHaveBeenCalled();
+  });
+
   it("(edge) master.postIntervalMin=null + replica already has 90 → replica KEEPS 90 (key omitted, not nulled); requireApproval/approvalMode still align", async () => {
     txMasterFindFirstMock.mockResolvedValue(brandMaster({ postIntervalMin: null }));
     txExistingFindFirstMock.mockResolvedValue({

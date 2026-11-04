@@ -560,6 +560,8 @@ describe("Create your own", () => {
     expect(result).not.toHaveTextContent("These accounts did not move");
     // The deal exists: the page refetches now, and the panel did not close as a success.
     expect(onDealsChanged).toHaveBeenCalledTimes(1);
+    // No "UGC deal added" toast beside a result that says the pay did not save.
+    expect(toast.success).not.toHaveBeenCalled();
     expect(screen.getByRole("dialog", { name: "Add a UGC deal for Maya" })).toBeInTheDocument();
     // Done opens the editor, where the pay can be set.
     fireEvent.click(within(result).getByRole("button", { name: "Done" }));

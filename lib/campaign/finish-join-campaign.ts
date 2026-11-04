@@ -175,6 +175,14 @@ export interface FinishJoinInput {
   readonly creatorId: string;
   readonly masterCampaignId: string;
   readonly edits?: JoinEdits;
+  /**
+   * Refuse the LINK branch (an eligible same-name row of the joiner's) with
+   * NAME_CONFLICT instead of re-pointing it, decided INSIDE the transaction so
+   * no same-name row can slip in between a caller's check and the commit. A
+   * coach joining for a student sets it: re-pointing the student's own deal is
+   * the student's call (lib/org/member-deal-join.ts).
+   */
+  readonly refuseLink?: boolean;
 }
 
 /**
@@ -777,6 +785,13 @@ export async function finishJoinOpenCampaign(
         // idempotent already-joined (ZERO mutation) rather than re-linking.
         if (existing.masterCampaignId === master.id) {
           return { kind: "already-joined", campaign: existing };
+        }
+        if (input.refuseLink) {
+          return {
+            kind: "fail",
+            code: "NAME_CONFLICT",
+            message: "There is already a UGC deal with this name. Rename it first, then join.",
+          };
         }
         // Otherwise an eligible existing row (no master group; brand null or the
         // SAME brand) → LINK it into this master: the legacy FULL pay base, then

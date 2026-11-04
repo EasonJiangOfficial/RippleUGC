@@ -174,7 +174,7 @@ export async function joinMemberDeal(args: {
   });
   if (clash) return { kind: "name-taken", message: await nameTaken(creatorId) };
 
-  const joined = await finishJoinOpenCampaign({ creatorId, masterCampaignId: master.id, edits });
+  const joined = await finishJoinOpenCampaign({ creatorId, masterCampaignId: master.id, edits, refuseLink: true });
   if (!joined.ok) {
     switch (joined.code) {
       case "MASTER_NOT_FOUND":
@@ -194,9 +194,9 @@ export async function joinMemberDeal(args: {
   if (joined.status === "already-joined" && accountIds.length === 0) {
     return { kind: "already-joined", message: await alreadyJoined(creatorId) };
   }
-  // ponytail: a same-name deal made in the instant between the check above and
-  // the commit would still link. Logged loudly; closing that window needs a
-  // refuse-link option inside finishJoinOpenCampaign's own transaction.
+  // refuseLink makes the join itself answer NAME_CONFLICT for a same-name row
+  // that appears after the check above, so "linked" cannot happen here; kept
+  // as a loud backstop.
   if (joined.status === "linked") {
     console.error(
       `[member-deal-join] LINKED an existing deal on a coach join creator=${creatorId} master=${master.id} deal=${joined.campaign.id}`,

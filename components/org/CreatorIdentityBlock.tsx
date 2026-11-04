@@ -501,7 +501,9 @@ export function CreatorIdentityBlock({
           dealNames={dealNames}
           onAdded={(added) => {
             setSelectedDeal({ id: added.id, name: added.name });
-            toast.success(added.joined ? "UGC deal joined" : "UGC deal added");
+            // A partial result (an account or the pay did not save) is told in
+            // the panel itself; a success toast beside it would contradict it.
+            if (!added.partial) toast.success(added.joined ? "UGC deal joined" : "UGC deal added");
             onDealsChanged?.();
           }}
           onFinished={(added) => {
