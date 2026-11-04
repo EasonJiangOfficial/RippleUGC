@@ -162,7 +162,7 @@ export async function GET(
         needsReauthAt: true,
         // Not a secret: only tells a tracking-only row (studentAccounts.kind).
         provider: true,
-        campaign: { select: { id: true, name: true } },
+        campaign: { select: { id: true, name: true, archivedAt: true } },
       },
     }),
     // EVERY synced PlatformPost across the member's live accounts (community
@@ -310,10 +310,12 @@ export async function GET(
   // The deal chips and the Top Videos / Latest Posts filter: every deal this
   // member's live accounts are attached to, PLUS every coach-editable deal, so
   // a deal with no account yet (one the coach just added) still gets a chip.
+  // An ARCHIVED deal never does: archiving leaves its accounts bound, so the
+  // account half must drop it (archivedDeals lists it for Restore instead).
   const campaignOptions = Array.from(
     new Map(
       [
-        ...connectedAccounts.flatMap((a) => (a.campaign ? [a.campaign] : [])),
+        ...connectedAccounts.flatMap((a) => (a.campaign && !a.campaign.archivedAt ? [a.campaign] : [])),
         ...dealTerms,
       ].map((d) => [d.id, { id: d.id, name: d.name }]),
     ).values(),
