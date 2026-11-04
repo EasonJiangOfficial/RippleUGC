@@ -530,6 +530,16 @@ describe("GET /api/community/creators/[id] · now facts + needsReauth", () => {
     ]);
   });
 
+  it("an archived deal gets no chip, even with an account still bound to it", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
+    mockPrisma.connectedAccount.findMany.mockResolvedValueOnce([
+      { id: "acc-a", platform: "INSTAGRAM", username: "alice", platformUserId: null, campaignId: "d-live", campaign: { id: "d-live", name: "Live", archivedAt: null } },
+      { id: "acc-b", platform: "TIKTOK", username: "alice.tt", platformUserId: null, campaignId: "d-old", campaign: { id: "d-old", name: "Old", archivedAt: new Date("2026-10-01T00:00:00.000Z") } },
+    ]);
+    const body = await (await GET(req(), params("creator-a"))).json();
+    expect(body.campaignOptions).toEqual([{ id: "d-live", name: "Live" }]);
+  });
+
   it("archivedDeals: this member's archived coach-editable deals, for restore", async () => {
     mockPrisma.platformPost.findMany.mockResolvedValue([]);
     mockCoachArchivedDeals.mockResolvedValueOnce([{ id: "d9", name: "Old", archivedAt: "2026-10-01T00:00:00.000Z" }]);

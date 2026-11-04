@@ -22,6 +22,8 @@ export async function GET() {
       userId: { in: memberIds },
       disconnectedAt: null,
       campaignId: { not: null },
+      // Archiving leaves accounts bound; an archived deal is not a filter option.
+      campaign: { archivedAt: null },
     },
     select: { campaign: { select: { id: true, name: true } } },
   });
