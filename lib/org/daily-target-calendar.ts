@@ -68,7 +68,7 @@ import { orgVisibleAccountWhere } from "@/lib/brand/member-visibility";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
-import { clipKey, clipSearchToken } from "@/lib/finances/cross-rail-dedupe";
+import { clipKey } from "@/lib/finances/cross-rail-dedupe";
 import {
   PUBLISHED_POST_STATUSES,
   RIPPLE_SELECT,
@@ -311,8 +311,31 @@ const CALENDAR_ROW_SELECT = {
 /** How far apart two rails' copies of one post may be dated (they share postedAt). */
 const RAIL_SKEW_MS = 2 * 24 * 60 * 60 * 1000;
 
-/** Rounds of {@link readDaysDone}'s closure before it stops and warns. */
-const CLOSURE_ROUNDS = 4;
+/** Past this many merged postedAt spans, one rail scan covers min..max instead. */
+const RAIL_MAX_SPANS = 400;
+
+/**
+ * Rounds of {@link readDaysDone}'s closure before it stops and warns.
+ * ponytail: a fixed 6. A row found in round k asks for its posts in round
+ * k+1, so a chain of n edge hops needs about n+1 rounds. Past 6 the video may
+ * still be dated by its in-window copies (the warn says so). If the warn
+ * fires in production, store a per-video identity at sync time (one id per
+ * UnifiedVideo, Ripple post and rail clip) and read it in one query instead.
+ */
+const CLOSURE_ROUNDS = 6;
+
+/** The [start, end] spans of `times` +- `skew`, sorted, overlaps merged; one span past `max`. */
+export function mergedSpans(times: readonly Date[], skew: number, max = RAIL_MAX_SPANS): { gte: Date; lte: Date }[] {
+  const sorted = times.map((t) => t.getTime()).sort((a, b) => a - b);
+  const out: { gte: number; lte: number }[] = [];
+  for (const t of sorted) {
+    const last = out[out.length - 1];
+    if (last && t - skew <= last.lte) last.lte = Math.max(last.lte, t + skew);
+    else out.push({ gte: t - skew, lte: t + skew });
+  }
+  const spans = out.length > max ? [{ gte: out[0].gte, lte: out[out.length - 1].lte }] : out;
+  return spans.map((x) => ({ gte: new Date(x.gte), lte: new Date(x.lte) }));
+}
 
 /**
  * The done list for the requested local days, each video dated independently
@@ -321,8 +344,8 @@ const CLOSURE_ROUNDS = 4;
  *  - a shared UnifiedVideo;
  *  - one Ripple post (the rows minted by its targets, by relation, by row id
  *    or by account + platform id, and the PUBLISHED post itself);
- *  - one clip on two rails (the same `clipKey`, found with `clipSearchToken`
- *    on the platform's OTHER lens accounts within two days of the row).
+ *  - one clip on two rails (the same `clipKey`, found by a postedAt-span scan
+ *    of the lens accounts holding rows of that platform).
  * Each round asks only for keys not asked before, one batched query per edge
  * type, until a round adds nothing (at most {@link CLOSURE_ROUNDS}; past that
  * it warns and stops). So a video's best copy (and so its date) is taken over
@@ -381,7 +404,7 @@ export async function readDaysDone(
   type Row = (typeof synced)[number];
   type Post = (typeof ripple)[number];
   const rows = new Map<string, Row>();
-  const posts = new Map<string, Post>(ripple.map((p) => [p.id, p]));
+  const posts = new Map<string, Post>();
   const asked = {
     uv: new Set<string>(),
     post: new Set<string>(posts.keys()),
@@ -390,12 +413,25 @@ export async function readDaysDone(
     postPair: new Set<string>(),
     clip: new Set<string>(),
   };
-  // Lens account ids per platform, read once and only if a row has a permalink.
+  // Per PlatformPost.platform, the lens accounts that HOLD video rows of it
+  // (a FACEBOOK row can sit on an INSTAGRAM partner account), read once and
+  // only when a row has a clip key.
   let railAccounts: Map<string, string[]> | null = null;
+  // Every (account, platform id) a held post's targets carry: a row with one
+  // of these is already joined to its post, so its own post search is moot.
+  const targetPairs = new Set<string>();
+  const holdPost = (p: Post) => {
+    posts.set(p.id, p);
+    asked.post.add(p.id);
+    for (const t of p.targets) if (t.platformPostId) targetPairs.add(`${t.connectedAccountId}|${t.platformPostId}`);
+  };
+  ripple.forEach(holdPost);
   const addRow = (r: Row) => {
     rows.set(r.id, r);
     asked.row.add(r.id);
-    asked.pair.add(`${r.connectedAccountId}|${r.platformPostId}`);
+    const pair = `${r.connectedAccountId}|${r.platformPostId}`;
+    asked.pair.add(pair);
+    if (targetPairs.has(pair)) asked.postPair.add(pair);
   };
   synced.forEach(addRow);
   /** The keys in `keys` not asked before, now marked asked. */
@@ -421,31 +457,30 @@ export async function readDaysDone(
     // A legacy post links its rows only by (account, platform id), with no
     // target relation on the row: find it from the row's side too.
     const postPairs = fresh(asked.postPair, held.map((r) => `${r.connectedAccountId}|${r.platformPostId}`));
-    const clipped = held.filter(
-      (r) => clipSearchToken(r.permalinkUrl) && fresh(asked.clip, [clipKey(r.platform, r.permalinkUrl)]).length > 0,
-    );
+    const clipped = held.filter((r) => fresh(asked.clip, [clipKey(r.platform, r.permalinkUrl)]).length > 0);
     if (clipped.length > 0 && !railAccounts) {
       railAccounts = new Map();
-      for (const a of await prisma.connectedAccount.findMany({ where: lens, select: { id: true, platform: true } })) {
-        railAccounts.set(a.platform, [...(railAccounts.get(a.platform) ?? []), a.id]);
-      }
+      const holders = await prisma.platformPost.groupBy({ by: ["platform", "connectedAccountId"], where: rowWhere({}) });
+      for (const h of holders) railAccounts.set(h.platform, [...(railAccounts.get(h.platform) ?? []), h.connectedAccountId]);
     }
-    // A rail copy is the SAME post on ANOTHER lens account of the platform
-    // (`dropCrossRailCopies` ignores same-account copies), so it shares the
-    // row's postedAt: each search is bounded to that account set and to two
-    // days either side, which the (account, platform, postedAt) index serves.
-    // A creator with one account per platform sends no clip query at all.
-    const railSearch: Prisma.PlatformPostWhereInput[] = clipped.flatMap((r) => {
-      const others = (railAccounts?.get(r.platform) ?? []).filter((id) => id !== r.connectedAccountId);
-      if (others.length === 0) return [];
-      return [{
-        platform: r.platform,
-        connectedAccountId: { in: others },
-        postedAt: { gte: new Date(r.postedAt.getTime() - RAIL_SKEW_MS), lte: new Date(r.postedAt.getTime() + RAIL_SKEW_MS) },
-        permalinkUrl: { contains: clipSearchToken(r.permalinkUrl)! },
-      }];
-    });
-    if (uv.length + postIds.length + rowIds.length + pairs.length + postPairs.length + railSearch.length === 0) break;
+    // A rail copy is the SAME post on another lens account holding rows of
+    // that platform (`dropCrossRailCopies` ignores same-account copies), so it
+    // shares the copy's postedAt. One scan per platform with two or more such
+    // accounts, over the merged spans of its rows' postedAt +- 2 days, on the
+    // (account, platform, postedAt) index and with no text match; the clip
+    // key is checked in code. One account per platform: no scan at all.
+    const railScans: Prisma.PlatformPostWhereInput[] = [];
+    for (const platform of new Set(clipped.map((r) => r.platform))) {
+      const accounts = railAccounts?.get(platform) ?? [];
+      if (accounts.length < 2) continue;
+      const times = clipped.filter((r) => r.platform === platform).map((r) => r.postedAt);
+      railScans.push({
+        platform,
+        connectedAccountId: { in: accounts },
+        OR: mergedSpans(times, RAIL_SKEW_MS).map((span) => ({ postedAt: span })),
+      });
+    }
+    if (uv.length + postIds.length + rowIds.length + pairs.length + postPairs.length + railScans.length === 0) break;
     if (round === CLOSURE_ROUNDS) {
       console.warn(`[daily-target-calendar] video closure still growing after ${CLOSURE_ROUNDS} rounds; dates may depend on the window`);
       break;
@@ -467,7 +502,21 @@ export async function readDaysDone(
     const [byUv, byRipple, byClip, morePosts] = await Promise.all([
       uv.length > 0 ? readRows({ unifiedVideoLink: { unifiedVideoId: { in: uv } } }) : none,
       rippleEdges.length > 0 ? readRows({ OR: rippleEdges }) : none,
-      railSearch.length > 0 ? readRows({ OR: railSearch }) : none,
+      Promise.all(
+        railScans.map((w) =>
+          prisma.platformPost.findMany({
+            where: rowWhere(w),
+            select: { id: true, platform: true, permalinkUrl: true },
+          }),
+        ),
+      ).then((scans) => {
+        // A rail copy only when its clip key is one we asked for.
+        const hits = scans.flat().filter((r) => {
+          const k = clipKey(r.platform, r.permalinkUrl);
+          return !rows.has(r.id) && k !== null && asked.clip.has(k);
+        });
+        return hits.length > 0 ? readRows({ id: { in: hits.map((r) => r.id) } }) : [];
+      }),
       postIds.length + postPairs.length > 0
         ? prisma.scheduledPost.findMany({
             where: postWhere({
@@ -490,18 +539,14 @@ export async function readDaysDone(
           })
         : Promise.resolve([] as Post[]),
     ]);
-    // A `contains` hit is a rail copy only when its clip key matches.
-    const rail = byClip.filter((r) => {
-      const k = clipKey(r.platform, r.permalinkUrl);
-      return k !== null && asked.clip.has(k);
-    });
-    for (const r of [...byUv, ...byRipple, ...rail]) if (!rows.has(r.id)) addRow(r);
+    // Posts first, so a row joined to a post it just brought skips its own search.
     for (const p of morePosts) {
       const joined =
         asked.post.has(p.id) ||
         p.targets.some((t) => t.platformPostId && asked.postPair.has(`${t.connectedAccountId}|${t.platformPostId}`));
-      if (joined) posts.set(p.id, p), asked.post.add(p.id);
+      if (joined) holdPost(p);
     }
+    for (const r of [...byUv, ...byRipple, ...byClip]) if (!rows.has(r.id)) addRow(r);
   }
 
   const requested = new Set(days);

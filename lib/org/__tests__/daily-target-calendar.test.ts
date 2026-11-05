@@ -7,14 +7,13 @@
  * Ripple read, the org lens, community-owned program deals excluded, no
  * bound account required).
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const mockPrisma = vi.hoisted(() => ({
   user: { findUnique: vi.fn() },
   campaign: { findMany: vi.fn() },
-  platformPost: { findMany: vi.fn() },
+  platformPost: { findMany: vi.fn(), groupBy: vi.fn() },
   scheduledPost: { findMany: vi.fn() },
-  connectedAccount: { findMany: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
@@ -87,9 +86,9 @@ function rowMatches(r: Row, w: RowWhere): boolean {
  * closure's reads (by UnifiedVideo id, by rail permalink token, by row id).
  */
 function serveRows(get: () => Row[]) {
-  // The lens accounts are the fixture's accounts, each on its rows' platform.
-  mockPrisma.connectedAccount.findMany.mockImplementation(async () => [
-    ...new Map(get().map((r) => [r.connectedAccountId, { id: r.connectedAccountId, platform: r.platform }])).values(),
+  // The (platform, account) pairs that hold rows: the rail holders read.
+  mockPrisma.platformPost.groupBy.mockImplementation(async () => [
+    ...new Map(get().map((r) => [`${r.platform}|${r.connectedAccountId}`, { platform: r.platform, connectedAccountId: r.connectedAccountId }])).values(),
   ]);
   return async ({ where }: { where: RowWhere }) => get().filter((r) => rowMatches(r, where));
 }
@@ -656,16 +655,15 @@ describe("loadPostedInLastDays — the identity block's 7-day count is the cells
     }
     const group = closure.find((w) => w.unifiedVideoLink);
     expect(group.unifiedVideoLink.unifiedVideoId.in.sort()).toEqual(["uv-1", "uv-2"]);
-    // The rail search: the platform's OTHER lens accounts (the fixture's
-    // Instagram rows sit on acc-deal-a, acc-partner and acc-pfm), two days
-    // either side of the partner copy.
-    const rail = closure.find((w) => w.OR);
-    expect(rail.OR).toEqual([{
-      platform: "INSTAGRAM",
-      connectedAccountId: { in: ["acc-deal-a", "acc-pfm"] },
-      postedAt: { gte: new Date("2026-10-29T17:00:00Z"), lte: new Date("2026-11-02T17:00:00Z") },
-      permalinkUrl: { contains: "RAIL1" },
-    }]);
+    // The rail scan: every lens account holding Instagram rows (acc-deal-a,
+    // acc-partner, acc-pfm), over the merged postedAt +- 2 day spans of the
+    // Instagram rows with a clip key, with no text match. Both RAIL1 copies
+    // are already held, so no follow-up read.
+    const rail = closure.find((w) => w.platform);
+    expect(rail.platform).toBe("INSTAGRAM");
+    expect(rail.connectedAccountId.in.sort()).toEqual(["acc-deal-a", "acc-partner", "acc-pfm"]);
+    expect(rail.OR).toEqual([{ postedAt: { gte: new Date("2026-10-29T17:00:00Z"), lte: new Date("2026-11-02T17:00:00Z") } }]);
+    expect(JSON.stringify(rail)).not.toContain("permalinkUrl");
   });
 
   it("counts every lens account with no deal at all (Meer), the cells' way", async () => {
@@ -742,3 +740,231 @@ describe("padded calendar grouping across requested boundaries", () => {
     expect(await resolveCreatorTimeZone("creator")).toBe("America/New_York");
   });
 });
+
+// Round 5 (verify wf_3a26f81b-114): the closure's Ripple pair edge and rail
+// scan against a fake that applies every filter, relation and lens the reads
+// send, and throws on any key it does not know.
+/* eslint-disable @typescript-eslint/no-explicit-any */
+describe("closure edges with an honest fake", () => {
+  const TZ = "America/New_York";
+  const gate = { orgId: "org", orgKind: "COMMUNITY" as const };
+  let LENS = new Set<string>();
+  let hrows: any[] = [];
+  let hposts: any[] = [];
+  let k = 0;
+  let warn: ReturnType<typeof vi.spyOn>;
+  const hRow = (o: any) => {
+    k++;
+    return {
+      id: `pp-${k}`, platform: "TIKTOK", platformPostId: `pid-${k}`, permalinkUrl: null,
+      connectedAccountId: "A", viewCount: 10, postedAt: new Date(), excludeFromEarnings: false,
+      markedIrrelevantAt: null, manualEarningsOverride: null, paymentPerVideoSnapshot: null,
+      unifiedVideoLink: null, connectedAccount: { campaignId: null }, mediaUrl: null, mediaType: "VIDEO", ...o,
+    };
+  };
+  const hPost = (o: any) => {
+    k++;
+    return { id: `sp-${k}`, campaignId: null, status: "PUBLISHED", videoId: "v", scheduledAt: new Date(), targets: [], ...o };
+  };
+  const pairTarget = (acct: string, pid: string, publishedAt: Date | null = null) =>
+    ({ connectedAccountId: acct, platformPostId: pid, publishedAt, platformPost: null, facebookCrosspostPlatformPost: null });
+  const inRange = (d: Date | null, r: any) => !!d && (!r.gte || d >= r.gte) && (!r.lt || d < r.lt) && (!r.lte || d <= r.lte);
+  const rel = (r: any, kind: "scheduledPostTarget" | "facebookCrosspostTarget") => {
+    for (const p of hposts) for (const t of p.targets) {
+      const pp = kind === "scheduledPostTarget" ? t.platformPost : t.facebookCrosspostPlatformPost;
+      if (pp?.id === r.id) return { scheduledPostId: p.id };
+    }
+    return null;
+  };
+  const rowOk = (r: any, w: any): boolean => {
+    for (const [key, v] of Object.entries<any>(w)) {
+      if (key === "OR") { if (!v.some((o: any) => rowOk(r, o))) return false; continue; }
+      if (key === "mediaType") { if (!v.in.includes(r.mediaType)) return false; continue; }
+      if (key === "connectedAccount") { if (!LENS.has(r.connectedAccountId)) return false; continue; }
+      if (key === "postedAt") { if (!inRange(r.postedAt, v)) return false; continue; }
+      if (key === "platform") { if (r.platform !== v) return false; continue; }
+      if (key === "connectedAccountId") { if (typeof v === "string" ? r.connectedAccountId !== v : !v.in.includes(r.connectedAccountId)) return false; continue; }
+      if (key === "platformPostId") { if (typeof v === "string" ? r.platformPostId !== v : !v.in.includes(r.platformPostId)) return false; continue; }
+      if (key === "unifiedVideoLink") { if (!(r.unifiedVideoLink && v.unifiedVideoId.in.includes(r.unifiedVideoLink.unifiedVideoId))) return false; continue; }
+      if (key === "id") { if (!v.in.includes(r.id)) return false; continue; }
+      if (key === "scheduledPostTarget" || key === "facebookCrosspostTarget") {
+        const x = rel(r, key); if (!(x && v.scheduledPostId.in.includes(x.scheduledPostId))) return false; continue;
+      }
+      throw new Error(`unknown row where key ${key}`);
+    }
+    return true;
+  };
+  const targetOk = (t: any, w: any): boolean => {
+    for (const [key, v] of Object.entries<any>(w)) {
+      if (key === "connectedAccount") { if (!LENS.has(t.connectedAccountId)) return false; continue; }
+      if (key === "publishedAt") { if (!inRange(t.publishedAt, v)) return false; continue; }
+      if (key === "connectedAccountId") { if (!v.in.includes(t.connectedAccountId)) return false; continue; }
+      if (key === "platformPostId") { if (!(t.platformPostId && v.in.includes(t.platformPostId))) return false; continue; }
+      throw new Error(`unknown target key ${key}`);
+    }
+    return true;
+  };
+  const postOk = (p: any, w: any): boolean => {
+    for (const [key, v] of Object.entries<any>(w)) {
+      if (key === "OR") { if (!v.some((o: any) => postOk(p, o))) return false; continue; }
+      if (key === "videoId") { if (p.videoId == null) return false; continue; }
+      if (key === "status") { if (!v.in.includes(p.status)) return false; continue; }
+      if (key === "scheduledAt") { if (!inRange(p.scheduledAt, v)) return false; continue; }
+      if (key === "id") { if (!v.in.includes(p.id)) return false; continue; }
+      if (key === "targets") { if (!p.targets.some((t: any) => targetOk(t, v.some))) return false; continue; }
+      throw new Error(`unknown post key ${key}`);
+    }
+    return true;
+  };
+  beforeEach(() => {
+    vi.clearAllMocks();
+    k = 0; hrows = []; hposts = [];
+    LENS = new Set(["A", "B", "C"]);
+    warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mockPrisma.user.findUnique.mockResolvedValue({ timezone: TZ, driveWatchFolders: [] });
+    mockPrisma.campaign.findMany.mockResolvedValue([]);
+    mockPrisma.platformPost.findMany.mockImplementation(async ({ where }: any) =>
+      hrows.filter((r) => rowOk(r, where)).map((r) => ({
+        ...r, scheduledPostTarget: rel(r, "scheduledPostTarget"), facebookCrosspostTarget: rel(r, "facebookCrosspostTarget"),
+      })));
+    mockPrisma.platformPost.groupBy.mockImplementation(async ({ where }: any) => [
+      ...new Map(hrows.filter((r) => rowOk(r, where)).map((r) => [`${r.platform}|${r.connectedAccountId}`, { platform: r.platform, connectedAccountId: r.connectedAccountId }])).values(),
+    ]);
+    mockPrisma.scheduledPost.findMany.mockImplementation(async ({ where }: any) =>
+      hposts.filter((p) => postOk(p, where)).map((p) => ({ ...p, targets: p.targets.filter((t: any) => LENS.has(t.connectedAccountId)) })));
+  });
+  afterEach(() => warn.mockRestore());
+  const monthsOf = (a: Date, b: Date) => {
+    const out: string[] = [];
+    let y = a.getUTCFullYear(), m = a.getUTCMonth();
+    while (y < b.getUTCFullYear() || (y === b.getUTCFullYear() && m <= b.getUTCMonth())) {
+      out.push(`${y}-${String(m + 1).padStart(2, "0")}`);
+      if (++m === 12) (m = 0), y++;
+    }
+    return out;
+  };
+  const cellsOver = async (months: string[], now: Date) => {
+    const cells: TargetDay[] = [];
+    for (const mo of months) cells.push(...(await loadDailyTargetCalendar(gate, "creator", mo, now)).days);
+    return cells;
+  };
+
+  for (const start of [new Date("2026-08-15T16:00:00Z"), new Date("2025-12-20T16:00:00Z")]) {
+    it(`a pair-only legacy post from ${start.toISOString().slice(0, 10)}, copies 0..40 days apart: once, 7d == cells`, async () => {
+      const bad: string[] = [];
+      for (let gap = 0; gap <= 40; gap++) for (const firstWins of [true, false]) {
+        vi.clearAllMocks();
+        const t1 = start, t2 = new Date(start.getTime() + gap * 86_400_000);
+        hrows = [
+          hRow({ connectedAccountId: "A", platformPostId: "X", postedAt: t1, viewCount: firstWins ? 100 : 10 }),
+          hRow({ connectedAccountId: "B", platform: "INSTAGRAM", platformPostId: "Y", postedAt: t2, viewCount: firstWins ? 10 : 100 }),
+        ];
+        hposts = [hPost({ scheduledAt: new Date(t1.getTime() - 3_600_000), targets: [pairTarget("A", "X"), pairTarget("B", "Y")] })];
+        const now = new Date(t2.getTime() + 86_400_000);
+        const total = (await cellsOver(monthsOf(t1, t2), now)).reduce((a, d) => a + d.posted, 0);
+        if (total !== 1) bad.push(`gap ${gap} firstWins ${firstWins}: total ${total}`);
+        const week = lastLocalDays(new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(now), 7);
+        const c7 = (await cellsOver(monthsOf(new Date(now.getTime() - 8 * 86_400_000), now), now))
+          .filter((d) => week.includes(d.date)).reduce((a, d) => a + d.posted, 0);
+        const d7 = await loadPostedInLastDays(gate, "creator", now);
+        if (d7 !== c7) bad.push(`gap ${gap} firstWins ${firstWins}: d7 ${d7} cells ${c7}`);
+        if (warn.mock.calls.length > 0) bad.push(`gap ${gap}: warned`);
+      }
+      expect(bad).toEqual([]);
+    }, 120_000);
+  }
+
+  it("a superset post matching only by account, or only by platform id, is dropped and never followed", async () => {
+    const t = new Date("2026-10-10T16:00:00Z");
+    const far = hRow({ connectedAccountId: "C", platform: "INSTAGRAM", platformPostId: "Z", postedAt: new Date("2026-08-01T16:00:00Z"), viewCount: 1000 });
+    hrows = [
+      hRow({ connectedAccountId: "A", platformPostId: "X", postedAt: t }),
+      hRow({ connectedAccountId: "B", platform: "INSTAGRAM", platformPostId: "Y", postedAt: t }),
+      far,
+    ];
+    // Decoy (A, Y): the account matches one row, the platform id the other; not an exact pair.
+    hposts = [hPost({ scheduledAt: new Date("2026-06-01T00:00:00Z"), targets: [
+      pairTarget("A", "Y"),
+      { connectedAccountId: "C", platformPostId: "Z", publishedAt: null, platformPost: { id: far.id }, facebookCrosspostPlatformPost: null },
+    ] })];
+    const oct = await loadDailyTargetCalendar(gate, "creator", "2026-10", new Date("2026-10-12T16:00:00Z"));
+    expect(oct.days.find((d) => d.date === "2026-10-10")!.posted).toBe(2);
+    const superset = mockPrisma.scheduledPost.findMany.mock.calls
+      .map((c) => c[0].where).find((w: any) => w.OR?.some((o: any) => o.targets?.some?.platformPostId));
+    expect(superset).toBeTruthy();
+    expect(mockPrisma.platformPost.findMany.mock.calls.some((c) => JSON.stringify(c[0].where).includes(far.id))).toBe(false);
+  });
+
+  it("a post whose pair target is on a non-lens account does not join", async () => {
+    const t = new Date("2026-10-10T16:00:00Z");
+    hrows = [
+      hRow({ connectedAccountId: "A", platformPostId: "X", postedAt: t }),
+      hRow({ connectedAccountId: "OTHER", platformPostId: "X", postedAt: new Date("2026-09-01T16:00:00Z"), viewCount: 999 }),
+    ];
+    hposts = [hPost({ scheduledAt: new Date("2026-09-01T16:00:00Z"), targets: [pairTarget("OTHER", "X", new Date("2026-09-01T16:00:00Z"))] })];
+    const now = new Date("2026-10-12T16:00:00Z");
+    expect((await loadDailyTargetCalendar(gate, "creator", "2026-10", now)).days.find((d) => d.date === "2026-10-10")!.posted).toBe(1);
+    expect((await loadDailyTargetCalendar(gate, "creator", "2026-09", now)).days.reduce((a, d) => a + d.posted, 0)).toBe(0);
+  });
+
+  for (const skewDays of [0, 1, 2]) {
+    it(`a rail copy ${skewDays}d apart, UnifiedVideo-linked to a far TikTok copy: once`, async () => {
+      const t = new Date("2026-11-02T16:00:00Z");
+      hrows = [
+        hRow({ connectedAccountId: "B", platform: "INSTAGRAM", permalinkUrl: "https://www.instagram.com/reel/KKK/", postedAt: t, viewCount: 5 }),
+        hRow({ connectedAccountId: "C", platform: "INSTAGRAM", permalinkUrl: "https://instagram.com/p/KKK", postedAt: new Date(t.getTime() + skewDays * 86_400_000), viewCount: 5, unifiedVideoLink: { unifiedVideoId: "uv" } }),
+        hRow({ connectedAccountId: "A", postedAt: new Date("2026-10-01T16:00:00Z"), viewCount: 100, unifiedVideoLink: { unifiedVideoId: "uv" } }),
+      ];
+      const cells = await cellsOver(["2026-10", "2026-11"], new Date("2026-11-20T16:00:00Z"));
+      expect(cells.reduce((a, d) => a + d.posted, 0)).toBe(1);
+    });
+  }
+
+  it("finds a FACEBOOK row's rail copy on an INSTAGRAM partner account (holders by row platform, not account platform)", async () => {
+    // B is an INSTAGRAM partner account that boosted refresh writes FACEBOOK rows onto.
+    // The FB pair is Oct 1; the TikTok copy (Nov 15) is all the November read holds.
+    const t = new Date("2026-10-01T16:00:00Z");
+    hrows = [
+      hRow({ connectedAccountId: "C", platform: "FACEBOOK", permalinkUrl: "https://www.facebook.com/reel/777", postedAt: t, viewCount: 5, unifiedVideoLink: { unifiedVideoId: "uv" } }),
+      hRow({ connectedAccountId: "B", platform: "FACEBOOK", permalinkUrl: "https://facebook.com/reel/777/", postedAt: t, viewCount: 50, excludeFromEarnings: true }),
+      hRow({ connectedAccountId: "A", postedAt: new Date("2026-11-15T16:00:00Z"), viewCount: 20, unifiedVideoLink: { unifiedVideoId: "uv" } }),
+    ];
+    const oct = await cellsOver(["2026-10"], new Date("2026-11-20T16:00:00Z"));
+    mockPrisma.platformPost.findMany.mockClear();
+    const nov = await cellsOver(["2026-11"], new Date("2026-11-20T16:00:00Z"));
+    expect([...oct, ...nov].reduce((a, d) => a + d.posted, 0)).toBe(1);
+    const scan = mockPrisma.platformPost.findMany.mock.calls.map((c) => c[0].where).find((w: any) => w.platform === "FACEBOOK");
+    expect(scan.connectedAccountId.in.sort()).toEqual(["B", "C"]);
+  });
+
+  it("a creator with one account per row platform sends no rail scan", async () => {
+    LENS = new Set(["A", "B"]);
+    hrows = [
+      hRow({ connectedAccountId: "B", platform: "INSTAGRAM", permalinkUrl: "https://www.instagram.com/reel/Q1/", postedAt: new Date("2026-11-02T16:00:00Z") }),
+      hRow({ connectedAccountId: "A", permalinkUrl: "https://www.tiktok.com/@x/video/123", postedAt: new Date("2026-11-02T17:00:00Z") }),
+    ];
+    await loadPostedInLastDays(gate, "creator", new Date("2026-11-03T16:00:00Z"));
+    expect(mockPrisma.platformPost.findMany.mock.calls.some((c) => c[0].where.platform)).toBe(false);
+  });
+
+  it("a six-hop mixed chain (UnifiedVideo, rail, UnifiedVideo, pair post, UnifiedVideo) needs a seventh round: it warns at the cap", async () => {
+    const base = new Date("2026-11-02T16:00:00Z");
+    const ago = (d: number) => new Date(base.getTime() - d * 86_400_000);
+    hrows = [
+      hRow({ id: "w", connectedAccountId: "A", postedAt: base, unifiedVideoLink: { unifiedVideoId: "u1" } }),
+      hRow({ id: "a", connectedAccountId: "B", platform: "INSTAGRAM", permalinkUrl: "https://instagram.com/reel/K1", postedAt: ago(20), unifiedVideoLink: { unifiedVideoId: "u1" } }),
+      hRow({ id: "b", connectedAccountId: "C", platform: "INSTAGRAM", permalinkUrl: "https://instagram.com/reel/K1", postedAt: ago(20), unifiedVideoLink: { unifiedVideoId: "u2" } }),
+      hRow({ id: "c", connectedAccountId: "A", platformPostId: "PC", postedAt: ago(25), unifiedVideoLink: { unifiedVideoId: "u2" } }),
+      hRow({ id: "d", connectedAccountId: "B", platform: "INSTAGRAM", platformPostId: "PD", postedAt: ago(30), unifiedVideoLink: { unifiedVideoId: "u3" } }),
+      hRow({ id: "e", connectedAccountId: "A", postedAt: ago(35), viewCount: 999, unifiedVideoLink: { unifiedVideoId: "u3" } }),
+    ];
+    hposts = [hPost({ scheduledAt: ago(25), targets: [pairTarget("A", "PC"), pairTarget("B", "PD")] })];
+    const now = new Date("2026-11-03T16:00:00Z");
+    const week = lastLocalDays("2026-11-03", 7);
+    const c7 = (await cellsOver(["2026-10", "2026-11"], now)).filter((d) => week.includes(d.date)).reduce((a, d) => a + d.posted, 0);
+    expect(await loadPostedInLastDays(gate, "creator", now)).toBe(c7);
+    // Round 6 would only ask the leaf e for its posts; the cap stops first and says so.
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("after 6 rounds"));
+  });
+});
+/* eslint-enable @typescript-eslint/no-explicit-any */

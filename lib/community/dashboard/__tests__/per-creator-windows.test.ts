@@ -3,9 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const db = vi.hoisted(() => ({
   user: { findUnique: vi.fn() },
   campaign: { findMany: vi.fn() },
-  platformPost: { findMany: vi.fn() },
+  platformPost: { findMany: vi.fn(), groupBy: vi.fn() },
   scheduledPost: { findMany: vi.fn() },
-  connectedAccount: { findMany: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
 
@@ -118,9 +117,9 @@ function serve(rows: FakeRow[], posts: FakePost[] = postsFrom(rows)) {
     rows.filter((r) => rowMatches(r, where)));
   db.scheduledPost.findMany.mockImplementation(async ({ where }: { where?: unknown }) =>
     posts.filter((p) => postMatches(p, where)));
-  // The lens accounts are the fixture's accounts, each on its rows' platform.
-  db.connectedAccount.findMany.mockImplementation(async () => [
-    ...new Map(rows.map((r) => [r.connectedAccountId, { id: r.connectedAccountId, platform: r.platform }])).values(),
+  // The (platform, account) pairs that hold rows: the rail holders read.
+  db.platformPost.groupBy.mockImplementation(async () => [
+    ...new Map(rows.map((r) => [`${r.platform}|${r.connectedAccountId}`, { platform: r.platform, connectedAccountId: r.connectedAccountId }])).values(),
   ]);
 }
 const monthPosted = async (month: string, at: Date) =>
@@ -413,10 +412,10 @@ describe("a clip on two rails, joined only by its permalink", () => {
 });
 
 describe("the closure is bounded", () => {
-  it("stops after four rounds and warns when a chain of Ripple posts keeps growing", async () => {
+  it("stops after six rounds and warns when a chain of Ripple posts keeps growing", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     // r0 is the only row in the window; post p{i} joins r{i} and r{i+1}, ten days apart each.
-    const rows = Array.from({ length: 8 }, (_, i) =>
+    const rows = Array.from({ length: 16 }, (_, i) =>
       edgeRow(`r${i}`, new Date(Date.parse("2026-11-03T16:00:00Z") - i * 10 * 86_400_000).toISOString(), 10 + i));
     const posts: FakePost[] = rows.slice(0, -1).map((r, i) => ({
       id: `p${i}`, campaignId: null, status: "PUBLISHED", scheduledAt: rows[i + 1].postedAt!,
@@ -428,9 +427,9 @@ describe("the closure is bounded", () => {
     for (const [i, r] of rows.entries()) if (i < posts.length) r.scheduledPostTarget = { scheduledPostId: `p${i}` };
     serve(rows, posts);
     await readDaysDone({ lens: {}, timeZone, deals: [] }, ["2026-11-03"], now);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("after 4 rounds"));
-    // Window read + 4 rounds of the Ripple-edge row read; never one query per video.
-    expect(db.platformPost.findMany.mock.calls.length).toBeLessThanOrEqual(1 + 4 * 3);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("after 6 rounds"));
+    // Window read + 6 rounds of the Ripple-edge row read; never one query per video.
+    expect(db.platformPost.findMany.mock.calls.length).toBeLessThanOrEqual(1 + 6 * 3);
     warn.mockRestore();
   });
 });
@@ -472,25 +471,26 @@ describe("the rail search is bounded", () => {
       edgeRow("i", "2026-11-03T17:00:00Z", 10, { platform: "INSTAGRAM", permalink: "https://www.instagram.com/reel/ABC/" }),
     ]);
     await loadPostedInLastDays(gate, "creator", now);
-    const wheres = db.platformPost.findMany.mock.calls.map((c) => JSON.stringify(c[0].where));
-    expect(wheres.some((w) => w.includes("permalinkUrl"))).toBe(false);
+    expect(db.platformPost.findMany.mock.calls.some((c) => c[0].where.platform)).toBe(false);
     expect(db.platformPost.findMany).toHaveBeenCalledTimes(1);
   });
 
-  it("searches only the platform's other accounts, two days either side of the copy", async () => {
+  it("scans the platform's holding accounts over merged +-2 day spans, with no text match", async () => {
     serve([
       edgeRow("pfm", "2026-11-03T16:00:00Z", 450, { platform: "INSTAGRAM", permalink: "https://www.instagram.com/reel/ABC/", acct: "pfm" }),
       edgeRow("partner", "2026-11-03T16:00:00Z", 520, { platform: "INSTAGRAM", permalink: "https://instagram.com/p/ABC", acct: "partner" }),
       edgeRow("tt", "2026-11-03T16:00:00Z", 10),
     ]);
     expect(await loadPostedInLastDays(gate, "creator", now)).toBe(2);
-    const rail = db.platformPost.findMany.mock.calls.map((c) => c[0].where).find((w) => JSON.stringify(w).includes("permalinkUrl"));
-    expect(rail.OR).toEqual([{
+    const scans = db.platformPost.findMany.mock.calls.filter((c) => c[0].where.platform);
+    expect(scans).toHaveLength(1);
+    expect(scans[0][0].where).toMatchObject({
       platform: "INSTAGRAM",
-      connectedAccountId: { in: ["partner"] },
-      postedAt: { gte: new Date("2026-11-01T16:00:00Z"), lte: new Date("2026-11-05T16:00:00Z") },
-      permalinkUrl: { contains: "ABC" },
-    }]);
+      connectedAccountId: { in: ["pfm", "partner"] },
+      OR: [{ postedAt: { gte: new Date("2026-11-01T16:00:00Z"), lte: new Date("2026-11-05T16:00:00Z") } }],
+    });
+    expect(scans[0][0].select).toEqual({ id: true, platform: true, permalinkUrl: true });
+    expect(JSON.stringify(scans[0][0].where)).not.toContain("permalinkUrl");
   });
 
   it("still finds the rail copy of a closure row far outside the window (bounded by the row, not the window)", async () => {
