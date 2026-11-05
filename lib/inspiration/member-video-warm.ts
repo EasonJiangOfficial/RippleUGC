@@ -20,7 +20,12 @@
  * WHAT ONE TICK DOES (every 15 minutes, scrape role, under its cron lock):
  *  1. SEEDS: every unmirrored video PlatformPost (VIDEO_MEDIA_TYPES, any
  *     platform) posted in the last {@link MEMBER_VIDEO_WARM_WINDOW_DAYS} days,
- *     on a live account of a user on ANY org roster. Newest first.
+ *     on a live account of a user on ANY org roster. Newest first. A seed
+ *     whose claim is pending or settled is skipped; a FAILED seed still runs,
+ *     so its decision can reach a sibling copy (step 4). INTENDED: a Facebook
+ *     or YouTube seed can fund a paid warm of a TikTok / Instagram sibling,
+ *     even one posted before the window, when that is the only way an org's
+ *     lens gets a playable copy (a lens that sees only Facebook must play).
  *  2. PER ORG LENS. For each seed, every roster org whose lens can open it
  *     reads the video's copies through PLAYBACK'S OWN sibling read,
  *     lib/org/post-playback.ts#findSiblingCopiesForPlayback (loadSameVideoRows
@@ -35,9 +40,10 @@
  *     gated by `isMirrorableTikTokPageUrl`), then Instagram (a Looter2
  *     single-post call on the BULK tier, then a direct-fetch mirror). A
  *     refused TikTok tier falls back to the Instagram copy, and the reverse.
- *     A copy whose warm FAILED in the last 24h is passed over, so a failing
- *     TikTok copy falls back to its Instagram sibling. Facebook and YouTube
- *     have no bytes path.
+ *     A copy whose paid warm FAILED is passed over for
+ *     {@link MEMBER_VIDEO_WARM_FAILED_TTL_SEC} (the whole window), so a failing
+ *     TikTok copy falls back to its Instagram sibling and is tried at most
+ *     once per window. Facebook and YouTube have no bytes path.
  *  5. RIPPLE-PUBLISHED videos play from their live clip until the clip
  *     retention sweep deletes it (worker/clip-retention-sweep.ts: every target
  *     published more than CLIP_RETENTION_GRACE_DAYS = 7 ago, by
@@ -54,8 +60,9 @@
  *
  * THE CLAIM: one Redis key per post, {@link memberVideoWarmClaimKey}, which
  * the click path never reads. Three values: a per-enqueue token `p:<uuid>`
- * (an attempt in flight, 24h), "failed" (24h), "settled" (nothing to do, up to
- * 24h). The warm worker turns ITS token into "failed" when its job fails, by an
+ * (an attempt in flight, 24h), "failed" (a paid warm: the whole 7-day window;
+ * a clip copy: 24h), "settled" (nothing to do, up to 24h). The warm worker
+ * turns ITS token into "failed" when its job fails, by an
  * atomic compare-and-set ({@link MARK_FAILED_IF_TOKEN}); a stale or re-run job
  * whose token is gone changes nothing. A warm failure never stamps
  * `PlatformPost.videoMirrorAttemptedAt` (the click path's 24h lockout). No
@@ -67,8 +74,11 @@
  * ({@link REDIS_TIMEOUT_MS}) ends the tick. An enqueue Redis did not confirm
  * may still land, so its slot and claim are kept.
  *  - TikTok: up to TIKTOK_RESOLVE_ATTEMPTS = 5 resolve calls per warm (the
- *    warm queue runs `attempts: 1`), so 300 x 5 = 1,500 tiktok-api23
- *    calls/day. The expectation is ~3.2 per warm, ~960/day at the cap. RARE
+ *    warm queue runs `attempts: 1`), so 300 x 5 = 1,500 tiktok-api23 calls
+ *    per ENQUEUE day. The expectation is ~3.2 per warm, ~960 at the cap. If
+ *    the warm pool is wedged for more than 24h while ticks keep enqueuing,
+ *    jobs from several enqueue days can run on one calendar day; each job is
+ *    still refused by the warm tier's 45% gate before it spends. RARE
  *    EXCEPTIONS: a job BullMQ re-runs after a stall (maxStalledCount 1) can
  *    spend a second loop, ~10 calls for one slot; and a warm that races a
  *    coach's click for the same video runs its own full loop beside the
@@ -120,8 +130,19 @@ export const MEMBER_VIDEO_WARM_WINDOW_DAYS = 7;
 /** Default paid warms per UTC day, fleet-wide, when the env knob is unset or invalid. */
 export const MEMBER_VIDEO_WARM_DEFAULT_DAILY_MAX = 300;
 
-/** Every claim value lives at most this long. */
+/** A pending or settled claim, and a failed clip copy, live at most this long. */
 export const MEMBER_VIDEO_WARM_COOLDOWN_SEC = 24 * 60 * 60;
+
+/**
+ * A FAILED paid warm holds its copy for the whole seed window. That is at
+ * least the time until any seed that existed at the failure leaves the window
+ * (and more than 24h), so a dead copy is paid for at most once per window.
+ * Longer than strictly needed for an older seed: underspend only.
+ */
+export const MEMBER_VIDEO_WARM_FAILED_TTL_SEC = MEMBER_VIDEO_WARM_WINDOW_DAYS * 24 * 60 * 60;
+
+/** Backstop on one Instagram warm scrape (its budget read can hang on Redis): past it, the scrape counts as refused. */
+export const SCRAPE_TIMEOUT_MS = 60_000;
 
 /** A live clip is copied once its target was published this long ago (the sweep deletes at 7). */
 export const CLIP_COPY_AFTER_DAYS = 5;
@@ -156,7 +177,7 @@ export const memberVideoWarmClaimKey = (postId: string) => `member-video-warm:cl
 export type MemberVideoWarmClaim = "pending" | "failed" | "settled";
 
 /**
- * Turn a claim that still holds THIS job's token into "failed" (24h). Atomic,
+ * Turn a claim that still holds THIS job's token into "failed" (the failed TTL). Atomic,
  * so it acts once per claim: a re-run, or a job older than its claim (whose
  * post another tick has since re-claimed), changes nothing. Never touches the
  * day counter.
@@ -398,7 +419,9 @@ export async function markClaimFailed(
   token: string,
   ms: number = REDIS_TIMEOUT_MS,
 ): Promise<number> {
-  return Number(await timed(redis.eval(MARK_FAILED_IF_TOKEN, 1, memberVideoWarmClaimKey(postId), token, MEMBER_VIDEO_WARM_COOLDOWN_SEC), ms));
+  return Number(
+    await timed(redis.eval(MARK_FAILED_IF_TOKEN, 1, memberVideoWarmClaimKey(postId), token, MEMBER_VIDEO_WARM_FAILED_TTL_SEC), ms),
+  );
 }
 
 /** Instagram single post on the BULK tier: the fresh CDN url, a real failure, or a refusal. */
@@ -428,6 +451,7 @@ export interface MemberVideoWarmDeps {
   readonly cap?: number;
   readonly redis?: MemberVideoWarmRedis;
   readonly redisTimeoutMs?: number;
+  readonly scrapeTimeoutMs?: number;
   readonly loadSeeds?: (now: Date) => Promise<readonly MemberVideoSeed[]>;
   readonly loadGates?: (creatorIds: readonly string[]) => Promise<Map<string, OrgMemberGate[]>>;
   readonly seedsInLens?: (gate: OrgMemberGate, creatorId: string, ids: readonly string[]) => Promise<Set<string>>;
@@ -544,7 +568,8 @@ export async function runMemberVideoWarmTick(deps: MemberVideoWarmDeps = {}): Pr
     s.redisDown = true;
     return s;
   }
-  const seeds = allSeeds.filter((p) => !seedClaims.has(p.id));
+  // A failed seed stays: its decision passes the failed copy over and can reach a sibling.
+  const seeds = allSeeds.filter((p) => seedClaims.get(p.id) !== "pending" && seedClaims.get(p.id) !== "settled");
   s.cooldown = allSeeds.length - seeds.length;
   if (seeds.length === 0) return s;
 
@@ -560,8 +585,9 @@ export async function runMemberVideoWarmTick(deps: MemberVideoWarmDeps = {}): Pr
     return visible.get(key)!.has(seed.id);
   };
   // The provider tiers, once per tick (each gate fails open on its own).
-  const tiktokOk = await (deps.tiktokBudgetOk ?? (async () => (await checkTikTokApi23Budget("warm")).allowed))().catch(() => true);
-  const instagramOk = await (deps.instagramBudgetOk ?? (async () => (await checkLooter2Budget("bulk")).allowed))().catch(() => true);
+  // A gate that throws or hangs counts as REFUSED for that platform this tick (fail closed).
+  const tiktokOk = await timed((deps.tiktokBudgetOk ?? (async () => (await checkTikTokApi23Budget("warm")).allowed))(), ms).catch(() => false);
+  const instagramOk = await timed((deps.instagramBudgetOk ?? (async () => (await checkLooter2Budget("bulk")).allowed))(), ms).catch(() => false);
 
   const covered = new Set<string>(); // `${orgId}:${postId}`: that org already decided that video this tick
   let instagramStopped = false;
@@ -609,7 +635,8 @@ export async function runMemberVideoWarmTick(deps: MemberVideoWarmDeps = {}): Pr
 
     /** Hold the seed, but only when EVERY lens that can see it decided it here. False = Redis is down. */
     const settle = async (ttlSec: number) => {
-      if (todo.length < seeing.length) return true;
+      // A failed seed keeps its failed mark (and runs again next tick); only an unclaimed seed is settled.
+      if (todo.length < seeing.length || seedClaims.has(seed.id)) return true;
       try {
         await timed(redis.set(memberVideoWarmClaimKey(seed.id), "settled", "EX", ttlSec, "NX"), ms);
       } catch {
@@ -705,7 +732,9 @@ export async function runMemberVideoWarmTick(deps: MemberVideoWarmDeps = {}): Pr
         continue;
       }
       s.looter2Calls++;
-      const scrape: InstagramWarmScrape = await scrapeInstagram(decision.postUrl).catch(() => ({ kind: "refused" }) as const);
+      const scrape: InstagramWarmScrape = await timed(scrapeInstagram(decision.postUrl), deps.scrapeTimeoutMs ?? SCRAPE_TIMEOUT_MS).catch(
+        () => ({ kind: "refused" }) as const,
+      );
       if (scrape.kind === "refused") {
         // Nothing learned about the post. Stop Instagram for the tick so a refusing
         // provider cannot burn the day's slots; the TikTok side carries on.

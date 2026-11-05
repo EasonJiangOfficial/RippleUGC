@@ -10,6 +10,7 @@ import IORedis from "ioredis";
 import { afterAll, expect, it } from "vitest";
 import {
   MEMBER_VIDEO_WARM_COOLDOWN_SEC,
+  MEMBER_VIDEO_WARM_FAILED_TTL_SEC,
   markClaimFailed,
   memberVideoWarmClaimKey,
   memberVideoWarmDayKey,
@@ -30,15 +31,15 @@ afterAll(async () => {
   await client.quit();
 });
 
-it.skipIf(!enabled)("acts ONCE per claim: two settles for the same token -> 1 then 0, the claim 'failed' for 24h", async () => {
+it.skipIf(!enabled)("acts ONCE per claim: two settles for the same token -> 1 then 0, the claim 'failed' for the whole window", async () => {
   const token = `p:${randomUUID()}`;
   await client!.set(memberVideoWarmClaimKey("pp-1"), token, "EX", MEMBER_VIDEO_WARM_COOLDOWN_SEC);
   expect(await markClaimFailed(redis, "pp-1", token)).toBe(1);
   expect(await markClaimFailed(redis, "pp-1", token)).toBe(0);
   expect(await client!.get(memberVideoWarmClaimKey("pp-1"))).toBe("failed");
   const ttl = await client!.ttl(memberVideoWarmClaimKey("pp-1"));
-  expect(ttl).toBeGreaterThan(MEMBER_VIDEO_WARM_COOLDOWN_SEC - 10);
-  expect(ttl).toBeLessThanOrEqual(MEMBER_VIDEO_WARM_COOLDOWN_SEC);
+  expect(ttl).toBeGreaterThan(MEMBER_VIDEO_WARM_FAILED_TTL_SEC - 10);
+  expect(ttl).toBeLessThanOrEqual(MEMBER_VIDEO_WARM_FAILED_TTL_SEC);
 });
 
 it.skipIf(!enabled)("a stale job's token never overwrites a newer claim", async () => {

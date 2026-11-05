@@ -165,6 +165,7 @@ import {
   MARK_FAILED_IF_TOKEN,
   MAX_LOOTER2_PER_TICK,
   MEMBER_VIDEO_WARM_COOLDOWN_SEC,
+  MEMBER_VIDEO_WARM_FAILED_TTL_SEC,
   decideVideo,
   loadMemberVideoSeeds,
   memberVideoWarmClaimKey,
@@ -250,21 +251,27 @@ const byId = (id: string) => world.rows.find((r) => r.id === id)!;
  * A Redis double with real SET NX, MGET and INCR semantics, MARK_FAILED_IF_TOKEN
  * emulated, an outage and a hang switch. It has NO decrement: nothing may refund.
  */
-function fakeRedis() {
+function fakeRedis(now: () => number = () => NOW) {
   const store = new Map<string, string | number>();
   const ttl = new Map<string, number>();
+  const expiresAt = new Map<string, number>();
   const mode = { down: false, hang: false };
   const evals: number[] = [];
   const check = async () => {
     if (mode.hang) await new Promise(() => {});
     if (mode.down) throw new Error("ECONNREFUSED");
+    for (const [k, at] of expiresAt) if (at <= now()) (store.delete(k), expiresAt.delete(k));
+  };
+  const expire = (key: string, seconds: number) => {
+    ttl.set(key, seconds);
+    expiresAt.set(key, now() + seconds * 1000);
   };
   const redis: MemberVideoWarmRedis = {
     async set(key, value, _ex, seconds, nx) {
       await check();
       if (nx === "NX" && store.has(key)) return null;
       store.set(key, value);
-      ttl.set(key, seconds);
+      expire(key, seconds);
       return "OK";
     },
     async mget(...keys) {
@@ -277,7 +284,7 @@ function fakeRedis() {
       const acted = store.get(String(key)) === token ? 1 : 0;
       if (acted) {
         store.set(String(key), "failed");
-        ttl.set(String(key), Number(seconds));
+        expire(String(key), Number(seconds));
       }
       evals.push(acted);
       return acted;
@@ -312,10 +319,10 @@ const FRESH = "https://scontent.cdninstagram.com/v/t50/fresh.mp4?oh=1";
 type Job = Record<string, unknown>;
 
 function tick(over: Partial<MemberVideoWarmDeps> = {}) {
-  const r = fakeRedis();
+  const clock = { now: NOW };
+  const r = fakeRedis(() => clock.now);
   const enqueueWarm = vi.fn(async (_job: Job) => true);
   const scrapeInstagram = vi.fn(async (_url: string): Promise<InstagramWarmScrape> => ({ kind: "ok", mediaUrl: FRESH }));
-  const clock = { now: NOW };
   const deps: MemberVideoWarmDeps = {
     now: () => clock.now,
     cap: 300,
@@ -686,7 +693,9 @@ describe("Instagram", () => {
     t.scrapeInstagram.mockResolvedValueOnce({ kind: "failed" });
     expect(await t.run()).toMatchObject({ scrapeFailed: 1, looter2Calls: 1 });
     expect(t.claim("ig-0")).toBe("failed");
-    expect(await t.run()).toMatchObject({ cooldown: 1, looter2Calls: 0 });
+    expect(t.ttl.get(memberVideoWarmClaimKey("ig-0"))).toBe(MEMBER_VIDEO_WARM_FAILED_TTL_SEC);
+    expect(await t.run()).toMatchObject({ looter2Calls: 0 });
+    expect(t.scrapeInstagram).toHaveBeenCalledTimes(1);
   });
 
   it("a Looter2 REFUSAL (budget, breaker, indeterminate) stops Instagram for the tick: one call, not one per slot", async () => {
@@ -792,6 +801,87 @@ describe("a Ripple-published video gets a mirror before the clip sweep deletes i
   });
 });
 
+// ─── A failed copy, its sibling, and the budget gates ───────────────────────
+
+describe("a FAILED copy falls back to its sibling, and is paid for at most once per window", () => {
+  const worker = (t: ReturnType<typeof tick>) => ({
+    db: { ...h.prisma, trendVideo: {}, publicCreatorVideo: {}, trendingFormatExampleVideo: {} } as unknown as VideoMirrorDb,
+    readDb: { ...h.prisma, trendVideo: {}, publicCreatorVideo: {}, trendingFormatExampleVideo: {} } as unknown as VideoMirrorReadDb,
+    checkWarmBudget: async () => ({ allowed: true }),
+    mirrorTikTok: async () => ({ status: "failed", reason: "fetch-failed", detail: "204" }) as const,
+    mirrorDirect: async () => ({ status: "failed", reason: "upstream-error", detail: "403" }) as const,
+    logger: { warn: () => {}, log: () => {} },
+    redis: () => t.redis,
+  });
+  const fail = async (t: ReturnType<typeof tick>, job: Record<string, unknown>) => {
+    const w = worker(t);
+    await expect(
+      runWarmVideoMirrorJobSettled(
+        { ...(job as unknown as Parameters<typeof runWarmVideoMirrorJobSettled>[0]), warm: true, tier: "warm" },
+        { attemptsMade: 0, configuredAttempts: 1 },
+        w,
+        w.redis,
+        50,
+      ),
+    ).rejects.toThrow();
+  };
+
+  it("TikTok seed fails -> its OLD Instagram sibling (outside the seed window) is warmed next tick; TikTok is never re-paid in the window", async () => {
+    community();
+    world.rows.push(
+      row("v-tt", { scheduledPostTarget: via("sp-1") }),
+      ig("v-ig-old", { postedAt: new Date(NOW - 10 * DAY), scheduledPostTarget: via("sp-1") }),
+    );
+    const t = tick();
+    await t.run();
+    expect(t.ids()).toEqual(["v-tt"]);
+    await fail(t, t.jobs()[0]);
+    expect(t.claim("v-tt")).toBe("failed");
+
+    t.clock.now += 15 * 60 * 1000;
+    await t.run();
+    expect(t.ids()).toEqual(["v-tt", "v-ig-old"]);
+    await fail(t, t.jobs()[1]);
+
+    // Past the old 24h mark, and to the end of the window: neither copy is paid for again.
+    for (const later of [25 * HOUR, 3 * DAY, 6.9 * DAY]) {
+      t.clock.now = NOW + later;
+      await t.run();
+    }
+    expect(t.ids()).toEqual(["v-tt", "v-ig-old"]);
+  });
+});
+
+describe("the budget gates fail closed", () => {
+  it("a HUNG TikTok gate counts as refused: the Instagram sibling is warmed, a TikTok-only video waits", async () => {
+    community();
+    world.rows.push(
+      row("v-tt", { postedAt: new Date(NOW - 60_000), scheduledPostTarget: via("sp-1") }),
+      ig("v-ig", { postedAt: new Date(NOW - 2 * 60_000), scheduledPostTarget: via("sp-1") }),
+      row("solo-tt", { postedAt: new Date(NOW - HOUR) }),
+    );
+    const t = tick({ redisTimeoutMs: 20, tiktokBudgetOk: () => new Promise<boolean>(() => {}) });
+    expect(await t.run()).toMatchObject({ enqueuedInstagram: 1, enqueuedTikTok: 0, deferredBudget: 1, redisDown: false });
+    expect(t.ids()).toEqual(["v-ig"]);
+  });
+
+  it("a THROWING Looter2 gate counts as refused: no Instagram warm, TikTok carries on", async () => {
+    community();
+    world.rows.push(ig("ig-1", { postedAt: new Date(NOW - 60_000) }), row("tt-1", { postedAt: new Date(NOW - HOUR) }));
+    const t = tick({ instagramBudgetOk: async () => Promise.reject(new Error("redis down")) });
+    expect(await t.run()).toMatchObject({ enqueuedTikTok: 1, enqueuedInstagram: 0, deferredBudget: 1, looter2Calls: 0 });
+    expect(t.scrapeInstagram).not.toHaveBeenCalled();
+  });
+
+  it("a HUNG Instagram scrape (its budget read stuck on Redis) is timed out and counts as refused", async () => {
+    community();
+    world.rows.push(ig("ig-1", { postedAt: new Date(NOW - 60_000) }), ig("ig-2", { postedAt: new Date(NOW - 2 * 60_000) }));
+    const t = tick({ scrapeTimeoutMs: 20 });
+    t.scrapeInstagram.mockImplementation(() => new Promise<InstagramWarmScrape>(() => {}));
+    expect(await t.run()).toMatchObject({ looter2Refused: 1, looter2Calls: 1, enqueuedInstagram: 0, deferredBudget: 1 });
+  });
+});
+
 // ─── The worker side ────────────────────────────────────────────────────────
 
 describe("runWarmVideoMirrorJobSettled (the warm worker's body)", () => {
@@ -832,6 +922,7 @@ describe("runWarmVideoMirrorJobSettled (the warm worker's body)", () => {
     const t = setup(COLD);
     await expect(t.settle(FAIL)).rejects.toThrow(/fetch-failed/);
     expect(t.claim()).toBe("failed");
+    expect(t.r.ttl.get(memberVideoWarmClaimKey("pp-1"))).toBe(MEMBER_VIDEO_WARM_FAILED_TTL_SEC);
     expect(t.day()).toBe(1);
     expect(t.update).not.toHaveBeenCalled();
   });
