@@ -549,11 +549,16 @@ const RUNBOOK_PATH = fileURLToPath(
 // _prisma_migrations read on 2026-10-29 found the three credits migrations (#1867),
 // 20261024000000_post_feedback and 20261025000000_platform_post_video_mirror all APPLIED on
 // production, so the Higgsfield file is the only pending one.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 210;
+// 210 -> 211 on 2026-11-05: 20261105120000_connected_account_sync_health (additive: five
+// ConnectedAccount sync-health columns, no backfill). A read-only _prisma_migrations read on
+// 2026-11-05 found 20261029100000_higgs_consolidation APPLIED (finished 2026-10-29T04:28:01Z,
+// not rolled back; 418 applied rows), so it leaves the pending list and the new file is the
+// only pending one.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 211;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING: string[] = [
-  "20261029100000_higgs_consolidation",
+  "20261105120000_connected_account_sync_health",
 ];
 
 function migrationDirs(): string[] {

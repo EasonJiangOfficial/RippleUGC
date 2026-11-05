@@ -12,21 +12,21 @@ RippleUGC is deployed as two independent services that both talk to the same Sup
 - **Vercel** — the Next.js app (web + API routes)
 - **Railway** — the BullMQ worker (`worker/index.ts`)
 
-Either can deploy without the other, so **both deploy paths run `prisma migrate deploy` independently before their respective service starts**. The command is idempotent — running it twice in close succession is safe.
+Either can deploy without the other, and **only the Vercel production build runs `prisma migrate deploy`**. Railway never applies migrations (see below), so a Railway worker can boot on new code before the schema it expects exists. **An expand migration (new columns or tables) must land, and be applied by a Vercel production build, before any code that reads it ships.**
 
 ### How it runs automatically
 
 - **Vercel build (production only):** `package.json#scripts.build` runs `prisma migrate deploy && next build` when `VERCEL_ENV=production`. Preview deploys and local `npm run build` skip the migrate step (preview DBs are typically pointed at the production database; we don't want a preview build mutating production schema). If the migration fails the Vercel deploy is marked failed (red X) and the previous version stays live.
-- **Railway release phase:** `railway.toml` defines a `releaseCommand = "npx prisma migrate deploy"` that runs **once per deploy, before** the worker process boots. If the migration fails, Railway halts the deploy and the previous worker version keeps running against the previous schema.
+- **Railway: no migration step.** `railway.toml` carries `releaseCommand = "npx prisma migrate deploy"`, but `releaseCommand` is not a Railway config field: Railway ignores it, and the live service config shows no pre-deploy step (checked 2026-11-05). Do not rename it to `preDeployCommand`: a failing pre-deploy step would silently stall all three workers.
 
-### Why we run migrations as a pre-deploy step (not at worker boot)
+### Why we run migrations as a build step (not at worker boot)
 
 A previous post-mortem proposed putting `prisma migrate deploy` in the worker startup. We rejected that approach because:
 
 1. A bad migration would crash-loop every worker replica on boot.
 2. Vercel could deploy new app code that depends on a new column while the worker (and therefore the migration) is failing — split-brain.
 
-Running migrations as a build/release step means a failed migration **blocks the deploy** before any new code starts running.
+Running migrations as the Vercel production build step means a failed migration **blocks the Vercel deploy** before new app code goes live. It does **not** hold back Railway: the workers deploy on their own and never migrate, so ship an expand migration in its own PR first, confirm the production build applied it, then ship the code that reads it.
 
 ### Manual run (incident, hotfix, or first-time setup)
 
@@ -42,17 +42,17 @@ Use `DIRECT_URL` (port 5432) for migrations — the pgBouncer pooler on 6543 doe
 
 ### What to do when a migration fails on deploy
 
-1. Find the error in the Vercel build log or Railway release log.
+1. Find the error in the Vercel production build log (the only place migrations run).
 2. Fix the migration locally (`prisma/migrations/<timestamp>_<name>/migration.sql`) or write a follow-up migration that corrects the bad state.
 3. Push the fix. The next deploy will retry `prisma migrate deploy` — already-applied migrations are skipped, only the new one runs.
 4. **Never** edit a migration that has already been applied to production. Always write a new follow-up migration.
 
 If you're stuck mid-deploy with a partially-applied migration, see `prisma migrate resolve --applied <name>` or `--rolled-back <name>` to reconcile the `_prisma_migrations` table by hand.
 
-### Verifying both paths after a deploy
+### Verifying after a deploy
 
-- Vercel: open the deploy log and search for `Applying migration` or `No pending migrations to apply`. Anything else means migrate didn't run.
-- Railway: open the deploy and look at the **Release** step (separate from the Build and Deploy steps) — same log lines.
+- Vercel: open the production deploy log and search for `Applying migration` or `No pending migrations to apply`. Anything else means migrate didn't run.
+- Railway: there is no migration step to check. Confirm the columns a new worker reads already exist (the Vercel log above, or a read-only `_prisma_migrations` query) before the worker deploy goes out.
 
 ---
 
