@@ -4,7 +4,7 @@
  * donut band.
  *
  * Pinned:
- *  - MIXED dedup convention: `videos` + `totalViews` de-dupe per UnifiedVideo
+ *  - MIXED dedup convention: `videos` + `totalViews` use same-video groups
  *    (cross-post = ONE video, reach counted once on its best-viewed copy)
  *    while `viewsByPlatform` is the RAW per-platform sum and `engagement`
  *    sums likes+comments over EVERY row.
@@ -31,6 +31,7 @@ import {
 } from "@/lib/community/dashboard/creator-shares";
 import type { CreatorSharePlatform } from "@/lib/community/dashboard-types";
 
+let fixtureId = 0;
 function row(p: {
   creatorId: string;
   platform: CreatorSharePlatform;
@@ -40,12 +41,16 @@ function row(p: {
   uv?: string | null;
 }): CreatorSharePostRow {
   return {
+    id: `row-${++fixtureId}`, platformPostId: `post-${fixtureId}`,
+    permalinkUrl: null, connectedAccountId: `account-${p.creatorId}`, postedAt: null,
+    shareCount: null, savedCount: null,
+    scheduledPostTarget: null, facebookCrosspostTarget: null,
     platform: p.platform,
     viewCount: p.views ?? 0,
     likeCount: p.likes ?? 0,
     commentCount: p.comments ?? 0,
-    creatorId: p.creatorId,
-    unifiedVideoId: p.uv ?? null,
+    connectedAccount: { userId: p.creatorId, username: null, campaignId: null },
+    unifiedVideoLink: p.uv ? { unifiedVideoId: p.uv } : null,
   };
 }
 
@@ -55,6 +60,21 @@ const NAMES = new Map<string, string | null>([
 ]);
 
 describe("rollupCreatorShares · dedup vs raw math", () => {
+  it.each([false, true])("retains twins' links and scheduled edges (reverse=%s)", (reverse) => {
+    const linked = row({ creatorId: "alice", platform: "TIKTOK", views: 300, uv: "uv" });
+    const twin = { ...row({ creatorId: "alice", platform: "TIKTOK", views: 350 }), platformPostId: linked.platformPostId };
+    const rows = [
+      linked, twin,
+      row({ creatorId: "alice", platform: "INSTAGRAM", views: 100, uv: "uv" }),
+      { ...row({ creatorId: "alice", platform: "INSTAGRAM", views: 80 }), scheduledPostTarget: { scheduledPostId: "scheduled" } },
+      { ...row({ creatorId: "alice", platform: "FACEBOOK", views: 50 }), facebookCrosspostTarget: { scheduledPostId: "scheduled" } },
+    ];
+    if (reverse) rows.reverse();
+    const { creators } = rollupCreatorShares(rows, NAMES);
+    expect(creators[0]).toMatchObject({ videos: 2, totalViews: 430,
+      viewsByPlatform: { INSTAGRAM: 180, TIKTOK: 650, FACEBOOK: 50, YOUTUBE: 0 } });
+  });
+
   it("de-dupes a cross-posted video: ONE video, reach = best copy; per-platform views stay RAW", () => {
     const { creators } = rollupCreatorShares(
       [
@@ -212,6 +232,7 @@ describe("aggregateCreatorShares · prisma read", () => {
   it("rolls mocked prisma rows end-to-end (null counts coalesce to 0)", async () => {
     mockPrisma.platformPost.findMany.mockResolvedValue([
       {
+        ...row({ creatorId: "alice", platform: "INSTAGRAM" }),
         platform: "INSTAGRAM",
         viewCount: null,
         likeCount: null,
@@ -220,6 +241,7 @@ describe("aggregateCreatorShares · prisma read", () => {
         unifiedVideoLink: null,
       },
       {
+        ...row({ creatorId: "alice", platform: "TIKTOK" }),
         platform: "TIKTOK",
         viewCount: 500,
         likeCount: 9,

@@ -22,6 +22,7 @@ import { getMarketplaceAbout } from "@/lib/marketplace/public-about";
 import { buildProfileUrlMap } from "@/lib/account-profile-url";
 import { orgVisibleAccountWhere } from "@/lib/brand/member-visibility";
 import { countMemberViewStats } from "@/lib/brand-view-stats";
+import { SAME_VIDEO_SELECT } from "@/lib/org/same-video-rows";
 import { trackerFieldsFromRow } from "@/lib/org/tracker";
 import {
   latestEntryPerCreatorQuery,
@@ -114,13 +115,13 @@ export async function GET(_req: NextRequest) {
           markedIrrelevantAt: null,
         },
         select: {
-          viewCount: true,
-          platform: true,
-          platformPostId: true,
+          ...SAME_VIDEO_SELECT,
           connectedAccount: {
-            select: { userId: true, campaign: { select: { brandId: true } } },
+            select: {
+              ...SAME_VIDEO_SELECT.connectedAccount.select,
+              campaign: { select: { brandId: true } },
+            },
           },
-          unifiedVideoLink: { select: { unifiedVideoId: true } },
         },
       }),
       prisma.payment.groupBy({
@@ -257,7 +258,7 @@ export async function GET(_req: NextRequest) {
       latestEntry: latestEntryByCreator.get(m.creatorId) ?? null,
       // MONEY — brand lens ONLY (CR-8).
       totalPaid: paidByCreator.get(m.creatorId) ?? 0,
-      payableViews: payableStatsByCreator.get(m.creatorId)?.totalViews ?? 0,
+      payableViews: payableStatsByCreator.get(m.creatorId)?.allCopiesViews ?? 0,
     });
   });
 

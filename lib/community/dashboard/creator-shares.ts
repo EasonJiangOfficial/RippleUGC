@@ -12,9 +12,8 @@
  * brand's posts here.
  *
  * Dedup conventions (see {@link CreatorShareRollup}):
- *  - `videos` / `totalViews`: de-duped per UnifiedVideo (one cross-posted
- *    video = one video; its reach counts once, on its best-viewed copy) —
- *    identical to `aggregateTopCreators`.
+ *  - `videos` / `totalViews`: same-video groups and their best copies, using
+ *    the shared creator counting rule (identical to the Videos card).
  *  - `viewsByPlatform`: RAW per-platform sums — a platform donut counts that
  *    platform's posts, cross-posts included.
  *  - `engagement`: raw likes + comments over every row (each platform's
@@ -23,7 +22,8 @@
  * Output order is TOTAL and deterministic (totalViews desc, videos desc,
  * creatorId asc) so the client's color assignment is stable between fetches.
  */
-import { Prisma } from "@prisma/client";
+import { countMemberViewStats, type CountablePlatformPost } from "@/lib/brand-view-stats";
+import { SAME_VIDEO_SELECT } from "@/lib/org/same-video-rows";
 import { prisma } from "@/lib/prisma";
 import type {
   CreatorSharePlatform,
@@ -31,40 +31,8 @@ import type {
   CreatorSharesData,
 } from "@/lib/community/dashboard-types";
 
-/** Columns the creator-share read selects — metric/dedup/identity fields. */
-const CREATOR_SHARES_SELECT = {
-  platform: true,
-  viewCount: true,
-  likeCount: true,
-  commentCount: true,
-  connectedAccount: { select: { userId: true } },
-  unifiedVideoLink: { select: { unifiedVideoId: true } },
-} satisfies Prisma.PlatformPostSelect;
-
-type RawRow = Prisma.PlatformPostGetPayload<{
-  select: typeof CREATOR_SHARES_SELECT;
-}>;
-
-/** Normalized post row for the rollup (exported for pure rollup tests). */
-export interface CreatorSharePostRow {
-  platform: CreatorSharePlatform;
-  viewCount: number;
-  likeCount: number;
-  commentCount: number;
-  creatorId: string;
-  unifiedVideoId: string | null;
-}
-
-function toPostRow(p: RawRow): CreatorSharePostRow {
-  return {
-    platform: p.platform as CreatorSharePlatform,
-    viewCount: p.viewCount ?? 0,
-    likeCount: p.likeCount ?? 0,
-    commentCount: p.commentCount ?? 0,
-    creatorId: p.connectedAccount.userId,
-    unifiedVideoId: p.unifiedVideoLink?.unifiedVideoId ?? null,
-  };
-}
+/** Raw rows retain every grouping edge until the shared rule groups them. */
+export type CreatorSharePostRow = CountablePlatformPost;
 
 /** A fresh all-zero per-platform record (never share one mutable instance). */
 function zeroByPlatform(): Record<CreatorSharePlatform, number> {
@@ -74,13 +42,6 @@ function zeroByPlatform(): Record<CreatorSharePlatform, number> {
 /** Per-creator accumulator during the rollup. */
 interface CreatorAgg {
   creatorId: string;
-  /** Distinct UnifiedVideo ids (cross-posted video = one video). */
-  unified: Set<string>;
-  standaloneVideos: number;
-  /** Standalone posts contribute their raw views to the de-duped total. */
-  standaloneViews: number;
-  /** Best (max) views per UnifiedVideo — the de-dup for `totalViews`. */
-  bestViewsByVideo: Map<string, number>;
   engagement: number;
   viewsByPlatform: Record<CreatorSharePlatform, number>;
 }
@@ -98,58 +59,39 @@ export function rollupCreatorShares(
   nameById: ReadonlyMap<string, string | null>,
 ): CreatorSharesData {
   const postsByPlatform = zeroByPlatform();
+  const supportedRows = rows.filter((r) => Object.prototype.hasOwnProperty.call(postsByPlatform, r.platform));
+  const stats = countMemberViewStats(supportedRows).byCreator;
   const byCreator = new Map<string, CreatorAgg>();
 
-  for (const r of rows) {
-    // A platform this chart has no slot for (SNAPCHAT, or anything newer) is
-    // skipped whole: `+= 1` on a missing key is NaN, and NaN spreads to totals.
-    if (!Object.prototype.hasOwnProperty.call(postsByPlatform, r.platform)) continue;
-    postsByPlatform[r.platform] += 1;
+  for (const r of supportedRows) {
+    // Unsupported platforms are excluded from both raw and grouped rollups.
+    const platform = r.platform as CreatorSharePlatform;
+    const creatorId = r.connectedAccount.userId;
+    postsByPlatform[platform] += 1;
 
-    let agg = byCreator.get(r.creatorId);
+    let agg = byCreator.get(creatorId);
     if (!agg) {
       agg = {
-        creatorId: r.creatorId,
-        unified: new Set<string>(),
-        standaloneVideos: 0,
-        standaloneViews: 0,
-        bestViewsByVideo: new Map<string, number>(),
+        creatorId,
         engagement: 0,
         viewsByPlatform: zeroByPlatform(),
       };
-      byCreator.set(r.creatorId, agg);
+      byCreator.set(creatorId, agg);
     }
 
     // RAW per-platform views + engagement: every row counts.
-    agg.viewsByPlatform[r.platform] += r.viewCount;
-    agg.engagement += r.likeCount + r.commentCount;
-
-    // De-duped videos + total views: a UnifiedVideo counts once, on its
-    // best-viewed copy; standalone posts each count themselves.
-    if (r.unifiedVideoId) {
-      agg.unified.add(r.unifiedVideoId);
-      const prev = agg.bestViewsByVideo.get(r.unifiedVideoId);
-      if (prev === undefined || r.viewCount > prev) {
-        agg.bestViewsByVideo.set(r.unifiedVideoId, r.viewCount);
-      }
-    } else {
-      agg.standaloneVideos += 1;
-      agg.standaloneViews += r.viewCount;
-    }
+    agg.viewsByPlatform[platform] += r.viewCount ?? 0;
+    agg.engagement += (r.likeCount ?? 0) + (r.commentCount ?? 0);
   }
 
-  const creators: CreatorShareRollup[] = [...byCreator.values()].map((a) => {
-    let totalViews = a.standaloneViews;
-    for (const v of a.bestViewsByVideo.values()) totalViews += v;
-    return {
-      creatorId: a.creatorId,
-      name: nameById.get(a.creatorId) ?? null,
-      videos: a.unified.size + a.standaloneVideos,
-      totalViews,
-      engagement: a.engagement,
-      viewsByPlatform: a.viewsByPlatform,
-    };
-  });
+  const creators: CreatorShareRollup[] = [...byCreator.values()].map((a) => ({
+    creatorId: a.creatorId,
+    name: nameById.get(a.creatorId) ?? null,
+    videos: stats.get(a.creatorId)!.videosPosted,
+    totalViews: stats.get(a.creatorId)!.totalViews,
+    engagement: a.engagement,
+    viewsByPlatform: a.viewsByPlatform,
+  }));
 
   creators.sort((a, b) => {
     if (b.totalViews !== a.totalViews) return b.totalViews - a.totalViews;
@@ -202,9 +144,9 @@ export async function aggregateCreatorShares(
         },
         ...postedAtFilter,
       },
-      select: CREATOR_SHARES_SELECT,
+      select: SAME_VIDEO_SELECT,
     })
-  ).map(toPostRow);
+  );
 
   const nameById = new Map(identities.map((m) => [m.creatorId, m.name]));
   return rollupCreatorShares(rows, nameById);

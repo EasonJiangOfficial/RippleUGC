@@ -584,17 +584,17 @@ describe("GET /api/community/dashboard · 16 visuals (populated)", () => {
     expect(body.creators.momentum[0].creatorId).toBe("alice");
   });
 
-  it("creators 8 (avg views): de-duped totalViews / videoCount per member", async () => {
+  it("creators 8 (avg views): best-copy totalViews / videoCount per member", async () => {
     const res = await GET(req());
     const body = await res.json();
     const byId = Object.fromEntries(
       body.creators.avgViews.map((r: { creatorId: string }) => [r.creatorId, r]),
     );
-    // Alice de-duped: uv1 (1 video) + YT standalone (1) = 2 videos; raw views
-    // 16_000 → avg 8_000. (aggregateMemberViewStats sums raw views per creator.)
+    // Alice: uv1 (1 video, best copy IG 10_000, not + TikTok 4_000) + YT
+    // standalone 2_000 = 2 videos, 12_000 views → avg 6_000.
     expect(byId.alice.videoCount).toBe(2);
-    expect(byId.alice.totalViews).toBe(16_000);
-    expect(byId.alice.avgViews).toBe(8_000);
+    expect(byId.alice.totalViews).toBe(12_000);
+    expect(byId.alice.avgViews).toBe(6_000);
     // Bob: 1 video, 500 views.
     expect(byId.bob.avgViews).toBe(500);
   });

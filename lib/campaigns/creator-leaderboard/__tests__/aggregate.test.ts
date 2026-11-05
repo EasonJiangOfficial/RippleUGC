@@ -55,11 +55,7 @@ interface EngagementPost {
   unifiedVideoLink: { unifiedVideoId: string } | null;
 }
 
-interface DedupPost {
-  viewCount: number;
-  connectedAccount: { userId: string };
-  unifiedVideoLink: { unifiedVideoId: string } | null;
-}
+type DedupPost = import("@/lib/org/same-video-rows").SameVideoPostRow;
 
 /** Capture the `where` of each platformPost scan for scope assertions. */
 let lastEngagementWhere: Record<string, unknown> | undefined;
@@ -68,8 +64,8 @@ let lastDedupWhere: Record<string, unknown> | undefined;
 function setPosts(engagement: EngagementPost[], dedup: DedupPost[]): void {
   mockPrisma.platformPost.findMany.mockImplementation(
     (args: { select?: Record<string, unknown>; where?: Record<string, unknown> }) => {
-      // engagement scan selects likeCount; the view-stats de-dup scan does not.
-      if (args?.select?.likeCount) {
+      // Only the shared view-stats read selects the scheduling edges.
+      if (!args?.select?.scheduledPostTarget) {
         lastEngagementWhere = args.where;
         return Promise.resolve(engagement);
       }
@@ -81,8 +77,12 @@ function setPosts(engagement: EngagementPost[], dedup: DedupPost[]): void {
 
 function toDedup(p: EngagementPost, unifiedVideoId?: string): DedupPost {
   return {
+    id: p.id, platformPostId: p.id, platform: p.platform as DedupPost["platform"],
+    permalinkUrl: null, connectedAccountId: `account-${p.connectedAccount.userId}`,
+    postedAt: p.postedAt, likeCount: p.likeCount, commentCount: p.commentCount,
+    shareCount: null, savedCount: null, scheduledPostTarget: null, facebookCrosspostTarget: null,
     viewCount: p.viewCount,
-    connectedAccount: { userId: p.connectedAccount.userId },
+    connectedAccount: { userId: p.connectedAccount.userId, username: null, campaignId: null },
     unifiedVideoLink: unifiedVideoId ? { unifiedVideoId } : null,
   };
 }
@@ -161,9 +161,9 @@ describe("aggregateCampaignCreatorLeaderboard — metric correctness", () => {
     const rows = await aggregateCampaignCreatorLeaderboard(CAMPAIGN, [A], VIEWER);
     expect(rows).toHaveLength(1);
     const r = rows[0];
-    expect(r.totalViews).toBe(600); // 300 + 200 + 100
+    expect(r.totalViews).toBe(400); // best cross-platform copy (300) + standalone (100)
     expect(r.videoCount).toBe(2); // cross-post counts once + standalone
-    expect(r.avgViews).toBe(300); // 600 / 2
+    expect(r.avgViews).toBe(200); // 400 / 2
     expect(r.platforms).toEqual(["INSTAGRAM", "TIKTOK"]);
   });
 

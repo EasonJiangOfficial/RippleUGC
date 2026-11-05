@@ -16,7 +16,7 @@
  * engagement scan AND (via the shared `aggregateMemberViewStats`) a de-dup scan,
  * both inside one `Promise.all`. Rather than depend on call ORDER (fragile under
  * Promise.all), the mock below dispatches on the `select` shape — the de-dup
- * scan selects `unifiedVideoLink`, the engagement scan selects `id`. This keeps
+ * scan selects scheduling edges that the engagement scan omits. This keeps
  * the tests robust regardless of which promise the runtime starts first.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -63,11 +63,7 @@ interface EngagementPost {
 }
 
 /** A PlatformPost row as the DE-DUP (view-stats) scan selects it. */
-interface DedupPost {
-  viewCount: number;
-  connectedAccount: { userId: string };
-  unifiedVideoLink: { unifiedVideoId: string } | null;
-}
+type DedupPost = import("@/lib/org/same-video-rows").SameVideoPostRow;
 
 /**
  * Wire `platformPost.findMany` to return the engagement rows OR the de-dup rows
@@ -77,9 +73,8 @@ function setPosts(engagement: EngagementPost[], dedup: DedupPost[]): void {
   mockPrisma.platformPost.findMany.mockImplementation((args: {
     select?: Record<string, unknown>;
   }) => {
-    // Both scans now select unifiedVideoLink, so differentiate by a field unique
-    // to the engagement scan (likeCount); the view-stats de-dup scan omits it.
-    if (args?.select?.likeCount) return Promise.resolve(engagement);
+    // The shared stats read carries the scheduling edges; the engagement read does not.
+    if (!args?.select?.scheduledPostTarget) return Promise.resolve(engagement);
     return Promise.resolve(dedup);
   });
 }
@@ -87,8 +82,12 @@ function setPosts(engagement: EngagementPost[], dedup: DedupPost[]): void {
 /** Shorthand: build a dedup row from an engagement row (+ optional UnifiedVideo). */
 function toDedup(p: EngagementPost, unifiedVideoId?: string): DedupPost {
   return {
+    id: p.id, platformPostId: p.id, platform: p.platform as DedupPost["platform"],
+    permalinkUrl: null, connectedAccountId: `account-${p.connectedAccount.userId}`,
+    postedAt: p.postedAt, likeCount: p.likeCount, commentCount: p.commentCount,
+    shareCount: null, savedCount: null, scheduledPostTarget: null, facebookCrosspostTarget: null,
     viewCount: p.viewCount,
-    connectedAccount: { userId: p.connectedAccount.userId },
+    connectedAccount: { userId: p.connectedAccount.userId, username: null, campaignId: null },
     unifiedVideoLink: unifiedVideoId ? { unifiedVideoId } : null,
   };
 }
@@ -173,9 +172,9 @@ describe("aggregateMemberLeaderboard — metric correctness", () => {
     const rows = await aggregateMemberLeaderboard([A], VIEWER);
     expect(rows).toHaveLength(1);
     const r = rows[0];
-    expect(r.totalViews).toBe(600); // 300 + 200 + 100
+    expect(r.totalViews).toBe(400); // best cross-platform copy (300) + standalone (100)
     expect(r.videoCount).toBe(2); // uv-1 (cross-post) counts once + standalone
-    expect(r.avgViews).toBe(300); // 600 / 2
+    expect(r.avgViews).toBe(200); // 400 / 2
     expect(r.platforms).toEqual(["INSTAGRAM", "TIKTOK"]);
   });
 

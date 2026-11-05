@@ -27,6 +27,15 @@ import {
 import { aggregateMemberViewStats } from "@/lib/brand-view-stats";
 
 describe("dedupePlatformPosts", () => {
+  it.each([false, true])("keeps the maximum when both copies have views (reverse=%s)", (reverse) => {
+    const rows = [
+      { platform: "TIKTOK", platformPostId: "shared", viewCount: 300 },
+      { platform: "TIKTOK", platformPostId: "shared", viewCount: 450 },
+    ];
+    if (reverse) rows.reverse();
+    expect(dedupePlatformPosts(rows).map((p) => p.viewCount)).toEqual([450]);
+  });
+
   it("counts the same media fetched under two providers once", () => {
     const rows = [
       { platform: "INSTAGRAM", platformPostId: "18001", viewCount: 4200 },
@@ -91,11 +100,15 @@ describe("dedupePlatformPosts", () => {
 describe("aggregateMemberViewStats with a cross-provider duplicate", () => {
   beforeEach(() => vi.clearAllMocks());
 
+  let fixtureId = 0;
   const pp = (
     userId: string,
     platformPostId: string,
     viewCount: number | null,
   ) => ({
+    id: `row-${++fixtureId}`, permalinkUrl: null, connectedAccountId: `account-${userId}`,
+    likeCount: null, commentCount: null, shareCount: null, savedCount: null,
+    scheduledPostTarget: null, facebookCrosspostTarget: null,
     viewCount,
     postedAt: null,
     platform: "INSTAGRAM",
@@ -120,6 +133,7 @@ describe("aggregateMemberViewStats with a cross-provider duplicate", () => {
     expect(out.byCreator.get("A")).toEqual({
       videosPosted: 2,
       totalViews: 4300,
+      allCopiesViews: 4300,
     });
     expect(out.totalVideos).toBe(2);
     expect(out.totalViews).toBe(4300);
