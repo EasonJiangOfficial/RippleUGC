@@ -12,23 +12,28 @@
  * posted content), matching the community model where a brand/community sees a
  * member's total reach rather than a single campaign's slice.
  *
- * - `totalViews` is the raw sum of PlatformPost.viewCount = total cross-platform
- *   reach (a video posted to 3 platforms contributes all 3 platforms' views).
- * - `videosPosted` is a de-duplicated VIDEO count: posts grouped into one
- *   UnifiedVideo (cross-platform) count once; standalone posts count individually.
+ * - `totalViews` sums each same-video group's best platform copy.
+ * - `videosPosted` counts the same groups the creator's Videos card shows.
+ * - `allCopiesViews` preserves the deduped all-platform sum for CPM only.
  */
 import { prisma } from "@/lib/prisma";
 import { dedupePlatformPosts } from "@/lib/platform-post-identity";
+import { SAME_VIDEO_SELECT, groupSameVideoRows, type SameVideoPostRow } from "@/lib/org/same-video-rows";
 
 export interface MemberViewStats {
+  /** Number of same-video groups, matching the Videos card. */
   videosPosted: number;
+  /** Sum of each group's best-copy views. */
   totalViews: number;
+  /** Deduped all-platform sum, retained for CPM denominators. */
+  allCopiesViews: number;
 }
 
 export interface MemberViewAggregate {
   /** creatorId → their stats (only creators with ≥1 PlatformPost appear). */
   byCreator: Map<string, MemberViewStats>;
   totalViews: number;
+  allCopiesViews: number;
   totalVideos: number;
 }
 
@@ -64,11 +69,8 @@ export async function aggregateMemberViewStats(
    * null-postedAt rows included.
    */
   until?: Date,
-): Promise<MemberViewAggregate> {
-  const byCreator = new Map<string, MemberViewStats>();
-  if (creatorIds.length === 0) {
-    return { byCreator, totalViews: 0, totalVideos: 0 };
-  }
+): Promise<Pick<MemberViewAggregate, "byCreator">> {
+  if (creatorIds.length === 0) return { byCreator: new Map() };
 
   const posts = await prisma.platformPost.findMany({
     where: {
@@ -92,29 +94,15 @@ export async function aggregateMemberViewStats(
       // reach/video counts are not the brand's to scrub.
       ...(scopeBrandId ? { markedIrrelevantAt: null } : {}),
     },
-    select: {
-      viewCount: true,
-      // Cross-provider identity (lib/platform-post-identity.ts) — the same
-      // social account connected through both Outstand and Post for Me syncs
-      // the SAME media twice, and nothing here filters on provider.
-      platform: true,
-      platformPostId: true,
-      connectedAccount: { select: { userId: true } },
-      unifiedVideoLink: { select: { unifiedVideoId: true } },
-    },
+    select: SAME_VIDEO_SELECT,
   });
 
-  return countMemberViewStats(posts);
+  // Every caller reads only per-creator stats: skip the org-wide pass.
+  return countMemberViewStats(posts, { orgWide: false });
 }
 
 /** The minimum a PlatformPost row needs for {@link countMemberViewStats}. */
-export interface CountablePlatformPost {
-  viewCount: number | null;
-  platform: string;
-  platformPostId: string | null;
-  connectedAccount: { userId: string };
-  unifiedVideoLink: { unifiedVideoId: string } | null;
-}
+export type CountablePlatformPost = SameVideoPostRow;
 
 /**
  * The ONE counting rule over an already-selected post set. PURE. Exported so a
@@ -122,14 +110,30 @@ export interface CountablePlatformPost {
  * DISPLAY lens) counts exactly the way this module does, instead of keeping a
  * hand copy that drifts (#1155).
  *
- * Cross-provider duplicates collapse BEFORE any counting. Per creator, the
- * collapse is keyed per creator: a media id two members share (an IG collab)
- * counts for EACH of them, the same as each creator's own detail page. The
+ * Group ALL rows before choosing best copies so no identity edge is lost.
+ * A media id two members share (an IG collab) counts for EACH creator, the same as each creator's own detail page. The
  * org-wide totals collapse across creators, so the shared media is one video.
  */
 export function countMemberViewStats(
   posts: readonly CountablePlatformPost[],
-): MemberViewAggregate {
+  opts: { orgWide: false },
+): Pick<MemberViewAggregate, "byCreator">;
+export function countMemberViewStats(
+  posts: readonly CountablePlatformPost[],
+  opts?: { orgWide?: true },
+): MemberViewAggregate;
+/**
+ * `{ orgWide: false }` skips the org-wide grouping pass for callers that read
+ * only `byCreator` (brand roster, creator shares, top creators).
+ * ponytail: the org pass is a second groupSameVideo over every row — measured
+ * 100k rows: 1.35 s / +170 MB with it vs 0.19 s / +23 MB without. Upgrade
+ * path if a caller needs both at that size: derive org totals by grouping the
+ * per-creator groups' representatives instead of re-grouping all rows.
+ */
+export function countMemberViewStats(
+  posts: readonly CountablePlatformPost[],
+  opts?: { orgWide?: boolean },
+): Pick<MemberViewAggregate, "byCreator"> | MemberViewAggregate {
   const byCreator = new Map<string, MemberViewStats>();
   const postsByCreator = new Map<string, CountablePlatformPost[]>();
   for (const p of posts) {
@@ -137,35 +141,25 @@ export function countMemberViewStats(
     list.push(p);
     postsByCreator.set(p.connectedAccount.userId, list);
   }
+  const count = (rows: readonly CountablePlatformPost[]): MemberViewStats => {
+    const groups = groupSameVideoRows(rows);
+    return {
+      videosPosted: groups.length,
+      totalViews: groups.reduce((sum, group) => sum + group.totals.views, 0),
+      allCopiesViews: dedupePlatformPosts(rows).reduce((sum, row) => sum + (row.viewCount ?? 0), 0),
+    };
+  };
   for (const [creatorId, list] of postsByCreator) {
-    const seenUnified = new Set<string>();
-    const cur: MemberViewStats = { videosPosted: 0, totalViews: 0 };
-    for (const p of dedupePlatformPosts(list)) {
-      cur.totalViews += p.viewCount ?? 0;
-      const uvId = p.unifiedVideoLink?.unifiedVideoId ?? null;
-      if (!uvId) cur.videosPosted += 1;
-      else if (!seenUnified.has(uvId)) {
-        seenUnified.add(uvId);
-        cur.videosPosted += 1;
-      }
-    }
-    byCreator.set(creatorId, cur);
+    byCreator.set(creatorId, count(list));
   }
+  if (opts?.orgWide === false) return { byCreator };
 
-  const globalUnified = new Set<string>();
-  let totalViews = 0;
-  let globalStandalone = 0;
-  for (const p of dedupePlatformPosts(posts)) {
-    totalViews += p.viewCount ?? 0;
-    const uvId = p.unifiedVideoLink?.unifiedVideoId ?? null;
-    if (uvId) globalUnified.add(uvId);
-    else globalStandalone += 1;
-  }
-
+  const totals = count(posts);
   return {
     byCreator,
-    totalViews,
-    totalVideos: globalUnified.size + globalStandalone,
+    totalViews: totals.totalViews,
+    totalVideos: totals.videosPosted,
+    allCopiesViews: totals.allCopiesViews,
   };
 }
 

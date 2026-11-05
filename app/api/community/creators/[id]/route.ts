@@ -58,6 +58,10 @@ import { loadCreatorNowFacts } from "@/lib/org/creator-now";
 import { TRACKER_MEMBERSHIP_SELECT } from "@/lib/org/tracker";
 import { coachArchivedDeals, coachEditableDeals } from "@/lib/org/member-deal-edit";
 import { coachActiveDeals, coachArchivedBrandDeals, toStudentAccounts } from "@/lib/org/member-account-edit";
+import { PARTNER_PROVIDER } from "@/lib/connected-account/rails";
+import { toAccountSyncHealth, type AccountSyncHealth } from "@/lib/sync/sync-health";
+import { getSiteSettings } from "@/lib/site-settings";
+import { getEffectiveAutoRefreshHour } from "@/lib/refresh-orchestrator-hour";
 
 interface ViewsOverTimeEntry {
   date: string; // YYYY-MM-DD (UTC)
@@ -137,6 +141,7 @@ export async function GET(
     connectedAccounts,
     platformPosts,
     profileUrls,
+    siteSettings,
   ] = await Promise.all([
     aggregateMembers([creatorId], "all", communityId),
     // Joined-at for the header subtitle (the BrandMembership(brandId=community)
@@ -165,7 +170,15 @@ export async function GET(
         needsReauthAt: true,
         // Not a secret: only tells a tracking-only row (studentAccounts.kind).
         provider: true,
-        campaign: { select: { id: true, name: true, archivedAt: true } },
+        // Sync health (lib/sync/sync-health.ts). Not secrets.
+        syncOkAt: true,
+        syncErrorAt: true,
+        syncErrorKind: true,
+        syncFailingSince: true,
+        syncFailCount: true,
+        // orgType: a COMMUNITY org's deal is the community's program row,
+        // never one of the student's UGC deals (coachLinkableDealWhere).
+        campaign: { select: { id: true, name: true, archivedAt: true, brand: { select: { orgType: true } } } },
       },
     }),
     // EVERY synced PlatformPost across the member's live accounts (community
@@ -185,9 +198,18 @@ export async function GET(
         mediaType: true,
         unifiedVideoLink: { select: { unifiedVideoId: true } },
         connectedAccount: { select: { username: true } },
+        // Per-account "last synced" fallback and the twin check below.
+        connectedAccountId: true,
+        viewsSyncedAt: true,
       },
     }),
     getPublicProfileUrls([creatorId]),
+    // The daily sync's UTC hour, the same value the orchestrator tick reads.
+    // A label only: a failed read gives null, never a failed page.
+    getSiteSettings().catch((err: unknown) => {
+      console.warn("[community-creator] site settings read failed:", err instanceof Error ? err.message : String(err));
+      return null;
+    }),
   ]);
 
   const row = rows[0];
@@ -303,11 +325,31 @@ export async function GET(
   // and reconnect flag, and every deal an account may be linked to with the
   // number of those accounts on it.
   const reauthIds = new Set(connectedAccounts.filter((a) => a.needsReauthAt).map((a) => a.id));
+  const accountFacts = syncFactsByAccount(connectedAccounts, platformPosts);
   const studentAccounts = toStudentAccounts(connectedAccounts).map((a) => ({
     ...a,
     profileUrl: accountProfileUrls.get(a.id) ?? null,
     needsReauth: reauthIds.has(a.id),
+    ...accountFacts.get(a.id)!,
   }));
+  // Legacy PARTNER (boosted) rows: kept out of studentAccounts, listed here so
+  // the page can say "boosted, no longer synced".
+  const partnerAccounts = connectedAccounts
+    .filter((a) => a.provider === PARTNER_PROVIDER)
+    .map((a) => ({
+      id: a.id,
+      platform: a.platform,
+      username: a.username,
+      lastSyncedAt: accountFacts.get(a.id)!.sync.lastSyncedAt,
+    }));
+  // How fresh the page's numbers are: the OLDEST last sync over the live
+  // (non-partner) accounts that have posts. Null (unknown) when there are none,
+  // or when any of them has no sync time: a date would overstate freshness.
+  const postAccountIds = new Set(platformPosts.map((p) => p.connectedAccountId));
+  const postSyncTimes = connectedAccounts
+    .filter((a) => a.provider !== PARTNER_PROVIDER && postAccountIds.has(a.id))
+    .map((a) => accountFacts.get(a.id)!.sync.lastSyncedAt);
+  const dataAsOf = postSyncTimes.includes(null) ? null : ((postSyncTimes as string[]).sort()[0] ?? null);
 
   const dealGate = { orgId: communityId, orgKind: "COMMUNITY" as const };
   const [nowFacts, dealTerms, archivedDeals, activeDeals, archivedBrandDeals] = await Promise.all([
@@ -332,7 +374,10 @@ export async function GET(
   const campaignOptions = Array.from(
     new Map(
       [
-        ...connectedAccounts.flatMap((a) => (a.campaign && !a.campaign.archivedAt ? [a.campaign] : [])),
+        // Never the community's own program row: it is not a UGC deal.
+        ...connectedAccounts.flatMap((a) =>
+          a.campaign && !a.campaign.archivedAt && a.campaign.brand?.orgType !== "COMMUNITY" ? [a.campaign] : [],
+        ),
         ...dealTerms,
       ].map((d) => [d.id, { id: d.id, name: d.name }]),
     ).values(),
@@ -367,7 +412,9 @@ export async function GET(
       campaignCount: row.campaignCount,
       publicProfileUrl: profileUrls.get(creatorId) ?? null,
       // Per-account handles (platform + username) for clickable profile links,
-      // deduped on platform:username.
+      // deduped on platform:username. profileUrl is the LAST row's, as before.
+      // The health facts come from the handle's live non-partner rows only, and
+      // a failing row wins over a healthy twin (chipFacts).
       accounts: Array.from(
         new Map(
           connectedAccounts
@@ -379,6 +426,12 @@ export async function GET(
                 username: a.username as string,
                 profileUrl: accountProfileUrls.get(a.id) ?? null,
                 needsReauth: reauthHandles.has(`${a.platform}:${a.username}`),
+                ...chipFacts(
+                  connectedAccounts.filter(
+                    (r) => r.platform === a.platform && r.username === a.username && r.provider !== PARTNER_PROVIDER,
+                  ),
+                  accountFacts,
+                ),
               },
             ]),
         ).values(),
@@ -398,7 +451,96 @@ export async function GET(
     // Every live account of the student (legacy partner rows aside), for the
     // coach's link / remove controls. No token or lifecycle column.
     studentAccounts,
+    partnerAccounts,
+    dataAsOf,
+    dailySyncHourUtc: siteSettings ? getEffectiveAutoRefreshHour(siteSettings) : null,
   });
+}
+
+type AccountSyncFacts = { sync: AccountSyncHealth; onProgramRow: boolean; twinGroup: string | null };
+
+const NO_FACTS: AccountSyncFacts = {
+  sync: { lastSyncedAt: null, failingSince: null, errorKind: null, failCount: 0 },
+  onProgramRow: false,
+  twinGroup: null,
+};
+const syncedMs = (f: AccountSyncFacts) => (f.sync.lastSyncedAt ? Date.parse(f.sync.lastSyncedAt) : -Infinity);
+
+/**
+ * One handle chip's facts from its live non-partner rows: a failing row wins
+ * (the one failing longest), else the most recently synced. A handle held only
+ * by a partner row reports no sync (that rail is no longer synced).
+ */
+function chipFacts(rows: readonly { id: string }[], facts: Map<string, AccountSyncFacts>): AccountSyncFacts {
+  const all = rows.map((r) => facts.get(r.id)!);
+  const failing = all.filter((f) => f.sync.failCount > 0);
+  if (failing.length > 0)
+    return failing.reduce((a, b) => ((a.sync.failingSince ?? "") <= (b.sync.failingSince ?? "") ? a : b));
+  return all.reduce<AccountSyncFacts | null>((a, b) => (!a || syncedMs(b) > syncedMs(a) ? b : a), null) ?? NO_FACTS;
+}
+
+/**
+ * Per account: its sync health, whether it sits on the community's program row
+ * (a COMMUNITY org's deal, never a UGC deal), and its twin group.
+ *
+ * TWINS: one student's live rows on the same platform that share at least one
+ * platformPostId (the same platform account connected twice through Post for
+ * Me). The group id is the smallest account id in it; null when alone. Partner
+ * rows are a separate rail that copies posts by design, so they never twin.
+ * Read from the post list the page already loaded: no extra query.
+ */
+function syncFactsByAccount(
+  accounts: readonly ({
+    id: string;
+    platform: string;
+    provider: string;
+    campaign: { brand: { orgType: string } | null } | null;
+  } & Parameters<typeof toAccountSyncHealth>[0])[],
+  posts: readonly { connectedAccountId: string; platform: string; platformPostId: string; viewsSyncedAt: Date | null }[],
+): Map<string, AccountSyncFacts> {
+  // Account id -> its platform, for live non-partner rows only (twin candidates).
+  const twinPlatform = new Map(accounts.filter((a) => a.provider !== PARTNER_PROVIDER).map((a) => [a.id, a.platform]));
+  const newestViewSync = new Map<string, number>();
+  const firstOwner = new Map<string, string>();
+  const parent = new Map<string, string>();
+  const root = (id: string) => {
+    let r = id;
+    while (parent.has(r) && parent.get(r) !== r) r = parent.get(r)!;
+    return r;
+  };
+  for (const p of posts) {
+    const t = p.viewsSyncedAt?.getTime();
+    if (t !== undefined && t > (newestViewSync.get(p.connectedAccountId) ?? -Infinity))
+      newestViewSync.set(p.connectedAccountId, t);
+    const platform = twinPlatform.get(p.connectedAccountId);
+    if (!platform) continue;
+    // Keyed on the ACCOUNT's platform: a TikTok and an Instagram row that happen
+    // to share a platformPostId string are never twins.
+    const key = `${platform}:${p.platformPostId}`;
+    const other = firstOwner.get(key);
+    if (!other) {
+      firstOwner.set(key, p.connectedAccountId);
+      continue;
+    }
+    const [a, b] = [root(other), root(p.connectedAccountId)];
+    if (a === b) continue;
+    const [lo, hi] = a < b ? [a, b] : [b, a];
+    parent.set(hi, lo);
+    if (!parent.has(lo)) parent.set(lo, lo);
+  }
+  return new Map(
+    accounts.map((a) => {
+      const viewSync = newestViewSync.get(a.id);
+      return [
+        a.id,
+        {
+          sync: toAccountSyncHealth(a, viewSync === undefined ? null : new Date(viewSync)),
+          onProgramRow: a.campaign?.brand?.orgType === "COMMUNITY",
+          twinGroup: parent.has(a.id) ? root(a.id) : null,
+        },
+      ];
+    }),
+  );
 }
 
 /**
