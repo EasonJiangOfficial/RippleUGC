@@ -554,11 +554,15 @@ const RUNBOOK_PATH = fileURLToPath(
 // 2026-11-05 found 20261029100000_higgs_consolidation APPLIED (finished 2026-10-29T04:28:01Z,
 // not rolled back; 418 applied rows), so it leaves the pending list and the new file is the
 // only pending one.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 211;
+// 211 -> 212 on 2026-11-05: 20261105140000_ugm_enable_todos_weekly_goals
+// (UGM goals data migration: one-row UPDATE, no schema change). The read-only
+// _prisma_migrations read found connected_account_sync_health applied at
+// 2026-11-05T09:04:51Z, so only the new migration remains pending.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 212;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING: string[] = [
-  "20261105120000_connected_account_sync_health",
+  "20261105140000_ugm_enable_todos_weekly_goals",
 ];
 
 function migrationDirs(): string[] {
