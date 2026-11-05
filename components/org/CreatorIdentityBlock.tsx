@@ -53,6 +53,22 @@
  * The sync runs inside the request (10-60 s), so the button holds its
  * "Refreshing…" state that long; on success `onRefreshed` refetches the page.
  * Icon-only on a phone, so line 1 never crowds the name.
+ *
+ * Sync health (owner, 2026-11-05: "Please make sure all the information on
+ * there is accurate, including: how things sync up; when things sync up"),
+ * community lens only; every field is optional, so the brand twin is as before:
+ *  - line 3 ends with the ONE freshness line, "Data as of 3h ago · next sync
+ *    4:00 AM" (the oldest account sync behind the numbers; the daily sync's
+ *    UTC hour in the viewer's time);
+ *  - a deal chip, and the unlinked line, carry the warning mark when an
+ *    account on them fails; its panel row says which and why;
+ *  - an account on the community's program row is on no UGC deal (it counts
+ *    in "n accounts not on a UGC deal" and is locked) and the row is never a
+ *    chip;
+ *  - twins (one twinGroup: the same platform account connected twice) are one
+ *    account everywhere: one entry, one count, on a deal when either row is;
+ *  - View-as chips: twins as one, "· Sync failing", and a boosted account
+ *    "· Boosted · no longer synced", last.
  */
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
@@ -63,6 +79,7 @@ import {
   Film,
   Flag,
   Handshake,
+  History,
   Map as MapIcon,
   NotebookPen,
   OctagonAlert,
@@ -88,22 +105,35 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { CreatorDealEditor } from "@/components/org/CreatorDealEditor";
 import { accountsLabel, ArchivedDealsSheet, LinkToDealSheet } from "@/components/org/CoachDealSheets";
 import { AddDealPanel } from "@/components/org/AddDealPanel";
-import { accountLabel, accountProfileHref, TRACKING_TITLE } from "@/components/org/CreatorAccountsPanel";
+import {
+  accountLabel,
+  accountProfileHref,
+  isFailing,
+  PARTNER_NOTE,
+  PROGRAM_DEAL_NAME,
+  syncAgo,
+  syncNote,
+  TRACKING_TITLE,
+  TWIN_TITLE,
+  twinEntries,
+} from "@/components/org/CreatorAccountsPanel";
 import {
   coachRequest,
   coachUrls,
   refreshStudent,
   retryAfterLabel,
+  type AccountSyncFacts,
   type ActiveDeal,
   type ArchivedDeal,
   type CoachDeal,
   type CoachRefreshStatus,
+  type PartnerAccount,
   type StudentAccount,
 } from "@/components/org/coach-api";
 import type { CreatorNowFacts } from "@/lib/org/creator-now";
 import type { TrackerLight } from "@/lib/org/tracker";
 
-export interface CreatorIdentityAccount {
+export interface CreatorIdentityAccount extends AccountSyncFacts {
   platform: string;
   username: string;
   /** Server-resolved profile URL (YouTube channel id / TikTok permalink). */
@@ -111,6 +141,10 @@ export interface CreatorIdentityAccount {
   needsReauth?: boolean;
   /** Added by username: Ripple reads it, it never posts. */
   trackingOnly?: boolean;
+  /** A legacy boosted account: it no longer syncs. */
+  partner?: boolean;
+  /** Rows of this one platform account (twins); 1 when absent. */
+  connections?: number;
 }
 
 export interface CreatorIdentityBlockProps {
@@ -145,6 +179,12 @@ export interface CreatorIdentityBlockProps {
   archivedDeals?: readonly ArchivedDeal[];
   /** Community only: the student's live accounts, login and tracking-only. */
   studentAccounts?: readonly StudentAccount[];
+  /** Community only: legacy boosted accounts, read-only ("Boosted · no longer synced"). */
+  partnerAccounts?: readonly PartnerAccount[];
+  /** Community only (ISO): the oldest last sync over the accounts with posts. */
+  dataAsOf?: string | null;
+  /** Community only: the daily sync's UTC hour. */
+  dailySyncHourUtc?: number | null;
   /** A deal was added, saved, archived or restored: refetch whatever shows its terms. */
   onDealsChanged?: () => void;
   /** The payload is stale (a 409, an account change): refetch it. */
@@ -264,6 +304,9 @@ export function CreatorIdentityBlock({
   archivedBrandDeals = EMPTY,
   archivedDeals = EMPTY,
   studentAccounts = EMPTY,
+  partnerAccounts = EMPTY,
+  dataAsOf = null,
+  dailySyncHourUtc = null,
   onDealsChanged,
   onStale,
   onRefreshed,
@@ -271,15 +314,28 @@ export function CreatorIdentityBlock({
   const toast = useToast();
   const community = orgKind === "community";
   const coach = community && !readOnly;
+  const studentRows = community ? studentAccounts : EMPTY;
+
+  // The community's own program row is never a UGC deal and never a chip.
+  const programIds = new Set(studentRows.flatMap((a) => (a.onProgramRow && a.campaignId ? [a.campaignId] : [])));
+  // One entry per platform account: twins (one twinGroup) count once.
+  const entries = twinEntries(studentRows);
+  const hasTwins = entries.length < studentRows.length;
 
   // View-as and the brand twin: every deal chip, the lens's deals then any
   // coach-editable deal that has no account yet (no Videos filter lists it).
   const listed = new Set(deals.map((d) => d.id));
   const extra = community ? dealTerms.filter((d) => !listed.has(d.id)).map((d) => ({ id: d.id, name: d.name })) : [];
-  const dealChips = [...deals, ...extra];
+  const dealChips = [...deals, ...extra].filter((d) => !programIds.has(d.id));
 
-  // The coach view: one chip per active deal. A deal the coach just added stays selected.
-  const coachDeals = coach ? activeDeals : EMPTY;
+  // The coach view: one chip per active deal. A deal the coach just added stays
+  // selected. Its count is of accounts, so a twin pair on it counts once.
+  const entriesOn = (dealId: string) => entries.filter((e) => e.members.some((m) => m.campaignId === dealId));
+  const coachDeals = coach
+    ? activeDeals
+        .filter((d) => !programIds.has(d.id))
+        .map((d) => (hasTwins ? { ...d, accountCount: entriesOn(d.id).length } : d))
+    : EMPTY;
   const [selectedDeal, setSelectedDeal] = useState<{ id: string; name: string } | null>(null);
   // Every archived deal an account may be left on: personal ones (restorable,
   // in Archived (n)) and brand ones (not restorable here, never listed there).
@@ -287,26 +343,37 @@ export function CreatorIdentityBlock({
   // The server's rule (lib/org/member-account-edit.ts isCoachOwnedOrigin): an
   // account may move off any active deal and off an archived personal one.
   const movableDealIds = new Set([...coachDeals.map((d) => d.id), ...archivedIds]);
-  // On no deal, or left on an archived one: not on a UGC deal.
-  const unlinked = coach
-    ? studentAccounts.filter((a) => a.campaignId === null || archivedIds.has(a.campaignId))
-    : EMPTY;
+  // On no deal, left on an archived one, or on the program row: not on a UGC
+  // deal. A twin pair is on one when either row is.
+  const onUgcDeal = (a: StudentAccount) => a.campaignId !== null && !archivedIds.has(a.campaignId) && !a.onProgramRow;
+  const unlinked = coach ? entries.filter((e) => !e.members.some(onUgcDeal)) : EMPTY;
+  const unlinkedLabel = `${accountsLabel(unlinked.length)} not on a UGC deal`;
+  const unlinkedFailing = unlinked.some((e) => isFailing(e.primary));
+  // The deal panel and the add panel list each account once (its twins fold in).
+  const shownAccounts = hasTwins ? entries.map((e) => e.primary) : studentAccounts;
 
   // Every handle chip. A tracking-only account is marked, and added when the
-  // creator's account list does not carry it.
-  const studentRows = community ? studentAccounts : EMPTY;
+  // creator's account list does not carry it. Twins are one chip, a boosted
+  // account says it no longer syncs, and those go last.
   const trackingKeys = new Set(
     studentRows.filter((a) => a.kind === "TRACKING").map((a) => accountKey(a.platform, a.username)),
   );
+  const partnerKeys = new Set(partnerAccounts.map((p) => accountKey(p.platform, p.username)));
   const accountKeys = new Set(accounts.map((a) => accountKey(a.platform, a.username)));
   const handleChips: CreatorIdentityAccount[] = [
-    ...accounts.map((a) =>
-      trackingKeys.has(accountKey(a.platform, a.username)) ? { ...a, trackingOnly: true } : a,
-    ),
+    ...twinEntries(accounts).map(({ primary: a, members }): CreatorIdentityAccount => {
+      const key = accountKey(a.platform, a.username);
+      return {
+        ...a,
+        trackingOnly: a.trackingOnly || trackingKeys.has(key) || undefined,
+        partner: a.partner || partnerKeys.has(key) || undefined,
+        connections: members.length,
+      };
+    }),
     ...studentRows
       .filter((a) => a.kind === "TRACKING" && !accountKeys.has(accountKey(a.platform, a.username)))
-      .map((a) => ({ platform: a.platform, username: a.username, trackingOnly: true })),
-  ];
+      .map((a): CreatorIdentityAccount => ({ platform: a.platform, username: a.username, trackingOnly: true, sync: a.sync })),
+  ].sort((a, b) => Number(Boolean(a.partner)) - Number(Boolean(b.partner)));
 
   // The deal panel stays mounted after it closes so the slideout plays its
   // exit; `key` remounts it fresh on every open. `deal` is the copy it opened
@@ -340,11 +407,13 @@ export function CreatorIdentityBlock({
 
   const displayName = name?.trim() || (username ? formatHandle(username) : "Unknown creator");
   const firstName = name?.trim().split(/\s+/)[0] || (username ? formatHandle(username) : "them");
-  // Every deal name the page knows, a community's program row included (the
-  // lens's `deals`), to say where an account is.
-  const dealNames = new Map(
-    [...deals, ...archivedDeals, ...archivedBrandDeals, ...activeDeals].map((d) => [d.id, d.name] as const),
-  );
+  // Every deal name the page knows, to say where an account is. The payload no
+  // longer names the program row (it is not a UGC deal), so it is named for
+  // what it is: "On your community's program. Only the student can move it."
+  const dealNames = new Map([
+    ...[...programIds].map((id) => [id, PROGRAM_DEAL_NAME] as const),
+    ...[...deals, ...archivedDeals, ...archivedBrandDeals, ...activeDeals].map((d) => [d.id, d.name] as const),
+  ]);
   const tracker = now?.tracker;
   const phase = tracker?.phase?.label ?? null;
   const light = tracker?.light ?? null;
@@ -443,12 +512,14 @@ export function CreatorIdentityBlock({
                 // Inset, so the ring sits inside the chip's own box.
                 const ring = selected ? " ring-2 ring-inset ring-[color-mix(in_srgb,var(--color-primary)_55%,transparent)]" : "";
                 const Icon = d.brandSponsored ? Building2 : Handshake;
+                // The panel says which account and why; the chip says to look.
+                const failing = entriesOn(d.id).some((e) => isFailing(e.primary));
                 return (
                   <li key={d.id} className={COACH_ITEM}>
                     <button
                       type="button"
-                      title={d.name}
-                      aria-label={`${d.name}, ${accountsLabel(d.accountCount)}`}
+                      title={failing ? `${d.name} · ${SYNC_FAILING}` : d.name}
+                      aria-label={`${d.name}, ${accountsLabel(d.accountCount)}${failing ? `, ${SYNC_FAILING}` : ""}`}
                       aria-haspopup="dialog"
                       aria-expanded={panel?.open === true && panel.id === d.id}
                       onClick={() => openPanel(d.id)}
@@ -463,6 +534,7 @@ export function CreatorIdentityBlock({
                         <UserRound className="h-3 w-3" />
                         {d.accountCount}
                       </span>
+                      {failing && <SyncAlert />}
                     </button>
                   </li>
                 );
@@ -535,14 +607,23 @@ export function CreatorIdentityBlock({
               onClick={(e) => (coachDeals.length > 0 ? setSheet({ kind: "link", anchor: e.currentTarget }) : openAdder())}
               // -ml-1: the text starts on the line of the facts below, not 4px in.
               className={`-ml-1 ${QUIET_BUTTON}`}
+              aria-label={unlinkedFailing ? `${unlinkedLabel}, ${SYNC_FAILING}` : undefined}
               data-testid="unlinked-accounts"
             >
-              {`${accountsLabel(unlinked.length)} not on a UGC deal`}
+              {unlinkedLabel}
+              {unlinkedFailing && <SyncAlert className="ml-1" />}
             </button>
           </p>
         )}
 
-        {now && <NowFacts now={now} orgKind={orgKind} />}
+        {/* Line 3: the now facts, then how fresh the page's numbers are (its
+            one home), on the right when they share a line. */}
+        {(now || dataAsOf || dailySyncHourUtc !== null) && (
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+            {now && <NowFacts now={now} orgKind={orgKind} />}
+            <Freshness dataAsOf={dataAsOf} hourUtc={dailySyncHourUtc} />
+          </div>
+        )}
       </div>
 
       {coach && panel && panelDeal && (
@@ -558,10 +639,12 @@ export function CreatorIdentityBlock({
             onDealsChanged?.();
           }}
           onReload={() => onStale?.()}
+          // Every row: the panel folds twins itself, so Remove takes each one off.
           accounts={studentAccounts}
           movableDealIds={movableDealIds}
           archivedDealIds={archivedIds}
           dealNames={dealNames}
+          partnerAccounts={partnerAccounts}
           onAccountsChanged={() => onStale?.()}
           focusLink={panel.focusLink}
         />
@@ -574,7 +657,8 @@ export function CreatorIdentityBlock({
           firstName={firstName}
           open={adder.open}
           onClose={closeAdder}
-          accounts={studentAccounts}
+          // One per account: a picked twin pair binds the row synced last.
+          accounts={shownAccounts}
           movableDealIds={movableDealIds}
           archivedDealIds={archivedIds}
           dealNames={dealNames}
@@ -715,19 +799,68 @@ function RefreshButton({ creatorId, onRefreshed }: { creatorId: string; onRefres
   );
 }
 
+const SYNC_FAILING = "an account's sync is failing";
+
+/** The warning mark on a deal chip (or the unlinked line) that holds a failing account. */
+function SyncAlert({ className = "" }: { className?: string }) {
+  return <TriangleAlert className={`h-3.5 w-3.5 shrink-0 text-[var(--color-warning)] ${className}`} aria-hidden />;
+}
+
+/** "Data as of 3h ago · next sync 4:00 AM": the daily sync's UTC hour in the viewer's time. */
+function Freshness({ dataAsOf, hourUtc }: { dataAsOf: string | null; hourUtc: number | null }) {
+  const next =
+    hourUtc === null
+      ? null
+      : new Date(new Date().setUTCHours(hourUtc, 0, 0, 0)).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  if (!dataAsOf && !next) return null;
+  const text = dataAsOf
+    ? `Data as of ${syncAgo(dataAsOf)}${next ? ` · next sync ${next}` : ""}`
+    : `Next sync ${next}`;
+  return (
+    <p
+      className="nums inline-flex min-w-0 items-center gap-1.5 text-label text-themed-muted"
+      title={dataAsOf ? `The oldest account sync behind these numbers: ${new Date(dataAsOf).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" })}` : undefined}
+      data-testid="identity-freshness"
+    >
+      <History className="h-3.5 w-3.5 shrink-0 text-themed-dim" aria-hidden />
+      <span>{text}</span>
+    </p>
+  );
+}
+
 function HandleChip({ account: a, label: handle }: { account: CreatorIdentityAccount; label: string }) {
   const href = accountProfileHref(a);
+  const sync = a.partner ? null : syncNote({ ...a, kind: a.trackingOnly ? "TRACKING" : "LOGIN" }, handle);
+  const failing = sync?.failing === true;
+  const twice = (a.connections ?? 1) > 1;
   const body = (
     <>
       <PlatformMark platform={a.platform} className="h-3.5 w-3.5" />
       <span className="truncate">{handle}</span>
       {a.needsReauth && <span className="shrink-0">· Reconnect</span>}
+      {failing && !a.needsReauth && <span className="shrink-0">· Sync failing</span>}
       {a.trackingOnly && <span className="shrink-0 font-normal text-themed-muted">· Tracking only</span>}
+      {a.partner && <span className="shrink-0 font-normal text-themed-muted">· {PARTNER_NOTE}</span>}
     </>
   );
-  const cls = a.needsReauth ? WARN_CHIP : CHIP;
-  const title = a.needsReauth ? `${handle} needs reconnecting` : a.trackingOnly ? TRACKING_TITLE : undefined;
-  const state = a.needsReauth ? ", needs reconnecting" : a.trackingOnly ? ", tracking only" : "";
+  const cls = a.needsReauth || failing ? WARN_CHIP : CHIP;
+  const title =
+    [
+      a.needsReauth ? `${handle} needs reconnecting` : a.trackingOnly ? TRACKING_TITLE : undefined,
+      sync?.text,
+      twice ? TWIN_TITLE : undefined,
+    ]
+      .filter(Boolean)
+      .join(" · ") || undefined;
+  const state = a.needsReauth
+    ? ", needs reconnecting"
+    : failing
+      ? ", sync failing"
+      : a.trackingOnly
+        ? ", tracking only"
+        : a.partner
+          ? ", boosted, no longer synced"
+          : "";
   return href ? (
     <a
       href={href}

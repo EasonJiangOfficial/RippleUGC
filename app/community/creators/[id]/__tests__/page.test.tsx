@@ -409,6 +409,42 @@ describe("CommunityCreatorDetailPage — composition", () => {
     expect(within(chips).queryByText("@riley")).toBeNull();
   });
 
+  // 2026-11-05 (owner: "make sure all the information on there is accurate,
+  // including: how things sync up; when things sync up"): the payload's sync
+  // facts reach the identity block, and a payload without them still renders.
+  it("threads the payload's sync facts into the identity block: one freshness line", async () => {
+    const dataAsOf = new Date(Date.now() - 3 * 3_600_000).toISOString();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === DETAIL_URL) {
+          return new Response(
+            JSON.stringify({
+              ...detailPayload(),
+              dataAsOf,
+              dailySyncHourUtc: 9,
+              partnerAccounts: [{ id: "p1", platform: "INSTAGRAM", username: "riley.boosted", lastSyncedAt: null }],
+            }),
+          );
+        }
+        if (url.startsWith("/api/org/member-statuses")) return new Response(JSON.stringify({ statuses: [] }));
+        return new Response(JSON.stringify({ error: "unexpected" }), { status: 500 });
+      }),
+    );
+    renderPage();
+    const line = await screen.findByTestId("identity-freshness");
+    expect(line).toHaveTextContent(/^Data as of 3h ago · next sync \d{1,2}:\d{2} [AP]M$/);
+    expect(screen.getAllByText(/Data as of/)).toHaveLength(1);
+  });
+
+  it("a payload without sync facts shows no freshness line", async () => {
+    installFetch();
+    renderPage();
+    await screen.findByTestId("identity-now");
+    expect(screen.queryByTestId("identity-freshness")).toBeNull();
+  });
+
   it("wires the Videos card and calendar to THIS member on the community lens", async () => {
     const { calls } = installFetch();
     renderPage();

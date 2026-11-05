@@ -10,13 +10,37 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { CreatorIdentityBlock, type CreatorIdentityAccount } from "@/components/org/CreatorIdentityBlock";
-import type { ActiveDeal, ArchivedDeal, CoachDeal, JoinableDeal, StudentAccount } from "@/components/org/coach-api";
+import type {
+  AccountSyncHealth,
+  ActiveDeal,
+  ArchivedDeal,
+  CoachDeal,
+  JoinableDeal,
+  PartnerAccount,
+  StudentAccount,
+} from "@/components/org/coach-api";
 import type { CreatorNowFacts } from "@/lib/org/creator-now";
 
 import { HARNESS_STATES, type HarnessState } from "./states";
 
 const CREATOR_ID = "maya-1";
 const V1 = "2026-11-02T10:00:00.000Z";
+
+const HOUR = 3_600_000;
+const hoursAgo = (h: number) => new Date(Date.now() - h * HOUR).toISOString();
+/** A healthy account last synced `h` hours ago (null: never). */
+const synced = (h: number | null): AccountSyncHealth => ({
+  lastSyncedAt: h === null ? null : hoursAgo(h),
+  failingSince: null,
+  errorKind: null,
+  failCount: 0,
+});
+const failing = (kind: AccountSyncHealth["errorKind"], sinceH: number, lastH: number | null): AccountSyncHealth => ({
+  lastSyncedAt: lastH === null ? null : hoursAgo(lastH),
+  failingSince: hoursAgo(sinceH),
+  errorKind: kind,
+  failCount: 4,
+});
 
 const BASE_DEAL: Omit<CoachDeal, "id" | "name"> = {
   updatedAt: V1,
@@ -82,20 +106,22 @@ function seed() {
     { id: "d-holiday", name: "Holiday Haul", archivedAt: "2026-01-12T12:00:00.000Z" },
   ];
   const accounts: StudentAccount[] = [
-    { id: "a-ig", platform: "INSTAGRAM", username: "maya.chen", kind: "LOGIN", campaignId: "d-spring", profileUrl: "https://www.instagram.com/maya.chen/" },
+    { id: "a-ig", platform: "INSTAGRAM", username: "maya.chen", kind: "LOGIN", campaignId: "d-spring", profileUrl: "https://www.instagram.com/maya.chen/", sync: synced(3) },
     // Post for Me's stand-in for a TikTok with no handle: shown as "TikTok account".
-    { id: "a-tt-id", platform: "TIKTOK", username: "spc_tclXIrbK3fRx", kind: "LOGIN", campaignId: "d-spring", profileUrl: "https://www.tiktok.com/@maya.daily" },
-    { id: "a-yt", platform: "YOUTUBE", username: "mayamakes", kind: "TRACKING", campaignId: "d-spring" },
-    { id: "a-ig2", platform: "INSTAGRAM", username: "maya.studio", kind: "LOGIN", campaignId: "d-acme", needsReauth: true },
+    { id: "a-tt-id", platform: "TIKTOK", username: "spc_tclXIrbK3fRx", kind: "LOGIN", campaignId: "d-spring", profileUrl: "https://www.tiktok.com/@maya.daily", sync: synced(2) },
+    { id: "a-yt", platform: "YOUTUBE", username: "mayamakes", kind: "TRACKING", campaignId: "d-spring", sync: synced(5) },
+    { id: "a-ig2", platform: "INSTAGRAM", username: "maya.studio", kind: "LOGIN", campaignId: "d-acme", needsReauth: true, sync: synced(26) },
     // A second provider-id TikTok: the two read "TikTok account · 3fRx" / "· uIoP".
     // Its server link was built from the id (tiktok.com/@spc_…): never linked.
-    { id: "a-tt-id2", platform: "TIKTOK", username: "spc_9QwErTy7uIoP", kind: "LOGIN", campaignId: "d-acme", profileUrl: "https://www.tiktok.com/@spc_9QwErTy7uIoP" },
-    // Not on a UGC deal: one on none, one left on an archived BRAND deal.
-    { id: "a-tt", platform: "TIKTOK", username: "maya.clips", kind: "TRACKING", campaignId: null },
-    { id: "a-fb", platform: "FACEBOOK", username: "Maya Chen Studio", kind: "LOGIN", campaignId: "d-fall" },
-    // On the community's own program row: only the student moves it.
-    { id: "a-ugm", platform: "TIKTOK", username: "maya.ugm", kind: "LOGIN", campaignId: "d-ugm" },
+    { id: "a-tt-id2", platform: "TIKTOK", username: "spc_9QwErTy7uIoP", kind: "LOGIN", campaignId: "d-acme", profileUrl: "https://www.tiktok.com/@spc_9QwErTy7uIoP", sync: synced(5) },
+    // Not on a UGC deal: one on none (never read yet), one left on an archived BRAND deal.
+    { id: "a-tt", platform: "TIKTOK", username: "maya.clips", kind: "TRACKING", campaignId: null, sync: synced(null) },
+    { id: "a-fb", platform: "FACEBOOK", username: "Maya Chen Studio", kind: "LOGIN", campaignId: "d-fall", sync: synced(30) },
+    // On the community's own program row: only the student moves it, and it is
+    // on no UGC deal (the payload no longer names the row).
+    { id: "a-ugm", platform: "TIKTOK", username: "maya.ugm", kind: "LOGIN", campaignId: "d-ugm", onProgramRow: true, sync: synced(4) },
   ];
+  const partners: PartnerAccount[] = [];
   // A brand deal they joined, since archived: never in Archived (n) (restore is
   // personal deals only), but an account left on it may be moved off.
   const archivedBrand = [{ id: "d-fall", name: "Fall Brand Push" }];
@@ -105,6 +131,9 @@ function seed() {
     archived,
     archivedBrand,
     accounts,
+    partners,
+    /** The oldest last sync over the accounts with posts (the server's dataAsOf). */
+    dataAsOf: hoursAgo(30) as string | null,
     cap: false,
     conflict: false,
     bindFail: false,
@@ -223,9 +252,21 @@ function activeDeals(): ActiveDeal[] {
 function payload() {
   // The creator's account list: login accounts only (a tracking-only row the
   // list lacks still gets a chip, from studentAccounts).
-  const accounts: CreatorIdentityAccount[] = store.accounts
-    .filter((a) => a.kind === "LOGIN" || a.platform === "TIKTOK")
-    .map((a) => ({ platform: a.platform, username: a.username, profileUrl: a.profileUrl ?? null, needsReauth: a.needsReauth }));
+  // A boosted account is in it too (the server lists every handle).
+  const accounts: CreatorIdentityAccount[] = [
+    ...store.accounts
+      .filter((a) => a.kind === "LOGIN" || a.platform === "TIKTOK")
+      .map((a) => ({
+        platform: a.platform,
+        username: a.username,
+        profileUrl: a.profileUrl ?? null,
+        needsReauth: a.needsReauth,
+        sync: a.sync,
+        onProgramRow: a.onProgramRow,
+        twinGroup: a.twinGroup ?? null,
+      })),
+    ...store.partners.map((p) => ({ platform: p.platform, username: p.username, profileUrl: null, sync: synced(null) })),
+  ];
   const bound = new Set(store.accounts.map((a) => a.campaignId));
   return {
     creator: {
@@ -240,10 +281,10 @@ function payload() {
       accounts,
     },
     now: NOW,
-    // The Videos filter: every live deal an account is on (the program row
-    // too), plus every coach-editable deal.
+    // The Videos filter: every live deal an account is on (never the program
+    // row, since the sync-health payload), plus every coach-editable deal.
     campaignOptions: [
-      ...[...store.brandDeals, PROGRAM].filter((d) => bound.has(d.id)).map((d) => ({ id: d.id, name: d.name })),
+      ...store.brandDeals.filter((d) => bound.has(d.id)).map((d) => ({ id: d.id, name: d.name })),
       ...store.deals.map((d) => ({ id: d.id, name: d.name })),
     ],
     dealTerms: store.deals,
@@ -251,7 +292,34 @@ function payload() {
     archivedDeals: store.archived,
     archivedBrandDeals: store.archivedBrand,
     studentAccounts: store.accounts,
+    partnerAccounts: store.partners,
+    dataAsOf: store.dataAsOf,
+    dailySyncHourUtc: 9,
   };
+}
+
+/**
+ * The sync-health story (sync, sync-panel, sync-readonly): on Spring Push a
+ * healthy login, a login whose sync fails on auth, a tracking-only handle the
+ * scraper cannot read and a TikTok connected twice; off it the program row's
+ * account and a boosted account that no longer syncs.
+ */
+function syncStory(state: HarnessState) {
+  if (!state.startsWith("sync")) return;
+  store.accounts = store.accounts.flatMap((a) => {
+    if (a.id === "a-ig2") return [{ ...a, campaignId: "d-spring", sync: failing("auth", 72, 96) }];
+    if (a.id === "a-yt") return [{ ...a, sync: failing("payload", 50, null) }];
+    if (a.id === "a-tt-id") {
+      return [
+        { ...a, twinGroup: "a-tt-id" },
+        // The older connection of the same TikTok: folded into the one above.
+        { ...a, id: "a-tt-id-b", username: "spc_Hq2LmN8pZw4v", twinGroup: "a-tt-id", sync: failing("auth", 30, 34) },
+      ];
+    }
+    return [a];
+  });
+  store.partners = [{ id: "a-boost", platform: "INSTAGRAM", username: "maya.boosted", lastSyncedAt: hoursAgo(41 * 24) }];
+  store.dataAsOf = hoursAgo(96);
 }
 
 const stamp = () => new Date(Date.parse(V1) + ++store.n * 60_000).toISOString();
@@ -282,6 +350,7 @@ function installFakeServer(state: HarnessState) {
   installed = true;
   store = seed();
   sizeDeals(state);
+  syncStory(state);
   store.cap = state === "cap";
   store.conflict = state === "conflict";
   store.bindFail = state === "bind-errors";
@@ -619,6 +688,11 @@ async function drive(state: HarnessState) {
       return;
     case "archived":
       return click('[data-testid="archived-deals"]');
+    case "sync-panel":
+      return click(chip("d-spring"));
+    case "sync-link":
+      await click(chip("d-spring"));
+      return scrollTo(LINK);
     case "refresh-idle":
       // The title is set once the GET answers.
       for (let i = 0; i < 40 && !(await find(REFRESH)).title.startsWith("Last refreshed"); i++) await sleep(50);
@@ -693,12 +767,15 @@ export function CoachStudentControlsStates({ state }: { state: HarnessState }) {
             deals={data.campaignOptions}
             brands={data.creator.brands}
             now={data.now}
-            readOnly={state === "readonly"}
+            readOnly={state === "readonly" || state === "sync-readonly"}
             dealTerms={data.dealTerms}
             activeDeals={data.activeDeals}
             archivedBrandDeals={data.archivedBrandDeals}
             archivedDeals={data.archivedDeals}
             studentAccounts={data.studentAccounts}
+            partnerAccounts={data.partnerAccounts}
+            dataAsOf={data.dataAsOf}
+            dailySyncHourUtc={data.dailySyncHourUtc}
             onDealsChanged={() => void load()}
             onStale={() => void load()}
             onRefreshed={() => void load()}

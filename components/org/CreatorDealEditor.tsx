@@ -42,7 +42,14 @@ import { ColorPickerPanel } from "@/components/ui/ColorPicker";
 import { DealSettingsCard } from "@/components/campaigns/DealSettingsCard";
 import { DealSectionHeader } from "@/components/campaigns/RevenueTrackingCard";
 import { useToast } from "@/lib/toast-context";
-import { coachRequest, coachUrls, type ActiveDeal, type CoachDeal, type StudentAccount } from "@/components/org/coach-api";
+import {
+  coachRequest,
+  coachUrls,
+  type ActiveDeal,
+  type CoachDeal,
+  type PartnerAccount,
+  type StudentAccount,
+} from "@/components/org/coach-api";
 import { DAILY_MAX, DAILY_MIN, DEAL_NAME_MAX, FIELD_LABEL } from "@/components/org/CoachDealSheets";
 import { DealAccounts } from "@/components/org/CreatorAccountsPanel";
 import { SPONSORED_TERMS_NOTE } from "@/components/org/AddDealPanel";
@@ -89,6 +96,8 @@ export interface CreatorDealEditorProps {
   archivedDealIds?: ReadonlySet<string>;
   /** Every deal name the page knows. */
   dealNames: ReadonlyMap<string, string>;
+  /** Legacy boosted accounts, listed read-only under "Link an account". */
+  partnerAccounts?: readonly PartnerAccount[];
   /** An account was linked, removed, added or deleted: refetch. */
   onAccountsChanged: () => void;
   /** Open scrolled to "Link an account" (the "n accounts not on a UGC deal" flow). */
@@ -146,6 +155,7 @@ export function CreatorDealEditor({
   movableDealIds,
   archivedDealIds,
   dealNames,
+  partnerAccounts,
   onAccountsChanged,
   focusLink = false,
 }: CreatorDealEditorProps) {
@@ -256,6 +266,7 @@ export function CreatorDealEditor({
           movableDealIds={movableDealIds}
           archivedDealIds={archivedDealIds}
           dealNames={dealNames}
+          partnerAccounts={partnerAccounts}
           onChanged={onAccountsChanged}
         />
 
