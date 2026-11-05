@@ -32,7 +32,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { guardBrandPost } from "../../_guard";
-import { updateGroupUnderLock } from "../../_group-lock";
+import { groupBusyResponse, updateGroupUnderLock } from "../../_group-lock";
 
 const schema = z.object({ matched: z.boolean() });
 
@@ -72,15 +72,22 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   // matching) must never let the brand flip the member's read-only personal
   // post, and the pre-read can't race a concurrent add-link.
   const exclude = !parsed.data.matched;
-  const result = await updateGroupUnderLock(
-    guard.postId,
-    guard.brandId,
-    (tx, memberIds) =>
-      tx.platformPost.updateMany({
-        where: { id: { in: memberIds } },
-        data: { excludeFromEarnings: exclude },
-      }),
-  );
+  let result: { count: number };
+  try {
+    result = await updateGroupUnderLock(
+      guard.postId,
+      guard.brandId,
+      (tx, memberIds) =>
+        tx.platformPost.updateMany({
+          where: { id: { in: memberIds } },
+          data: { excludeFromEarnings: exclude },
+        }),
+    );
+  } catch (err) {
+    const busy = groupBusyResponse(err);
+    if (busy) return busy;
+    throw err;
+  }
 
   return NextResponse.json({
     success: true,

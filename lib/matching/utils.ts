@@ -60,3 +60,18 @@ export function hammingDistance(hashA: string, hashB: string): number {
   }
   return count;
 }
+
+/**
+ * A matcher's link write lost a race with a CONCURRENT pass for the same user:
+ *   - P2002: UnifiedVideoLink.platformPostId is unique, so the other pass
+ *     linked that post first;
+ *   - P2003: the target group is gone (the other pass's multi-deal repair
+ *     dissolved it, or the user unmatched it).
+ * Each such write is atomic (a nested create is one transaction), so the loser
+ * wrote nothing — the matcher skips that group instead of aborting the pass.
+ */
+export function isConcurrentLinkConflict(err: unknown): boolean {
+  if (typeof err !== "object" || err === null) return false;
+  const code = (err as { code?: unknown }).code;
+  return code === "P2002" || code === "P2003";
+}

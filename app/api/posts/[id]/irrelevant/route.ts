@@ -42,6 +42,7 @@ import {
   BRAND_LOCKED_OVERRIDE_MESSAGE,
 } from "@/lib/override-source";
 import { updateCreatorGroupUnderLock } from "../../_group-lock";
+import { groupBusyResponse } from "@/app/api/brand/posts/_group-lock";
 
 const schema = z.object({
   irrelevant: z.boolean(),
@@ -169,6 +170,8 @@ export async function PATCH(req: NextRequest, { params }: Params) {
           { status: 403 },
         );
       }
+      const busy = groupBusyResponse(err);
+      if (busy) return busy;
       throw err;
     }
     return NextResponse.json({
@@ -193,18 +196,25 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   // Clearing an already-clear group is a no-op (idempotent undo). The sweep
   // re-applies the CREATOR-mark filter under the locks — even if a brand mark
   // lands between the pre-check and the transaction, it is never cleared.
-  const result = await updateCreatorGroupUnderLock(
-    postId,
-    userId!,
-    (tx, memberIds) =>
-      tx.platformPost.updateMany({
-        where: {
-          id: { in: memberIds },
-          markedIrrelevantBy: IRRELEVANT_BY_CREATOR,
-        },
-        data: { markedIrrelevantAt: null, markedIrrelevantBy: null },
-      }),
-  );
+  let result: { count: number };
+  try {
+    result = await updateCreatorGroupUnderLock(
+      postId,
+      userId!,
+      (tx, memberIds) =>
+        tx.platformPost.updateMany({
+          where: {
+            id: { in: memberIds },
+            markedIrrelevantBy: IRRELEVANT_BY_CREATOR,
+          },
+          data: { markedIrrelevantAt: null, markedIrrelevantBy: null },
+        }),
+    );
+  } catch (err) {
+    const busy = groupBusyResponse(err);
+    if (busy) return busy;
+    throw err;
+  }
 
   return NextResponse.json({
     success: true,

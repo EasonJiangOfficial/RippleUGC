@@ -9,6 +9,7 @@ import {
   isMatchablePlatform,
   unsupportedMatchPlatformMessage,
 } from "@/lib/matching/platforms";
+import { oneBucket } from "@/lib/matching/deal-rule";
 import {
   findBrandLockGroupConflict,
   BRAND_LOCKED_OVERRIDE_MESSAGE,
@@ -20,6 +21,9 @@ const schema = z.object({
 
 /** Thrown inside the link transaction to surface a 409 to the caller. */
 class LinkConflict extends Error {}
+
+const DIFFERENT_DEAL_MESSAGE =
+  "This post's UGC deal doesn't match the group: a unified video can only hold posts from one UGC deal, or posts that all have no deal.";
 
 /** Thrown when the group vanished (dissolved) before the lock — a 404. */
 class GroupGone extends Error {}
@@ -58,7 +62,7 @@ export async function POST(
 
   // Verify the unified video belongs to the user and load its current
   // links (we need their platforms to enforce the one-per-platform cap,
-  // and their campaign to enforce the same-campaign rule).
+  // and their deal to enforce the one-deal rule).
   const uv = await prisma.unifiedVideo.findUnique({
     where: { id },
     include: {
@@ -103,34 +107,22 @@ export async function POST(
     );
   }
 
-  // Same-campaign rule (cross-feature P0-2). Every automatic matcher
-  // enforces that a UnifiedVideo only ever holds posts from the SAME
-  // campaign — finances/route.ts resolves the whole group's campaign from
-  // posts[0] and applies one campaign's pay rate to every member. The
-  // manual link path must mirror this or it corrupts cross-campaign
-  // earnings. A null campaignId never groups (matches link-scheduled.ts).
-  const groupCampaignId =
-    uv.links[0]?.platformPost.connectedAccount.campaignId ?? null;
+  // Exact-bucket rule (cross-feature P0-2; lib/matching/deal-rule.ts, the
+  // same rule every auto-matcher uses): the incoming post and EVERY member on
+  // one UGC deal, or all on no deal. Checked against every member (a legacy
+  // group can hold two buckets, and links[0] alone would miss it), and again
+  // under the group lock below.
   const incomingCampaignId = platformPost.connectedAccount.campaignId;
-  if (uv.links.length > 0) {
-    if (incomingCampaignId === null || groupCampaignId === null) {
-      return NextResponse.json(
-        {
-          error:
-            "Posts without a UGC deal can't be linked into a group. Assign the account to a UGC deal first.",
-        },
-        { status: 409 },
-      );
-    }
-    if (incomingCampaignId !== groupCampaignId) {
-      return NextResponse.json(
-        {
-          error:
-            "This post belongs to a different UGC deal than the group: a unified video can only hold posts from one UGC deal.",
-        },
-        { status: 409 },
-      );
-    }
+  if (
+    !oneBucket([
+      incomingCampaignId,
+      ...uv.links.map((l) => l.platformPost.connectedAccount.campaignId),
+    ])
+  ) {
+    return NextResponse.json(
+      { error: DIFFERENT_DEAL_MESSAGE },
+      { status: 409 },
+    );
   }
 
   // Check if already linked somewhere
@@ -175,20 +167,13 @@ export async function POST(
   let link;
   try {
     link = await prisma.$transaction(async (tx) => {
-      // F3c money-safety: lock the INCOMING post row FIRST (canonical PP→UV
-      // order, matching updateGroupUnderLock / post-payment). This serializes
-      // this add against a concurrent creator exclude / override / mark on the
-      // SAME post (post-payment, /irrelevant), which also takes that row's
-      // FOR UPDATE lock. Without it, the member re-read below could observe the
-      // incoming post CLEAN while that exclude commits in the gap, leaving a
-      // BRAND member beside a now-excluded one → the group pays $0.
-      await tx.$queryRaw`
-        SELECT "id" FROM "PlatformPost" WHERE "id" = ${body.platformPostId} FOR UPDATE
-      `;
-      // Serialize against concurrent adds AND the brand mark-irrelevant
-      // route (which takes this same lock before its flag sweep): without
-      // it, a mark could read the member list, then this link commits,
-      // leaving the new post unflagged inside a flagged group. Same
+      // THE LOCK ORDER (app/api/brand/posts/_group-lock.ts): the
+      // UnifiedVideo row FIRST, then the PlatformPost row.
+      //
+      // The group lock serializes against concurrent adds AND the brand
+      // mark-irrelevant route (which takes this same lock before its flag
+      // sweep): without it, a mark could read the member list, then this link
+      // commits, leaving the new post unflagged inside a flagged group. Same
       // SELECT ... FOR UPDATE the brand add-link route holds.
       const lockedGroup = await tx.$queryRaw<{ id: string }[]>`
         SELECT "id" FROM "UnifiedVideo" WHERE "id" = ${id} FOR UPDATE
@@ -197,11 +182,25 @@ export async function POST(
       if (lockedGroup.length === 0) {
         throw new GroupGone("Not found");
       }
+      // F3c money-safety: then lock the INCOMING post row. This serializes
+      // this add against a concurrent creator exclude / override / mark on the
+      // SAME post (post-payment, /irrelevant), which also takes that row's
+      // FOR UPDATE lock. Without it, the member re-read below could observe the
+      // incoming post CLEAN while that exclude commits in the gap, leaving a
+      // BRAND member beside a now-excluded one → the group pays $0.
+      await tx.$queryRaw`
+        SELECT "id" FROM "PlatformPost" WHERE "id" = ${body.platformPostId} FOR UPDATE
+      `;
       const currentLinks = await tx.unifiedVideoLink.findMany({
         where: { unifiedVideoId: id },
         select: {
           platformPostId: true,
-          platformPost: { select: { platform: true } },
+          platformPost: {
+            select: {
+              platform: true,
+              connectedAccount: { select: { campaignId: true } },
+            },
+          },
         },
       });
       // Re-check: post not claimed elsewhere since the snapshot.
@@ -224,6 +223,17 @@ export async function POST(
       }
       if (currentLinks.length >= 4) {
         throw new LinkConflict("A unified video can hold at most 4 posts");
+      }
+      // Re-check the bucket rule on the members AS THEY ARE under the lock: a
+      // concurrent add (or a rebind) may have changed the group since the
+      // pre-read above.
+      if (
+        !oneBucket([
+          incomingCampaignId,
+          ...currentLinks.map((l) => l.platformPost.connectedAccount.campaignId),
+        ])
+      ) {
+        throw new LinkConflict(DIFFERENT_DEAL_MESSAGE);
       }
       // MONEY-SAFETY (override attribution round 4 + F3c): re-read the resulting
       // group's pay flags UNDER the locks and refuse to add a member if the group

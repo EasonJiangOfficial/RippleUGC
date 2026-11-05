@@ -44,6 +44,52 @@ vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 
 import { PATCH } from "@/app/api/finances/post-payment/route";
 
+/**
+ * The group path re-reads the members UNDER the UnifiedVideo row lock. This
+ * stub answers that lock (and logs the order of the lock / re-read / post
+ * locks), returns `under.members` as the members AS OF the lock, and fires
+ * `under.onLock` when the lock is taken — a writer (the repair, an unmatch)
+ * that committed while this request waited.
+ */
+const under = {
+  members: [] as { id: string; campaignId: string | null }[],
+  onLock: null as null | (() => void),
+  log: [] as string[],
+};
+function lockedGroup(members: { id: string; campaignId: string | null }[]) {
+  under.members = members;
+  mocks.prisma.$queryRaw.mockImplementation(async (strings: TemplateStringsArray) => {
+    const text = strings.join("?");
+    if (text.includes('"UnifiedVideo"')) {
+      under.log.push(text.includes("FOR UPDATE") ? "uv-lock" : "uv-read");
+      under.onLock?.();
+      return [{ id: "uv-1" }];
+    }
+    if (text.includes('"PlatformPost"')) under.log.push("post-locks");
+    return [];
+  });
+  mocks.prisma.unifiedVideoLink.findMany.mockImplementation(async () => {
+    under.log.push("members");
+    return under.members.map((m) => ({
+      platformPostId: m.id,
+      platformPost: { connectedAccount: { campaignId: m.campaignId } },
+    }));
+  });
+}
+/** The pre-read the route does before its transaction (no deals in it). */
+function preRead(ids: string[]) {
+  mocks.prisma.unifiedVideo.findUnique.mockResolvedValue({
+    userId: USER_ID,
+    links: ids.map((platformPostId) => ({
+      platformPostId,
+      platformPost: { manualEarningsOverride: null, overrideSource: null },
+    })),
+  });
+}
+const writtenIds = () =>
+  (mocks.prisma.platformPost.updateMany.mock.calls.at(-1)?.[0] as { where: { id: { in: string[] } } } | undefined)
+    ?.where.id.in.slice().sort();
+
 const USER_ID = "user-pp";
 
 function authed() {
@@ -84,6 +130,9 @@ describe("PATCH /api/finances/post-payment", () => {
     mocks.prisma.$transaction.mockImplementation(
       async (fn: (tx: typeof mocks.prisma) => unknown) => fn(mocks.prisma),
     );
+    under.members = [];
+    under.onLock = null;
+    under.log = [];
   });
 
   // ── Auth ──────────────────────────────────────────────────────────────────
@@ -239,8 +288,12 @@ describe("PATCH /api/finances/post-payment", () => {
 
   // ── UnifiedVideo propagation ───────────────────────────────────────────────
 
-  it("UnifiedVideo id propagates the change to all linked posts", async () => {
+  it("UnifiedVideo id propagates the change to every member on the group's ONE deal", async () => {
     authed();
+    lockedGroup([
+      { id: "pp-a", campaignId: "camp-a" },
+      { id: "pp-b", campaignId: "camp-a" },
+    ]);
     mocks.prisma.unifiedVideo.findUnique.mockResolvedValue({
       userId: USER_ID,
       links: [
@@ -273,6 +326,204 @@ describe("PATCH /api/finances/post-payment", () => {
     });
     // Should NOT fall through to the standalone path
     expect(mocks.prisma.platformPost.update).not.toHaveBeenCalled();
+  });
+
+  // ── Deal scoping on the group path (2026-11-05) ────────────────────────────
+  // Pay reads each copy under ITS OWN account's deal, so a group-wide write
+  // paid a SELF override once per deal after a rebind. The write goes ONLY to
+  // members on the deal being paid, read under the UnifiedVideo row lock.
+
+  it("a group-wide SELF override on {A-IG, null-TT} writes ONLY the deal-A member", async () => {
+    authed();
+    preRead(["pp-ig", "pp-tt"]);
+    lockedGroup([
+      { id: "pp-ig", campaignId: "camp-a" },
+      { id: "pp-tt", campaignId: null },
+    ]);
+    const res = await PATCH(patchRequest({ earningId: "uv-1", paymentOverride: 50 }));
+    expect(res.status).toBe(200);
+    expect(writtenIds()).toEqual(["pp-ig"]);
+  });
+
+  it("CLEARING (null) an override uses the same deal scoping", async () => {
+    authed();
+    preRead(["pp-ig", "pp-tt"]);
+    lockedGroup([
+      { id: "pp-ig", campaignId: "camp-a" },
+      { id: "pp-tt", campaignId: null },
+    ]);
+    await PATCH(patchRequest({ earningId: "uv-1", paymentOverride: null }));
+    expect(writtenIds()).toEqual(["pp-ig"]);
+  });
+
+  it("refuses (409) a group on NO deal — nothing is written", async () => {
+    authed();
+    preRead(["pp-ig", "pp-tt"]);
+    lockedGroup([
+      { id: "pp-ig", campaignId: null },
+      { id: "pp-tt", campaignId: null },
+    ]);
+    const res = await PATCH(patchRequest({ earningId: "uv-1", paymentOverride: 50 }));
+    expect(res.status).toBe(409);
+    expect(mocks.prisma.platformPost.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("refuses (409) a group on TWO deals when no campaignId names the deal — never guesses", async () => {
+    authed();
+    preRead(["pp-ig", "pp-tt"]);
+    lockedGroup([
+      { id: "pp-ig", campaignId: "camp-a" },
+      { id: "pp-tt", campaignId: "camp-b" },
+    ]);
+    const res = await PATCH(patchRequest({ earningId: "uv-1", paymentOverride: 50 }));
+    expect(res.status).toBe(409);
+    expect(mocks.prisma.platformPost.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("with campaignId, a two-deal group writes ONLY that deal's members", async () => {
+    authed();
+    preRead(["pp-ig", "pp-tt", "pp-yt"]);
+    lockedGroup([
+      { id: "pp-ig", campaignId: "camp-a" },
+      { id: "pp-tt", campaignId: "camp-b" },
+      { id: "pp-yt", campaignId: null },
+    ]);
+    const res = await PATCH(
+      patchRequest({ earningId: "uv-1", campaignId: "camp-b", paymentOverride: 50 }),
+    );
+    expect(res.status).toBe(200);
+    expect(writtenIds()).toEqual(["pp-tt"]);
+  });
+
+  it("bulk = one PATCH per earning: each request's OWN campaignId scopes ITS write", async () => {
+    // Two requests on the same two-deal group, as the bulk bar sends them
+    // when two rows point at it with different deals.
+    authed();
+    preRead(["pp-ig", "pp-tt"]);
+    lockedGroup([
+      { id: "pp-ig", campaignId: "camp-a" },
+      { id: "pp-tt", campaignId: "camp-b" },
+    ]);
+    await PATCH(patchRequest({ earningId: "uv-1", campaignId: "camp-a", paymentOverride: 20 }));
+    expect(writtenIds()).toEqual(["pp-ig"]);
+    await PATCH(patchRequest({ earningId: "uv-1", campaignId: "camp-b", paymentOverride: 20 }));
+    expect(writtenIds()).toEqual(["pp-tt"]);
+  });
+
+  it("refuses (400) a campaignId that is not a deal of the group", async () => {
+    authed();
+    preRead(["pp-ig"]);
+    lockedGroup([{ id: "pp-ig", campaignId: "camp-a" }]);
+    const res = await PATCH(
+      patchRequest({ earningId: "uv-1", campaignId: "camp-z", paymentOverride: 50 }),
+    );
+    expect(res.status).toBe(400);
+    expect(mocks.prisma.platformPost.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("takes the UnifiedVideo lock FIRST, then re-reads the members, then the post locks", async () => {
+    authed();
+    preRead(["pp-a"]);
+    lockedGroup([{ id: "pp-a", campaignId: "camp-a" }]);
+    await PATCH(patchRequest({ earningId: "uv-1", paymentOverride: 5 }));
+    expect(under.log).toEqual(["uv-lock", "members", "post-locks"]);
+  });
+
+  it("group path: retries ONCE on a deadlock (P2034), then writes", async () => {
+    authed();
+    preRead(["pp-a"]);
+    lockedGroup([{ id: "pp-a", campaignId: "camp-a" }]);
+    let calls = 0;
+    mocks.prisma.$transaction.mockImplementation(async (fn: (tx: typeof mocks.prisma) => unknown) => {
+      calls++;
+      if (calls === 1) throw Object.assign(new Error("deadlock"), { code: "P2034" });
+      return fn(mocks.prisma);
+    });
+    const res = await PATCH(patchRequest({ earningId: "uv-1", paymentOverride: 5 }));
+    expect(res.status).toBe(200);
+    expect(calls).toBe(2);
+  });
+
+  it("group path: a conflict that persists (P2010 wrapping 40P01, twice) is a retryable 409", async () => {
+    authed();
+    preRead(["pp-a"]);
+    lockedGroup([{ id: "pp-a", campaignId: "camp-a" }]);
+    let calls = 0;
+    mocks.prisma.$transaction.mockImplementation(async () => {
+      calls++;
+      throw Object.assign(new Error("raw deadlock"), { code: "P2010", meta: { code: "40P01" } });
+    });
+    const res = await PATCH(patchRequest({ earningId: "uv-1", paymentOverride: 5 }));
+    expect(res.status).toBe(409);
+    expect((await res.json()).retryable).toBe(true);
+    expect(calls).toBe(2);
+  });
+
+  it("standalone path, GROUPED post: the UnifiedVideo lock FIRST, then the post's row", async () => {
+    authed();
+    mocks.prisma.platformPost.findUnique.mockResolvedValue({
+      id: "pp-1",
+      manualEarningsOverride: null,
+      overrideSource: null,
+      unifiedVideoLink: { unifiedVideoId: "uv-7" },
+      connectedAccount: { userId: USER_ID },
+    });
+    mocks.prisma.unifiedVideoLink.findUnique.mockResolvedValue({ unifiedVideoId: "uv-7" });
+    const log: string[] = [];
+    mocks.prisma.$queryRaw.mockImplementation(async (strings: TemplateStringsArray) => {
+      const text = strings.join("?");
+      log.push(text.includes('"UnifiedVideo"') ? "uv" : text.includes('"PlatformPost"') ? "pp" : "?");
+      return [];
+    });
+    const res = await PATCH(patchRequest({ earningId: "pp-1", paymentOverride: 5 }));
+    expect(res.status).toBe(200);
+    expect(log).toEqual(["uv", "pp"]);
+  });
+
+  it("standalone path, UNGROUPED post: the post's row only (no group lock)", async () => {
+    authed();
+    const log: string[] = [];
+    mocks.prisma.$queryRaw.mockImplementation(async (strings: TemplateStringsArray) => {
+      const text = strings.join("?");
+      log.push(text.includes('"UnifiedVideo"') ? "uv" : text.includes('"PlatformPost"') ? "pp" : "?");
+      return [];
+    });
+    await PATCH(patchRequest({ earningId: "pp-1", paymentOverride: 5 }));
+    expect(log).toEqual(["pp"]);
+  });
+
+  it("RACE: the repair split B1 off between the pre-read and the lock — B1 is untouched", async () => {
+    authed();
+    // Pre-read: A1, A2, B1. While this request waited on the lock, the repair
+    // unlinked B1 (deal B) from the group.
+    preRead(["pp-a1", "pp-a2", "pp-b1"]);
+    lockedGroup([
+      { id: "pp-a1", campaignId: "camp-a" },
+      { id: "pp-a2", campaignId: "camp-a" },
+      { id: "pp-b1", campaignId: "camp-b" },
+    ]);
+    under.onLock = () => {
+      under.members = under.members.filter((m) => m.id !== "pp-b1");
+    };
+    const res = await PATCH(
+      patchRequest({ earningId: "uv-1", campaignId: "camp-a", paymentOverride: 50 }),
+    );
+    expect(res.status).toBe(200);
+    expect(writtenIds()).toEqual(["pp-a1", "pp-a2"]);
+  });
+
+  it("RACE: a same-deal member removed while this request waited is untouched (re-read under the lock)", async () => {
+    authed();
+    preRead(["pp-a1", "pp-a2"]);
+    lockedGroup([
+      { id: "pp-a1", campaignId: "camp-a" },
+      { id: "pp-a2", campaignId: "camp-a" },
+    ]);
+    under.onLock = () => {
+      under.members = under.members.filter((m) => m.id !== "pp-a2");
+    };
+    await PATCH(patchRequest({ earningId: "uv-1", paymentOverride: 50 }));
+    expect(writtenIds()).toEqual(["pp-a1"]);
   });
 
   // ── Ownership ──────────────────────────────────────────────────────────────
@@ -691,6 +942,10 @@ describe("PATCH /api/finances/post-payment", () => {
 
   it("403s when a brand override lands between the pre-read and the write (GROUP) — updateMany blocked", async () => {
     authed();
+    lockedGroup([
+      { id: "pp-a", campaignId: "camp-a" },
+      { id: "pp-b", campaignId: "camp-a" },
+    ]);
     // Pre-read sees a clean group; the in-tx re-read (platformPost.findMany under
     // lock) sees a member that is now brand-locked.
     mocks.prisma.unifiedVideo.findUnique.mockResolvedValue({

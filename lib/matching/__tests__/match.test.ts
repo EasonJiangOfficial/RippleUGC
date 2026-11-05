@@ -82,6 +82,9 @@ const store = vi.hoisted(() => ({
   onLock: null as ((ids: string[]) => void) | null,
   groupSeq: 0,
   linkSeq: 0,
+  /** Post ids a CONCURRENT pass already linked: any link write for one of
+   * them fails with P2002, as UnifiedVideoLink.platformPostId is unique. */
+  taken: new Set<string>(),
 }));
 
 vi.mock("@/lib/prisma", () => {
@@ -234,6 +237,9 @@ vi.mock("@/lib/prisma", () => {
         return { count };
       },
       create: async ({ data }: any) => {
+        if (store.taken.has(data.platformPostId)) {
+          throw Object.assign(new Error("Unique constraint failed"), { code: "P2002" });
+        }
         const row: LinkRow = {
           id: `link-${++store.linkSeq}`,
           unifiedVideoId: data.unifiedVideoId,
@@ -246,6 +252,9 @@ vi.mock("@/lib/prisma", () => {
     },
     unifiedVideo: {
       create: async ({ data }: any) => {
+        if (data.links.create.some((l: any) => store.taken.has(l.platformPostId))) {
+          throw Object.assign(new Error("Unique constraint failed"), { code: "P2002" });
+        }
         const id = `uv-${++store.groupSeq}`;
         store.groups.push({ id, userId: data.userId ?? store.userId });
         const created = data.links.create.map((l: any) => {
@@ -290,6 +299,7 @@ function resetStore() {
   store.onLock = null;
   store.groupSeq = 0;
   store.linkSeq = 0;
+  store.taken = new Set();
 }
 
 beforeEach(resetStore);
@@ -629,7 +639,7 @@ describe("matchByHash — same-campaign constraint", () => {
     expect(result.linksCreated).toBe(0);
   });
 
-  it("does NOT group posts when EITHER campaignId is null", async () => {
+  it("does NOT group a no-deal post with a deal post (EITHER campaignId null)", async () => {
     store.hashes = [
       { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig", campaignId: null },
       { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt", campaignId: "camp-x" },
@@ -640,6 +650,7 @@ describe("matchByHash — same-campaign constraint", () => {
   });
 
   it("does NOT add a free cross-campaign post into an existing group", async () => {
+    // (unchanged rule: deal A vs deal B never groups)
     // ig sits alone in g1 (campaign phrasly); tt hash-matches but belongs
     // to a different campaign — it must not be added.
     store.hashes = [
@@ -652,6 +663,169 @@ describe("matchByHash — same-campaign constraint", () => {
 
     const result = await matchByHash(store.userId);
     expect(result.linksCreated).toBe(0);
+    expect(store.links.some((l) => l.platformPostId === "tt")).toBe(false);
+  });
+});
+
+describe("matchByHash — the no-deal bucket (deal-rule.ts, exact buckets)", () => {
+  // Two posts of ONE user whose accounts are BOTH on no deal group on the
+  // same hash threshold as two posts of one deal. A deal vs no deal, and deal
+  // A vs deal B, never group — on the pair, the add path and the merge.
+  it("groups an IG + TikTok pair whose accounts are BOTH on no deal", async () => {
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig", campaignId: null },
+      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt", campaignId: null },
+    ];
+
+    const result = await matchByHash(store.userId);
+    expect(result.groupsCreated).toBe(1);
+    expect(store.links.map((l) => l.platformPostId).sort()).toEqual(["ig", "tt"]);
+  });
+
+  it("uses the SAME threshold: far-apart no-deal hashes stay apart", async () => {
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig", campaignId: null },
+      { platformPostId: "tt", hashValue: FAR, platform: "TIKTOK", accountId: "a-tt", campaignId: null },
+    ];
+
+    const result = await matchByHash(store.userId);
+    expect(result.groupsCreated).toBe(0);
+  });
+
+  it("adds a free no-deal post into an all-no-deal group", async () => {
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig", campaignId: null },
+      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt", campaignId: null },
+    ];
+    store.links = [
+      { id: "L0", unifiedVideoId: "g1", platformPostId: "ig", manualOverride: false },
+    ];
+
+    const result = await matchByHash(store.userId);
+    expect(result.linksCreated).toBe(1);
+    expect(store.links.some((l) => l.unifiedVideoId === "g1" && l.platformPostId === "tt")).toBe(true);
+  });
+
+  it("does NOT add a free no-deal post into a deal group", async () => {
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig", campaignId: "camp-x" },
+      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt", campaignId: null },
+    ];
+    store.links = [
+      { id: "L0", unifiedVideoId: "g1", platformPostId: "ig", manualOverride: false },
+    ];
+
+    const result = await matchByHash(store.userId);
+    expect(result.linksCreated).toBe(0);
+    expect(store.links.some((l) => l.platformPostId === "tt")).toBe(false);
+  });
+
+  it("does NOT grow a legacy MIXED group, even when the matched member shares the post's deal", async () => {
+    // g1 = ig (camp-x) + yt (no deal), grouped before this rule. tt (camp-x)
+    // hash-matches ig, but EVERY member must share its bucket.
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig", campaignId: "camp-x" },
+      { platformPostId: "yt", hashValue: FAR, platform: "YOUTUBE", accountId: "a-yt", campaignId: null },
+      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt", campaignId: "camp-x" },
+    ];
+    store.links = [
+      { id: "L0", unifiedVideoId: "g1", platformPostId: "ig", manualOverride: false },
+      { id: "L1", unifiedVideoId: "g1", platformPostId: "yt", manualOverride: false },
+    ];
+
+    const result = await matchByHash(store.userId);
+    expect(result.linksCreated).toBe(0);
+    expect(store.links.some((l) => l.platformPostId === "tt")).toBe(false);
+  });
+
+  it("a manual unmatch between two no-deal posts still holds", async () => {
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig", campaignId: null },
+      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt", campaignId: null },
+    ];
+    store.exclusions = [{ platformPostIdA: "ig", platformPostIdB: "tt" }];
+
+    const result = await matchByHash(store.userId);
+    expect(result.groupsCreated).toBe(0);
+  });
+
+  it("a manualOverride link still vetoes auto-adds into a no-deal group", async () => {
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig", campaignId: null },
+      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt", campaignId: null },
+    ];
+    store.links = [
+      { id: "L0", unifiedVideoId: "g1", platformPostId: "ig", manualOverride: true },
+    ];
+
+    const result = await matchByHash(store.userId);
+    expect(result.linksCreated).toBe(0);
+  });
+
+  it("the brand-lock veto still holds between two no-deal posts", async () => {
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig", campaignId: null, manualEarningsOverride: 42.5, overrideSource: "BRAND" },
+      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt", campaignId: null, excludeFromEarnings: true },
+    ];
+
+    const result = await matchByHash(store.userId);
+    expect(result.groupsCreated).toBe(0);
+  });
+
+  it("MERGES two all-no-deal groups into one 4-platform group", async () => {
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig", campaignId: null },
+      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt", campaignId: null },
+      { platformPostId: "yt", hashValue: SAME, platform: "YOUTUBE", accountId: "a-yt", campaignId: null },
+      { platformPostId: "fb", hashValue: SAME, platform: "FACEBOOK", accountId: "a-fb", campaignId: null },
+    ];
+    store.links = [
+      { id: "L0", unifiedVideoId: "g1", platformPostId: "ig", manualOverride: false },
+      { id: "L1", unifiedVideoId: "g1", platformPostId: "tt", manualOverride: false },
+      { id: "L2", unifiedVideoId: "g2", platformPostId: "yt", manualOverride: false },
+      { id: "L3", unifiedVideoId: "g2", platformPostId: "fb", manualOverride: false },
+    ];
+    store.groups = [
+      { id: "g1", userId: "user-1" },
+      { id: "g2", userId: "user-1" },
+    ];
+
+    const result = await matchByHash(store.userId);
+    expect(result.groupsMerged).toBe(1);
+    expect(store.links.every((l) => l.unifiedVideoId === "g1")).toBe(true);
+    expect(store.groups.map((g) => g.id)).toEqual(["g1"]);
+  });
+});
+
+describe("matchByHash — a concurrent pass for the same user", () => {
+  it("a new pair a concurrent pass already linked is skipped, and the scan goes on", async () => {
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig" },
+      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt" },
+      { platformPostId: "yt", hashValue: FAR, platform: "YOUTUBE", accountId: "a-yt" },
+      { platformPostId: "fb", hashValue: FAR, platform: "FACEBOOK", accountId: "a-fb" },
+    ];
+    store.taken = new Set(["tt"]); // the other pass grouped tt first
+
+    const result = await matchByHash(store.userId);
+    expect(result.groupsCreated).toBe(1);
+    expect(store.links.map((l) => l.platformPostId).sort()).toEqual(["fb", "yt"]);
+  });
+
+  it("an add a concurrent pass already made is skipped, and the scan goes on", async () => {
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig" },
+      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt" },
+      { platformPostId: "yt", hashValue: FAR, platform: "YOUTUBE", accountId: "a-yt" },
+      { platformPostId: "fb", hashValue: FAR, platform: "FACEBOOK", accountId: "a-fb" },
+    ];
+    store.links = [
+      { id: "L0", unifiedVideoId: "g1", platformPostId: "ig", manualOverride: false },
+    ];
+    store.taken = new Set(["tt"]);
+
+    const result = await matchByHash(store.userId);
+    expect(result.linksCreated).toBe(2); // the yt+fb pair, not tt
     expect(store.links.some((l) => l.platformPostId === "tt")).toBe(false);
   });
 });
@@ -814,9 +988,7 @@ describe("matchByHash — cross-group merge", () => {
     expect(store.links.filter((l) => l.unifiedVideoId === "g2")).toHaveLength(2);
   });
 
-  it("does NOT merge when any member has a NULL campaignId", async () => {
-    // Same shape as above, but the extra g2 member has NO campaign at all —
-    // a null campaignId never merges (same rule as every matcher).
+  it("does NOT merge a deal group with a group holding a no-deal member", async () => {
     store.hashes = [
       { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig", campaignId: "camp-x" },
       { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt", campaignId: "camp-x" },
@@ -826,6 +998,32 @@ describe("matchByHash — cross-group merge", () => {
       { id: "L0", unifiedVideoId: "g1", platformPostId: "ig", manualOverride: false },
       { id: "L1", unifiedVideoId: "g2", platformPostId: "tt", manualOverride: false },
       { id: "L2", unifiedVideoId: "g2", platformPostId: "yt", manualOverride: false },
+    ];
+    store.groups = [
+      { id: "g1", userId: "user-1" },
+      { id: "g2", userId: "user-1" },
+    ];
+
+    const result = await matchByHash(store.userId);
+
+    expect(result.groupsMerged).toBe(0);
+    expect(store.groups.map((g) => g.id).sort()).toEqual(["g1", "g2"]);
+  });
+
+  it("does NOT merge two groups whose no-deal members match but whose deals differ", async () => {
+    // g1 = ig (camp-x) + tt (no deal); g2 = yt (camp-y) + fb (no deal). The
+    // hash pair tt↔fb is fine on its own, but the union spans camp-x AND camp-y.
+    store.hashes = [
+      { platformPostId: "ig", hashValue: FAR, platform: "INSTAGRAM", accountId: "a-ig", campaignId: "camp-x" },
+      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt", campaignId: null },
+      { platformPostId: "yt", hashValue: FAR, platform: "YOUTUBE", accountId: "a-yt", campaignId: "camp-y" },
+      { platformPostId: "fb", hashValue: SAME, platform: "FACEBOOK", accountId: "a-fb", campaignId: null },
+    ];
+    store.links = [
+      { id: "L0", unifiedVideoId: "g1", platformPostId: "ig", manualOverride: false },
+      { id: "L1", unifiedVideoId: "g1", platformPostId: "tt", manualOverride: false },
+      { id: "L2", unifiedVideoId: "g2", platformPostId: "yt", manualOverride: false },
+      { id: "L3", unifiedVideoId: "g2", platformPostId: "fb", manualOverride: false },
     ];
     store.groups = [
       { id: "g1", userId: "user-1" },
