@@ -46,7 +46,14 @@ vi.mock("@/lib/email/outbox", () => ({
   normaliseEmail: (email: string) => email.trim().toLowerCase(),
 }));
 
-import { evaluateAllCreatorTrends, shouldRunCreatorTrendAlerts } from "@/worker/creator-trend-alerts";
+const mockReadHeartbeat = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/worker-heartbeat", () => ({ readHeartbeat: mockReadHeartbeat }));
+
+import {
+  evaluateAllCreatorTrends,
+  shouldRunAfterViewSync,
+  shouldRunCreatorTrendAlerts,
+} from "@/worker/creator-trend-alerts";
 import { utcDaysAgo } from "@/lib/alerts/creator-trends/evaluate";
 import * as trendEvaluator from "@/lib/alerts/creator-trends/evaluate";
 
@@ -653,6 +660,38 @@ describe("shouldRunCreatorTrendAlerts", () => {
       expect(shouldRunCreatorTrendAlerts({ now, ownLastOkAt: null, viewSyncLastRunAt: value })).toBe(false);
     }
     expect(shouldRunCreatorTrendAlerts({ now, ownLastOkAt: "2026-11-04T23:59:59Z", viewSyncLastRunAt: "2026-11-05T00:00:00Z" })).toBe(true);
+  });
+});
+
+describe("shouldRunAfterViewSync", () => {
+  const now = new Date("2026-11-05T09:30:00Z");
+  function stubHeartbeats(own: object | null, viewSync: object | null) {
+    mockReadHeartbeat.mockReset();
+    mockReadHeartbeat.mockImplementation((service: string) =>
+      Promise.resolve(service === "auto-refresh-views" ? viewSync : own),
+    );
+  }
+
+  it("runs the email cron after today's sync and reads its OWN heartbeat", async () => {
+    stubHeartbeats(null, { status: "ok", lastRunAt: "2026-11-05T08:40:00Z", message: "5 users, 9 posts synced, 0 errors" });
+    expect(await shouldRunAfterViewSync("creator-performance-emails", now)).toBe(true);
+    expect(mockReadHeartbeat.mock.calls.map((c) => c[0]).sort())
+      .toEqual(["auto-refresh-views", "creator-performance-emails"]);
+  });
+
+  it("skips after an ok run today, but retries after a thrown (error) run", async () => {
+    const sync = { status: "ok", lastRunAt: "2026-11-05T08:40:00Z", message: "done" };
+    stubHeartbeats({ status: "ok", lastRunAt: "2026-11-05T08:45:00Z" }, sync);
+    expect(await shouldRunAfterViewSync("creator-trend-alerts", now)).toBe(false);
+    stubHeartbeats({ status: "error", lastRunAt: "2026-11-05T08:45:00Z" }, sync);
+    expect(await shouldRunAfterViewSync("creator-trend-alerts", now)).toBe(true);
+  });
+
+  it("does not count a settings-load failure as today's sync (an errored completed pass still counts)", async () => {
+    stubHeartbeats(null, { status: "error", lastRunAt: "2026-11-05T08:40:00Z", message: "settings-load-failed: db down" });
+    expect(await shouldRunAfterViewSync("creator-trend-alerts", now)).toBe(false);
+    stubHeartbeats(null, { status: "error", lastRunAt: "2026-11-05T08:40:00Z", message: "Completed with errors: 5 users, 9 posts synced, 2 errors" });
+    expect(await shouldRunAfterViewSync("creator-trend-alerts", now)).toBe(true);
   });
 });
 

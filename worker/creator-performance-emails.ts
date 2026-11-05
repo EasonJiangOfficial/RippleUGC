@@ -1,6 +1,7 @@
 /**
- * Weekly creator performance check-in emails (cron 06:15 UTC — registered in
- * worker/index.ts with the safeWithCronLock + heartbeat pattern).
+ * Weekly creator performance check-in emails (hourly 08:30–14:30 UTC, gated to
+ * run once a day after the view sync — registered in worker/index.ts with the
+ * safeWithCronLock + heartbeat pattern).
  *
  * Scans ALL creators with at least one connected account (role CREATOR, no
  * org scoping) using the community-style lens: posts across all their

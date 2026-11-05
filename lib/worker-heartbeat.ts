@@ -140,8 +140,10 @@ export const STALE_THRESHOLDS: Record<ServiceName, number> = {
   "capacity-check":        25 * 60 * 60 * 1000,
   "runtime-capacity-scheduler": 15 * 60 * 1000,
   "runtime-capacity-inspiration": 15 * 60 * 1000,
-  // Creator trend alerts — runs daily at 05:30 UTC.
-  "creator-trend-alerts":  25 * 60 * 60 * 1000,
+  // Creator trend alerts — once a day in the gated 08:15–14:15 UTC window
+  // (after the view sync). Worst gap: 08:15 one day → 14:15 the next = 30h,
+  // + 1h slack for the run and the cross-replica lock.
+  "creator-trend-alerts":  31 * 60 * 60 * 1000,
   "editor-trend-alerts":  25 * 60 * 60 * 1000,
   // TOMBSTONE (2026-08-08): "va-trend-alerts" was here with a 27h threshold.
   // Health-sweep finding 4 had widened it from 25h because that once/24h cron
@@ -157,8 +159,9 @@ export const STALE_THRESHOLDS: Record<ServiceName, number> = {
   // false-CRITICAL bug that finding fixed (a fresh 25h threshold would leave
   // only ~1h of slack again).
   "campaign-pace-alerts": 27 * 60 * 60 * 1000,
-  // Weekly performance check-in emails — runs daily at 06:15 UTC.
-  "creator-performance-emails": 25 * 60 * 60 * 1000,
+  // Weekly performance check-in emails — once a day in the gated 08:30–14:30
+  // UTC window (after the view sync). Worst gap 30h + 1h slack, as above.
+  "creator-performance-emails": 31 * 60 * 60 * 1000,
   // Post view-milestone congrats emails — runs daily at 06:45 UTC.
   "post-milestone-emails": 25 * 60 * 60 * 1000,
   // TOMBSTONE (2026-08-14): "editor-job-digest" was here (4h digest cron).

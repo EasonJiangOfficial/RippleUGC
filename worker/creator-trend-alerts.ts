@@ -38,6 +38,8 @@
  * first run.
  */
 import { prisma } from "@/lib/prisma";
+import { readHeartbeat } from "@/lib/worker-heartbeat";
+import { isAutoRefreshSettingsLoadFailure } from "@/lib/auto-refresh-schedule";
 import { orgCanonicalAccountWhere } from "@/lib/brand/member-visibility";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
@@ -71,6 +73,28 @@ export function shouldRunCreatorTrendAlerts({ now, ownLastOkAt, viewSyncLastRunA
   };
   if (isToday(ownLastOkAt)) return false;
   return isToday(viewSyncLastRunAt) || now.getUTCHours() >= 14;
+}
+
+/**
+ * The gate both sync-dependent crons (creator-trend-alerts,
+ * creator-performance-emails) call each hourly tick: reads their own heartbeat
+ * and the view sync's. A view-sync settings-load failure never started the
+ * sync (it retries later), so it does not count as today's sync.
+ */
+export async function shouldRunAfterViewSync(
+  service: "creator-trend-alerts" | "creator-performance-emails",
+  now: Date,
+): Promise<boolean> {
+  const [own, viewSync] = await Promise.all([
+    readHeartbeat(service),
+    readHeartbeat("auto-refresh-views"),
+  ]);
+  return shouldRunCreatorTrendAlerts({
+    now,
+    ownLastOkAt: own?.status === "ok" ? own.lastRunAt : null,
+    viewSyncLastRunAt: viewSync && !isAutoRefreshSettingsLoadFailure(viewSync.message)
+      ? viewSync.lastRunAt : null,
+  });
 }
 
 export interface TrendRunSummary {
