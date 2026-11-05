@@ -249,6 +249,39 @@ function backingOff(row: RosterRow, nowMs: number): boolean {
   }
 }
 
+/**
+ * Cross-platform grouping for the users whose accounts just gained posts.
+ * Owner, 2026-11-05: "Why aren't these videos grouping? They're obviously the
+ * same video." Matching (scheduled-post links, hashes, captions) used to run
+ * only in the nightly view-sync pass and after a login connect or refresh, so
+ * posts this feed imported stayed ungrouped until the next night.
+ *
+ * The SAME job the PFM reconcile enqueues (`match-after-oauth`, `matchJobId`):
+ * one per user, and repeated imports inside a minute collapse onto it. A queue
+ * error is logged and dropped; the nightly pass still covers the user.
+ */
+async function enqueueMatchFor(userIds: Iterable<string>, source: string): Promise<void> {
+  const users = [...new Set(userIds)];
+  if (users.length === 0) return;
+  let queue: typeof import("@/lib/queue");
+  try {
+    queue = await import("@/lib/queue");
+  } catch (err) {
+    console.error(`[public-handle-feed] source=${source} match enqueue unavailable:`, err instanceof Error ? err.message : String(err));
+    return;
+  }
+  for (const userId of users) {
+    try {
+      await queue.matchQueue.add("match-after-oauth", { userId }, { jobId: queue.matchJobId(userId) });
+    } catch (err) {
+      console.error(
+        `[public-handle-feed] source=${source} match enqueue failed (the nightly pass covers it):`,
+        err instanceof Error ? err.message : String(err),
+      );
+    }
+  }
+}
+
 export const createPublicHandleScraper = (platform: BoostedFeedPlatform) =>
   createBoostedFeedScraper(platform, { attributionKey: PUBLIC_HANDLE_FEED_ATTRIBUTION });
 
@@ -343,6 +376,8 @@ export async function runPublicHandleFeedRefresh(options: {
     .sort((a, b) => a.key - b.key || a.row.id.localeCompare(b.row.id));
   const held = await handlesHeldByLogin(due.map((d) => d.row));
   const scrapers = new Map<BoostedFeedPlatform, BoostedFeedScraper>();
+  /** Users with at least one newly imported post: one match job each. */
+  const matchUsers = new Set<string>();
 
   for (const { row, followers } of due) {
     const platform = row.platform as BoostedFeedPlatform;
@@ -383,9 +418,11 @@ export async function runPublicHandleFeedRefresh(options: {
     result.discovered += one.discovered;
     result.updated += one.updated;
     result.errors += one.errors;
+    if (one.discovered > 0) matchUsers.add(row.userId);
     if (attempt.followerRead) result.followers++;
     if (one.status !== "ok") result.stopped[platform] = one.status;
   }
+  await enqueueMatchFor(matchUsers, "tick");
   return result;
 }
 
@@ -453,6 +490,7 @@ export async function refreshOnePublicHandleAccount(
     source,
   });
   if (!attempt.one) logAccount(source, row, attempt.outcome);
+  if ((attempt.one?.discovered ?? 0) > 0) await enqueueMatchFor([row.userId], source);
   return {
     outcome: attempt.outcome,
     discovered: attempt.one?.discovered ?? 0,

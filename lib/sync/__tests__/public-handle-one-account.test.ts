@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   gate: vi.fn(),
   refresh: vi.fn(),
   followers: vi.fn(),
+  match: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({
   prisma: { connectedAccount: { findFirst: mocks.findFirst, findMany: mocks.findMany }, $transaction: vi.fn() },
@@ -20,6 +21,10 @@ vi.mock("@/lib/prisma", () => ({
 vi.mock("@/lib/site-settings", () => ({ getSiteSettings: mocks.settings }));
 vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: mocks.gate }));
 vi.mock("@/lib/sync/follower-sync", () => ({ syncFollowerCount: mocks.followers }));
+vi.mock("@/lib/queue", () => ({
+  matchQueue: { add: (...a: unknown[]) => mocks.match(...a) },
+  matchJobId: (u: string) => `match-user-${u}-bucket`,
+}));
 vi.mock("@/lib/sync/boosted-feed-refresh", async (importActual) => ({
   ...(await importActual<typeof import("@/lib/sync/boosted-feed-refresh")>()),
   refreshBoostedFeedAccount: mocks.refresh,
@@ -68,6 +73,7 @@ beforeEach(() => {
   mocks.gate.mockResolvedValue({ allowed: true, remaining: 0, retryAfterSec: 0 });
   mocks.refresh.mockResolvedValue(ok());
   mocks.followers.mockResolvedValue(900);
+  mocks.match.mockResolvedValue(undefined);
 });
 
 describe("first scrape", () => {
@@ -257,5 +263,59 @@ describe("outcomes, one line per account", () => {
     ]);
     // No token or other column ever reaches a log line.
     for (const l of lines(info)) expect(l).not.toMatch(/token|userId|brent\b/i);
+  });
+});
+
+describe("imported posts are grouped across platforms (owner 2026-11-05: \"Why aren't these videos grouping?\")", () => {
+  const tickWith = async (rows: ReturnType<typeof row>[]) => {
+    mocks.findMany.mockImplementation(async ({ where }: { where: { provider?: string } }) =>
+      where.provider === "PUBLIC_HANDLE" ? rows : [],
+    );
+    return runPublicHandleFeedRefresh({ createScraper: scraper() as never, now: () => NOW });
+  };
+
+  it("a tick that imports posts for two accounts of one user queues ONE match job, the reconcile's", async () => {
+    await tickWith([
+      row({ id: "ig", userId: "brent", platform: "INSTAGRAM", username: "brentworld_" }),
+      row({ id: "tt", userId: "brent", platform: "TIKTOK", username: "brentwrld" }),
+      row({ id: "other", userId: "maya", platform: "TIKTOK", username: "maya" }),
+    ]);
+    expect(mocks.match.mock.calls).toEqual([
+      ["match-after-oauth", { userId: "brent" }, { jobId: "match-user-brent-bucket" }],
+      ["match-after-oauth", { userId: "maya" }, { jobId: "match-user-maya-bucket" }],
+    ]);
+    // After every account was read.
+    expect(mocks.refresh.mock.invocationCallOrder.at(-1)!).toBeLessThan(mocks.match.mock.invocationCallOrder[0]);
+  });
+
+  it("nothing new imported: no match job", async () => {
+    mocks.refresh.mockResolvedValue(ok({ discovered: 0, updated: 5 }));
+    await tickWith([row({ id: "ig" }), row({ id: "tt", platform: "TIKTOK" })]);
+    expect(mocks.match).not.toHaveBeenCalled();
+  });
+
+  it("a queue error never fails the tick", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.match.mockRejectedValue(new Error("Connection is closed."));
+    await expect(tickWith([row({ id: "ig" })])).resolves.toMatchObject({ accounts: 1, discovered: 48 });
+    expect(String(error.mock.calls[0][0])).toContain("match enqueue failed");
+  });
+
+  it("the first scrape and a manual refresh queue the user's match job when they import posts", async () => {
+    await run("first-scrape");
+    mocks.findFirst.mockResolvedValue(scanned(row()));
+    await run("manual");
+    expect(mocks.match.mock.calls).toEqual([
+      ["match-after-oauth", { userId: "brent" }, { jobId: "match-user-brent-bucket" }],
+      ["match-after-oauth", { userId: "brent" }, { jobId: "match-user-brent-bucket" }],
+    ]);
+  });
+
+  it("a one-account run that imports nothing, or is gated, queues nothing", async () => {
+    mocks.refresh.mockResolvedValue(ok({ discovered: 0 }));
+    await run("first-scrape");
+    mocks.gate.mockResolvedValue({ allowed: false, remaining: 0, retryAfterSec: 60 });
+    await run("first-scrape");
+    expect(mocks.match).not.toHaveBeenCalled();
   });
 });
