@@ -37,10 +37,8 @@ import { upsertEnrichmentBatch } from "@/lib/inspiration/enrichment-batch-run";
 import { fastFields } from "@/lib/inspiration/fast-fields";
 import { enqueueAutoEnrich } from "@/lib/inspiration/auto-enrich";
 import { warmMirrorPublicCreatorVideos } from "@/lib/inspiration/warm-mirror";
-import {
-  tryPfmPreferredRefresh,
-  PFM_FALLBACK_USERNAME_PREFIX,
-} from "./pfm-preferred";
+import { tryPfmPreferredRefresh } from "./pfm-preferred";
+import { isProviderPlaceholderUsername } from "@/lib/platform-display";
 import {
   fetchYouTubeCreatorVideos,
   youtubeChannelCreatorFields,
@@ -456,7 +454,7 @@ export async function refreshPublicCreator(
       // Two ways that happens: PFM's `spc_*` stand-in (stamped when the
       // platform gave no handle), and a TikTok username that fails the
       // scraper's own junk-handle guard.
-      !creator.username.startsWith(PFM_FALLBACK_USERNAME_PREFIX) &&
+      !isProviderPlaceholderUsername(creator.username) &&
       (creator.platform !== "TIKTOK" || isValidTikTokUsername(creator.username));
     if (needsLiveMetrics) {
       // Observability: a scrape really does happen on this path, so do not

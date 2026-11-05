@@ -74,6 +74,35 @@ describe("findConnectedPfmAccount", () => {
     expect(result).toBeNull();
   });
 
+  // 2026-11-04: the shared PFM-id SHAPE predicate, not a bare spc_ prefix.
+  it("ACCEPTS a username match on a real handle that merely starts with spc_", async () => {
+    connectedAccountFindFirst.mockResolvedValueOnce({
+      id: "ca-real",
+      username: "spc_studio",
+      platform: "TIKTOK",
+      provider: "POST_FOR_ME",
+    });
+    const result = await mod.findConnectedPfmAccount(
+      { id: "c1", platform: "TIKTOK", username: "spc_studio" },
+      new Set(),
+    );
+    expect(result).toMatchObject({ id: "ca-real" });
+  });
+
+  it("REJECTS a username match against a PFM sa_* fallback token too", async () => {
+    connectedAccountFindFirst.mockResolvedValueOnce({
+      id: "ca-sa",
+      username: "sa_1AbCdEfGhIjKl",
+      platform: "INSTAGRAM",
+      provider: "POST_FOR_ME",
+    });
+    const result = await mod.findConnectedPfmAccount(
+      { id: "c1", platform: "INSTAGRAM", username: "sa_1AbCdEfGhIjKl" },
+      new Set(),
+    );
+    expect(result).toBeNull();
+  });
+
   it("TikTok: falls back to video-id overlap when username match fails (spc_* fallback account)", async () => {
     connectedAccountFindFirst.mockResolvedValueOnce(null); // no username match
     platformPostFindFirst.mockResolvedValueOnce({

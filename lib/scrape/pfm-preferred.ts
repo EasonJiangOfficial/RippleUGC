@@ -68,6 +68,7 @@
 import { prisma } from "@/lib/prisma";
 import type { ConnectedAccount, Platform, Prisma, PublicCreator } from "@prisma/client";
 import { isTitleOnlyAccountUsernamePlatform } from "@/lib/inspiration/creator-identity";
+import { isProviderPlaceholderUsername } from "@/lib/platform-display";
 import type { InspirationVideoData } from "./instagram-inspiration";
 
 /**
@@ -81,13 +82,6 @@ import type { InspirationVideoData } from "./instagram-inspiration";
  */
 export const PLATFORM_POST_STALE_MS = 6 * 60 * 60 * 1000;
 
-/**
- * PFM stamps `spc_<id>` as a stand-in when the platform gave it no real handle
- * (TikTok is the live case — see resolvePfmStoredUsername in
- * pfm-reconcile.ts). It is never a scrapable identity, so it is excluded from
- * username matching here and refused as a scrape handle by callers.
- */
-export const PFM_FALLBACK_USERNAME_PREFIX = "spc_";
 
 /** Shared empty set for the early-return paths — nothing was sourced, so nothing is frozen. */
 const EMPTY_FROZEN: ReadonlySet<string> = new Set<string>();
@@ -236,8 +230,17 @@ export function extractIgShortcodeFromUrl(
 
 // ─── Account matching ────────────────────────────────────────────────────────
 
+/**
+ * PFM stamps its account id (`sa_…` / `spc_…`) as a stand-in when the platform
+ * gave it no real handle (TikTok is the live case — see
+ * resolvePfmStoredUsername in pfm-reconcile.ts). It is never a scrapable
+ * identity, so it is excluded from username matching here and refused as a
+ * scrape handle by refresh-public-creator.ts. The shared SHAPE predicate
+ * (lib/platform-display.ts isProviderPlaceholderUsername), never a bare
+ * `spc_` prefix: "spc_studio" is a real handle, and an `sa_` id is an id.
+ */
 function isPfmFallbackUsername(username: string): boolean {
-  return username.toLowerCase().startsWith(PFM_FALLBACK_USERNAME_PREFIX);
+  return isProviderPlaceholderUsername(username);
 }
 
 /**

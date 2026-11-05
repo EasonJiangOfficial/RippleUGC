@@ -217,34 +217,36 @@ describe("PATCH · assign and unassign", () => {
     expect(acc("acc-login").campaignId).toBeNull();
   });
 
-  // Verifier, 2026-11-04: removeCreatorFromOrg locks the accounts, then
-  // UPDATEs the deals. The coach bind takes the SAME order, or the two
-  // deadlock (40P01).
+  // Verifier, 2026-11-04: ONE lock convention, Campaign BEFORE ConnectedAccount
+  // (the Drive import, the analytics link, the Swello paths, and now
+  // removeCreatorFromOrg). The coach bind takes it too, or it deadlocks (40P01)
+  // with them. A real two-connection proof is
+  // integration/coach-bind-lock-order.integration.test.ts.
   const rawSql = () =>
     mockPrisma.$queryRaw.mock.calls.map((c) => {
       const [strings, ...values] = c as unknown as [TemplateStringsArray, ...unknown[]];
       return { sql: strings.join("?").replace(/\s+/g, " ").trim(), values };
     });
 
-  it("lock order: the account row FOR UPDATE first, then the target deal FOR SHARE, then the write", async () => {
+  it("lock order: the target deal FOR SHARE first, then the account row FOR UPDATE, then the write", async () => {
     signIn("org-c", "BRAND");
     expect((await assign("acc-login", "d-sponsored")).status).toBe(200);
     expect(rawSql()).toEqual([
-      { sql: `SELECT id FROM "ConnectedAccount" WHERE id = ? FOR UPDATE`, values: ["acc-login"] },
       { sql: `SELECT id FROM "Campaign" WHERE id = ? FOR SHARE`, values: ["d-sponsored"] },
+      { sql: `SELECT id FROM "ConnectedAccount" WHERE id = ? FOR UPDATE`, values: ["acc-login"] },
     ]);
     // The write comes after both locks.
     const writeOrder = mockPrisma.connectedAccount.updateMany.mock.invocationCallOrder[0];
     expect(writeOrder).toBeGreaterThan(mockPrisma.$queryRaw.mock.invocationCallOrder[1]);
   });
 
-  it("lock order for a Facebook Page: the Page switch's row locks first, then the target deal", async () => {
+  it("lock order for a Facebook Page: the target deal first, then the Page switch's row locks", async () => {
     signIn("org-c", "BRAND");
     expect((await assign("acc-fb-2", "d-own-2")).status).toBe(200);
     const sql = rawSql();
-    expect(sql[0].sql).toContain(`FROM "ConnectedAccount" WHERE platform = 'FACEBOOK'`);
-    expect(sql[0].sql).toContain("FOR UPDATE");
-    expect(sql[1]).toEqual({ sql: `SELECT id FROM "Campaign" WHERE id = ? FOR SHARE`, values: ["d-own-2"] });
+    expect(sql[0]).toEqual({ sql: `SELECT id FROM "Campaign" WHERE id = ? FOR SHARE`, values: ["d-own-2"] });
+    expect(sql[1].sql).toContain(`FROM "ConnectedAccount" WHERE platform = 'FACEBOOK'`);
+    expect(sql[1].sql).toContain("ORDER BY id FOR UPDATE");
     expect(sql).toHaveLength(2);
   });
 
@@ -261,6 +263,21 @@ describe("PATCH · assign and unassign", () => {
     mockPrisma.$transaction.mockRejectedValueOnce(deadlock());
     const res = await assign("acc-login", "d-own");
     expect(res.status).toBe(200);
+    expect(acc("acc-login").campaignId).toBe("d-own");
+    expect(mockPrisma.$transaction).toHaveBeenCalledTimes(2);
+  });
+
+  // Measured on real Postgres (integration/coach-bind-lock-order): a deadlock
+  // on one of the raw row locks surfaces as P2010 with meta.code "40P01".
+  it("a deadlock on a raw row lock (P2010, meta.code 40P01) is replayed too", async () => {
+    signIn("org-c", "BRAND");
+    mockPrisma.$transaction.mockRejectedValueOnce(
+      Object.assign(new Error("Raw query failed. Code: `40P01`. Message: `ERROR: deadlock detected`"), {
+        code: "P2010",
+        meta: { code: "40P01", message: "ERROR: deadlock detected" },
+      }),
+    );
+    expect((await assign("acc-login", "d-own")).status).toBe(200);
     expect(acc("acc-login").campaignId).toBe("d-own");
     expect(mockPrisma.$transaction).toHaveBeenCalledTimes(2);
   });
@@ -452,8 +469,8 @@ describe("PATCH · assign and unassign", () => {
   it("a Facebook Page assign checks the holder under the Page switch's row locks", async () => {
     signIn("org-c", "BRAND");
     expect((await assign("acc-fb-2", "d-own-2")).status).toBe(200);
-    // [0] is the Page switch's row locks (the account first), [1] the target deal.
-    const [strings, ...values] = mockPrisma.$queryRaw.mock.calls[0] as unknown as [TemplateStringsArray, ...unknown[]];
+    // [0] is the target deal (Campaign first), [1] the Page switch's row locks.
+    const [strings, ...values] = mockPrisma.$queryRaw.mock.calls[1] as unknown as [TemplateStringsArray, ...unknown[]];
     expect(strings.join("?").replace(/\s+/g, " ")).toContain(
       `WHERE platform = 'FACEBOOK' AND ("userId" = ? OR "campaignId" = ?) ORDER BY id FOR UPDATE`,
     );

@@ -453,9 +453,9 @@ async function onLockedDeal(gate: DealGate, creatorId: string, account: AccountR
  * same rail), checked under the same Facebook row locks the student's Page
  * switch takes.
  *
- * ONE transaction: the account row, then the target deal row FOR SHARE (the
- * lock order is written out at `bind` below) and its re-read against
- * `targetWhere`, so an archive racing the assign either lands first (the
+ * ONE transaction: the target deal row FOR SHARE and its re-read against
+ * `targetWhere`, then the account row (the lock order is written out at `bind`
+ * below), so an archive racing the assign either lands first (the
  * re-read refuses) or waits for the bind to commit; the account is never left
  * on a deal archived under it. A deadlock or serialization abort is replayed
  * once, then answered as a retryable 409. The write is compare-and-set on the
@@ -494,16 +494,20 @@ async function moveStudentAccount(args: {
 
   const GONE = "gone" as const;
   /**
-   * LOCK ORDER: account rows, then the deal row. The order every writer that
-   * takes both uses (lib/remove-creator.ts removeCreatorFromOrg detaches the
-   * creator's accounts, then UPDATEs their deals' brandId), so a coach bind and
-   * a roster removal queue instead of deadlocking:
-   *   1. the account: FOR UPDATE. A Facebook Page takes every Page row the
-   *      student's Page switch locks (app/api/campaigns/[id]/accounts
-   *      switchAccountSlot, ORDER BY id), which includes this row;
-   *   2. the target deal: FOR SHARE, then the re-read against `targetWhere`;
+   * LOCK ORDER: the deal (Campaign) row BEFORE any account (ConnectedAccount)
+   * row. The one convention of this codebase: the Drive import
+   * (lib/swello/drive-settings.ts lockDriveFolderInTx + lockDriveImportSettingsInTx:
+   * Campaign FOR UPDATE, then its postToAccountIds sorted), the analytics link
+   * (lib/connected-account/analytics-account-link.ts), boosted-feed refresh,
+   * the Swello status / remote-edit / journal / account-mapping paths, and
+   * removeCreatorFromOrg (lib/remove-creator.ts locks the creator's campaigns
+   * first). So a coach bind and any of them queue instead of deadlocking:
+   *   1. the target deal: FOR SHARE, then the re-read against `targetWhere`;
+   *   2. the account: FOR UPDATE. A Facebook Page takes every Page row the
+   *      student's Page switch locks (switchAccountSlot, ORDER BY id), which
+   *      includes this row;
    *   3. the compare-and-set write.
-   * The other holders never take an account and then this deal: an archive
+   * Taking an account OFF its deal locks only the account. An archive
    * (lib/campaign-archive.ts) locks only the deal row (then Drive folders); the
    * deal-cap advisory lock (create, restore) and the public-handle advisory
    * lock (add by username) are never taken here.
@@ -511,6 +515,11 @@ async function moveStudentAccount(args: {
   const bind = () =>
     prisma.$transaction(async (tx): Promise<typeof GONE | string | number> => {
       const facebook = campaignId !== null && account.platform === "FACEBOOK";
+      if (campaignId) {
+        await tx.$queryRaw`SELECT id FROM "Campaign" WHERE id = ${campaignId} FOR SHARE`;
+        const still = await tx.campaign.findFirst({ where: { ...args.targetWhere, id: campaignId }, select: { id: true } });
+        if (!still) return GONE;
+      }
       if (facebook) {
         // Two Page assigns to one deal at once serialize, and the second sees
         // the first holder.
@@ -521,11 +530,6 @@ async function moveStudentAccount(args: {
           FOR UPDATE`;
       } else {
         await tx.$queryRaw`SELECT id FROM "ConnectedAccount" WHERE id = ${account.id} FOR UPDATE`;
-      }
-      if (campaignId) {
-        await tx.$queryRaw`SELECT id FROM "Campaign" WHERE id = ${campaignId} FOR SHARE`;
-        const still = await tx.campaign.findFirst({ where: { ...args.targetWhere, id: campaignId }, select: { id: true } });
-        if (!still) return GONE;
       }
       if (facebook) {
         // The account's rail, read as a filter: this module never selects a token.
@@ -554,8 +558,11 @@ async function moveStudentAccount(args: {
       ).count;
     });
 
-  // A deadlock or serialization abort (40P01 / 40001, Prisma P2034) is
-  // replayed once; a second one is a retryable 409, never a 500.
+  // A deadlock or serialization abort is replayed once; a second one is a
+  // retryable 409, never a 500. isRetryableTxConflict covers both shapes
+  // Prisma gives it: P2034 when the engine sees the conflict, and P2010 with
+  // meta.code "40P01" / "40001" when it lands on one of the raw locks above
+  // (measured on real Postgres: integration/coach-bind-lock-order).
   let outcome: typeof GONE | string | number;
   try {
     outcome = await bind();
