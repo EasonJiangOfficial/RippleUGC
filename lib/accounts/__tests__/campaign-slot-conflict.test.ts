@@ -13,7 +13,8 @@
  * The button is now always rendered, and this copy names it.
  */
 import { describe, it, expect } from "vitest";
-import { campaignPlatformTakenMessage } from "@/lib/accounts/campaign-slot-conflict";
+import { campaignPlatformHolderWhere, campaignPlatformTakenMessage } from "@/lib/accounts/campaign-slot-conflict";
+import { sameRailWhere } from "@/lib/connected-account/rails";
 
 describe("campaignPlatformTakenMessage", () => {
   it("uses the human platform label, never the raw enum or a broken article", () => {
@@ -32,5 +33,25 @@ describe("campaignPlatformTakenMessage", () => {
     const msg = campaignPlatformTakenMessage("YOUTUBE", "old");
     expect(msg).toContain("Disconnect");
     expect(msg).not.toContain("Remove it first");
+  });
+});
+
+// The ONE holder predicate (the student's attach and Page switch, a coach's
+// assign). A slot is per platform per deal PER RAIL: the rail filter must be
+// in the where, or a partner handle blocks the creator's own login account.
+describe("campaignPlatformHolderWhere", () => {
+  it("a live account on this deal and platform, not this one, on the SAME rail", () => {
+    expect(
+      campaignPlatformHolderWhere({ campaignId: "d1", platform: "FACEBOOK", accountId: "a1", rail: sameRailWhere(true) }),
+    ).toEqual({
+      campaignId: "d1",
+      platform: "FACEBOOK",
+      disconnectedAt: null,
+      id: { not: "a1" },
+      accessToken: { not: "" },
+    });
+    expect(
+      campaignPlatformHolderWhere({ campaignId: "d1", platform: "FACEBOOK", accountId: "a1", rail: sameRailWhere(false) }),
+    ).toMatchObject({ accessToken: "" });
   });
 });

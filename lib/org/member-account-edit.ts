@@ -221,16 +221,23 @@ async function findCoachLinkableDeal(gate: DealGate, creatorId: string, campaign
 }
 
 /**
- * The student's ARCHIVED brand-sponsored deals (replicas of a brand's deal),
- * by name: an account left on one may be moved off ({@link coachMovableOffWhere})
- * and is on no UGC deal. Listed so the coach's panel can say so, never for
- * restore (restore is personal deals only: lib/org/member-deal-edit.ts
- * coachArchivedDeals). Never a community's program row, never a master.
+ * The student's ARCHIVED brand-sponsored deals (replicas of a brand's deal)
+ * that still hold one of their live accounts, by name: such an account may be
+ * moved off ({@link coachMovableOffWhere}) and is on no UGC deal. Listed so
+ * the coach's panel can say so, never for restore (restore is personal deals
+ * only: lib/org/member-deal-edit.ts coachArchivedDeals). An archived brand
+ * deal with no account of theirs is nobody's business here. Never a
+ * community's program row, never a master.
  */
 export async function coachArchivedBrandDeals(gate: DealGate, creatorId: string): Promise<{ id: string; name: string }[]> {
   if (gate.orgKind !== "COMMUNITY") return [];
   return prisma.campaign.findMany({
-    where: { ...coachMovableOffWhere(gate, creatorId), archivedAt: { not: null }, brandId: { not: null } },
+    where: {
+      ...coachMovableOffWhere(gate, creatorId),
+      archivedAt: { not: null },
+      brandId: { not: null },
+      connectedAccounts: { some: studentAccountWhere(creatorId) },
+    },
     select: { id: true, name: true },
     orderBy: { name: "asc" },
   });
@@ -285,6 +292,9 @@ export type AddStudentAccountResult =
   | { kind: "already-connected"; message: string }
   | { kind: "held-by-other-user"; message: string }
   | { kind: "conflict"; message: string };
+
+/** A coach bind that lost two deadlock / serialization aborts in a row. */
+export const ACCOUNT_BUSY = "Someone changed this account at the same moment. Try again.";
 
 const isUniqueViolation = (err: unknown) =>
   typeof err === "object" && err !== null && (err as { code?: string }).code === "P2002";
@@ -343,7 +353,7 @@ export async function addStudentAccountByHandle(args: {
     } catch (err) {
       if (!isRetryableTxConflict(err) && !isUniqueViolation(err)) throw err;
       if (attempt >= 2) {
-        return { kind: "conflict", message: "Someone changed this account at the same moment. Try again." };
+        return { kind: "conflict", message: ACCOUNT_BUSY };
       }
     }
   }
@@ -443,10 +453,12 @@ async function onLockedDeal(gate: DealGate, creatorId: string, account: AccountR
  * same rail), checked under the same Facebook row locks the student's Page
  * switch takes.
  *
- * ONE transaction: the target deal row is locked FOR SHARE and re-read
- * against `targetWhere`, so an archive racing the assign either lands first
- * (the re-read refuses) or waits for the bind to commit; the account is never
- * left on a deal archived under it. The write is compare-and-set on the
+ * ONE transaction: the account row, then the target deal row FOR SHARE (the
+ * lock order is written out at `bind` below) and its re-read against
+ * `targetWhere`, so an archive racing the assign either lands first (the
+ * re-read refuses) or waits for the bind to commit; the account is never left
+ * on a deal archived under it. A deadlock or serialization abort is replayed
+ * once, then answered as a retryable 409. The write is compare-and-set on the
  * account's current deal AND the student still being on this org's roster.
  * Then the inspiration links follow the account, as on the student's attach.
  */
@@ -481,55 +493,92 @@ async function moveStudentAccount(args: {
   if (refusal) return { kind: "bind-refused", refusal };
 
   const GONE = "gone" as const;
-  const outcome = await prisma.$transaction(async (tx): Promise<typeof GONE | string | number> => {
-    if (campaignId) {
-      await tx.$queryRaw`SELECT id FROM "Campaign" WHERE id = ${campaignId} FOR SHARE`;
-      const still = await tx.campaign.findFirst({ where: { ...args.targetWhere, id: campaignId }, select: { id: true } });
-      if (!still) return GONE;
+  /**
+   * LOCK ORDER: account rows, then the deal row. The order every writer that
+   * takes both uses (lib/remove-creator.ts removeCreatorFromOrg detaches the
+   * creator's accounts, then UPDATEs their deals' brandId), so a coach bind and
+   * a roster removal queue instead of deadlocking:
+   *   1. the account: FOR UPDATE. A Facebook Page takes every Page row the
+   *      student's Page switch locks (app/api/campaigns/[id]/accounts
+   *      switchAccountSlot, ORDER BY id), which includes this row;
+   *   2. the target deal: FOR SHARE, then the re-read against `targetWhere`;
+   *   3. the compare-and-set write.
+   * The other holders never take an account and then this deal: an archive
+   * (lib/campaign-archive.ts) locks only the deal row (then Drive folders); the
+   * deal-cap advisory lock (create, restore) and the public-handle advisory
+   * lock (add by username) are never taken here.
+   */
+  const bind = () =>
+    prisma.$transaction(async (tx): Promise<typeof GONE | string | number> => {
+      const facebook = campaignId !== null && account.platform === "FACEBOOK";
+      if (facebook) {
+        // Two Page assigns to one deal at once serialize, and the second sees
+        // the first holder.
+        await tx.$queryRaw`
+          SELECT id FROM "ConnectedAccount"
+          WHERE platform = 'FACEBOOK' AND ("userId" = ${creatorId} OR "campaignId" = ${campaignId})
+          ORDER BY id
+          FOR UPDATE`;
+      } else {
+        await tx.$queryRaw`SELECT id FROM "ConnectedAccount" WHERE id = ${account.id} FOR UPDATE`;
+      }
+      if (campaignId) {
+        await tx.$queryRaw`SELECT id FROM "Campaign" WHERE id = ${campaignId} FOR SHARE`;
+        const still = await tx.campaign.findFirst({ where: { ...args.targetWhere, id: campaignId }, select: { id: true } });
+        if (!still) return GONE;
+      }
+      if (facebook) {
+        // The account's rail, read as a filter: this module never selects a token.
+        const apiRail = (await tx.connectedAccount.count({ where: { id: account.id, ...sameRailWhere(true) } })) > 0;
+        const holder = await tx.connectedAccount.findFirst({
+          where: campaignPlatformHolderWhere({
+            campaignId: campaignId!,
+            platform: "FACEBOOK",
+            accountId: account.id,
+            rail: sameRailWhere(apiRail),
+          }),
+          select: { username: true },
+        });
+        if (holder) return campaignPlatformTakenMessage("FACEBOOK", holder.username);
+      }
+      return (
+        await tx.connectedAccount.updateMany({
+          where: {
+            ...studentAccountWhere(creatorId),
+            id: account.id,
+            campaignId: account.campaignId,
+            user: rosterUserWhere(gate),
+          },
+          data: { campaignId },
+        })
+      ).count;
+    });
+
+  // A deadlock or serialization abort (40P01 / 40001, Prisma P2034) is
+  // replayed once; a second one is a retryable 409, never a 500.
+  let outcome: typeof GONE | string | number;
+  try {
+    outcome = await bind();
+  } catch (err) {
+    if (!isRetryableTxConflict(err)) throw err;
+    try {
+      outcome = await bind();
+    } catch (again) {
+      if (!isRetryableTxConflict(again)) throw again;
+      return { kind: "conflict", message: ACCOUNT_BUSY };
     }
-    if (campaignId && account.platform === "FACEBOOK") {
-      // The holder check and the bind under the student's Page switch row locks
-      // (app/api/campaigns/[id]/accounts switchAccountSlot): two Page assigns to
-      // one deal at once serialize, and the second sees the first holder.
-      await tx.$queryRaw`
-        SELECT id FROM "ConnectedAccount"
-        WHERE platform = 'FACEBOOK' AND ("userId" = ${creatorId} OR "campaignId" = ${campaignId})
-        ORDER BY id
-        FOR UPDATE`;
-      // The account's rail, read as a filter: this module never selects a token.
-      const apiRail = (await tx.connectedAccount.count({ where: { id: account.id, ...sameRailWhere(true) } })) > 0;
-      const holder = await tx.connectedAccount.findFirst({
-        where: campaignPlatformHolderWhere({
-          campaignId,
-          platform: "FACEBOOK",
-          accountId: account.id,
-          rail: sameRailWhere(apiRail),
-        }),
-        select: { username: true },
-      });
-      if (holder) return campaignPlatformTakenMessage("FACEBOOK", holder.username);
-    }
-    return (
-      await tx.connectedAccount.updateMany({
-        where: {
-          ...studentAccountWhere(creatorId),
-          id: account.id,
-          campaignId: account.campaignId,
-          user: rosterUserWhere(gate),
-        },
-        data: { campaignId },
-      })
-    ).count;
-  });
+  }
   if (outcome === GONE) return { kind: "deal-not-found" };
   if (typeof outcome === "string") return { kind: "conflict", message: outcome };
   if (outcome === 0) {
-    // Lost the compare-and-set. A concurrent bind of this account to the SAME
-    // deal (a double submit) already did what was asked: say so, not "changed".
-    // A student who left the roster mid-request is not theirs any more: 404.
+    // Lost the compare-and-set. A student who left the roster, or an account
+    // disconnected or gone meanwhile, is not there to change: 404. A
+    // concurrent bind to the SAME deal (a double submit) already did what was
+    // asked: say so. Any other concurrent change: 409.
     if (!(await stillOnRoster(prisma, gate, creatorId))) return { kind: "account-not-found" };
     const now = await findStudentAccount(creatorId, accountId);
-    if (now && now.campaignId === campaignId) return { kind: "ok", account: toStudentAccount(now) };
+    if (!now) return { kind: "account-not-found" };
+    if (now.campaignId === campaignId) return { kind: "ok", account: toStudentAccount(now) };
     return { kind: "conflict", message: ACCOUNT_CHANGED };
   }
 

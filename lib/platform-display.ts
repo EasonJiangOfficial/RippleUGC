@@ -25,13 +25,33 @@ function cleanUsername(username: string): string {
 }
 
 /**
- * Post for Me stamps `spc_<id>` as the username when the platform gave it no
- * handle (TikTok is the live case; lib/scrape/pfm-preferred.ts
- * PFM_FALLBACK_USERNAME_PREFIX). It is an id: never a handle to show, never a
- * profile URL to build.
+ * True when `username` is a Post for Me account id standing in for a handle.
+ * The PFM webhook and the reconcile store `sa.id.slice(0, 16)` when the
+ * platform gave no handle (app/api/webhooks/post-for-me/route.ts,
+ * lib/providers/pfm-reconcile.ts fallbackUsername). A PFM id is `sa_` / `spc_`
+ * (lib/providers/post-for-me.ts PfmSocialAccount.id) then base62 characters.
+ * So the stand-in is that prefix, then letters and digits only, at most 16
+ * characters in all, and EITHER exactly 16 long (what the slice writes; the
+ * inspiration sync compares it lowercased) OR with a capital or a digit after
+ * the prefix (base62 noise).
+ *
+ * The shape, not the prefix: a real handle that merely starts with `spc_`
+ * ("spc_studio", "spc_designs", "sa_maria.lifts") is not an id.
+ * ponytail: a real handle of `spc_`/`sa_` plus letters with a digit
+ * ("spc_designs2"), or exactly 16 alphanumerics, reads as an id: shown as
+ * "TikTok account", not linked, not synced. Tighten it if one turns up.
+ *
+ * The ONE predicate: profile URLs here, the coach's account labels
+ * (components/org/CreatorAccountsPanel.tsx) and the inspiration sync
+ * (lib/inspiration/campaign-scope.ts) all ask it.
  */
 export function isProviderPlaceholderUsername(username: string | null | undefined): boolean {
-  return /^@*spc_/i.test((username ?? "").trim());
+  const u = (username ?? "").trim().replace(/^@+/, "");
+  const prefix = /^(sa|spc)_/i.exec(u);
+  if (!prefix || u.length > 16) return false;
+  const body = u.slice(prefix[0].length);
+  if (!/^[A-Za-z0-9]+$/.test(body)) return false;
+  return u.length === 16 || /[A-Z0-9]/.test(body);
 }
 
 /**
@@ -240,8 +260,10 @@ export function getPlatformProfileUrl(
     return u ? `https://www.youtube.com/@${encodeURIComponent(u)}` : null;
   }
   if (p === "TIKTOK") {
-    // Prefer the real handle from a permalink over the display-name username.
-    const handle = extractTikTokHandle(hints.sampleVideoUrl) ?? u;
+    // Prefer the real handle from a permalink over the display-name username;
+    // a permalink under a provider id is no handle either.
+    const fromLink = extractTikTokHandle(hints.sampleVideoUrl);
+    const handle = (fromLink && !isProviderPlaceholderUsername(fromLink) ? fromLink : null) ?? u;
     return handle
       ? `https://www.tiktok.com/@${encodeURIComponent(handle)}`
       : null;

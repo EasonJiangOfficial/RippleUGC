@@ -156,6 +156,12 @@ const dealRelations: Relations = {
     const brandId = (c as { creatorMemberships: { some: { brandId: string } } }).creatorMemberships.some.brandId;
     return world.members.has(`${brandId}|${row.userId}`);
   },
+  // A deal's live accounts: `some` matched with the account rules.
+  connectedAccounts: (row, c) => {
+    const some = (c as { some?: Record<string, unknown> }).some;
+    if (!some) throw new Error(`unknown connectedAccounts condition ${JSON.stringify(c)}`);
+    return world.accounts.some((a) => a.campaignId === row.id && matchAccount(a, some));
+  },
   brand: (row, c) => {
     const o = c as { is?: Record<string, unknown> | null };
     if (!("is" in o)) throw new Error(`unknown brand condition ${JSON.stringify(c)}`);

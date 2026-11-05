@@ -215,9 +215,95 @@ describe("PATCH · assign and unassign", () => {
     const res = await assign("acc-login", "d-sponsored");
     expect(res.status).toBe(404);
     expect(acc("acc-login").campaignId).toBeNull();
-    const [strings, ...values] = mockPrisma.$queryRaw.mock.calls[0] as unknown as [TemplateStringsArray, ...unknown[]];
-    expect(strings.join("?").replace(/\s+/g, " ")).toContain(`SELECT id FROM "Campaign" WHERE id = ? FOR SHARE`);
-    expect(values).toEqual(["d-sponsored"]);
+  });
+
+  // Verifier, 2026-11-04: removeCreatorFromOrg locks the accounts, then
+  // UPDATEs the deals. The coach bind takes the SAME order, or the two
+  // deadlock (40P01).
+  const rawSql = () =>
+    mockPrisma.$queryRaw.mock.calls.map((c) => {
+      const [strings, ...values] = c as unknown as [TemplateStringsArray, ...unknown[]];
+      return { sql: strings.join("?").replace(/\s+/g, " ").trim(), values };
+    });
+
+  it("lock order: the account row FOR UPDATE first, then the target deal FOR SHARE, then the write", async () => {
+    signIn("org-c", "BRAND");
+    expect((await assign("acc-login", "d-sponsored")).status).toBe(200);
+    expect(rawSql()).toEqual([
+      { sql: `SELECT id FROM "ConnectedAccount" WHERE id = ? FOR UPDATE`, values: ["acc-login"] },
+      { sql: `SELECT id FROM "Campaign" WHERE id = ? FOR SHARE`, values: ["d-sponsored"] },
+    ]);
+    // The write comes after both locks.
+    const writeOrder = mockPrisma.connectedAccount.updateMany.mock.invocationCallOrder[0];
+    expect(writeOrder).toBeGreaterThan(mockPrisma.$queryRaw.mock.invocationCallOrder[1]);
+  });
+
+  it("lock order for a Facebook Page: the Page switch's row locks first, then the target deal", async () => {
+    signIn("org-c", "BRAND");
+    expect((await assign("acc-fb-2", "d-own-2")).status).toBe(200);
+    const sql = rawSql();
+    expect(sql[0].sql).toContain(`FROM "ConnectedAccount" WHERE platform = 'FACEBOOK'`);
+    expect(sql[0].sql).toContain("FOR UPDATE");
+    expect(sql[1]).toEqual({ sql: `SELECT id FROM "Campaign" WHERE id = ? FOR SHARE`, values: ["d-own-2"] });
+    expect(sql).toHaveLength(2);
+  });
+
+  it("taking an account OFF its deal locks only the account", async () => {
+    signIn("org-c", "BRAND");
+    expect((await assign("acc-on-brand", null)).status).toBe(200);
+    expect(rawSql()).toEqual([{ sql: `SELECT id FROM "ConnectedAccount" WHERE id = ? FOR UPDATE`, values: ["acc-on-brand"] }]);
+  });
+
+  const deadlock = () => Object.assign(new Error("Transaction failed due to a write conflict or a deadlock"), { code: "P2034" });
+
+  it("a deadlock or serialization abort is replayed once, and the bind lands", async () => {
+    signIn("org-c", "BRAND");
+    mockPrisma.$transaction.mockRejectedValueOnce(deadlock());
+    const res = await assign("acc-login", "d-own");
+    expect(res.status).toBe(200);
+    expect(acc("acc-login").campaignId).toBe("d-own");
+    expect(mockPrisma.$transaction).toHaveBeenCalledTimes(2);
+  });
+
+  it("two aborts in a row: a retryable 409 with a plain sentence, never a 500", async () => {
+    signIn("org-c", "BRAND");
+    mockPrisma.$transaction.mockRejectedValueOnce(deadlock()).mockRejectedValueOnce(
+      Object.assign(new Error("deadlock detected"), { code: "40P01" }),
+    );
+    const res = await assign("acc-login", "d-own");
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toBe("Someone changed this account at the same moment. Try again.");
+    expect(acc("acc-login").campaignId).toBeNull();
+  });
+
+  it("an error that is not an abort is never retried", async () => {
+    signIn("org-c", "BRAND");
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    mockPrisma.$transaction.mockRejectedValueOnce(new Error("db down"));
+    await expect(assign("acc-login", "d-own")).rejects.toThrow("db down");
+    expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
+    error.mockRestore();
+  });
+
+  it("lost the compare-and-set to a disconnect: 404, not 'changed'", async () => {
+    signIn("org-c", "BRAND");
+    mockPrisma.$queryRaw.mockImplementationOnce(async () => {
+      acc("acc-track").disconnectedAt = new Date("2026-11-04T12:00:00Z");
+      return [];
+    });
+    const res = await assign("acc-track", "d-own");
+    expect(res.status).toBe(404);
+  });
+
+  it("lost the compare-and-set to a real concurrent move: 409", async () => {
+    signIn("org-c", "BRAND");
+    mockPrisma.$queryRaw.mockImplementationOnce(async () => {
+      acc("acc-login").campaignId = "d-own-2";
+      return [];
+    });
+    const res = await assign("acc-login", "d-own");
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toBe("This account changed since you opened it.");
   });
 
   it("an account left on an archived BRAND deal can still be moved off", async () => {
@@ -366,8 +452,8 @@ describe("PATCH · assign and unassign", () => {
   it("a Facebook Page assign checks the holder under the Page switch's row locks", async () => {
     signIn("org-c", "BRAND");
     expect((await assign("acc-fb-2", "d-own-2")).status).toBe(200);
-    // [0] is the target deal's FOR SHARE lock; [1] the Page switch's row locks.
-    const [strings, ...values] = mockPrisma.$queryRaw.mock.calls[1] as unknown as [TemplateStringsArray, ...unknown[]];
+    // [0] is the Page switch's row locks (the account first), [1] the target deal.
+    const [strings, ...values] = mockPrisma.$queryRaw.mock.calls[0] as unknown as [TemplateStringsArray, ...unknown[]];
     expect(strings.join("?").replace(/\s+/g, " ")).toContain(
       `WHERE platform = 'FACEBOOK' AND ("userId" = ? OR "campaignId" = ?) ORDER BY id FOR UPDATE`,
     );

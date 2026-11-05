@@ -16,6 +16,7 @@
  *   - which campaigns count as PEERS of a campaign (its master-replica group
  *     when grouped; the whole brand set as a legacy fallback).
  */
+import { isProviderPlaceholderUsername } from "@/lib/platform-display";
 import type { Platform } from "@prisma/client";
 
 /** Platforms the per-account inspiration scraper actually supports. */
@@ -27,9 +28,10 @@ export const SYNCABLE_INSPIRATION_PLATFORMS: Platform[] = [
 /**
  * Post-for-Me fallback usernames — when PFM returns no username the webhook
  * stores the provider id prefix (`sa_…` / `spc_…`) as the handle
- * (app/api/webhooks/post-for-me/route.ts). Never sync those.
+ * (app/api/webhooks/post-for-me/route.ts). Never sync those. The shared
+ * predicate (lib/platform-display.ts isProviderPlaceholderUsername) matches
+ * the id's SHAPE, so a real handle like "spc_studio" still syncs.
  */
-const PLACEHOLDER_USERNAME_RE = /^(sa|spc)_/i;
 
 /** Valid IG/TikTok handle characters: letters, digits, underscore, period. */
 const VALID_HANDLE_RE = /^[a-z0-9._]+$/i;
@@ -47,7 +49,7 @@ export function normalizeInspirationUsername(username: string): string {
 export function isSyncableInspirationUsername(username: string): boolean {
   const u = username.trim().replace(/^@/, "");
   if (!u) return false;
-  if (PLACEHOLDER_USERNAME_RE.test(u)) return false;
+  if (isProviderPlaceholderUsername(u)) return false;
   return VALID_HANDLE_RE.test(u);
 }
 

@@ -14,7 +14,7 @@ vi.mock("@/lib/prisma", async () => ({ prisma: (await import("@/lib/org/__tests_
 
 import { coachActiveDeals, coachArchivedBrandDeals } from "@/lib/org/member-account-edit";
 import { COACH_DEAL_SELECT } from "@/lib/org/member-deal-edit";
-import { fakeDeal, mockPrisma, resetWorld, world } from "@/lib/org/__tests__/coach-world";
+import { fakeAccount, fakeDeal, mockPrisma, resetWorld, world } from "@/lib/org/__tests__/coach-world";
 
 const GATE = { orgId: "org-c", orgKind: "COMMUNITY" as const };
 const ids = (rows: { id: string }[]) => rows.map((r) => r.id);
@@ -118,14 +118,26 @@ describe("coachActiveDeals", () => {
 });
 
 describe("coachArchivedBrandDeals", () => {
-  it("only this student's ARCHIVED brand deals: never a personal one, a community's program row, a master or an active deal", async () => {
+  it("only this student's ARCHIVED brand deals that still hold one of their live accounts", async () => {
     const archived = new Date("2026-10-30T00:00:00Z");
     world.deals.push(
       fakeDeal({ id: "d-brand-old", name: "Fall Brand Push", brandId: "org-b", archivedAt: archived }),
+      // An archived brand deal with no account of theirs, or only a gone one.
+      fakeDeal({ id: "d-brand-empty", name: "Empty", brandId: "org-b", archivedAt: archived }),
+      fakeDeal({ id: "d-brand-gone", name: "Gone", brandId: "org-b", archivedAt: archived }),
       fakeDeal({ id: "d-program-old", name: "Old Program", brandId: "org-c", archivedAt: archived }),
       fakeDeal({ id: "d-master-old", name: "Old Master", brandId: "org-b", isMaster: true, archivedAt: archived }),
       fakeDeal({ id: "d-brand-other", userId: "creator-2", name: "Theirs", brandId: "org-b", archivedAt: archived }),
     );
+    world.accounts = [
+      fakeAccount({ id: "a-fall", campaignId: "d-brand-old" }),
+      fakeAccount({ id: "a-gone", campaignId: "d-brand-gone", disconnectedAt: archived }),
+      fakeAccount({ id: "a-partner", campaignId: "d-brand-empty", provider: "PARTNER", accessToken: "" }),
+      fakeAccount({ id: "a-program", campaignId: "d-program-old" }),
+      fakeAccount({ id: "a-master", campaignId: "d-master-old" }),
+      fakeAccount({ id: "a-theirs", userId: "creator-2", campaignId: "d-brand-other" }),
+      fakeAccount({ id: "a-personal", campaignId: "d-archived" }),
+    ];
     // d-archived (personal, archived) and d-brand (active) are in the world already.
     const rows = await coachArchivedBrandDeals(GATE, "creator-1");
     expect(rows).toEqual([{ id: "d-brand-old", name: "Fall Brand Push" }]);

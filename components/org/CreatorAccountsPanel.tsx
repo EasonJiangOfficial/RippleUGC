@@ -84,12 +84,22 @@ export function accountLabel(
   return twins.length > 1 ? `${base} · ${username.trim().slice(-4)}` : base;
 }
 
-/** A profile URL whose handle is a provider id 404s: never link one. */
-const PROVIDER_ID_URL = /\/@?spc_/i;
+/** A profile URL's last path segment: its handle ("@maya.daily", "maya.chen"). */
+function urlHandle(url: string): string {
+  const path = url.replace(/[?#].*$/, "").replace(/\/+$/, "");
+  try {
+    return decodeURIComponent(path.slice(path.lastIndexOf("/") + 1));
+  } catch {
+    return path.slice(path.lastIndexOf("/") + 1);
+  }
+}
 
-/** The server's profile link, else one built from a real handle; never one built from a provider id. */
+/**
+ * The server's profile link, else one built from a real handle; never a URL
+ * whose handle is a provider id (it 404s), by the same shared predicate.
+ */
 export function accountProfileHref(a: { platform: string; username: string; profileUrl?: string | null }): string | null {
-  if (a.profileUrl && !PROVIDER_ID_URL.test(a.profileUrl)) return a.profileUrl;
+  if (a.profileUrl && !isProviderPlaceholderUsername(urlHandle(a.profileUrl))) return a.profileUrl;
   return getPlatformProfileUrl(a.platform, a.username);
 }
 
