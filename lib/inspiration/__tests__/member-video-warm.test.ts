@@ -1,18 +1,157 @@
 /**
  * The member-video warm cron (owner 2026-11-04: "if theyre scraped why are
- * they not automatically downloaded"): the selector, the daily cap, the
- * fail-closed Redis posture, the warm-pool enqueue, and the two seams that make
- * it worth anything: a warm failure never locks the click path out, and a
- * warmed TikTok copy plays for its Facebook sibling.
+ * they not automatically downloaded").
+ *
+ * The tick runs against a fake Prisma that EVALUATES the `where` trees the real
+ * code sends (the seed read, the lens checks, playback's own
+ * loadSameVideoRows walk and sibling re-read) and projects rows through the
+ * real `select`s. So the grouping under test is playback's own
+ * (findSiblingCopiesForPlayback), never a stub. Redis, the queue, S3, Looter2
+ * and the provider budget gates are doubles: nothing here reaches the network.
  */
 import { readFileSync } from "node:fs";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const db = vi.hoisted(() => ({ findMany: vi.fn(), findUnique: vi.fn() }));
-vi.mock("@/lib/prisma", () => ({ prisma: { platformPost: db } }));
-const queue = vi.hoisted(() => ({ enqueueVideoMirror: vi.fn(async () => true), enqueueVideoMirrorWarm: vi.fn(async () => true) }));
-vi.mock("@/lib/queue", () => queue);
-vi.mock("@/lib/storage", () => ({ createSignedDownloadUrl: vi.fn() }));
+type Clip = { storagePath: string; clipsDeletedAt: Date | null };
+type Account = {
+  userId: string;
+  username: string;
+  disconnectedAt: Date | null;
+  campaign: { brandId: string | null } | null;
+  rostered: boolean;
+};
+type Target = { scheduledPostId: string; scheduledPost: { video: Clip | null } } | null;
+type Row = {
+  id: string;
+  platform: string;
+  platformPostId: string;
+  permalinkUrl: string | null;
+  mediaType: string | null;
+  mirroredVideoKey: string | null;
+  mirroredVideoAt?: Date | null;
+  videoMirrorAttemptedAt: Date | null;
+  viewCount: number;
+  likeCount: number;
+  commentCount: number;
+  shareCount: number;
+  savedCount: number;
+  postedAt: Date;
+  markedIrrelevantAt: Date | null;
+  unifiedVideoLink: { unifiedVideoId: string } | null;
+  account: Account;
+  scheduledPostTarget: Target;
+  facebookCrosspostTarget: Target;
+};
+
+const h = vi.hoisted(() => {
+  const world = {
+    rows: [] as Row[],
+    memberships: [] as { creatorId: string; brandId: string; brand: { role: string; orgType: string } }[],
+  };
+  const inList = (v: unknown, x: unknown) =>
+    v && typeof v === "object" && "in" in (v as object) ? (v as { in: unknown[] }).in.includes(x) : v === x;
+
+  function accountMatches(a: Account, w: Record<string, unknown>): boolean {
+    for (const [k, v] of Object.entries(w)) {
+      if (k === "userId") {
+        if (!inList(v, a.userId)) return false;
+      } else if (k === "disconnectedAt") {
+        if (v !== null || a.disconnectedAt !== null) return false;
+      } else if (k === "OR") {
+        if (!(v as Record<string, unknown>[]).some((c) => accountMatches(a, c))) return false;
+      } else if (k === "campaignId") {
+        if (v !== null || a.campaign !== null) return false;
+      } else if (k === "campaign") {
+        if (!a.campaign || a.campaign.brandId !== (v as { brandId: string | null }).brandId) return false;
+      } else if (k === "user") {
+        if (!a.rostered) return false; // { creatorMemberships: { some: {} } }
+      } else throw new Error(`unmodelled ConnectedAccount predicate: ${k}`);
+    }
+    return true;
+  }
+
+  function rowMatches(r: Row, w: Record<string, unknown>): boolean {
+    for (const [k, v] of Object.entries(w)) {
+      if (k === "connectedAccount") {
+        if (!accountMatches(r.account, v as Record<string, unknown>)) return false;
+      } else if (k === "id" || k === "platform" || k === "mediaType") {
+        if (!inList(v, r[k])) return false;
+      } else if (k === "OR") {
+        if (!(v as Record<string, unknown>[]).some((c) => rowMatches(r, c))) return false;
+      } else if (k === "permalinkUrl") {
+        if (!r.permalinkUrl?.includes((v as { contains: string }).contains)) return false;
+      } else if (k === "postedAt") {
+        if (r.postedAt.getTime() < (v as { gte: Date }).gte.getTime()) return false;
+      } else if (k === "mirroredVideoKey" || k === "markedIrrelevantAt") {
+        if (v !== null || r[k] !== null) return false;
+      } else if (k === "unifiedVideoLink") {
+        const want = (v as { unifiedVideoId: { in: string[] } }).unifiedVideoId.in;
+        if (!r.unifiedVideoLink || !want.includes(r.unifiedVideoLink.unifiedVideoId)) return false;
+      } else if (k === "scheduledPostTarget" || k === "facebookCrosspostTarget") {
+        const sp = r[k]?.scheduledPostId;
+        if (!sp || !(v as { scheduledPostId: { in: string[] } }).scheduledPostId.in.includes(sp)) return false;
+      } else throw new Error(`unmodelled PlatformPost predicate: ${k}`);
+    }
+    return true;
+  }
+
+  function project(src: Record<string, unknown>, select: Record<string, unknown>): Record<string, unknown> {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(select)) {
+      const val = src[k === "connectedAccount" ? "account" : k];
+      if (v === true) out[k] = val;
+      else if (v && typeof v === "object") {
+        out[k] = val == null ? null : project(val as Record<string, unknown>, (v as { select: Record<string, unknown> }).select);
+      }
+    }
+    return out;
+  }
+
+  type Args = { where: Record<string, unknown>; select: Record<string, unknown>; orderBy?: unknown; take?: number };
+  const platformPost = {
+    findMany: vi.fn(async ({ where, select, orderBy, take }: Args) => {
+      let rows = world.rows.filter((r) => rowMatches(r, where));
+      if (orderBy) rows = [...rows].sort((a, b) => b.postedAt.getTime() - a.postedAt.getTime() || (a.id < b.id ? -1 : 1));
+      return rows.slice(0, take ?? rows.length).map((r) => project(r as unknown as Record<string, unknown>, select));
+    }),
+    findFirst: vi.fn(),
+    findUnique: vi.fn(async ({ where, select }: Args) => {
+      const r = world.rows.find((x) => x.id === where.id);
+      return r ? project(r as unknown as Record<string, unknown>, select) : null;
+    }),
+    update: vi.fn(async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => {
+      Object.assign(world.rows.find((x) => x.id === where.id)!, data);
+      return {};
+    }),
+    updateMany: vi.fn(async ({ where, data }: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
+      const hit = world.rows.filter((r) => rowMatches(r, where));
+      for (const r of hit) Object.assign(r, data);
+      return { count: hit.length };
+    }),
+  };
+  const brandMembership = {
+    findMany: vi.fn(async ({ where }: { where: { creatorId: { in: string[] } } }) =>
+      world.memberships.filter((m) => where.creatorId.in.includes(m.creatorId)),
+    ),
+  };
+  return {
+    world,
+    prisma: { platformPost, brandMembership },
+    queue: { enqueueVideoMirror: vi.fn(async (_j: unknown) => true), enqueueVideoMirrorWarm: vi.fn(async (_j: unknown) => true) },
+    storage: {
+      createSignedDownloadUrl: vi.fn(),
+      copyStorageObject: vi.fn(async (_src: string, _dest: string) => {}),
+      extensionForVideoMime: (m: string | null | undefined) => (m === "video/quicktime" ? ".mov" : m === "video/webm" ? ".webm" : ".mp4"),
+    },
+  };
+});
+vi.mock("@/lib/prisma", () => ({ prisma: h.prisma }));
+vi.mock("@/lib/queue", () => h.queue);
+vi.mock("@/lib/storage", () => h.storage);
+vi.mock("@/lib/community/discord-digest", () => ({
+  resolveOrgDiscordConnection: async () => null,
+  resolveDigestChannelId: async () => null,
+}));
 vi.mock("@/lib/rate-limit", () => ({
   checkRateLimit: async () => ({ allowed: true, remaining: 9, retryAfterSec: 0 }),
   peekRateLimit: async () => ({ allowed: true, remaining: 9, retryAfterSec: 0 }),
@@ -22,180 +161,118 @@ vi.mock("@/lib/rate-limit", () => ({
 }));
 
 import {
-  loadMemberVideoRows,
+  CLIP_COPY_AFTER_DAYS,
+  MAX_LOOTER2_PER_TICK,
+  MEMBER_VIDEO_WARM_COOLDOWN_SEC,
+  decideVideo,
+  loadMemberVideoSeeds,
   memberVideoWarmClaimKey,
   memberVideoWarmDailyMax,
   memberVideoWarmDayKey,
-  pickMemberVideoWarms,
   runMemberVideoWarmTick,
-  MEMBER_VIDEO_WARM_COOLDOWN_SEC,
-  type MemberVideoRow,
+  runWarmVideoMirrorJobSettled,
+  type InstagramWarmScrape,
+  type LensView,
+  type MemberVideoWarmClaim,
   type MemberVideoWarmDeps,
   type MemberVideoWarmRedis,
 } from "@/lib/inspiration/member-video-warm";
 import { VIDEO_MEDIA_TYPES } from "@/lib/targets/daily-target";
+import { runWarmVideoMirrorJob, type VideoMirrorDb, type VideoMirrorReadDb } from "@/lib/inspiration/video-mirror";
 import {
-  runWarmVideoMirrorJob,
-  type VideoMirrorDb,
-  type VideoMirrorReadDb,
-} from "@/lib/inspiration/video-mirror";
-import { playOrgPost, type PostForPlayback } from "@/lib/org/post-playback";
+  findSiblingCopiesForPlayback,
+  playOrgPost,
+  PLAYBACK_SELECT,
+  type PostForPlayback,
+} from "@/lib/org/post-playback";
+import type { OrgMemberGate } from "@/lib/org/post-detail";
 import { CRON_REGISTRY } from "@/lib/worker/cron-registry";
 import { ROLE_QUEUES } from "@/lib/worker/roles";
 
+const { world } = h;
 const NOW = Date.parse("2026-11-04T12:00:00Z");
 const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
 
-function mrow(id: string, over: Partial<MemberVideoRow> = {}): MemberVideoRow {
+const acct = (over: Partial<Account> = {}): Account => ({
+  userId: "creator-1",
+  username: "francis",
+  disconnectedAt: null,
+  campaign: null,
+  rostered: true,
+  ...over,
+});
+let pid = 7302000000100;
+function row(id: string, over: Partial<Row> = {}): Row {
   return {
     id,
     platform: "TIKTOK",
-    platformPostId: `p-${id}`,
+    platformPostId: String(++pid),
     permalinkUrl: null,
-    viewCount: 0,
+    mediaType: "VIDEO",
+    mirroredVideoKey: null,
+    videoMirrorAttemptedAt: null,
+    viewCount: 1,
     likeCount: 0,
     commentCount: 0,
     shareCount: 0,
     savedCount: 0,
     postedAt: new Date(NOW - HOUR),
-    mirroredVideoKey: null,
-    videoMirrorAttemptedAt: null,
+    markedIrrelevantAt: null,
     unifiedVideoLink: null,
+    account: acct(),
     scheduledPostTarget: null,
     facebookCrosspostTarget: null,
-    connectedAccount: { userId: "creator-1", username: "francis" },
     ...over,
-  } as MemberVideoRow;
+  };
 }
-const viaPost = (sp: string, video: { storagePath: string; clipsDeletedAt: Date | null } | null = null) => ({
-  scheduledPostTarget: { scheduledPostId: sp, scheduledPost: { video } },
-});
-const ig = (id: string, over: Partial<MemberVideoRow> = {}) =>
-  mrow(id, { platform: "INSTAGRAM", permalinkUrl: `https://www.instagram.com/reel/${id.toUpperCase()}/`, ...over });
-const fb = (id: string, over: Partial<MemberVideoRow> = {}) => mrow(id, { platform: "FACEBOOK", ...over });
-const yt = (id: string, over: Partial<MemberVideoRow> = {}) => mrow(id, { platform: "YOUTUBE", ...over });
-const ids = (rows: { post: { id: string } }[]) => rows.map((p) => p.post.id);
+const via = (sp: string, video: Clip | null = null): Target => ({ scheduledPostId: sp, scheduledPost: { video } });
+const ig = (id: string, over: Partial<Row> = {}) =>
+  row(id, { platform: "INSTAGRAM", permalinkUrl: `https://www.instagram.com/reel/${id.replace(/\W/g, "")}/`, ...over });
+const fb = (id: string, over: Partial<Row> = {}) => row(id, { platform: "FACEBOOK", ...over });
+const yt = (id: string, over: Partial<Row> = {}) => row(id, { platform: "YOUTUBE", ...over });
+const community = (creatorId = "creator-1", brandId = "org-c") =>
+  world.memberships.push({ creatorId, brandId, brand: { role: "BRAND", orgType: "COMMUNITY" } });
+const brand = (creatorId = "creator-1", brandId = "org-b") =>
+  world.memberships.push({ creatorId, brandId, brand: { role: "BRAND", orgType: "BRAND" } });
+const gate = (orgId: string, orgKind: "BRAND" | "COMMUNITY"): OrgMemberGate => ({ orgId, orgKind, orgName: "", userId: "" });
+const asPost = (r: Row) =>
+  h.prisma.platformPost.findUnique({ where: { id: r.id }, select: PLAYBACK_SELECT }) as unknown as Promise<PostForPlayback>;
 
-// ─── The selector ───────────────────────────────────────────────────────────
-
-describe("pickMemberVideoWarms (pure)", () => {
-  it("ONE pick per video: a TikTok + Instagram + Facebook cross-post is one pick; two videos are two", () => {
-    const picks = pickMemberVideoWarms(
-      [
-        fb("v1-fb", { ...viaPost("sp-1"), viewCount: 900 }),
-        mrow("v1-tt", viaPost("sp-1")),
-        ig("v1-ig", viaPost("sp-1")),
-        mrow("v2-tt", { postedAt: new Date(NOW - 2 * HOUR) }),
-      ],
-      NOW,
-    );
-    expect(ids(picks)).toEqual(["v1-tt", "v2-tt"]);
-  });
-
-  it("prefers the TikTok copy even when the Instagram copy is newer and most-viewed", () => {
-    const picks = pickMemberVideoWarms(
-      [ig("v-ig", { ...viaPost("sp-1"), viewCount: 9_000, postedAt: new Date(NOW - 60_000) }), mrow("v-tt", viaPost("sp-1"))],
-      NOW,
-    );
-    expect(picks).toEqual([
-      expect.objectContaining({ kind: "tiktok", pageUrl: expect.stringMatching(/^https:\/\/www\.tiktok\.com\/@francis\/video\//) }),
-    ]);
-    expect(ids(picks)).toEqual(["v-tt"]);
-  });
-
-  it("falls back to the Instagram copy (with its post URL) when the video has no TikTok copy", () => {
-    const picks = pickMemberVideoWarms([fb("v-fb", viaPost("sp-1")), ig("v-ig", viaPost("sp-1"))], NOW);
-    expect(picks).toEqual([
-      expect.objectContaining({ kind: "instagram", postUrl: "https://www.instagram.com/reel/V-IG/" }),
-    ]);
-  });
-
-  it("falls back to Instagram when the TikTok copy is inside the click path's 24h failure cooldown", () => {
-    const picks = pickMemberVideoWarms(
-      [mrow("v-tt", { ...viaPost("sp-1"), videoMirrorAttemptedAt: new Date(NOW - HOUR) }), ig("v-ig", viaPost("sp-1"))],
-      NOW,
-    );
-    expect(ids(picks)).toEqual(["v-ig"]);
-  });
-
-  it("skips Facebook-only, YouTube-only and Facebook+YouTube videos (no bytes path)", () => {
-    expect(
-      pickMemberVideoWarms([fb("a-fb"), yt("b-yt"), fb("c-fb", viaPost("sp-c")), yt("c-yt", viaPost("sp-c"))], NOW),
-    ).toEqual([]);
-  });
-
-  it("skips a video when ANY copy is mirrored, or any copy has a live Ripple clip; a swept clip does not count", () => {
-    const picks = pickMemberVideoWarms(
-      [
-        // Mirrored Instagram copy: the TikTok sibling would be a second copy of bytes we hold.
-        mrow("m-tt", viaPost("sp-m")),
-        ig("m-ig", { ...viaPost("sp-m"), mirroredVideoKey: "inspiration/videos/PLATFORM_POST/m-ig.mp4" }),
-        // Live Ripple clip on the Facebook leg (post-playback step 2 plays it).
-        mrow("c-tt", viaPost("sp-c")),
-        fb("c-fb", { facebookCrosspostTarget: { scheduledPostId: "sp-c", scheduledPost: { video: { storagePath: "videos/c.mp4", clipsDeletedAt: null } } } }),
-        // Swept clip: no longer playable, so the video is warmed.
-        mrow("s-tt", viaPost("sp-s", { storagePath: "videos/s.mp4", clipsDeletedAt: new Date(NOW - HOUR) })),
-      ],
-      NOW,
-    );
-    expect(ids(picks)).toEqual(["s-tt"]);
-  });
-
-  it("returns the picks newest first, across creators", () => {
-    const picks = pickMemberVideoWarms(
-      [
-        mrow("old", { postedAt: new Date(NOW - 5 * 24 * HOUR) }),
-        mrow("new", { postedAt: new Date(NOW - HOUR), connectedAccount: { userId: "creator-2", username: "ana" } }),
-        mrow("mid", { postedAt: new Date(NOW - 24 * HOUR) }),
-      ],
-      NOW,
-    );
-    expect(ids(picks)).toEqual(["new", "mid", "old"]);
-  });
-});
-
-describe("loadMemberVideoRows (the read)", () => {
-  it("roster members only, live accounts only, video media types only, the last 7 days, newest first", async () => {
-    db.findMany.mockResolvedValueOnce([]);
-    await loadMemberVideoRows(new Date(NOW));
-    const args = db.findMany.mock.calls[0][0];
-    expect(args.where).toEqual({
-      postedAt: { gte: new Date(NOW - 7 * 24 * HOUR) },
-      mediaType: { in: VIDEO_MEDIA_TYPES },
-      connectedAccount: { disconnectedAt: null, user: { creatorMemberships: { some: {} } } },
-    });
-    expect(args.orderBy).toEqual([{ postedAt: "desc" }, { id: "asc" }]);
-    // Never the thumbnail, never a money column.
-    expect(Object.keys(args.select)).not.toContain("mediaUrl");
-    expect(Object.keys(args.select).some((k) => /Snapshot|Earnings|override/i.test(k))).toBe(false);
-  });
-});
-
-// ─── The tick ───────────────────────────────────────────────────────────────
-
-/** A Redis double with real SET NX / INCR semantics, and an outage switch. */
+/** A Redis double with real SET NX/XX, MGET, DECR and INCR semantics, plus an outage and a hang switch. */
 function fakeRedis() {
-  const store = new Map<string, number | string>();
+  const store = new Map<string, string | number>();
   const ttl = new Map<string, number>();
-  let down = false;
-  const guard = () => {
-    if (down) throw new Error("ECONNREFUSED");
+  const mode = { down: false, hang: false };
+  const check = async () => {
+    if (mode.hang) await new Promise(() => {});
+    if (mode.down) throw new Error("ECONNREFUSED");
   };
   const redis: MemberVideoWarmRedis = {
-    async set(key, value, _ex, seconds, _nx) {
-      guard();
-      if (store.has(key)) return null;
+    async set(key, value, _ex, seconds, nxxx) {
+      await check();
+      if (nxxx === "NX" ? store.has(key) : !store.has(key)) return null;
       store.set(key, value);
       ttl.set(key, seconds);
       return "OK";
     },
+    async mget(...keys) {
+      await check();
+      return keys.map((k) => (store.has(k) ? String(store.get(k)) : null));
+    },
     async del(key) {
-      guard();
+      await check();
       return store.delete(key) ? 1 : 0;
+    },
+    async decr(key) {
+      await check();
+      const n = Number(store.get(key) ?? 0) - 1;
+      store.set(key, n);
+      return n;
     },
     multi() {
       const ops: (() => [null, unknown])[] = [];
-      const m = {
+      return {
         incr(key: string) {
           ops.push(() => {
             const n = Number(store.get(key) ?? 0) + 1;
@@ -210,76 +287,276 @@ function fakeRedis() {
           });
         },
         async exec() {
-          guard();
+          await check();
           return ops.map((op) => op());
         },
       };
-      return m;
     },
   };
-  return { redis, store, ttl, goDown: () => (down = true) };
+  return { redis, store, ttl, mode };
 }
 
-function tickDeps(rows: MemberVideoRow[], over: Partial<MemberVideoWarmDeps> = {}) {
+const FRESH = "https://scontent.cdninstagram.com/v/t50/fresh.mp4?oh=1";
+type Job = Record<string, unknown>;
+
+function tick(over: Partial<MemberVideoWarmDeps> = {}) {
   const r = fakeRedis();
-  const enqueueWarm = vi.fn(async (_job: Parameters<NonNullable<MemberVideoWarmDeps["enqueueWarm"]>>[0]) => true);
-  const scrapeInstagram = vi.fn(async (_url: string) => "https://scontent.cdninstagram.com/v/t50/fresh.mp4?oh=1" as string | null);
-  const readState = vi.fn(async (_id: string) => ({ mirroredVideoKey: null, videoMirrorAttemptedAt: null }) as {
-    mirroredVideoKey: string | null;
-    videoMirrorAttemptedAt: Date | null;
-  } | null);
-  const loadRows = vi.fn(async () => rows);
+  const enqueueWarm = vi.fn(async (_job: Job) => true);
+  const scrapeInstagram = vi.fn(async (_url: string): Promise<InstagramWarmScrape> => ({ kind: "ok", mediaUrl: FRESH }));
   const clock = { now: NOW };
   const deps: MemberVideoWarmDeps = {
     now: () => clock.now,
     cap: 300,
     redis: r.redis,
-    loadRows,
-    readState,
-    enqueueWarm,
+    enqueueWarm: enqueueWarm as unknown as MemberVideoWarmDeps["enqueueWarm"],
     scrapeInstagram,
     tiktokBudgetOk: async () => true,
     instagramBudgetOk: async () => true,
     ...over,
   };
-  return { deps, ...r, enqueueWarm, scrapeInstagram, readState, loadRows, clock };
+  return {
+    ...r,
+    deps,
+    enqueueWarm,
+    scrapeInstagram,
+    clock,
+    run: () => runMemberVideoWarmTick(deps),
+    jobs: () => enqueueWarm.mock.calls.map(([j]) => j),
+    ids: () => enqueueWarm.mock.calls.map(([j]) => j.videoId),
+    day: (d = "2026-11-04") => r.store.get(memberVideoWarmDayKey(d)),
+    claim: (id: string) => r.store.get(memberVideoWarmClaimKey(id)),
+  };
 }
 
-const fiveTikToks = () =>
-  ["a", "b", "c", "d", "e"].map((x, i) => mrow(`tt-${x}`, { postedAt: new Date(NOW - (i + 1) * HOUR) }));
+beforeEach(() => {
+  world.rows = [];
+  world.memberships = [];
+  h.queue.enqueueVideoMirror.mockClear();
+  h.queue.enqueueVideoMirrorWarm.mockClear();
+  h.storage.copyStorageObject.mockClear();
+});
 
-describe("runMemberVideoWarmTick — the daily cap", () => {
-  it("stops at N videos per UTC day, newest first, logs the rest as droppedByCap, and frees the over-cap claim", async () => {
-    const t = tickDeps(fiveTikToks(), { cap: 3 });
-    const out = await runMemberVideoWarmTick(t.deps);
-    expect(t.enqueueWarm.mock.calls.map(([j]) => j.videoId)).toEqual(["tt-a", "tt-b", "tt-c"]);
-    expect(out).toMatchObject({ cap: 3, picked: 5, enqueuedTikTok: 3, droppedByCap: 2, redisDown: false });
-    expect(t.store.has(memberVideoWarmClaimKey("tt-d"))).toBe(false); // released, retried tomorrow
+// ─── decideVideo (pure) ─────────────────────────────────────────────────────
+
+describe("decideVideo (pure)", () => {
+  const pp = (r: Row) => ({ ...r, connectedAccount: { username: r.account.username } }) as unknown as PostForPlayback;
+  const lens = (orgId: string, rows: Row[], clips?: string[]): LensView => ({
+    orgId,
+    copies: rows.map((r, i) => ({ post: pp(r), clip: clips?.[i] ?? r.id })),
+  });
+  const none = new Map<string, MemberVideoWarmClaim>();
+  const decide = (lenses: LensView[], claims = none) => decideVideo(lenses, claims, NOW);
+  const SETTLED = { kind: "settle", ttlSec: MEMBER_VIDEO_WARM_COOLDOWN_SEC };
+
+  it("ONE pick per video, the TikTok copy, even when Instagram is newer and most-viewed", () => {
+    const d = decide([
+      lens("c", [fb("v-fb", { viewCount: 9000 }), row("v-tt"), ig("v-ig", { viewCount: 9_999, postedAt: new Date(NOW - 60_000) })]),
+    ]);
+    expect(d).toMatchObject({
+      kind: "tiktok",
+      post: { id: "v-tt" },
+      pageUrl: expect.stringMatching(/^https:\/\/www\.tiktok\.com\/@francis\/video\//),
+    });
+  });
+
+  it("Instagram is the fallback when there is no TikTok copy", () => {
+    expect(decide([lens("c", [fb("v-fb"), ig("v-ig")])])).toMatchObject({ kind: "instagram", post: { id: "v-ig" } });
+  });
+
+  it("a TikTok copy whose warm FAILED falls back to its Instagram sibling", () => {
+    const claims = new Map<string, MemberVideoWarmClaim>([["v-tt", "failed"]]);
+    expect(decide([lens("c", [row("v-tt"), ig("v-ig")])], claims)).toMatchObject({ kind: "instagram", post: { id: "v-ig" } });
+  });
+
+  it("a TikTok copy in the CLICK path's 24h cooldown falls back to Instagram too", () => {
+    const d = decide([lens("c", [row("v-tt", { videoMirrorAttemptedAt: new Date(NOW - HOUR) }), ig("v-ig")])]);
+    expect(d).toMatchObject({ kind: "instagram", post: { id: "v-ig" } });
+  });
+
+  it("an attempt in flight on ANY copy means no second attempt: pending", () => {
+    const claims = new Map<string, MemberVideoWarmClaim>([["v-tt", "pending"]]);
+    expect(decide([lens("c", [row("v-tt"), ig("v-ig")])], claims)).toEqual({ kind: "pending" });
+  });
+
+  it("Facebook-only and YouTube-only videos have nothing to warm: settled for a day", () => {
+    expect(decide([lens("c", [fb("a")])])).toEqual(SETTLED);
+    expect(decide([lens("c", [yt("b"), fb("b2")])])).toEqual(SETTLED);
+  });
+
+  it("any mirrored copy in the lens settles the video", () => {
+    expect(decide([lens("c", [row("v-tt"), ig("v-ig", { mirroredVideoKey: "k" })])])).toEqual(SETTLED);
+  });
+
+  it("skips only when EVERY lens is satisfied, and prefers the copy the most needing lenses see", () => {
+    const tt = row("v-tt");
+    const igRow = ig("v-ig");
+    // Lens a is satisfied by a mirror; lens b (a brand) sees only Instagram + Facebook, and still needs.
+    expect(decide([lens("a", [tt, igRow, row("m", { mirroredVideoKey: "k" })]), lens("b", [igRow, fb("v-fb")])])).toMatchObject({
+      kind: "instagram",
+      post: { id: "v-ig" },
+    });
+    // Both need: Instagram (seen by both) beats a TikTok only one lens sees.
+    expect(decide([lens("a", [tt, igRow]), lens("b", [igRow])])).toMatchObject({ kind: "instagram", post: { id: "v-ig" } });
+  });
+
+  it("one candidate per clip: a rail duplicate of a failed copy is the same post, not a new try", () => {
+    const d = decide([lens("c", [row("tt-rep"), row("tt-dup")], ["clip-0", "clip-0"])], new Map([["tt-rep", "failed"]]));
+    expect(d).toEqual(SETTLED);
+  });
+
+  it("a live Ripple clip: held until the post is 5 days old (never later), then a free clip copy", () => {
+    const clip = { storagePath: "videos/c1/sp1.mp4", clipsDeletedAt: null };
+    const at = (ageDays: number) => [
+      lens("c", [row("v-tt", { postedAt: new Date(NOW - ageDays * DAY), scheduledPostTarget: via("sp-1", clip) })]),
+    ];
+    expect(decide(at(3))).toEqual(SETTLED);
+    expect(decide(at(4.5))).toEqual({ kind: "settle", ttlSec: 12 * 60 * 60 });
+    expect(decide(at(CLIP_COPY_AFTER_DAYS))).toMatchObject({ kind: "clip-copy", post: { id: "v-tt" }, clipPath: "videos/c1/sp1.mp4" });
+    // A swept clip is no longer bytes: the video is warmed the paid way.
+    const swept = [lens("c", [row("v-tt", { scheduledPostTarget: via("sp-1", { ...clip, clipsDeletedAt: new Date(NOW - HOUR) }) })])];
+    expect(decide(swept)).toMatchObject({ kind: "tiktok" });
+  });
+});
+
+// ─── The read ───────────────────────────────────────────────────────────────
+
+describe("the seeds", () => {
+  it("unmirrored TikTok/Instagram video rows, roster members' live accounts, the last 7 days, newest first", async () => {
+    h.prisma.platformPost.findMany.mockClear();
+    await loadMemberVideoSeeds(new Date(NOW));
+    const args = h.prisma.platformPost.findMany.mock.calls[0][0];
+    expect(args.where).toEqual({
+      postedAt: { gte: new Date(NOW - 7 * DAY) },
+      platform: { in: ["TIKTOK", "INSTAGRAM"] },
+      mediaType: { in: VIDEO_MEDIA_TYPES },
+      mirroredVideoKey: null,
+      connectedAccount: { disconnectedAt: null, user: { creatorMemberships: { some: {} } } },
+    });
+    expect(args.orderBy).toEqual([{ postedAt: "desc" }, { id: "asc" }]);
+    expect(Object.keys(args.select)).not.toContain("mediaUrl");
+    expect(Object.keys(args.select).some((k) => /Snapshot|Earnings|override/i.test(k))).toBe(false);
+  });
+
+  it("the tick warms ONLY roster members, live accounts, video types, inside 7 days", async () => {
+    community();
+    world.rows.push(
+      row("ok"),
+      row("old", { postedAt: new Date(NOW - 8 * DAY) }),
+      row("gone", { account: acct({ disconnectedAt: new Date(NOW - DAY) }) }),
+      row("off-roster", { account: acct({ userId: "creator-9", rostered: false }) }),
+      ig("still", { mediaType: "IMAGE" }),
+    );
+    const t = tick();
+    await t.run();
+    expect(t.ids()).toEqual(["ok"]);
+  });
+});
+
+// ─── Playback's own grouping (no stub) ──────────────────────────────────────
+
+describe("the warm groups exactly as playback does", () => {
+  it("an OLD mirrored sibling outside the 7-day window still settles the video (full graph, no date limit)", async () => {
+    community();
+    world.rows.push(
+      row("v-tt", { scheduledPostTarget: via("sp-1") }),
+      ig("v-ig-old", {
+        postedAt: new Date(NOW - 30 * DAY),
+        scheduledPostTarget: via("sp-1"),
+        mirroredVideoKey: "inspiration/videos/PLATFORM_POST/v-ig-old.mp4",
+      }),
+    );
+    const t = tick();
+    expect(await t.run()).toMatchObject({ settled: 1, enqueuedTikTok: 0 });
+    expect(t.claim("v-tt")).toBe("settled");
+  });
+
+  it("a provider duplicate (same platformPostId, no shared edge) is NOT playback's sibling, so its mirror does not count", async () => {
+    community();
+    const A = row("dup-a", { platformPostId: "7309999", permalinkUrl: "https://www.tiktok.com/@francis/video/7309999" });
+    const B = row("dup-b", {
+      platformPostId: "7309999",
+      account: acct({ username: "francis2" }),
+      mirroredVideoKey: "inspiration/videos/PLATFORM_POST/dup-b.mp4",
+    });
+    world.rows.push(A, B);
+    const sib = await findSiblingCopiesForPlayback(gate("org-c", "COMMUNITY"), "creator-1", await asPost(A));
+    expect(sib.copies.map((c) => c.post.id)).toEqual([]);
+    const t = tick();
+    await t.run();
+    expect(t.ids()).toEqual(["dup-a"]);
+  });
+
+  it("BRAND lens: a TikTok copy on another brand's campaign is invisible to the brand, so its own Instagram copy is warmed too", async () => {
+    community("creator-1", "org-c");
+    brand("creator-1", "org-b");
+    world.rows.push(
+      row("v-tt", { postedAt: new Date(NOW - 60_000), scheduledPostTarget: via("sp-1"), account: acct({ campaign: { brandId: "org-other" } }) }),
+      ig("v-ig", { postedAt: new Date(NOW - 2 * 60_000), scheduledPostTarget: via("sp-1") }),
+      fb("v-fb", { facebookCrosspostTarget: via("sp-1") }),
+    );
+    const t = tick();
+    // Tick 1: the newest seed (TikTok) is visible only to the community: that lens needs, TikTok wins.
+    await t.run();
+    expect(t.ids()).toEqual(["v-tt"]);
+    // Tick 2: the community lens is pending on that job; the brand lens still needs, and sees only Instagram.
+    await t.run();
+    expect(t.ids()).toEqual(["v-tt", "v-ig"]);
+  });
+
+  it("a brand-marked-irrelevant seed is not warmed for that brand", async () => {
+    brand();
+    world.rows.push(row("v-tt", { markedIrrelevantAt: new Date(NOW - HOUR) }));
+    const t = tick();
+    expect(await t.run()).toMatchObject({ settled: 1, enqueuedTikTok: 0 });
+  });
+});
+
+// ─── The daily cap and the Redis posture ────────────────────────────────────
+
+const fiveTikToks = () => {
+  community();
+  world.rows.push(...["a", "b", "c", "d", "e"].map((x, i) => row(`tt-${x}`, { postedAt: new Date(NOW - (i + 1) * HOUR) })));
+};
+
+describe("the daily cap", () => {
+  it("stops at N per UTC day, newest first, logs the rest as droppedByCap, and refunds the over-cap slot", async () => {
+    fiveTikToks();
+    const t = tick({ cap: 3 });
+    expect(await t.run()).toMatchObject({ cap: 3, enqueuedTikTok: 3, droppedByCap: 2, redisDown: false });
+    expect(t.ids()).toEqual(["tt-a", "tt-b", "tt-c"]);
+    expect(t.day()).toBe(3);
+    expect(t.claim("tt-d")).toBeUndefined();
     expect(t.ttl.get(memberVideoWarmDayKey("2026-11-04"))).toBe(48 * 60 * 60);
-
-    // Same UTC day: nothing more, however many ticks run.
-    const again = await runMemberVideoWarmTick(t.deps);
+    expect(await t.run()).toMatchObject({ enqueuedTikTok: 0, cooldown: 3, droppedByCap: 2 });
     expect(t.enqueueWarm).toHaveBeenCalledTimes(3);
-    expect(again).toMatchObject({ enqueuedTikTok: 0, cooldown: 3, droppedByCap: 2 });
   });
 
   it("the cap is per UTC day: past midnight UTC the next N go out", async () => {
-    const t = tickDeps(fiveTikToks(), { cap: 3 });
-    await runMemberVideoWarmTick(t.deps);
+    fiveTikToks();
+    const t = tick({ cap: 3 });
+    await t.run();
     t.clock.now = Date.parse("2026-11-05T00:00:01Z");
-    const out = await runMemberVideoWarmTick(t.deps);
-    expect(t.enqueueWarm.mock.calls.map(([j]) => j.videoId)).toEqual(["tt-a", "tt-b", "tt-c", "tt-d", "tt-e"]);
-    expect(out).toMatchObject({ enqueuedTikTok: 2, cooldown: 3 });
-    expect(t.store.get(memberVideoWarmDayKey("2026-11-05"))).toBe(2);
+    expect(await t.run()).toMatchObject({ enqueuedTikTok: 2, cooldown: 3 });
+    expect(t.ids()).toEqual(["tt-a", "tt-b", "tt-c", "tt-d", "tt-e"]);
+    expect(t.day("2026-11-05")).toBe(2);
   });
 
-  it("FAILS CLOSED: with Redis down, zero jobs are enqueued and no Looter2 call is made", async () => {
-    const t = tickDeps([...fiveTikToks(), ig("ig-only", { postedAt: new Date(NOW - 60_000) })]);
-    t.goDown();
-    const out = await runMemberVideoWarmTick(t.deps);
+  it("FAILS CLOSED: with Redis down, zero jobs and zero Looter2 calls", async () => {
+    fiveTikToks();
+    world.rows.push(ig("ig-only", { postedAt: new Date(NOW - 60_000) }));
+    const t = tick();
+    t.mode.down = true;
+    expect(await t.run()).toMatchObject({ redisDown: true, enqueuedTikTok: 0, enqueuedInstagram: 0 });
     expect(t.enqueueWarm).not.toHaveBeenCalled();
     expect(t.scrapeInstagram).not.toHaveBeenCalled();
-    expect(out).toMatchObject({ redisDown: true, enqueuedTikTok: 0, enqueuedInstagram: 0 });
+  });
+
+  it("FAILS CLOSED on a HUNG Redis too: every command is timed out, and the tick ends", async () => {
+    fiveTikToks();
+    const t = tick({ redisTimeoutMs: 20 });
+    t.mode.hang = true;
+    expect(await t.run()).toMatchObject({ redisDown: true, enqueuedTikTok: 0 });
+    expect(t.enqueueWarm).not.toHaveBeenCalled();
   });
 
   it("MEMBER_VIDEO_WARM_DAILY_MAX: unset/invalid -> 300, a non-negative integer as given, 0 = off (no read)", async () => {
@@ -290,216 +567,332 @@ describe("runMemberVideoWarmTick — the daily cap", () => {
     expect(memberVideoWarmDailyMax("2.5")).toBe(300);
     expect(memberVideoWarmDailyMax(" 50 ")).toBe(50);
     expect(memberVideoWarmDailyMax("0")).toBe(0);
-    const t = tickDeps(fiveTikToks(), { cap: 0 });
-    expect(await runMemberVideoWarmTick(t.deps)).toMatchObject({ picked: 0, enqueuedTikTok: 0 });
-    expect(t.loadRows).not.toHaveBeenCalled();
+    const loadSeeds = vi.fn(async (_now: Date) => []);
+    await runMemberVideoWarmTick({ cap: 0, loadSeeds, redis: fakeRedis().redis });
+    expect(loadSeeds).not.toHaveBeenCalled();
   });
 });
 
-describe("runMemberVideoWarmTick — the warm pool, the cooldown, the budget tiers", () => {
-  beforeEach(() => {
-    queue.enqueueVideoMirror.mockClear();
-    queue.enqueueVideoMirrorWarm.mockClear();
-  });
+// ─── The warm pool, claims and refunds ──────────────────────────────────────
 
-  it("enqueues on the WARM pool (enqueueVideoMirrorWarm), never the live queue", async () => {
-    const t = tickDeps([mrow("tt-1")]);
-    const { enqueueWarm: _drop, ...rest } = t.deps;
-    await runMemberVideoWarmTick(rest);
-    expect(queue.enqueueVideoMirrorWarm).toHaveBeenCalledWith({
+describe("the warm pool, the claim and the refunds", () => {
+  it("enqueues on the WARM pool (enqueueVideoMirrorWarm), carrying its cap day; never the live queue", async () => {
+    community();
+    world.rows.push(row("tt-1"));
+    const t = tick();
+    const { enqueueWarm: _default, ...deps } = t.deps;
+    await runMemberVideoWarmTick(deps);
+    expect(h.queue.enqueueVideoMirrorWarm).toHaveBeenCalledWith({
       videoId: "tt-1",
       source: "PLATFORM_POST",
       pageUrl: expect.stringMatching(/^https:\/\/www\.tiktok\.com\/@francis\/video\//),
       strategy: "yt-dlp",
+      memberWarmDay: "2026-11-04",
     });
-    expect(queue.enqueueVideoMirror).not.toHaveBeenCalled();
+    expect(h.queue.enqueueVideoMirror).not.toHaveBeenCalled();
   });
 
-  it("a claimed post is not re-tried for 24h (the warm cooldown is a Redis key, not a PlatformPost column)", async () => {
-    const t = tickDeps([mrow("tt-1")]);
-    await runMemberVideoWarmTick(t.deps);
+  it("a claimed post is not re-tried for 24h; its claim is a Redis key, not a PlatformPost column", async () => {
+    community();
+    world.rows.push(row("tt-1"));
+    const t = tick();
+    await t.run();
+    expect(t.claim("tt-1")).toBe("pending");
     expect(t.ttl.get(memberVideoWarmClaimKey("tt-1"))).toBe(MEMBER_VIDEO_WARM_COOLDOWN_SEC);
-    const out = await runMemberVideoWarmTick(t.deps);
-    expect(out).toMatchObject({ cooldown: 1, enqueuedTikTok: 0 });
-    expect(t.enqueueWarm).toHaveBeenCalledTimes(1);
+    expect(await t.run()).toMatchObject({ cooldown: 1, enqueuedTikTok: 0 });
+    expect(world.rows[0].videoMirrorAttemptedAt).toBeNull();
   });
 
-  it("an enqueue Redis did not confirm frees the claim, so the next tick retries it", async () => {
-    const t = tickDeps([mrow("tt-1")]);
-    t.enqueueWarm.mockResolvedValueOnce(false);
-    expect(await runMemberVideoWarmTick(t.deps)).toMatchObject({ enqueueFailed: 1 });
-    expect(t.store.has(memberVideoWarmClaimKey("tt-1"))).toBe(false);
-    expect(await runMemberVideoWarmTick(t.deps)).toMatchObject({ enqueuedTikTok: 1 });
+  it("an unconfirmed enqueue refunds the slot and frees the claim; 3 in a row stop the tick", async () => {
+    fiveTikToks();
+    const t = tick();
+    t.enqueueWarm.mockResolvedValue(false);
+    expect(await t.run()).toMatchObject({ enqueueFailed: 3, enqueuedTikTok: 0 });
+    expect(t.enqueueWarm).toHaveBeenCalledTimes(3);
+    expect(t.day()).toBe(0);
+    for (const x of ["a", "b", "c"]) expect(t.claim(`tt-${x}`)).toBeUndefined();
+    t.enqueueWarm.mockResolvedValue(true);
+    expect(await t.run()).toMatchObject({ enqueuedTikTok: 5 });
   });
 
-  it("a refused provider tier defers that platform: nothing claimed, nothing counted, retried next tick", async () => {
+  it("a refused provider tier defers that platform: nothing claimed, nothing counted", async () => {
+    community();
+    world.rows.push(row("tt-1"), ig("ig-1", { postedAt: new Date(NOW - 2 * HOUR) }));
     let allowed = false;
-    const t = tickDeps([mrow("tt-1"), ig("ig-1", { postedAt: new Date(NOW - 2 * HOUR) })], {
-      tiktokBudgetOk: async () => allowed,
-    });
-    expect(await runMemberVideoWarmTick(t.deps)).toMatchObject({ deferredBudget: 1, enqueuedInstagram: 1 });
-    expect(t.store.has(memberVideoWarmClaimKey("tt-1"))).toBe(false);
-    expect(t.store.get(memberVideoWarmDayKey("2026-11-04"))).toBe(1);
+    const t = tick({ tiktokBudgetOk: async () => allowed });
+    expect(await t.run()).toMatchObject({ deferredBudget: 1, enqueuedInstagram: 1 });
+    expect(t.claim("tt-1")).toBeUndefined();
+    expect(t.day()).toBe(1);
     allowed = true;
-    expect(await runMemberVideoWarmTick(t.deps)).toMatchObject({ enqueuedTikTok: 1 });
-  });
-
-  it("Instagram: re-reads the row, one Looter2 call, then a direct-fetch warm job with the fresh CDN url", async () => {
-    const t = tickDeps([ig("ig-1")]);
-    const out = await runMemberVideoWarmTick(t.deps);
-    expect(t.readState).toHaveBeenCalledWith("ig-1");
-    expect(t.scrapeInstagram).toHaveBeenCalledWith("https://www.instagram.com/reel/IG-1/");
-    expect(t.enqueueWarm).toHaveBeenCalledWith({
-      videoId: "ig-1",
-      source: "PLATFORM_POST",
-      sourceUrl: "https://scontent.cdninstagram.com/v/t50/fresh.mp4?oh=1",
-      strategy: "direct-fetch",
-    });
-    expect(out).toMatchObject({ enqueuedInstagram: 1, looter2Calls: 1 });
-  });
-
-  it("Instagram mirrored by a coach's click mid-tick: no Looter2 call", async () => {
-    const t = tickDeps([ig("ig-1")]);
-    t.readState.mockResolvedValueOnce({ mirroredVideoKey: "inspiration/videos/PLATFORM_POST/ig-1.mp4", videoMirrorAttemptedAt: null });
-    expect(await runMemberVideoWarmTick(t.deps)).toMatchObject({ changedUnderUs: 1, looter2Calls: 0 });
-    expect(t.scrapeInstagram).not.toHaveBeenCalled();
-    expect(t.enqueueWarm).not.toHaveBeenCalled();
-  });
-
-  it("Instagram scrape that yields nothing keeps the claim: the post is not re-scraped every tick", async () => {
-    const t = tickDeps([ig("ig-1")]);
-    t.scrapeInstagram.mockResolvedValueOnce(null);
-    expect(await runMemberVideoWarmTick(t.deps)).toMatchObject({ scrapeFailed: 1, looter2Calls: 1 });
-    expect(await runMemberVideoWarmTick(t.deps)).toMatchObject({ cooldown: 1, looter2Calls: 0 });
-    expect(t.scrapeInstagram).toHaveBeenCalledTimes(1);
-    expect(t.enqueueWarm).not.toHaveBeenCalled();
+    expect(await t.run()).toMatchObject({ enqueuedTikTok: 1 });
   });
 });
 
-// ─── The seams that make the warm worth anything ────────────────────────────
-
-/** PlatformPost rows as both the warm worker and the coach play path see them. */
-function world() {
-  const swept = { storagePath: "videos/creator-1/sp1.mp4", clipsDeletedAt: new Date("2026-10-30") };
-  const base = {
-    mediaType: "VIDEO",
-    mirroredVideoKey: null,
-    videoMirrorAttemptedAt: null,
-    viewCount: 1,
-    likeCount: 0,
-    commentCount: 0,
-    shareCount: 0,
-    savedCount: 0,
-    postedAt: new Date(NOW - HOUR),
-    unifiedVideoLink: null,
-    connectedAccount: { username: "francis" },
-    facebookCrosspostTarget: null,
+describe("Instagram", () => {
+  const igOnly = (n = 1) => {
+    community();
+    for (let i = 0; i < n; i++) world.rows.push(ig(`ig-${i}`, { postedAt: new Date(NOW - (i + 1) * 60_000) }));
   };
-  const rows = new Map<string, PostForPlayback>([
-    ["v-tt", { ...base, id: "v-tt", platform: "TIKTOK", platformPostId: "7302000000001", permalinkUrl: null,
-      scheduledPostTarget: { scheduledPostId: "sp-1", scheduledPost: { video: swept } } } as PostForPlayback],
-    ["v-fb", { ...base, id: "v-fb", platform: "FACEBOOK", platformPostId: "1234", permalinkUrl: null, viewCount: 9000,
-      scheduledPostTarget: null,
-      facebookCrosspostTarget: { scheduledPostId: "sp-1", scheduledPost: { video: swept } } } as PostForPlayback],
-  ]);
-  const update = vi.fn(async (args: unknown) => {
-    const { where, data } = args as { where: { id: string }; data: Record<string, unknown> };
-    Object.assign(rows.get(where.id)!, data);
-    return {};
+
+  it("re-reads the row, makes one Looter2 call, then a direct-fetch warm job with the fresh CDN url", async () => {
+    igOnly();
+    const t = tick();
+    expect(await t.run()).toMatchObject({ enqueuedInstagram: 1, looter2Calls: 1 });
+    expect(t.scrapeInstagram).toHaveBeenCalledWith("https://www.instagram.com/reel/ig0/");
+    expect(t.jobs()).toEqual([
+      { videoId: "ig-0", source: "PLATFORM_POST", sourceUrl: FRESH, strategy: "direct-fetch", memberWarmDay: "2026-11-04" },
+    ]);
   });
-  const findUnique = vi.fn(async (args: unknown) => {
-    const r = rows.get((args as { where: { id: string } }).where.id);
-    return r ? { mirroredVideoKey: r.mirroredVideoKey, videoMirrorAttemptedAt: r.videoMirrorAttemptedAt } : null;
+
+  it("mirrored by a coach's click mid-tick: no Looter2 call, the slot refunded, the claim freed", async () => {
+    igOnly();
+    const t = tick({ readState: async () => ({ mirroredVideoKey: "k", videoMirrorAttemptedAt: null }) });
+    expect(await t.run()).toMatchObject({ changedUnderUs: 1, looter2Calls: 0 });
+    expect(t.scrapeInstagram).not.toHaveBeenCalled();
+    expect(t.day()).toBe(0);
+    expect(t.claim("ig-0")).toBeUndefined();
   });
-  const other = { update: vi.fn(), findUnique: vi.fn() };
-  const mirrorDb = { trendVideo: other, publicCreatorVideo: other, trendingFormatExampleVideo: other, platformPost: { update } } as unknown as VideoMirrorDb;
-  const readDb = { trendVideo: other, publicCreatorVideo: other, trendingFormatExampleVideo: other, platformPost: { findUnique } } as unknown as VideoMirrorReadDb;
-  return { rows, update, mirrorDb, readDb };
-}
 
-const warmJob = {
-  videoId: "v-tt",
-  source: "PLATFORM_POST" as const,
-  pageUrl: "https://www.tiktok.com/@francis/video/7302000000001",
-  strategy: "yt-dlp" as const,
-  warm: true,
-  tier: "warm" as const,
-};
-const quiet = { warn: () => {}, log: () => {} };
-const presign = async (key: string) => `https://ripple-media.s3.amazonaws.com/${key}?sig=1`;
-const probe = { userId: "coach-1", probe: true, retry: false };
+  it("a re-read that throws gives everything back too", async () => {
+    igOnly();
+    const t = tick({ readState: async () => Promise.reject(new Error("db blip")) });
+    expect(await t.run()).toMatchObject({ changedUnderUs: 1, looter2Calls: 0 });
+    expect(t.day()).toBe(0);
+    expect(t.claim("ig-0")).toBeUndefined();
+  });
 
-describe("a warm failure never locks the click path out", () => {
-  beforeEach(() => queue.enqueueVideoMirror.mockClear());
+  it("a REAL scrape failure keeps the slot and marks the claim failed (not re-scraped every tick)", async () => {
+    igOnly();
+    const t = tick();
+    t.scrapeInstagram.mockResolvedValueOnce({ kind: "failed" });
+    expect(await t.run()).toMatchObject({ scrapeFailed: 1, looter2Calls: 1 });
+    expect(t.day()).toBe(1);
+    expect(t.claim("ig-0")).toBe("failed");
+    expect(await t.run()).toMatchObject({ cooldown: 1, looter2Calls: 0 });
+  });
 
-  it("the warm job fails, PlatformPost is untouched, and the coach's click still enqueues a live mirror", async () => {
-    const w = world();
+  it("a Looter2 REFUSAL (budget, breaker, indeterminate) refunds, frees, and stops Instagram for the tick", async () => {
+    igOnly(5);
+    const t = tick();
+    t.scrapeInstagram.mockResolvedValue({ kind: "refused" });
+    expect(await t.run()).toMatchObject({ looter2Refused: 1, looter2Calls: 1, deferredBudget: 4, enqueuedInstagram: 0 });
+    expect(t.scrapeInstagram).toHaveBeenCalledTimes(1);
+    expect(t.day()).toBe(0);
+    for (let i = 0; i < 5; i++) expect(t.claim(`ig-${i}`)).toBeUndefined();
+  });
+
+  it(`at most ${MAX_LOOTER2_PER_TICK} Looter2 calls per tick; the rest wait, unclaimed`, async () => {
+    igOnly(MAX_LOOTER2_PER_TICK + 5);
+    const t = tick();
+    expect(await t.run()).toMatchObject({ looter2Calls: MAX_LOOTER2_PER_TICK, deferredPerTickCap: 5 });
+    expect(t.claim(`ig-${MAX_LOOTER2_PER_TICK + 4}`)).toBeUndefined();
+  });
+});
+
+// ─── Ripple-published videos ────────────────────────────────────────────────
+
+describe("a Ripple-published video gets a mirror before the clip sweep deletes its clip", () => {
+  function published(ageDays: number) {
+    community();
+    const clip: Clip = { storagePath: "videos/creator-1/sp1.mp4", clipsDeletedAt: null };
+    const postedAt = NOW - ageDays * DAY;
+    world.rows.push(
+      row("v-tt", { postedAt: new Date(postedAt + 60_000), scheduledPostTarget: via("sp-1", clip) }),
+      ig("v-ig", { postedAt: new Date(postedAt), scheduledPostTarget: via("sp-1", clip) }),
+      fb("v-fb", { postedAt: new Date(postedAt), viewCount: 9000, facebookCrosspostTarget: via("sp-1", clip) }),
+    );
+    return clip;
+  }
+
+  it("at 5.5 days: a free server-side copy of the clip becomes the mirror, and Facebook plays it after the sweep", async () => {
+    const clip = published(5.5);
+    const t = tick();
+    expect(await t.run()).toMatchObject({ clipCopied: 1, enqueuedTikTok: 0, looter2Calls: 0 });
+    expect(h.storage.copyStorageObject).toHaveBeenCalledWith("videos/creator-1/sp1.mp4", "inspiration/videos/PLATFORM_POST/v-tt.mp4");
+    expect(world.rows.find((r) => r.id === "v-tt")!.mirroredVideoKey).toBe("inspiration/videos/PLATFORM_POST/v-tt.mp4");
+    expect(t.day()).toBeUndefined(); // free: not counted against the cap
+
+    // Day 7: the clip retention sweep deletes the clip. The Facebook copy still plays.
+    clip.clipsDeletedAt = new Date(NOW + 1.5 * DAY);
+    const fbPost = await asPost(world.rows.find((r) => r.id === "v-fb")!);
+    const g = gate("org-c", "COMMUNITY");
+    const res = await playOrgPost(fbPost, { userId: "coach-1", probe: true, retry: false }, {
+      presign: async (k) => `https://s3.example/${k}?sig=1`,
+      siblings: () => findSiblingCopiesForPlayback(g, "creator-1", fbPost),
+    });
+    expect(await res.json()).toEqual({
+      state: "playable",
+      reason: "mirror",
+      url: "https://s3.example/inspiration/videos/PLATFORM_POST/v-tt.mp4?sig=1",
+      playedPostId: "v-tt",
+    });
+  });
+
+  it("at 3 days: nothing copied yet, and the seed is held at most until the copy is due", async () => {
+    published(3);
+    const t = tick();
+    expect(await t.run()).toMatchObject({ clipCopied: 0, settled: 1 });
+    expect(h.storage.copyStorageObject).not.toHaveBeenCalled();
+    expect(t.claim("v-tt")).toBe("settled");
+    expect(t.ttl.get(memberVideoWarmClaimKey("v-tt"))).toBe(MEMBER_VIDEO_WARM_COOLDOWN_SEC);
+  });
+});
+
+// ─── The worker side ────────────────────────────────────────────────────────
+
+describe("runWarmVideoMirrorJobSettled (the warm worker's body)", () => {
+  const job = {
+    videoId: "pp-1",
+    source: "PLATFORM_POST" as const,
+    pageUrl: "https://www.tiktok.com/@francis/video/1",
+    strategy: "yt-dlp" as const,
+    warm: true,
+    tier: "warm" as const,
+    memberWarmDay: "2026-11-04",
+  };
+  const COLD = { mirroredVideoKey: null, videoMirrorAttemptedAt: null };
+  function setup(state: unknown) {
+    const r = fakeRedis();
+    r.store.set(memberVideoWarmClaimKey("pp-1"), "pending");
+    r.store.set(memberVideoWarmDayKey("2026-11-04"), 1);
+    const update = vi.fn(async (_a: unknown) => ({}));
+    const other = { update: vi.fn(), findUnique: vi.fn() };
+    const base = {
+      db: { trendVideo: other, publicCreatorVideo: other, trendingFormatExampleVideo: other, platformPost: { update } } as unknown as VideoMirrorDb,
+      readDb: {
+        trendVideo: other,
+        publicCreatorVideo: other,
+        trendingFormatExampleVideo: other,
+        platformPost: { findUnique: async () => state },
+      } as unknown as VideoMirrorReadDb,
+      logger: { warn: () => {}, log: () => {} },
+    };
+    const settle = (over: object = {}, data: object = job) =>
+      runWarmVideoMirrorJobSettled(data as typeof job, { attemptsMade: 0, configuredAttempts: 1 }, { ...base, ...over }, () => r.redis, 50);
+    return { r, update, settle };
+  }
+  const claimOf = (r: ReturnType<typeof fakeRedis>) => r.store.get(memberVideoWarmClaimKey("pp-1"));
+  const dayOf = (r: ReturnType<typeof fakeRedis>) => r.store.get(memberVideoWarmDayKey("2026-11-04"));
+
+  it("skipped-budget (nothing spent): frees the claim and refunds the slot", async () => {
+    const t = setup(COLD);
+    expect(await t.settle({ checkWarmBudget: async () => ({ allowed: false }) })).toMatchObject({ status: "skipped-budget" });
+    expect(claimOf(t.r)).toBeUndefined();
+    expect(dayOf(t.r)).toBe(0);
+  });
+
+  it("skipped-stale (already mirrored by a click): frees the claim and refunds the slot", async () => {
+    const t = setup({ mirroredVideoKey: "k", videoMirrorAttemptedAt: null });
+    expect(await t.settle()).toMatchObject({ status: "skipped-stale" });
+    expect(claimOf(t.r)).toBeUndefined();
+    expect(dayOf(t.r)).toBe(0);
+  });
+
+  it("a thrown failure (calls spent): claim 'failed' so a sibling can be tried, slot kept, row untouched", async () => {
+    const t = setup(COLD);
     await expect(
-      runWarmVideoMirrorJob(warmJob, { attemptsMade: 0, configuredAttempts: 1 }, {
-        db: w.mirrorDb,
-        readDb: w.readDb,
+      t.settle({
         checkWarmBudget: async () => ({ allowed: true }),
         mirrorTikTok: async () => ({ status: "failed", reason: "fetch-failed", detail: "204" }) as const,
-        logger: quiet,
       }),
     ).rejects.toThrow(/fetch-failed/);
-    expect(w.update).not.toHaveBeenCalled();
-    expect(w.rows.get("v-tt")!.videoMirrorAttemptedAt).toBeNull();
+    expect(claimOf(t.r)).toBe("failed");
+    expect(dayOf(t.r)).toBe(1);
+    expect(t.update).not.toHaveBeenCalled();
+  });
 
-    const res = await playOrgPost(w.rows.get("v-tt")!, probe, { presign });
+  it("a job the member tick did not enqueue passes straight through: no Redis touched", async () => {
+    const t = setup({ mirroredVideoKey: "k", videoMirrorAttemptedAt: null });
+    const { memberWarmDay: _drop, ...plain } = job;
+    await t.settle({}, plain);
+    expect(claimOf(t.r)).toBe("pending");
+    expect(dayOf(t.r)).toBe(1);
+  });
+});
+
+// ─── The two seams that make the warm worth anything ────────────────────────
+
+describe("end to end over playback's real grouping", () => {
+  const warmDeps = () => ({
+    db: { ...h.prisma, trendVideo: {}, publicCreatorVideo: {}, trendingFormatExampleVideo: {} } as unknown as VideoMirrorDb,
+    readDb: { ...h.prisma, trendVideo: {}, publicCreatorVideo: {}, trendingFormatExampleVideo: {} } as unknown as VideoMirrorReadDb,
+    checkWarmBudget: async () => ({ allowed: true }),
+    logger: { warn: () => {}, log: () => {} },
+  });
+  const probe = { userId: "coach-1", probe: true, retry: false };
+  const presign = async (k: string) => `https://s3.example/${k}?sig=1`;
+
+  it("tick picks the TikTok copy -> the warm job mirrors it -> the Facebook copy plays it through the REAL sibling read", async () => {
+    community();
+    const swept: Clip = { storagePath: "videos/creator-1/sp1.mp4", clipsDeletedAt: new Date(NOW - DAY) };
+    world.rows.push(
+      row("v-tt", { postedAt: new Date(NOW - 6 * DAY), scheduledPostTarget: via("sp-1", swept) }),
+      fb("v-fb", { postedAt: new Date(NOW - 6 * DAY), viewCount: 9000, facebookCrosspostTarget: via("sp-1", swept) }),
+    );
+    const t = tick();
+    await t.run();
+    const [warm] = t.jobs();
+    expect(warm).toMatchObject({ videoId: "v-tt", source: "PLATFORM_POST", strategy: "yt-dlp" });
+
+    const key = "inspiration/videos/PLATFORM_POST/v-tt.mp4";
+    const out = await runWarmVideoMirrorJob(
+      { ...(warm as unknown as Parameters<typeof runWarmVideoMirrorJob>[0]), warm: true, tier: "warm" },
+      { attemptsMade: 0, configuredAttempts: 1 },
+      { ...warmDeps(), mirrorTikTok: async () => ({ status: "mirrored", key, bytes: 9, contentType: "video/mp4" }) as const },
+    );
+    expect(out.status).toBe("mirrored");
+
+    const fbPost = await asPost(world.rows.find((r) => r.id === "v-fb")!);
+    const g = gate("org-c", "COMMUNITY");
+    const res = await playOrgPost(fbPost, probe, { presign, siblings: () => findSiblingCopiesForPlayback(g, "creator-1", fbPost) });
+    expect(await res.json()).toEqual({ state: "playable", reason: "mirror", url: await presign(key), playedPostId: "v-tt" });
+    expect(h.queue.enqueueVideoMirror).not.toHaveBeenCalled();
+  });
+
+  it("a warm FAILURE leaves PlatformPost untouched, and the coach's click still enqueues a live mirror", async () => {
+    community();
+    world.rows.push(row("v-tt", { platformPostId: "7302000000001" }));
+    await expect(
+      runWarmVideoMirrorJob(
+        {
+          videoId: "v-tt",
+          source: "PLATFORM_POST",
+          pageUrl: "https://www.tiktok.com/@francis/video/7302000000001",
+          strategy: "yt-dlp",
+          warm: true,
+          tier: "warm",
+        },
+        { attemptsMade: 0, configuredAttempts: 1 },
+        { ...warmDeps(), mirrorTikTok: async () => ({ status: "failed", reason: "fetch-failed", detail: "204" }) as const },
+      ),
+    ).rejects.toThrow(/fetch-failed/);
+    expect(world.rows[0].videoMirrorAttemptedAt).toBeNull();
+    expect(world.rows[0].mirroredVideoKey).toBeNull();
+
+    const res = await playOrgPost(await asPost(world.rows[0]), probe, { presign });
     expect(await res.json()).toEqual({ state: "preparing", reason: "tiktok-mirror-pending" });
-    expect(queue.enqueueVideoMirror).toHaveBeenCalledWith(
+    expect(h.queue.enqueueVideoMirror).toHaveBeenCalledWith(
       expect.objectContaining({ videoId: "v-tt", source: "PLATFORM_POST", strategy: "yt-dlp" }),
     );
   });
 });
 
-describe("a warmed TikTok copy plays for its Facebook sibling", () => {
-  it("selector picks the TikTok copy -> warm job mirrors it -> the Facebook copy plays that mirror, free", async () => {
-    const w = world();
-    // The selector, over the same two copies (one Ripple post, sp-1): TikTok is the pick.
-    const [pick] = pickMemberVideoWarms(
-      [
-        mrow("v-tt", { platformPostId: "7302000000001", ...viaPost("sp-1") }),
-        fb("v-fb", { facebookCrosspostTarget: { scheduledPostId: "sp-1", scheduledPost: { video: null } }, viewCount: 9000 }),
-      ],
-      NOW,
-    );
-    expect(pick).toMatchObject({ kind: "tiktok", pageUrl: warmJob.pageUrl });
+// ─── The cron and the worker wiring ─────────────────────────────────────────
 
-    const key = "inspiration/videos/PLATFORM_POST/v-tt.mp4";
-    const out = await runWarmVideoMirrorJob(warmJob, { attemptsMade: 0, configuredAttempts: 1 }, {
-      db: w.mirrorDb,
-      readDb: w.readDb,
-      checkWarmBudget: async () => ({ allowed: true }),
-      mirrorTikTok: async () => ({ status: "mirrored", key, bytes: 9, contentType: "video/mp4" }) as const,
-      logger: quiet,
-    });
-    expect(out.status).toBe("mirrored");
-    expect(w.rows.get("v-tt")!.mirroredVideoKey).toBe(key);
-
-    // The coach opens the FACEBOOK copy (no bytes path of its own).
-    queue.enqueueVideoMirror.mockClear();
-    const res = await playOrgPost(w.rows.get("v-fb")!, probe, {
-      presign,
-      siblings: async () => ({ openedClip: "clip-0", copies: [{ post: w.rows.get("v-tt")!, clip: "clip-1" }] }),
-    });
-    expect(await res.json()).toEqual({ state: "playable", reason: "mirror", url: await presign(key), playedPostId: "v-tt" });
-    expect(queue.enqueueVideoMirror).not.toHaveBeenCalled();
-  });
-});
-
-// ─── The cron ───────────────────────────────────────────────────────────────
-
-describe("member-video-warm cron", () => {
-  const src = readFileSync("worker/index.ts", "utf8");
-
+describe("member-video-warm cron and worker wiring", () => {
   it("is registered every 15 minutes on scrape (the warm pool's role) under its own cron lock", () => {
+    const src = readFileSync("worker/index.ts", "utf8");
     expect(src).toMatch(
       /if \(roles\.has\("scrape"\)\) cron\.schedule\("\*\/15 \* \* \* \*", \(\) => \{\s*void safeWithCronLock\("member-video-warm", 14 \* 60 \* 1000, async \(\) => \{\s*console\.log\("\[member-video-warm\]", await runMemberVideoWarmTick\(\)\);\s*\}\);\s*\}, \{ name: "member-video-warm" \}\);/,
     );
     expect(src.match(/name: "member-video-warm"/g)).toHaveLength(1);
     expect(CRON_REGISTRY["member-video-warm"]).toEqual({ schedule: "*/15 * * * *", role: "scrape", maxGapMs: 2_700_000 });
     expect(ROLE_QUEUES.scrape).toContain("inspiration-video-mirror-warm");
+  });
+
+  it("the warm worker runs every warm job through the settling wrapper", () => {
+    const src = readFileSync("worker/video-mirror.ts", "utf8");
+    expect(src.slice(src.indexOf("const videoMirrorWarmWorker"))).toMatch(/return runWarmVideoMirrorJobSettled\(\s*job\.data,/);
+    expect(src).not.toMatch(/\brunWarmVideoMirrorJob\(/);
   });
 });

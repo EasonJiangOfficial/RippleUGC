@@ -799,6 +799,14 @@ export interface VideoMirrorJobData {
    */
   readonly warm?: boolean;
   /**
+   * Set only by the member-video warm cron: the UTC day (`YYYY-MM-DD`) whose
+   * cap slot this job holds. The warm worker uses it to give the slot (and the
+   * post's claim) back when the job spends nothing, and to mark the claim
+   * "failed" when it does (lib/inspiration/member-video-warm.ts
+   * #runWarmVideoMirrorJobSettled).
+   */
+  readonly memberWarmDay?: string;
+  /**
    * Direct CDN URL (Instagram). Present iff strategy is "direct-fetch".
    *
    * The URL the route JUST resolved and verified as alive. Passed in

@@ -75,10 +75,10 @@ import {
 import { prisma } from "@/lib/prisma";
 import {
   runVideoMirrorJob,
-  runWarmVideoMirrorJob,
   type VideoMirrorDb,
   type VideoMirrorReadDb,
 } from "@/lib/inspiration/video-mirror";
+import { runWarmVideoMirrorJobSettled } from "@/lib/inspiration/member-video-warm";
 import { getWorkerConnection as getRedisConnection, getQueuePrefix } from "@/lib/redis-connection";
 import {
   withWorkerAlerts,
@@ -212,7 +212,10 @@ const videoMirrorWarmWorker = new Worker<VideoMirrorJobData>(
     console.log(
       `[video-mirror-warm] starting job=${job.id} ${source}/${videoId} (${strategy})`,
     );
-    return runWarmVideoMirrorJob(
+    // The settling wrapper passes every non-member job straight through; a
+    // member-video job also gives back its claim and cap slot when it spends
+    // nothing (lib/inspiration/member-video-warm.ts).
+    return runWarmVideoMirrorJobSettled(
       job.data,
       { attemptsMade: job.attemptsMade, configuredAttempts: job.opts.attempts },
       { db: mirrorDb, readDb: mirrorReadDb },
