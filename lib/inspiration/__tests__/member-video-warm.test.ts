@@ -75,6 +75,8 @@ const h = vi.hoisted(() => {
     for (const [k, v] of Object.entries(w)) {
       if (k === "connectedAccount") {
         if (!accountMatches(r.account, v as Record<string, unknown>)) return false;
+      } else if (k === "id" && v && typeof v === "object" && "gt" in (v as object)) {
+        if (!(r.id > (v as { gt: string }).gt)) return false;
       } else if (k === "id" || k === "platform" || k === "mediaType") {
         if (!inList(v, r[k])) return false;
       } else if (k === "OR") {
@@ -84,7 +86,11 @@ const h = vi.hoisted(() => {
       } else if (k === "permalinkUrl") {
         if (!r.permalinkUrl?.includes((v as { contains: string }).contains)) return false;
       } else if (k === "postedAt") {
-        if (r.postedAt.getTime() < (v as { gte: Date }).gte.getTime()) return false;
+        if (v instanceof Date) {
+          if (r.postedAt.getTime() !== v.getTime()) return false;
+        } else if ("lt" in (v as object)) {
+          if (!(r.postedAt.getTime() < (v as { lt: Date }).lt.getTime())) return false;
+        } else if (r.postedAt.getTime() < (v as { gte: Date }).gte.getTime()) return false;
       } else if (k === "mirroredVideoKey" || k === "markedIrrelevantAt") {
         if (v === null ? r[k] !== null : r[k] === null) return false; // null, or { not: null }
       } else if (k === "unifiedVideoLink") {
@@ -179,6 +185,9 @@ vi.mock("@/lib/rate-limit", () => ({
 
 import {
   MARK_FAILED_IF_TOKEN,
+  MARK_FAILED_SEED_SETTLED,
+  memberVideoWarmClipFailedKey,
+  memberVideoWarmFailedTtlSec,
   MAX_LOOTER2_PER_TICK,
   MEMBER_VIDEO_WARM_COOLDOWN_SEC,
   MEMBER_VIDEO_WARM_FAILED_TTL_SEC,
@@ -302,6 +311,13 @@ function fakeRedis(now: () => number = () => NOW) {
     },
     async eval(script, _n, key, token, seconds) {
       await check();
+      if (script === MARK_FAILED_SEED_SETTLED) {
+        const v = store.get(String(key));
+        const at = expiresAt.get(String(key));
+        if (!(v === "failed" || (typeof v === "string" && v.startsWith("settled:"))) || !at || at <= now()) return 0;
+        store.set(String(key), `settled:${String(token)}`); // ARGV[1] is the re-check ms; the TTL is kept
+        return 1;
+      }
       if (script !== MARK_FAILED_IF_TOKEN) throw new Error("unexpected script");
       const acted = store.get(String(key)) === token ? 1 : 0;
       if (acted) {
@@ -334,7 +350,12 @@ function fakeRedis(now: () => number = () => NOW) {
       };
     },
   };
-  return { redis, store, ttl, mode, evals };
+  /** Seed a key the way the code would (value + TTL). */
+  const put = (key: string, value: string, seconds: number) => {
+    store.set(key, value);
+    expire(key, seconds);
+  };
+  return { redis, store, ttl, mode, evals, put };
 }
 
 const FRESH = "https://scontent.cdninstagram.com/v/t50/fresh.mp4?oh=1";
@@ -428,12 +449,13 @@ describe("decideVideo (pure)", () => {
   });
 
   it("Facebook-only and YouTube-only videos with no live clip have nothing to warm: settle", () => {
-    expect(decide([lens("c", [fb("a")])])).toEqual({ kind: "settle" });
-    expect(decide([lens("c", [yt("b"), fb("b2")])])).toEqual({ kind: "settle" });
+    expect(decide([lens("c", [fb("a")])])).toEqual({ kind: "settle", lasting: false });
+    expect(decide([lens("c", [yt("b"), fb("b2")])])).toEqual({ kind: "settle", lasting: false });
   });
 
   it("any mirrored copy in the lens settles the video", () => {
-    expect(decide([lens("c", [row("v-tt"), ig("v-ig", { mirroredVideoKey: "k" })])])).toEqual({ kind: "settle" });
+    // A mirror is never deleted: the hold lasts the whole window.
+    expect(decide([lens("c", [row("v-tt"), ig("v-ig", { mirroredVideoKey: "k" })])])).toEqual({ kind: "settle", lasting: true });
   });
 
   it("skips only when EVERY lens is satisfied, and prefers the copy the most needing lenses see", () => {
@@ -449,15 +471,16 @@ describe("decideVideo (pure)", () => {
   it("one candidate per clip: a rail duplicate of a failed copy is the same post, not a new try", () => {
     expect(decide([lens("c", [row("tt-rep"), row("tt-dup")], ["clip-0", "clip-0"])], new Map([["tt-rep", "failed"]]))).toEqual({
       kind: "settle",
+      lasting: false,
     });
   });
 
-  it("a live Ripple clip, on any platform's copy, is a clip copy; a copy whose clip copy failed sits out", () => {
+  it("a live Ripple clip, on any platform's copy, is a clip copy, even when that copy's PAID warm failed", () => {
     const clip = { storagePath: "videos/c1/sp1.mp4", clipsDeletedAt: null };
     const f = fb("v-fb", { facebookCrosspostTarget: via("sp-1", clip) });
     const y = yt("v-yt", { scheduledPostTarget: via("sp-1", clip) });
     expect(decide([lens("c", [f, y])])).toMatchObject({ kind: "clip", post: { id: "v-fb" }, clipPath: "videos/c1/sp1.mp4" });
-    expect(decide([lens("c", [f, y])], new Map([["v-fb", "failed"]]))).toMatchObject({ kind: "clip", post: { id: "v-yt" } });
+    expect(decide([lens("c", [f, y])], new Map([["v-fb", "failed"]]))).toMatchObject({ kind: "clip", post: { id: "v-fb" } });
     // A swept clip is no longer bytes: the video is warmed the paid way.
     const swept = [lens("c", [row("v-tt", { scheduledPostTarget: via("sp-1", { ...clip, clipsDeletedAt: new Date(NOW - HOUR) }) })])];
     expect(decide(swept)).toMatchObject({ kind: "tiktok" });
@@ -672,7 +695,7 @@ describe("the warm pool and the claim", () => {
       row("solo-tt", { postedAt: new Date(NOW - HOUR) }),
     );
     const t = tick({ tiktokBudgetOk: async () => false });
-    expect(await t.run()).toMatchObject({ enqueuedInstagram: 1, enqueuedTikTok: 0, deferredBudget: 1 });
+    expect(await t.run()).toMatchObject({ enqueuedInstagram: 1, enqueuedTikTok: 0, deferredBudget: 2 });
     expect(t.ids()).toEqual(["v-ig"]);
     expect(t.claim("solo-tt")).toBeUndefined();
     expect(t.day()).toBe(1);
@@ -810,16 +833,24 @@ describe("a Ripple-published video gets a mirror before the clip sweep deletes i
     expect(byId("only-fb").mirroredVideoKey).toBe("inspiration/videos/PLATFORM_POST/only-fb.mp4");
   });
 
-  it("a clip copy that FAILS sits out 24h instead of being retried (and eating the copy budget) every tick", async () => {
+  it("a clip copy that FAILS holds the CLIP for 24h: no copy of the same video retries it (and eats the copy budget)", async () => {
     published(5.5);
     h.storage.copyStorageObject.mockRejectedValue(new Error("NoSuchKey"));
     const t = tick();
     expect(await t.run()).toMatchObject({ clipCopyFailed: 1, clipCopied: 0 });
-    expect(t.claim("v-tt")).toBe("failed");
-    expect(t.ttl.get(memberVideoWarmClaimKey("v-tt"))).toBe(MEMBER_VIDEO_WARM_COOLDOWN_SEC);
+    const held = memberVideoWarmClipFailedKey("videos/creator-1/sp1.mp4");
+    expect(t.store.get(held)).toBe(String(NOW + 24 * HOUR)); // the hold's end time
+    expect(t.ttl.get(held)).toBe(MEMBER_VIDEO_WARM_COOLDOWN_SEC);
+    expect(t.claim("v-tt")).toBeUndefined(); // the owner itself is not marked: a paid warm stays possible
     h.storage.copyStorageObject.mockClear();
-    await t.run();
-    expect(h.storage.copyStorageObject).not.toHaveBeenCalledWith("videos/creator-1/sp1.mp4", "inspiration/videos/PLATFORM_POST/v-tt.mp4");
+    for (const later of [15 * 60 * 1000, 2 * HOUR, 23 * HOUR]) {
+      t.clock.now = NOW + later;
+      await t.run();
+    }
+    expect(h.storage.copyStorageObject).not.toHaveBeenCalled();
+    t.clock.now = NOW + 24 * HOUR + 60_000;
+    h.storage.copyStorageObject.mockResolvedValue(undefined);
+    expect(await t.run()).toMatchObject({ clipCopied: 1 });
   });
 });
 
@@ -883,7 +914,7 @@ describe("the budget gates fail closed", () => {
       row("solo-tt", { postedAt: new Date(NOW - HOUR) }),
     );
     const t = tick({ redisTimeoutMs: 20, tiktokBudgetOk: () => new Promise<boolean>(() => {}) });
-    expect(await t.run()).toMatchObject({ enqueuedInstagram: 1, enqueuedTikTok: 0, deferredBudget: 1, redisDown: false });
+    expect(await t.run()).toMatchObject({ enqueuedInstagram: 1, enqueuedTikTok: 0, deferredBudget: 2, redisDown: false });
     expect(t.ids()).toEqual(["v-ig"]);
   });
 
@@ -893,6 +924,15 @@ describe("the budget gates fail closed", () => {
     const t = tick({ instagramBudgetOk: async () => Promise.reject(new Error("redis down")) });
     expect(await t.run()).toMatchObject({ enqueuedTikTok: 1, enqueuedInstagram: 0, deferredBudget: 1, looter2Calls: 0 });
     expect(t.scrapeInstagram).not.toHaveBeenCalled();
+  });
+
+  it("F3: a refused tier spends NO group reads, so 125 deferred Instagram seeds cannot starve an older TikTok seed", async () => {
+    community();
+    for (let i = 0; i < 125; i++) world.rows.push(ig(`ig-${i}`, { postedAt: new Date(NOW - (i + 1) * 60_000) }));
+    world.rows.push(row("tt-old", { postedAt: new Date(NOW - 3 * DAY) }));
+    const t = tick({ instagramBudgetOk: async () => false });
+    expect(await t.run()).toMatchObject({ enqueuedTikTok: 1, deferredBudget: 125, groupReads: 1, deferredReadCap: 0 });
+    expect(t.ids()).toEqual(["tt-old"]);
   });
 
   it("a HUNG Instagram scrape (its budget read stuck on Redis) is timed out and counts as refused", async () => {
@@ -945,54 +985,84 @@ describe("MEMBER_VIDEO_WARM_BACKFILL_DAYS (owner 2026-11-05: raise the cap)", ()
     expect(await seedIds(60)).toEqual(["fb-new", "tt-20", "ig-30"]);
   });
 
-  describe("the pre-filter (an optimization only: it drops a copy only when every lens would settle it)", () => {
-    function pair(over: { mirror?: Partial<Row>; seed?: Partial<Row> } = {}) {
-      world.rows.push(
-        row("m-tt", { postedAt: new Date(NOW - 21 * DAY), mirroredVideoKey: "inspiration/videos/PLATFORM_POST/m-tt.mp4", ...uv("uv-1"), ...over.mirror }),
-        ig("s-ig", { postedAt: new Date(NOW - 20 * DAY), ...uv("uv-1"), ...over.seed }),
-      );
-    }
+  it("F7: a huge value is clamped to 3650 days and never makes an Invalid Date", async () => {
+    expect(memberVideoWarmBackfillDays("1e9")).toBe(3650);
+    expect(memberVideoWarmBackfillDays("99999")).toBe(3650);
+    await expect(loadMemberVideoSeeds(new Date(NOW), { backfillDays: 1e9 })).resolves.toEqual([]);
+    community();
+    world.rows.push(row("tt-1"));
+    const t = tick({ backfillDays: 1e9 });
+    expect(await t.run()).toMatchObject({ enqueuedTikTok: 1 });
+  });
 
-    it("drops a copy whose group has a mirrored copy on an unattached, or brand-less deal, live account", async () => {
-      pair();
-      expect(await seedIds(60)).toEqual([]);
-      world.rows = [];
-      pair({ mirror: { account: acct({ campaign: { brandId: null } }) } });
-      expect(await seedIds(60)).toEqual([]);
-    });
-
-    it("KEEPS the copy when the mirror is not visible to every lens: another brand's deal, disconnected, marked irrelevant", async () => {
-      for (const mirror of [
-        { account: acct({ campaign: { brandId: "org-other" } }) },
-        { account: acct({ disconnectedAt: new Date(NOW - DAY) }) },
-        { markedIrrelevantAt: new Date(NOW - DAY) },
-      ] as Partial<Row>[]) {
-        world.rows = [];
-        pair({ mirror });
-        expect(await seedIds(60)).toEqual(["s-ig"]);
-      }
-    });
-
-    it("...and the full grouping does warm that kept copy for the brand that cannot see the mirror", async () => {
-      brand("creator-1", "org-b");
-      pair({ mirror: { account: acct({ campaign: { brandId: "org-other" } }) } });
-      const t = tick({ loadSeeds: (now) => loadMemberVideoSeeds(now, { backfillDays: 60 }) });
-      await t.run();
-      expect(t.ids()).toEqual(["s-ig"]);
-    });
-
-    it("whatever it drops, the full grouping would only have settled", async () => {
-      community();
-      brand("creator-1", "org-b");
-      pair({ seed: { postedAt: new Date(NOW - 2 * DAY) }, mirror: { postedAt: new Date(NOW - 3 * DAY) } });
-      expect(await seedIds(60)).toEqual([]); // dropped by the pre-filter
-      // The same seed WITHOUT the pre-filter (backfill off, in the 7-day window): every lens settles it.
-      const t = tick({ loadSeeds: (now) => loadMemberVideoSeeds(now, { backfillDays: 0 }) });
-      expect(await t.run()).toMatchObject({ settled: 1, enqueuedTikTok: 0, enqueuedInstagram: 0 });
+  it("pages on by keyset (postedAt desc, id asc); a later page adds only the keyset condition", async () => {
+    world.rows.push(
+      row("a", { postedAt: new Date(NOW - 2 * DAY) }),
+      row("b", { postedAt: new Date(NOW - 2 * DAY) }),
+      row("c", { postedAt: new Date(NOW - 20 * DAY) }),
+    );
+    const first = await loadMemberVideoSeeds(new Date(NOW), { backfillDays: 60, take: 2 });
+    expect(first.map((p) => p.id)).toEqual(["a", "b"]);
+    const last = first[first.length - 1];
+    h.prisma.platformPost.findMany.mockClear();
+    const next = await loadMemberVideoSeeds(new Date(NOW), { backfillDays: 60, take: 2, after: { postedAt: last.postedAt, id: last.id } });
+    expect(next.map((p) => p.id)).toEqual(["c"]);
+    expect(h.prisma.platformPost.findMany.mock.calls[0][0].where.AND[1]).toEqual({
+      OR: [{ postedAt: { lt: last.postedAt } }, { postedAt: last.postedAt, id: { gt: "b" } }],
     });
   });
 
-  it("a large backlog DRAINS: with a small seed window, each tick reaches the next-older video until the oldest", async () => {
+  it("F2: rows that can never be warmed cannot hide the oldest video: the read pages past settled seeds", async () => {
+    community();
+    for (let i = 0; i < 6; i++) world.rows.push(fb(`dead-${i}`, { postedAt: new Date(NOW - (i + 1) * HOUR) }));
+    world.rows.push(row("oldest-tt", { postedAt: new Date(NOW - 40 * DAY) }));
+    const t = tick({ backfillDays: 60, seedPageSize: 2 });
+    for (let i = 0; i < 6; i++) t.put(memberVideoWarmClaimKey(`dead-${i}`), "settled", MEMBER_VIDEO_WARM_COOLDOWN_SEC);
+    expect(await t.run()).toMatchObject({ enqueuedTikTok: 1, cooldown: 6, groupReads: 1 });
+    expect(t.ids()).toEqual(["oldest-tt"]);
+  });
+
+  it("F2: the paging is bounded per tick (maxSeedPages pages, then the tick stops reading)", async () => {
+    community();
+    for (let i = 0; i < 10; i++) world.rows.push(fb(`dead-${i}`, { postedAt: new Date(NOW - (i + 1) * HOUR) }));
+    const pages = vi.fn((now: Date, page: { take: number; after?: { postedAt: Date; id: string } }) =>
+      loadMemberVideoSeeds(now, { backfillDays: 60, ...page }),
+    );
+    const t = tick({ loadSeeds: pages, seedPageSize: 2, maxSeedPages: 3 });
+    for (let i = 0; i < 10; i++) t.put(memberVideoWarmClaimKey(`dead-${i}`), "settled", MEMBER_VIDEO_WARM_COOLDOWN_SEC);
+    await t.run();
+    expect(pages).toHaveBeenCalledTimes(3);
+  });
+
+  it("a video every lens already plays from a mirror is settled for the whole window (its copies cost one read per window)", async () => {
+    community();
+    world.rows.push(
+      row("m-tt", { postedAt: new Date(NOW - 21 * DAY), mirroredVideoKey: "inspiration/videos/PLATFORM_POST/m-tt.mp4", ...uv("uv-1") }),
+      ig("s-ig", { postedAt: new Date(NOW - 20 * DAY), ...uv("uv-1") }),
+    );
+    const t = tick({ backfillDays: 60 });
+    expect(await t.run()).toMatchObject({ settled: 1, enqueuedInstagram: 0 });
+    expect(t.claim("s-ig")).toBe("settled");
+    expect(t.ttl.get(memberVideoWarmClaimKey("s-ig"))).toBe(60 * DAY / 1000);
+  });
+
+  it("F8: no SQL shortcut trusts a UnifiedVideo link: another user's mirror in the same group never hides a seed", async () => {
+    community();
+    world.rows.push(
+      row("other-tt", {
+        postedAt: new Date(NOW - 21 * DAY),
+        mirroredVideoKey: "inspiration/videos/PLATFORM_POST/other-tt.mp4",
+        account: acct({ userId: "creator-2", username: "someone" }),
+        ...uv("uv-x"),
+      }),
+      ig("mine-ig", { postedAt: new Date(NOW - 20 * DAY), ...uv("uv-x") }),
+    );
+    const t = tick({ backfillDays: 60 });
+    await t.run();
+    expect(t.ids()).toEqual(["mine-ig"]);
+  });
+
+  it("a large backlog DRAINS in one tick: every video, oldest included, is reached through the pages", async () => {
     community();
     for (const age of [10, 20, 30, 40]) {
       world.rows.push(
@@ -1000,33 +1070,78 @@ describe("MEMBER_VIDEO_WARM_BACKFILL_DAYS (owner 2026-11-05: raise the cap)", ()
         ig(`v${age}-ig`, { postedAt: new Date(NOW - age * DAY - 60_000), ...uv(`uv-${age}`) }),
       );
     }
-    // The warm "succeeds" at once: the TikTok copy is mirrored.
-    const t = tick({ loadSeeds: (now) => loadMemberVideoSeeds(now, { backfillDays: 60, take: 2 }) });
-    t.enqueueWarm.mockImplementation(async (job: Job) => {
-      byId(String(job.videoId)).mirroredVideoKey = `inspiration/videos/PLATFORM_POST/${String(job.videoId)}.mp4`;
-      return true;
-    });
-    for (let i = 0; i < 4; i++) await t.run();
+    const t = tick({ backfillDays: 60, seedPageSize: 2 });
+    await t.run();
     expect(t.ids()).toEqual(["v10-tt", "v20-tt", "v30-tt", "v40-tt"]);
   });
 
-  it("a FAILED seed with nothing left to try is settled with its remaining TTL, and is not re-read every tick", async () => {
+  it("F1: with the backfill on, a failed mark lasts the backfill window, so a dead copy is paid for ONCE", async () => {
+    expect(memberVideoWarmFailedTtlSec(0)).toBe(MEMBER_VIDEO_WARM_FAILED_TTL_SEC);
+    expect(memberVideoWarmFailedTtlSec(3)).toBe(MEMBER_VIDEO_WARM_FAILED_TTL_SEC);
+    expect(memberVideoWarmFailedTtlSec(60)).toBe(60 * DAY / 1000);
+    vi.stubEnv("MEMBER_VIDEO_WARM_BACKFILL_DAYS", "60");
+    try {
+      community();
+      world.rows.push(row("old-tt", { postedAt: new Date(NOW - 30 * DAY) }));
+      const t = tick({ backfillDays: 60 });
+      await t.run();
+      expect(t.ids()).toEqual(["old-tt"]);
+      // The warm worker fails the job: its claim turns "failed" for the backfill window (env-driven).
+      const job = t.jobs()[0] as unknown as Parameters<typeof runWarmVideoMirrorJobSettled>[0];
+      const deps = {
+        db: { ...h.prisma, trendVideo: {}, publicCreatorVideo: {}, trendingFormatExampleVideo: {} } as unknown as VideoMirrorDb,
+        readDb: { ...h.prisma, trendVideo: {}, publicCreatorVideo: {}, trendingFormatExampleVideo: {} } as unknown as VideoMirrorReadDb,
+        checkWarmBudget: async () => ({ allowed: true }),
+        mirrorTikTok: async () => ({ status: "failed", reason: "fetch-failed", detail: "204" }) as const,
+        logger: { warn: () => {}, log: () => {} },
+      };
+      await expect(
+        runWarmVideoMirrorJobSettled({ ...job, warm: true, tier: "warm" }, { attemptsMade: 0, configuredAttempts: 1 }, deps, () => t.redis, 50),
+      ).rejects.toThrow();
+      expect(t.ttl.get(memberVideoWarmClaimKey("old-tt"))).toBe(60 * DAY / 1000);
+      // Past the old 7-day mark, with the seed still inside the 60-day window: never paid again.
+      for (const later of [8 * DAY, 20 * DAY, 29 * DAY]) {
+        t.clock.now = NOW + later;
+        await t.run();
+      }
+      expect(t.ids()).toEqual(["old-tt"]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("a FAILED seed with nothing left to try is held off re-reading, while its key keeps the failed TTL", async () => {
     community();
     world.rows.push(
       row("v-tt", { postedAt: new Date(NOW - HOUR + 60_000), scheduledPostTarget: via("sp-1") }),
       ig("v-ig", { scheduledPostTarget: via("sp-1") }),
     );
     const t = tick();
-    t.store.set(memberVideoWarmClaimKey("v-tt"), "failed");
-    t.ttl.set(memberVideoWarmClaimKey("v-tt"), MEMBER_VIDEO_WARM_FAILED_TTL_SEC);
-    t.store.set(memberVideoWarmClaimKey("v-ig"), "failed");
-    t.ttl.set(memberVideoWarmClaimKey("v-ig"), 3 * DAY / 1000);
+    t.put(memberVideoWarmClaimKey("v-tt"), "failed", MEMBER_VIDEO_WARM_FAILED_TTL_SEC);
+    t.put(memberVideoWarmClaimKey("v-ig"), "failed", (3 * DAY) / 1000);
     expect(await t.run()).toMatchObject({ settled: 1, enqueuedTikTok: 0, enqueuedInstagram: 0 });
-    expect(t.claim("v-tt")).toBe("settled");
-    expect(t.ttl.get(memberVideoWarmClaimKey("v-tt"))).toBe(MEMBER_VIDEO_WARM_FAILED_TTL_SEC); // the remaining TTL, kept
+    expect(t.claim("v-tt")).toBe(`settled:${NOW + MEMBER_VIDEO_WARM_COOLDOWN_SEC * 1000}`);
+    expect(t.ttl.get(memberVideoWarmClaimKey("v-tt"))).toBe(MEMBER_VIDEO_WARM_FAILED_TTL_SEC); // the failed TTL, kept
     expect(await t.run()).toMatchObject({ settled: 1, groupReads: 1 }); // v-ig, whose read v-tt covered last tick
-    expect(t.ttl.get(memberVideoWarmClaimKey("v-ig"))).toBe(3 * DAY / 1000);
     expect(await t.run()).toMatchObject({ groupReads: 0, cooldown: 2 }); // neither is re-read again
+    t.clock.now = NOW + MEMBER_VIDEO_WARM_COOLDOWN_SEC * 1000 + 60_000; // past the re-check time: read again, still never paid
+    expect(await t.run()).toMatchObject({ groupReads: 1, enqueuedTikTok: 0, enqueuedInstagram: 0 });
+  });
+
+  it("F4: a FAILED seed whose clip copy is not due yet is re-read when it IS due, and the clip is copied", async () => {
+    community();
+    const clip: Clip = { storagePath: "videos/creator-1/sp1.mp4", clipsDeletedAt: null };
+    const publishedAt = new Date(NOW - 4.5 * DAY); // due in 12h: a shorter hold than the 7-day failed mark
+    world.rows.push(row("v-tt", { postedAt: new Date(NOW - 4.5 * DAY), scheduledPostTarget: via("sp-1", clip, publishedAt) }));
+    const t = tick();
+    t.put(memberVideoWarmClaimKey("v-tt"), "failed", MEMBER_VIDEO_WARM_FAILED_TTL_SEC);
+    expect(await t.run()).toMatchObject({ settled: 1, clipCopied: 0 });
+    const dueAt = publishedAt.getTime() + 5 * DAY;
+    expect(t.claim("v-tt")).toBe(`settled:${dueAt}`); // the shorter hold, honoured
+    expect(t.ttl.get(memberVideoWarmClaimKey("v-tt"))).toBe(MEMBER_VIDEO_WARM_FAILED_TTL_SEC);
+    t.clock.now = dueAt + 60_000;
+    expect(await t.run()).toMatchObject({ clipCopied: 1 });
+    expect(byId("v-tt").mirroredVideoKey).toBe("inspiration/videos/PLATFORM_POST/v-tt.mp4");
   });
 });
 
