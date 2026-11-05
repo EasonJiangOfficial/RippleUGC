@@ -167,6 +167,8 @@ describe("coverage invariant — every worker/ BullMQ queue is owned exactly onc
     "popular-creator-daily-sync",
     "inspiration-ask",
     "format-discover",
+    // public-handle-first-scrape.ts — a tracking-only account's first scrape.
+    "public-handle-first-scrape",
     "email-outbox",
     // lesson-transcode.ts — server-side re-encode of course lesson videos to a
     // web rendition (1080p/30fps/H.264/+faststart). Housekeeping, not scrape:
@@ -210,8 +212,10 @@ describe("coverage invariant — every worker/ BullMQ queue is owned exactly onc
   // the boosted handoff Sheet's `cover_url` needs a real image, and a boosted
   // post never reaches the publish worker where the crop render already runs.
   // 24 → 25: bounded delayed retries for failed PFM account feeds only.
-  it("index.ts registers exactly 25 queues across ROLE_QUEUES", () => {
-    expect(flatRoleQueues.length).toBe(25);
+  // 25 → 26 (2026-11-05): "public-handle-first-scrape", registered by
+  // worker/public-handle-first-scrape.ts on enrich.
+  it("index.ts registers exactly 26 queues across ROLE_QUEUES", () => {
+    expect(flatRoleQueues.length).toBe(26);
   });
 
   it("every known queue is owned by exactly one place (no orphan)", () => {

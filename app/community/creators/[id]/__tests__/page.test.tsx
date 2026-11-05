@@ -243,6 +243,66 @@ describe("CommunityCreatorDetailPage — a deal edit", () => {
   });
 });
 
+// 2026-11-05 (owner: "allow me to refresh the accounts and videos of each
+// student ... As if I were logged in as Eason and refreshed my own"): a
+// successful Refresh refetches every block that shows videos or numbers.
+describe("CommunityCreatorDetailPage — Refresh", () => {
+  function installRefreshFetch(status: number) {
+    const calls: { url: string; method: string }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        calls.push({ url, method });
+        if (method === "GET" && url === DETAIL_URL) return new Response(JSON.stringify(detailPayload()));
+        if (url.startsWith("/api/org/member-statuses")) return new Response(JSON.stringify({ statuses: [] }));
+        if (url === `/api/org/members/${CREATOR_ID}/refresh?orgKind=community`) {
+          if (method === "GET") return new Response(JSON.stringify({ remainingToday: 3, lastRefreshedAt: null }));
+          return status === 200
+            ? new Response(JSON.stringify({ synced: 4, accounts: 1, refreshedAt: new Date().toISOString(), remainingToday: 2 }))
+            : new Response(JSON.stringify({ error: "Limit reached", retryAfterSec: 600, remainingToday: 0 }), { status });
+        }
+        return new Response("{}", { status: 500 });
+      }),
+    );
+    return calls;
+  }
+
+  it("success refetches the payload, hands the Videos card a new fetcher and remounts the calendar", async () => {
+    const calls = installRefreshFetch(200);
+    renderPage();
+    const button = await screen.findByRole("button", { name: "Refresh" });
+    const firstFetcher = state.props.videos!.fetchVideos;
+    expect(state.calendarMounts).toBe(1);
+    fireEvent.click(button);
+    await waitFor(() => expect(calls.filter((c) => c.method === "GET" && c.url === DETAIL_URL)).toHaveLength(2));
+    await waitFor(() => expect(state.calendarMounts).toBe(2));
+    expect(state.props.videos!.fetchVideos).not.toBe(firstFetcher);
+    expect(state.toast.success).toHaveBeenCalledWith("Updated 4 videos across 1 account");
+  });
+
+  it("a 429 refetches nothing", async () => {
+    const calls = installRefreshFetch(429);
+    renderPage();
+    const button = await screen.findByRole("button", { name: "Refresh" });
+    const firstFetcher = state.props.videos!.fetchVideos;
+    fireEvent.click(button);
+    await waitFor(() => expect(state.toast.warning).toHaveBeenCalledWith("Limit reached. Try again in 10 minutes."));
+    expect(calls.filter((c) => c.method === "GET" && c.url === DETAIL_URL)).toHaveLength(1);
+    expect(state.calendarMounts).toBe(1);
+    expect(state.props.videos!.fetchVideos).toBe(firstFetcher);
+  });
+
+  it("View-as: no Refresh", async () => {
+    state.impersonation.readOnly = true;
+    installRefreshFetch(200);
+    renderPage();
+    await screen.findByTestId("member-ops");
+    expect(screen.queryByTestId("refresh-student")).toBeNull();
+  });
+});
+
 describe("CommunityCreatorDetailPage — composition", () => {
   it("renders identity, Videos, calendar, the notes row and the ops tabs, in that order", async () => {
     installFetch();

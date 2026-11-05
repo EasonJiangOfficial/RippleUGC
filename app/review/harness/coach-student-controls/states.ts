@@ -23,5 +23,10 @@ export const HARNESS_STATES = [
   "handle-warning",
   "archived",
   "readonly",
+  "refresh-idle",
+  "refresh-running",
+  "refresh-success",
+  "refresh-limited",
+  "refresh-error",
 ] as const;
 export type HarnessState = (typeof HARNESS_STATES)[number];

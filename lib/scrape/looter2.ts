@@ -658,7 +658,12 @@ export async function resolveInstagramUserId(
  * post either way.
  */
 export type Looter2PostFetchOutcome =
-  | { kind: "ok"; payload: Record<string, unknown> }
+  | {
+      kind: "ok";
+      payload: Record<string, unknown>;
+      /** The post author's handle (`owner.username`), null when absent. */
+      ownerUsername?: string | null;
+    }
   | { kind: "confirmed-gone"; detail: string }
   | { kind: "indeterminate"; detail: string };
 
@@ -847,7 +852,14 @@ export async function classifyLooter2PostFetch(
     return { kind: "indeterminate", detail: `payload-error:${bodyErr}` };
   }
 
-  return { kind: "ok", payload };
+  return { kind: "ok", payload, ownerUsername: looter2OwnerUsername(payload) };
+}
+
+/** `owner.username` from a /post payload, trimmed; null when absent or blank. */
+export function looter2OwnerUsername(payload: Record<string, unknown>): string | null {
+  const owner = payload.owner as { username?: unknown } | null | undefined;
+  const username = typeof owner?.username === "string" ? owner.username.trim() : "";
+  return username || null;
 }
 
 /**

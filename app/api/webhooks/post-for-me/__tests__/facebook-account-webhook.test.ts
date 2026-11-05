@@ -23,6 +23,7 @@ const mockUserFindUnique = vi.fn();
 const mockAccountUpsert = vi.fn();
 const mockAccountUpdateMany = vi.fn();
 const mockAccountFindUnique = vi.fn();
+const mockAccountFindFirst = vi.fn();
 const mockPlatformPostFindFirst = vi.fn();
 const mockConsumePfmPendingAttach = vi.fn();
 const mockRecordPfmLinkedAccount = vi.fn();
@@ -31,6 +32,7 @@ vi.mock("@/lib/prisma", () => ({
     user: { findUnique: (...a: unknown[]) => mockUserFindUnique(...a) },
     connectedAccount: {
       findUnique: (...a: unknown[]) => mockAccountFindUnique(...a),
+      findFirst: (...a: unknown[]) => mockAccountFindFirst(...a),
       upsert: (...a: unknown[]) => mockAccountUpsert(...a),
       updateMany: (...a: unknown[]) => mockAccountUpdateMany(...a),
     },
@@ -78,6 +80,15 @@ vi.mock("@/lib/notification-service", () => ({
 }));
 vi.mock("@/lib/rate-limit", () => ({
   checkRateLimit: (...a: unknown[]) => mockCheckRateLimit(...a),
+}));
+// The shared first-drain claim (lib/sync/first-feed-drain.ts), in memory.
+const drainClaims = new Set<string>();
+const mockReleaseDrain = vi.fn(async (id: string) => {
+  drainClaims.delete(id);
+});
+vi.mock("@/lib/sync/first-feed-drain", () => ({
+  claimFirstFeedDrain: async (id: string) => (drainClaims.has(id) ? false : (drainClaims.add(id), true)),
+  releaseFirstFeedDrain: (id: string) => mockReleaseDrain(id),
 }));
 
 // `after()` requires a Next.js request scope — run callbacks inline so the
@@ -129,6 +140,7 @@ beforeEach(() => {
   mockSyncPosts.mockResolvedValue({ synced: 0, errors: 0 });
   mockSyncFollowerCount.mockResolvedValue(null);
   mockMatchQueueAdd.mockResolvedValue(undefined);
+  drainClaims.clear();
 });
 
 afterEach(() => {
@@ -338,5 +350,65 @@ describe("PFM webhook — guards", () => {
 
     expect(res.status).toBe(401);
     expect(mockAccountUpsert).not.toHaveBeenCalled();
+  });
+});
+
+describe("PFM webhook — the shared first-drain claim", () => {
+  const createdEvent = {
+    event_type: "social.account.created",
+    data: {
+      id: "sa_fb_123",
+      platform: "facebook",
+      username: "My Page",
+      user_id: "fbpage_999",
+      external_id: "user-1",
+      status: "connected" as const,
+    },
+  };
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+
+  it("a zero-history account already claimed (an attach kick, a reconcile) is not drained again", async () => {
+    drainClaims.add("acc-fb-1");
+    await POST(makeRequest(createdEvent));
+    await flush();
+    expect(mockSyncPosts).not.toHaveBeenCalled();
+    expect(mockMatchQueueAdd).toHaveBeenCalledTimes(1);
+  });
+
+  it("a drain that wrote posts keeps the claim; an empty or failed one frees it", async () => {
+    mockSyncPosts.mockResolvedValueOnce({ synced: 4, errors: 0 });
+    await POST(makeRequest(createdEvent));
+    await flush();
+    expect(drainClaims.has("acc-fb-1")).toBe(true);
+    expect(mockReleaseDrain).not.toHaveBeenCalled();
+
+    drainClaims.clear();
+    mockSyncPosts.mockResolvedValueOnce({ synced: 0, errors: 0 });
+    await POST(makeRequest(createdEvent));
+    await flush();
+    expect(mockReleaseDrain).toHaveBeenCalledWith("acc-fb-1");
+    expect(drainClaims.has("acc-fb-1")).toBe(false);
+
+    mockReleaseDrain.mockClear();
+    mockSyncPosts.mockRejectedValueOnce(new Error("PFM 500"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await POST(makeRequest(createdEvent));
+    await flush();
+    expect(mockReleaseDrain).toHaveBeenCalledWith("acc-fb-1");
+  });
+
+  it("webhook + attach kick drain the feed ONCE", async () => {
+    mockSyncPosts.mockResolvedValueOnce({ synced: 4, errors: 0 });
+    await POST(makeRequest(createdEvent));
+    await flush();
+    // The attach kick's first read for the same account, right after.
+    const { runFirstSyncOnAttach } = await import("@/lib/sync/first-sync-on-attach");
+    mockAccountFindFirst.mockResolvedValueOnce({
+      id: "acc-fb-1", userId: "user-1", provider: "POST_FOR_ME", platform: "FACEBOOK",
+      username: "My Page", campaignId: "deal-1", boostedFeedSyncState: null,
+    });
+    // Its posts read races the webhook's write: it still sees none.
+    expect(await runFirstSyncOnAttach("acc-fb-1", "student-attach")).toBe("rate-gated");
+    expect(mockSyncPosts).toHaveBeenCalledTimes(1);
   });
 });

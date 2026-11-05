@@ -18,6 +18,13 @@
  * row whose student also holds a LIVE login row for the same handle is skipped
  * instead: the login row syncs those posts itself, and reading them twice
  * would count one clip twice.
+ *
+ * The same per-account step also runs alone ({@link refreshOnePublicHandleAccount}):
+ * the first scrape right after a coach adds or re-points a username (queued on
+ * the enrich worker), and a coach's manual refresh of one student. Same
+ * eligibility, same login-held skip, same hourly gate key (so the early read
+ * IS that hour's attempt and the next tick skips the row), same scraper and
+ * budget tiers. Every attempt logs one line naming the account and outcome.
  */
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -32,6 +39,10 @@ import { TRACKABLE_HANDLE_PLATFORMS } from "@/lib/connected-account/handle-forma
 import type {
   BoostedFeedPlatform,
   BoostedFeedScraper,
+} from "@/lib/scrape/boosted-public-feed";
+import {
+  BoostedFeedScraperError,
+  createBoostedFeedScraper,
 } from "@/lib/scrape/boosted-public-feed";
 import {
   readBoostedFeedSyncState,
@@ -145,6 +156,188 @@ async function handlesHeldByLogin(rows: RosterRow[]): Promise<Set<string>> {
   return new Set(logins.map((l) => handleKey(l.userId, l.platform, l.username)));
 }
 
+/**
+ * What happened to one account. `not-found` = the handle did not resolve on the
+ * platform (the scraper's resolve step refused it; a private Instagram profile
+ * can land here too, the providers do not tell the two apart). The `error:*`
+ * kinds are the scraper's own error kinds; `error:persistence` is a database
+ * failure after the provider answered.
+ */
+export type PublicHandleOutcome =
+  | "ok"
+  | "skipped"
+  | "not-found"
+  | "rate-limited"
+  | "budget"
+  | "config"
+  | "error:transient"
+  | "error:payload"
+  | "error:persistence"
+  | "not-eligible"
+  | "already-scraped"
+  | "held-by-login"
+  | "rate-gated"
+  | "backing-off"
+  | "platform-stopped"
+  | "over-cap";
+
+type ScraperFailure = { stage: "resolve" | "posts"; kind: BoostedFeedScraperError["kind"] };
+
+/** The same scraper, remembering the last error it threw (the engine swallows it). */
+function watchScraper(scraper: BoostedFeedScraper) {
+  let failure: ScraperFailure | null = null;
+  const note = (stage: ScraperFailure["stage"], err: unknown) => {
+    failure = { stage, kind: err instanceof BoostedFeedScraperError ? err.kind : "transient" };
+  };
+  const watched: BoostedFeedScraper = {
+    platform: scraper.platform,
+    resolve: (handle) =>
+      scraper.resolve(handle).catch((err) => {
+        note("resolve", err);
+        throw err;
+      }),
+    posts: (identity, cursor, startDate) =>
+      scraper.posts(identity, cursor, startDate).catch((err) => {
+        note("posts", err);
+        throw err;
+      }),
+  };
+  return { scraper: watched, failure: () => failure as ScraperFailure | null };
+}
+
+function outcomeOf(
+  one: BoostedFeedAccountRefreshResult,
+  failure: ScraperFailure | null,
+): PublicHandleOutcome {
+  if (one.errors === 0) return one.skipped ? "skipped" : "ok";
+  if (!failure) return "error:persistence";
+  if (failure.stage === "resolve" && failure.kind === "payload") return "not-found";
+  if (failure.kind === "rate-limit") return "rate-limited";
+  if (failure.kind === "budget" || failure.kind === "config") return failure.kind;
+  return failure.kind === "payload" ? "error:payload" : "error:transient";
+}
+
+/** One line per account. The handle is public; no token, no other field. */
+function logAccount(
+  source: string,
+  row: { id: string; platform: string; username: string } | { id: string },
+  outcome: PublicHandleOutcome,
+  one?: BoostedFeedAccountRefreshResult,
+  reason?: string,
+) {
+  const who =
+    "platform" in row ? ` platform=${row.platform} handle=@${row.username.replace(/^@/, "")}` : "";
+  const counts = one ? ` pages=${one.pages} discovered=${one.discovered} updated=${one.updated}` : "";
+  console.info(
+    `[public-handle-feed] source=${source} account=${row.id}${who} outcome=${outcome}${reason ? ` reason=${reason}` : ""}${counts}`,
+  );
+}
+
+/**
+ * The row's checkpoint, for its CURRENT deal + handle + platform, holds a
+ * provider back-off that has not passed yet: the engine's own skip rule. A
+ * checkpoint for another scope is reset by the engine, so it never backs off.
+ */
+function backingOff(row: RosterRow, nowMs: number): boolean {
+  try {
+    const state = readBoostedFeedSyncState(row.boostedFeedSyncState);
+    if (!state || state.campaignId !== row.campaignId || state.handle !== row.username || state.platform !== row.platform)
+      return false;
+    return !!state.retryAfterAt && Date.parse(state.retryAfterAt) > nowMs;
+  } catch {
+    return false; // a corrupt checkpoint: the engine records it and backs off
+  }
+}
+
+/**
+ * Cross-platform grouping for the users whose accounts just gained posts.
+ * Owner, 2026-11-05: "Why aren't these videos grouping? They're obviously the
+ * same video." Matching (scheduled-post links, hashes, captions) used to run
+ * only in the nightly view-sync pass and after a login connect or refresh, so
+ * posts this feed imported stayed ungrouped until the next night.
+ *
+ * The SAME job the PFM reconcile enqueues (`match-after-oauth`, `matchJobId`):
+ * one per user, and repeated imports inside a minute collapse onto it. A queue
+ * error is logged and dropped; the nightly pass still covers the user.
+ */
+async function enqueueMatchFor(userIds: Iterable<string>, source: string): Promise<void> {
+  const users = [...new Set(userIds)];
+  if (users.length === 0) return;
+  let queue: typeof import("@/lib/queue");
+  try {
+    queue = await import("@/lib/queue");
+  } catch (err) {
+    console.error(`[public-handle-feed] source=${source} match enqueue unavailable:`, err instanceof Error ? err.message : String(err));
+    return;
+  }
+  for (const userId of users) {
+    try {
+      await queue.matchQueue.add("match-after-oauth", { userId }, { jobId: queue.matchJobId(userId) });
+    } catch (err) {
+      console.error(
+        `[public-handle-feed] source=${source} match enqueue failed (the nightly pass covers it):`,
+        err instanceof Error ? err.message : String(err),
+      );
+    }
+  }
+}
+
+export const createPublicHandleScraper = (platform: BoostedFeedPlatform) =>
+  createBoostedFeedScraper(platform, { attributionKey: PUBLIC_HANDLE_FEED_ATTRIBUTION });
+
+/**
+ * The per-account step shared by the tick and the one-account runs: the hourly
+ * gate (fail closed: no Redis, no paid call), the engine, then one follower read
+ * on a first scan or a finished-history refresh. The caller has already applied
+ * eligibility and the login-held skip.
+ */
+async function attemptAccount(
+  row: RosterRow,
+  ctx: {
+    scraper: BoostedFeedScraper;
+    siteFreezeDays: number | null;
+    autoRefreshHour: number;
+    now: () => Date;
+    followers: boolean;
+    force?: boolean;
+    source: string;
+  },
+): Promise<{ outcome: PublicHandleOutcome; one: BoostedFeedAccountRefreshResult | null; followerRead: boolean }> {
+  const platform = row.platform as BoostedFeedPlatform;
+  // The engine skips a row inside its provider back-off (retryAfterAt) even
+  // under `force`. Ask first, so a no-op never burns the hour's gate.
+  if (backingOff(row, ctx.now().getTime())) return { outcome: "backing-off", one: null, followerRead: false };
+  // At most once per hour per account, whatever the cron cadence, a second
+  // worker, or an early first scrape does. Fails closed: no Redis, no paid call.
+  const gate = await checkRateLimit(`public-handle-feed:${row.id}`, {
+    maxRequests: 1,
+    windowSec: PUBLIC_HANDLE_FEED_INTERVAL_SEC,
+    failClosed: true,
+  });
+  if (!gate.allowed) return { outcome: "rate-gated", one: null, followerRead: false };
+  const watched = watchScraper(ctx.scraper);
+  const one = await refreshBoostedFeedAccount({
+    account: { ...row, platform },
+    scraper: watched.scraper,
+    now: ctx.now,
+    siteFreezeDays: ctx.siteFreezeDays,
+    autoRefreshHour: ctx.autoRefreshHour,
+    ...(ctx.force ? { force: true } : {}),
+  });
+  const outcome = outcomeOf(one, watched.failure());
+  logAccount(ctx.source, row, outcome, one);
+  let followerRead = false;
+  // IG and TikTok only (syncFollowerCount skips YouTube). Its own budget gate.
+  if (one.status === "ok" && ctx.followers && one.pages > 0) {
+    const count = await syncFollowerCount(
+      { id: row.id, platform, username: row.username },
+      { tier: "bulk" },
+    );
+    followerRead = count !== null;
+  }
+  return { outcome, one, followerRead };
+}
+
 export interface PublicHandleFeedTickResult {
   accounts: number;
   pages: number;
@@ -183,49 +376,124 @@ export async function runPublicHandleFeedRefresh(options: {
     .sort((a, b) => a.key - b.key || a.row.id.localeCompare(b.row.id));
   const held = await handlesHeldByLogin(due.map((d) => d.row));
   const scrapers = new Map<BoostedFeedPlatform, BoostedFeedScraper>();
+  /** Users with at least one newly imported post: one match job each. */
+  const matchUsers = new Set<string>();
 
   for (const { row, followers } of due) {
-    if (result.accounts >= PUBLIC_HANDLE_FEED_ACCOUNTS_PER_TICK) break;
     const platform = row.platform as BoostedFeedPlatform;
-    if (result.stopped[platform]) continue;
-    if (held.has(handleKey(row.userId, row.platform, row.username))) continue;
-    // At most once per hour per account, whatever the cron cadence or a
-    // second worker does. Fails closed: no Redis, no paid call.
-    const gate = await checkRateLimit(`public-handle-feed:${row.id}`, {
-      maxRequests: 1,
-      windowSec: PUBLIC_HANDLE_FEED_INTERVAL_SEC,
-      failClosed: true,
-    });
-    if (!gate.allowed) continue;
-    result.accounts++;
+    // Every due row the tick does not read still gets its one line.
+    if (result.accounts >= PUBLIC_HANDLE_FEED_ACCOUNTS_PER_TICK) {
+      logAccount("tick", row, "over-cap");
+      continue;
+    }
+    if (result.stopped[platform]) {
+      logAccount("tick", row, "platform-stopped", undefined, result.stopped[platform]);
+      continue;
+    }
+    if (held.has(handleKey(row.userId, row.platform, row.username))) {
+      logAccount("tick", row, "held-by-login");
+      continue;
+    }
     let scraper = scrapers.get(platform);
     if (!scraper) {
       scraper = options.createScraper(platform);
       scrapers.set(platform, scraper);
     }
-    const one = await refreshBoostedFeedAccount({
-      account: { ...row, platform },
+    const attempt = await attemptAccount(row, {
       scraper,
-      now,
       siteFreezeDays: settings.viewFreezeDays,
       autoRefreshHour,
+      now,
+      followers,
+      source: "tick",
     });
+    const one = attempt.one;
+    if (!one) {
+      // rate-gated (this hour's attempt already happened) or backing off.
+      logAccount("tick", row, attempt.outcome);
+      continue;
+    }
+    result.accounts++;
     result.pages += one.pages;
     result.discovered += one.discovered;
     result.updated += one.updated;
     result.errors += one.errors;
-    if (one.status !== "ok") {
-      result.stopped[platform] = one.status;
-      continue;
-    }
-    // IG and TikTok only (syncFollowerCount skips YouTube). Its own budget gate.
-    if (followers && one.pages > 0) {
-      const count = await syncFollowerCount(
-        { id: row.id, platform, username: row.username },
-        { tier: "bulk" },
-      );
-      if (count !== null) result.followers++;
-    }
+    if (one.discovered > 0) matchUsers.add(row.userId);
+    if (attempt.followerRead) result.followers++;
+    if (one.status !== "ok") result.stopped[platform] = one.status;
   }
+  await enqueueMatchFor(matchUsers, "tick");
   return result;
+}
+
+export interface PublicHandleAccountRun {
+  outcome: PublicHandleOutcome;
+  discovered: number;
+  updated: number;
+}
+
+/**
+ * Run the tick's per-account step for ONE tracking-only account, now.
+ *
+ * `first-scrape` (the default; the enrich worker's job after an add or a
+ * re-point): only an account the engine has never scanned for its current
+ * deal + handle. Anything already scanned is left to the cron.
+ * `manual` (a coach's refresh of one student): any eligible account, past the
+ * cadence timestamp (`force`), but never past the hourly gate, the engine's
+ * own retry back-off, or the provider budgets. No follower read: the caller
+ * runs its own, as the creator's dashboard refresh does.
+ *
+ * Never throws for a missing, ineligible or held account: it logs and returns.
+ */
+export async function refreshOnePublicHandleAccount(
+  accountId: string,
+  options: {
+    mode?: "first-scrape" | "manual";
+    source?: string;
+    createScraper?: (platform: BoostedFeedPlatform) => BoostedFeedScraper;
+    now?: () => Date;
+  } = {},
+): Promise<PublicHandleAccountRun> {
+  const mode = options.mode ?? "first-scrape";
+  const source = options.source ?? mode;
+  const now = options.now ?? (() => new Date());
+  const none = (outcome: PublicHandleOutcome): PublicHandleAccountRun => ({ outcome, discovered: 0, updated: 0 });
+
+  // Same eligibility as the tick: never a brand-sponsored or BOOSTED deal,
+  // never a login row, never a disconnected one.
+  const row = await prisma.connectedAccount.findFirst({
+    where: { id: accountId, ...PUBLIC_HANDLE_FEED_WHERE },
+    select: ROSTER_SELECT,
+  });
+  if (!row) {
+    logAccount(source, { id: accountId }, "not-eligible");
+    return none("not-eligible");
+  }
+  const settings = await getSiteSettings();
+  const due = dueOf(row, now().getTime(), settings.autoRefreshEnabled);
+  if (mode === "first-scrape" && due?.key !== -Infinity) {
+    logAccount(source, row, "already-scraped");
+    return none("already-scraped");
+  }
+  const held = await handlesHeldByLogin([row]);
+  if (held.has(handleKey(row.userId, row.platform, row.username))) {
+    logAccount(source, row, "held-by-login");
+    return none("held-by-login");
+  }
+  const attempt = await attemptAccount(row, {
+    scraper: (options.createScraper ?? createPublicHandleScraper)(row.platform as BoostedFeedPlatform),
+    siteFreezeDays: settings.viewFreezeDays,
+    autoRefreshHour: getEffectiveAutoRefreshHour(settings),
+    now,
+    followers: mode === "first-scrape" && (due?.followers ?? false),
+    force: mode === "manual",
+    source,
+  });
+  if (!attempt.one) logAccount(source, row, attempt.outcome);
+  if ((attempt.one?.discovered ?? 0) > 0) await enqueueMatchFor([row.userId], source);
+  return {
+    outcome: attempt.outcome,
+    discovered: attempt.one?.discovered ?? 0,
+    updated: attempt.one?.updated ?? 0,
+  };
 }

@@ -33,6 +33,7 @@ import { prisma } from "@/lib/prisma";
 import { encrypt } from "@/lib/encrypt";
 import { matchQueue, matchJobId } from "@/lib/queue";
 import { checkRateLimit } from "@/lib/rate-limit";
+import { claimFirstFeedDrain, releaseFirstFeedDrain } from "@/lib/sync/first-feed-drain";
 import { postForMeProvider } from "@/lib/providers/post-for-me";
 import { assignedProvider } from "@/lib/providers/platform-support";
 import { pfmMayOverwriteRow } from "@/lib/providers/youtube-rollout";
@@ -47,6 +48,7 @@ import {
 import type { ConnectedAccount, Platform, PostStatus, Prisma } from "@prisma/client";
 import { sameRailWhere } from "@/lib/connected-account/rails";
 import { refuseAdminControlledCampaignWrite } from "@/lib/connected-account/campaign-bind-guard";
+import { isProviderPlaceholderUsername } from "@/lib/platform-display";
 
 interface PfmSocialAccount {
   id: string;
@@ -1069,6 +1071,15 @@ export async function reconcilePfmAccounts(args: {
     );
     const storedDisplayName = resolvePfmStoredDisplayName(sa, platform);
     const provider = assignedProvider("POST_FOR_ME", platform);
+    // TikTok: a provider-id fallback never overwrites a stored username. The
+    // `existing` read above is not locked, so a handle the feed sync wrote
+    // since (lib/connected-account/observed-handle.ts) would be reverted to
+    // `spc_…`. A real handle from PFM metadata still updates; a new row still
+    // gets the fallback on CREATE.
+    const keepStoredUsername =
+      platform === "TIKTOK" &&
+      (storedUsername === fallbackUsername(sa) ||
+        isProviderPlaceholderUsername(storedUsername));
 
     const account = await upsertPfmAccount({
       where: {
@@ -1104,7 +1115,7 @@ export async function reconcilePfmAccounts(args: {
         // a row the creator has just reconnected it writes "tiktok_business",
         // which is what moves that account onto the Business rail.
         providerPlatformSlug: sa.platform,
-        username: storedUsername,
+        ...(keepStoredUsername ? {} : { username: storedUsername }),
         ...(storedDisplayName ? { displayName: storedDisplayName } : {}),
         profilePictureUrl: sa.profile_photo_url ?? null,
         accessToken: placeholderToken,
@@ -1280,8 +1291,20 @@ export async function reconcilePfmAccounts(args: {
                 { maxRequests: 1, windowSec: 30 * 60 },
               );
               if (!throttle.allowed) return;
+            } else if (!(await claimFirstFeedDrain(account.id))) {
+              // Zero history: ONE first drain per account, shared with the
+              // first read after an attach (lib/sync/first-feed-drain.ts), so a
+              // connect plus an attach never drain the feed twice. A drain that
+              // wrote nothing frees the claim below, so the guarantee above
+              // still holds for the next reconcile. Fails closed.
+              return;
             }
-            await postForMeProvider.syncPosts(account, {});
+            let synced = 0;
+            try {
+              synced = (await postForMeProvider.syncPosts(account, {})).synced;
+            } finally {
+              if (!hasHistory && synced === 0) await releaseFirstFeedDrain(account.id);
+            }
             // Audience metric: refresh followersCount on the same
             // connect/reconcile trigger. PFM exposes no follower field on
             // its social-account API (verified 2026-06-10), so this routes

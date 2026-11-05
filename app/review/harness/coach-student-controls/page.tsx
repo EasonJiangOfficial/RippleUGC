@@ -35,6 +35,12 @@ import { HARNESS_STATES, type HarnessState } from "./states";
  *                  the new account on the deal with the warning on its row
  *   archived       the Archived list with Restore
  *   readonly       View-as: every handle and deal chip, no control
+ *   refresh-idle     Refresh beside View portfolio; its title "Last refreshed
+ *                    5 minutes ago · 3 refreshes left today"
+ *   refresh-running  Refresh clicked, the sync still running: "Refreshing…"
+ *   refresh-success  the sync answered: the "Updated … videos" toast, views refetched
+ *   refresh-limited  429: the server's sentence + "Try again in 2 hours"
+ *   refresh-error    500: "Couldn't refresh. Try again."
  *
  * Gated out of production. Fixture only. No query, no network.
  */
