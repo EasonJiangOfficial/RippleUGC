@@ -433,7 +433,7 @@ export default function InvoiceFormModal({ brands, initial, onClose, onSaved }: 
                       onChange={(e) => updateLineItem(index, { unitAmount: Number(e.target.value) })}
                       className="rounded-lg border border-themed bg-[var(--surface-secondary)] h-8 px-2 text-sm text-themed"
                     />
-                    <div className="flex items-center justify-end font-mono text-sm text-themed">
+                    <div className="flex items-center justify-end text-sm nums text-themed">
                       {fmtMoney(item.quantity * item.unitAmount)}
                     </div>
                   </div>
@@ -476,7 +476,7 @@ export default function InvoiceFormModal({ brands, initial, onClose, onSaved }: 
             <div className="text-sm text-themed-muted">
               Subtotal {fmtMoney(totals.subtotal)} + Tax {fmtMoney(totals.tax)}
             </div>
-            <div className="text-lg font-bold font-mono text-themed">{fmtMoney(totals.total)}</div>
+            <div className="text-lg font-bold nums text-themed">{fmtMoney(totals.total)}</div>
           </div>
 
           <div className="flex items-center justify-end gap-2 pt-2">

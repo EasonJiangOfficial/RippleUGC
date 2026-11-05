@@ -49,7 +49,7 @@ export function ApplicationPill({ status }: { status: ApplicationStatus }) {
   const pill = APP_PILL[status];
   return (
     <span
-      className={`inline-flex items-center rounded-sm border border-current px-2 py-0.5 font-mono text-micro uppercase ${pill.className}`}
+      className={`inline-flex items-center rounded-sm border border-current px-2 py-0.5 text-[11px] font-semibold uppercase tracking-[0.14em] ${pill.className}`}
     >
       {pill.label}
     </span>
@@ -78,7 +78,7 @@ export function OpportunityAction({
   if (action.kind === "applied") return <ApplicationPill status={action.status} />;
   if (action.kind === "blocked") {
     return (
-      <span className="font-mono text-micro uppercase text-themed-dim">
+      <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim">
         {action.label}
       </span>
     );

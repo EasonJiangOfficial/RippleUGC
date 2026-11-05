@@ -412,7 +412,7 @@ export function AskStarters({
 }) {
   return (
     <div className="w-full space-y-2">
-      <p className="font-mono text-[10px] uppercase tracking-wider text-themed-dim">
+      <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim">
         Ask the agent
       </p>
 

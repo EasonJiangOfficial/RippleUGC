@@ -32,7 +32,7 @@ export function CampaignDeactivateControl({
       data-testid="campaign-deactivate-control"
       className="flex min-w-0 flex-wrap items-center gap-2"
     >
-      <p className="flex items-center gap-2 font-mono text-micro uppercase text-themed">
+      <p className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed">
         <span
           aria-hidden="true"
           className="h-[7px] w-[7px] shrink-0"

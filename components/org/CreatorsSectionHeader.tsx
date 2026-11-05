@@ -42,9 +42,9 @@ export function CreatorsSectionHeader({
   return (
     <div className="flex flex-wrap items-end justify-between gap-3">
       <div className="min-w-0">
-        {/* Micro-caps mono: a small quiet label, which is exactly what the
+        {/* Inter micro-caps eyebrow: a small quiet label, which is exactly what the
             typography rule reserves the treatment for. */}
-        <p className="font-mono text-micro uppercase text-themed-muted">
+        <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
           {CREATORS_VIEW_EYEBROW[view]}
         </p>
         <h2 className="mt-1 text-heading-2 text-themed">

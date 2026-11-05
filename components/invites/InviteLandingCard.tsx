@@ -110,7 +110,7 @@ export function InviteLandingCard({
         />
       ) : (
         <div
-          className="mx-auto mb-4 flex h-20 w-20 items-center justify-center border font-mono text-heading-1 leading-none"
+          className="mx-auto mb-4 flex h-20 w-20 items-center justify-center border text-heading-1 leading-none"
           style={{
             background: primaryColor,
             color: primaryTextColor,
@@ -121,7 +121,7 @@ export function InviteLandingCard({
         </div>
       )}
 
-      <p className="mb-3 font-mono text-micro uppercase text-themed-muted">
+      <p className="mb-3 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
         {eyebrow}
       </p>
 
@@ -140,10 +140,10 @@ export function InviteLandingCard({
       {payPerVideo > 0 && (
         <div className="surface-card mb-6 p-4 text-left">
           <div className="flex items-baseline justify-between gap-3">
-            <span className="font-mono text-micro uppercase text-themed-muted">
+            <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
               Per approved video
             </span>
-            <span className="nums font-mono text-base text-themed">
+            <span className="nums text-base text-themed">
               ${payPerVideo.toFixed(2)}
             </span>
           </div>

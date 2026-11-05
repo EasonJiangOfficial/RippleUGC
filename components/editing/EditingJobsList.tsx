@@ -349,7 +349,7 @@ function JobRow({
             {notSent ? null : (
               <span
                 data-testid="job-badge"
-                className={`font-mono text-[11px] uppercase tracking-wide ${badge.tone}`}
+                className={`text-[11px] font-semibold uppercase tracking-[0.14em] ${badge.tone}`}
               >
                 {/* `labelKey` is null for the creator, whose seven labels are a
                     different table that renders only outside the provider. No
@@ -360,7 +360,7 @@ function JobRow({
             {row.paused ? (
               <span
                 data-testid="job-paused-badge"
-                className="inline-flex items-center gap-1 rounded-sm border border-themed px-1.5 py-px font-mono text-[10px] uppercase tracking-wide text-themed-muted"
+                className="inline-flex items-center gap-1 rounded-sm border border-themed px-1.5 py-px text-[10px] uppercase tracking-wide text-themed-muted"
               >
                 <Clock className="h-2.5 w-2.5" aria-hidden="true" />
                 {t(PAUSED_BADGE_KEY)}

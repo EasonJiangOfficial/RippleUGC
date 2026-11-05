@@ -309,7 +309,7 @@ function DemoCardHeader({
       <div className="min-w-0">
         <h2 className={cn("text-heading-3 text-themed", titleClassName)}>{title}</h2>
         {sub && (
-          <p className="mt-0.5 font-mono text-micro uppercase text-themed-muted">{sub}</p>
+          <p className="mt-0.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">{sub}</p>
         )}
       </div>
       {right}
@@ -319,12 +319,12 @@ function DemoCardHeader({
 
 /** Status: 1px current-colour border, 2px radius, transparent fill. Never a pill. */
 const DEMO_TAG_CLASS =
-  "inline-flex items-center rounded-sm border border-current px-2 py-0.5 font-mono text-micro uppercase";
+  "inline-flex items-center rounded-sm border border-current px-2 py-0.5 text-[11px] font-semibold uppercase tracking-[0.14em]";
 
 /** Field label + read-only identifier field — the same pair the real shared
  *  invite card (components/org/OrgInviteCreatorsCard) renders. */
 const DEMO_FIELD_LABEL =
-  "mb-1.5 block font-mono text-micro uppercase text-themed-muted";
+  "mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted";
 const DEMO_FIELD =
   "min-w-0 flex-1 truncate border border-themed bg-[var(--surface-secondary)] px-4 py-2.5 font-mono text-body-sm";
 
@@ -362,7 +362,7 @@ function getBrandSteps(phase: BrandTutorialPhase, phaseIndex: number): BrandDriv
     // The progress fill is --loud-link: the lifted Klein (6.69:1 on the
     // display fill). It cannot be --link, which is #0B62C4 in Day and only
     // 3.10:1 here. This was a #7C96FF literal until that token was added.
-    return `<div style="margin-bottom:8px">${desc}</div><div style="display:flex;align-items:center;gap:8px;margin-top:12px;padding-top:8px;border-top:1px solid var(--loud-hairline)"><div style="flex:1;height:4px;background:var(--loud-hairline);overflow:hidden"><div style="height:100%;background:var(--loud-link);width:${pct}%"></div></div><span style="font-family:var(--font-geist-mono),ui-monospace,monospace;font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:var(--loud-muted);white-space:nowrap">Step ${phaseIndex + 1} of ${BRAND_TOTAL_PHASES}: ${BRAND_PHASE_LABELS[phase]}</span></div>`;
+    return `<div style="margin-bottom:8px">${desc}</div><div style="display:flex;align-items:center;gap:8px;margin-top:12px;padding-top:8px;border-top:1px solid var(--loud-hairline)"><div style="flex:1;height:4px;background:var(--loud-hairline);overflow:hidden"><div style="height:100%;background:var(--loud-link);width:${pct}%"></div></div><span style="font-family:var(--font-inter),Inter,ui-sans-serif,system-ui,sans-serif;font-size:11px;font-weight:600;letter-spacing:0.14em;text-transform:uppercase;color:var(--loud-muted);white-space:nowrap">Step ${phaseIndex + 1} of ${BRAND_TOTAL_PHASES}: ${BRAND_PHASE_LABELS[phase]}</span></div>`;
   };
 
   switch (phase) {
@@ -670,7 +670,7 @@ function BrandDemoSidebar({ currentPhase }: { currentPhase: BrandTutorialPhase }
           <Avatar name="Test Brand" size={32} />
           <div className="flex-1 min-w-0">
             <p className="truncate text-body-sm font-medium text-themed">Test Brand</p>
-            <p className="truncate font-mono text-micro text-themed-muted">
+            <p className="truncate text-micro text-themed-muted">
               testbrand@rippleugc.com
             </p>
           </div>
@@ -857,7 +857,7 @@ function BrandDashboardView() {
                   {["Creator", "Videos", "Total Views", "Avg Views", "Earnings", "Payment Status"].map((label) => (
                     <th
                       key={label}
-                      className="px-4 py-3 text-left font-mono text-micro uppercase text-themed-muted"
+                      className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted"
                     >
                       {label}
                     </th>
@@ -875,16 +875,16 @@ function BrandDashboardView() {
                       <td className="px-4 py-3 text-sm">
                         <span className="font-medium text-themed">{c.name}</span>
                       </td>
-                      <td className="px-4 py-3 font-mono text-mono-data tabular-nums text-themed-muted">
+                      <td className="px-4 py-3 text-mono-data tabular-nums text-themed-muted">
                         {c.videos}
                       </td>
-                      <td className="px-4 py-3 font-mono text-mono-data tabular-nums text-themed-muted">
+                      <td className="px-4 py-3 text-mono-data tabular-nums text-themed-muted">
                         {c.views.toLocaleString()}
                       </td>
-                      <td className="px-4 py-3 font-mono text-mono-data tabular-nums text-themed-muted">
+                      <td className="px-4 py-3 text-mono-data tabular-nums text-themed-muted">
                         {avg.toLocaleString()}
                       </td>
-                      <td className="px-4 py-3 font-mono text-mono-data tabular-nums text-themed">
+                      <td className="px-4 py-3 text-mono-data tabular-nums text-themed">
                         {formatCurrency(c.earnings)}
                       </td>
                       <td className="px-4 py-3">
@@ -945,7 +945,7 @@ function BrandDashboardView() {
                 {item.views > 0 && (
                   <div className="flex items-center gap-1.5 text-themed-muted">
                     <Eye className="h-4 w-4" />
-                    <span className="font-mono text-mono-data tabular-nums">{formatNumber(item.views)}</span>
+                    <span className="text-mono-data tabular-nums">{formatNumber(item.views)}</span>
                   </div>
                 )}
               </div>
@@ -1042,7 +1042,7 @@ function BrandCreatorsView() {
               {leaderboardView === "creators" ? (
                 <div className="overflow-x-auto">
                   <ul className="divide-y divide-[var(--hairline)]">
-                    <li className="min-w-[680px] grid grid-cols-[28px_36px_minmax(160px,1.4fr)_repeat(4,minmax(80px,1fr))] items-center gap-3 px-5 py-2.5 font-mono text-micro uppercase text-themed-muted">
+                    <li className="min-w-[680px] grid grid-cols-[28px_36px_minmax(160px,1.4fr)_repeat(4,minmax(80px,1fr))] items-center gap-3 px-5 py-2.5 whitespace-nowrap text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
                       <span />
                       <span />
                       <span>Creator</span>
@@ -1064,7 +1064,7 @@ function BrandCreatorsView() {
                             ) : rank === 3 ? (
                               <span className="text-lg" title="3rd">🥉</span>
                             ) : (
-                              <span className="w-7 h-7 border border-[var(--hairline)] surface-secondary flex items-center justify-center font-mono text-micro tabular-nums text-themed-muted">
+                              <span className="w-7 h-7 border border-[var(--hairline)] surface-secondary flex items-center justify-center text-micro tabular-nums text-themed-muted">
                                 {rank}
                               </span>
                             )}
@@ -1074,19 +1074,19 @@ function BrandCreatorsView() {
                                 {c.name}
                               </p>
                             </div>
-                            <div className="flex items-center gap-1.5 font-mono text-mono-data tabular-nums text-themed-muted">
+                            <div className="flex items-center gap-1.5 text-mono-data tabular-nums text-themed-muted">
                               <Users className="w-3 h-3 text-themed-dim" />
                               {accountCount}
                             </div>
-                            <div className="flex items-center gap-1.5 font-mono text-mono-data tabular-nums text-themed">
+                            <div className="flex items-center gap-1.5 text-mono-data tabular-nums text-themed">
                               <Video className="w-3.5 h-3.5 text-themed-dim" />
                               {c.videos}
                             </div>
-                            <div className="flex items-center gap-1.5 font-mono text-mono-data font-semibold tabular-nums text-themed">
+                            <div className="flex items-center gap-1.5 text-mono-data font-semibold tabular-nums text-themed">
                               <Eye className="w-3.5 h-3.5 text-themed-dim" />
                               {formatNumber(c.views)}
                             </div>
-                            <div className="flex items-center gap-1.5 font-mono text-mono-data tabular-nums text-themed">
+                            <div className="flex items-center gap-1.5 text-mono-data tabular-nums text-themed">
                               <DollarSign className="w-3.5 h-3.5 text-[var(--color-success)]" />
                               {formatCurrency(c.earnings)}
                             </div>
@@ -1115,7 +1115,7 @@ function BrandCreatorsView() {
                         ) : v.rank === 3 ? (
                           <span className="text-lg" title="3rd">🥉</span>
                         ) : (
-                          <span className="w-7 h-7 border border-[var(--hairline)] surface-secondary flex items-center justify-center font-mono text-micro tabular-nums text-themed-muted">
+                          <span className="w-7 h-7 border border-[var(--hairline)] surface-secondary flex items-center justify-center text-micro tabular-nums text-themed-muted">
                             {v.rank}
                           </span>
                         )}
@@ -1131,11 +1131,11 @@ function BrandCreatorsView() {
                         </div>
                         <div className="flex-1 min-w-0">
                           <p className="text-body-sm font-medium text-themed line-clamp-2">{v.caption}</p>
-                          <p className="mt-0.5 font-mono text-micro text-themed-muted truncate">
+                          <p className="mt-0.5 text-micro text-themed-muted truncate">
                             {v.creator.name} · {v.creator.username} · {v.date}
                           </p>
                         </div>
-                        <div className="flex items-center gap-1 font-mono text-mono-data font-semibold text-themed shrink-0">
+                        <div className="flex items-center gap-1 text-mono-data font-semibold text-themed shrink-0">
                           <Eye className="w-3.5 h-3.5 text-themed-dim" />
                           {formatNumber(v.views)}
                         </div>
@@ -1262,14 +1262,14 @@ function BrandCreatorsView() {
                 key={inv.email}
                 className="flex flex-wrap items-center gap-4 border border-[var(--hairline)] bg-[var(--surface-secondary)] p-3"
               >
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center border border-[var(--accent-fill-border)] bg-[var(--accent-fill)] font-mono text-body-sm font-medium text-[var(--accent-fill-label)]">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center border border-[var(--accent-fill-border)] bg-[var(--accent-fill)] text-body-sm font-medium text-[var(--accent-fill-label)]">
                   {inv.email[0]?.toUpperCase()}
                 </div>
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-body-sm font-medium text-themed">
                     {inv.email}
                   </p>
-                  <p className="font-mono text-mono-data tabular-nums text-themed-muted">
+                  <p className="text-mono-data tabular-nums text-themed-muted">
                     Invited {inv.sent}
                   </p>
                 </div>
@@ -1568,16 +1568,16 @@ function BrandCreatorDetailView() {
             <table className="w-full">
               <thead>
                 <tr className="border-b border-[var(--hairline)]">
-                  <th className="px-4 py-3 text-left font-mono text-micro uppercase text-themed-muted">
+                  <th className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
                     Video
                   </th>
-                  <th className="px-4 py-3 text-left font-mono text-micro uppercase text-themed-muted">
+                  <th className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
                     Platform
                   </th>
-                  <th className="px-4 py-3 text-right font-mono text-micro uppercase text-themed-muted">
+                  <th className="px-4 py-3 text-right text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
                     Views
                   </th>
-                  <th className="px-4 py-3 text-right font-mono text-micro uppercase text-themed-muted">
+                  <th className="px-4 py-3 text-right text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
                     Published
                   </th>
                 </tr>
@@ -1590,7 +1590,7 @@ function BrandCreatorDetailView() {
                   >
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-3">
-                        <span className="text-body-sm text-themed-muted w-6 text-right font-mono">
+                        <span className="text-body-sm text-themed-muted w-6 text-right nums">
                           #{i + 1}
                         </span>
                         <div className="w-10 h-10 border border-[var(--hairline)] surface-secondary flex items-center justify-center overflow-hidden shrink-0">
@@ -1608,10 +1608,10 @@ function BrandCreatorDetailView() {
                         <TikTokIcon className="h-4 w-4 text-themed" />
                       )}
                     </td>
-                    <td className="px-4 py-3 text-right font-mono text-mono-data tabular-nums text-themed">
+                    <td className="px-4 py-3 text-right text-mono-data tabular-nums text-themed">
                       {formatNumber(v.views)}
                     </td>
-                    <td className="px-4 py-3 text-right font-mono text-mono-data tabular-nums text-themed-muted">
+                    <td className="px-4 py-3 text-right text-mono-data tabular-nums text-themed-muted">
                       {topVideoDates[i] ?? ""}
                     </td>
                   </tr>
@@ -1681,7 +1681,7 @@ function BrandTeamView() {
                 </div>
                 <div className="flex-1 min-w-0">
                   <p className="text-body-sm font-medium text-themed truncate">{member.name}</p>
-                  <p className="font-mono text-micro text-themed-muted truncate">{member.email}</p>
+                  <p className="text-micro text-themed-muted truncate">{member.email}</p>
                 </div>
                 <span
                   className={cn(
@@ -1854,7 +1854,7 @@ function BrandPaymentsView() {
             />
             <div className="space-y-4">
               <div>
-                <label className="block font-mono text-micro uppercase text-themed-muted mb-1.5">
+                <label className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted mb-1.5">
                   Frequency
                 </label>
                 <div className="glass-input w-full px-4 py-2.5 text-sm flex items-center justify-between">
@@ -1877,7 +1877,7 @@ function BrandPaymentsView() {
             <div className="space-y-5">
               <div className="grid gap-4 md:grid-cols-2">
                 <div>
-                  <label className="block font-mono text-micro uppercase text-themed-muted mb-1.5">
+                  <label className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted mb-1.5">
                     Base Pay per Video ($)
                   </label>
                   <div className="glass-input w-full px-4 py-2.5 text-sm text-themed">
@@ -1885,7 +1885,7 @@ function BrandPaymentsView() {
                   </div>
                 </div>
                 <div>
-                  <label className="block font-mono text-micro uppercase text-themed-muted mb-1.5">
+                  <label className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted mb-1.5">
                     Min Views for Base Pay
                   </label>
                   <div className="glass-input w-full px-4 py-2.5 text-sm text-themed">
@@ -1895,7 +1895,7 @@ function BrandPaymentsView() {
               </div>
 
               <div>
-                <label className="block font-mono text-micro uppercase text-themed-muted mb-2">
+                <label className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted mb-2">
                   View Bonus Mode
                 </label>
                 <div className="flex flex-wrap gap-3">
@@ -1911,7 +1911,7 @@ function BrandPaymentsView() {
               </div>
 
               <div>
-                <label className="block font-mono text-micro uppercase text-themed-muted mb-2">
+                <label className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted mb-2">
                   View Bonus Tiers
                 </label>
                 <div className="flex flex-col gap-2">
@@ -1981,7 +1981,7 @@ function BrandPaymentsView() {
                       <p className="text-body-sm font-medium text-themed truncate">
                         {cycle.campaign}
                       </p>
-                      <p className="font-mono text-micro text-themed-muted">
+                      <p className="text-micro text-themed-muted">
                         {cycle.start} to {cycle.end}
                       </p>
                     </div>
@@ -1997,10 +1997,10 @@ function BrandPaymentsView() {
                     >
                       {cycle.status === "OPEN" ? "Open" : cycle.status === "CLOSED" ? "Closed" : "Paid"}
                     </span>
-                    <span className="font-mono text-mono-data font-semibold tabular-nums text-themed">
+                    <span className="text-mono-data font-semibold tabular-nums text-themed">
                       {formatCurrency(totalAmount)}
                     </span>
-                    <span className="flex items-center gap-1 font-mono text-micro text-themed-muted">
+                    <span className="flex items-center gap-1 text-micro nums text-themed-muted">
                       <Users className="w-3 h-3" />
                       {cycle.entries.length}
                     </span>
@@ -2016,7 +2016,7 @@ function BrandPaymentsView() {
                   <div className="overflow-x-auto border-t border-[var(--hairline)]">
                     <table className="w-full text-body-sm">
                       <thead>
-                        <tr className="border-b border-[var(--hairline)] font-mono text-micro uppercase text-themed-muted">
+                        <tr className="border-b border-[var(--hairline)] text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
                           <th className="text-left px-4 py-3">Creator</th>
                           <th className="text-right px-4 py-3">Videos</th>
                           <th className="text-right px-4 py-3">Views</th>
@@ -2037,19 +2037,19 @@ function BrandPaymentsView() {
                                 <span className="text-themed">{entry.creator}</span>
                               </div>
                             </td>
-                            <td className="px-4 py-3 text-right font-mono tabular-nums text-themed-muted">
+                            <td className="px-4 py-3 text-right tabular-nums text-themed-muted">
                               {entry.videos}
                             </td>
-                            <td className="px-4 py-3 text-right font-mono tabular-nums text-themed">
+                            <td className="px-4 py-3 text-right tabular-nums text-themed">
                               {formatNumber(entry.views)}
                             </td>
-                            <td className="px-4 py-3 text-right font-mono tabular-nums text-themed-muted">
+                            <td className="px-4 py-3 text-right tabular-nums text-themed-muted">
                               {formatCurrency(entry.basePay)}
                             </td>
-                            <td className="px-4 py-3 text-right font-mono tabular-nums text-[var(--color-success)]">
+                            <td className="px-4 py-3 text-right tabular-nums text-[var(--color-success)]">
                               {formatCurrency(entry.bonusPay)}
                             </td>
-                            <td className="px-4 py-3 text-right font-mono font-semibold tabular-nums text-themed">
+                            <td className="px-4 py-3 text-right font-semibold tabular-nums text-themed">
                               {formatCurrency(entry.basePay + entry.bonusPay)}
                             </td>
                           </tr>
@@ -2094,7 +2094,7 @@ function BrandPaymentsView() {
                   {["Creator", "UGC Deal", "Amount", "Method", "Status", "Date", "Actions"].map((h) => (
                     <th
                       key={h}
-                      className="px-4 py-3 text-left font-mono text-micro uppercase text-themed-muted"
+                      className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted"
                     >
                       {h}
                     </th>
@@ -2112,7 +2112,7 @@ function BrandPaymentsView() {
                   >
                     <td className="px-4 py-3 text-body-sm font-medium text-themed">{p.creator}</td>
                     <td className="px-4 py-3 text-body-sm text-themed-muted">Acme Corp UGC Program</td>
-                    <td className="px-4 py-3 font-mono text-mono-data font-semibold tabular-nums text-themed">
+                    <td className="px-4 py-3 text-mono-data font-semibold tabular-nums text-themed">
                       {formatCurrency(p.amount)}
                     </td>
                     <td className="px-4 py-3">
@@ -2146,7 +2146,7 @@ function BrandPaymentsView() {
                           </Button>
                         </div>
                       ) : (
-                        <span className="font-mono text-micro uppercase text-[var(--color-success)]">
+                        <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--color-success)]">
                           Complete
                         </span>
                       )}
@@ -2182,21 +2182,21 @@ function BrandSettingsView() {
           />
           <div className="space-y-4">
             <div>
-              <label className="block font-mono text-micro uppercase text-themed-muted mb-1.5">Brand Name</label>
+              <label className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted mb-1.5">Brand Name</label>
               <div className="glass-input w-full px-4 py-2.5 text-sm flex items-center gap-2 text-themed">
                 <Building2 className="h-4 w-4 text-themed-dim" />
                 Acme Corp
               </div>
             </div>
             <div>
-              <label className="block font-mono text-micro uppercase text-themed-muted mb-1.5">Contact Name</label>
+              <label className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted mb-1.5">Contact Name</label>
               <div className="glass-input w-full px-4 py-2.5 text-sm flex items-center gap-2 text-themed">
                 <User className="h-4 w-4 text-themed-dim" />
                 Jane Doe
               </div>
             </div>
             <div>
-              <label className="block font-mono text-micro uppercase text-themed-muted mb-1.5">Website URL</label>
+              <label className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted mb-1.5">Website URL</label>
               <div className="glass-input w-full px-4 py-2.5 text-sm flex items-center gap-2 text-themed">
                 <Globe className="h-4 w-4 text-themed-dim" />
                 https://acme.example.com
@@ -2205,7 +2205,7 @@ function BrandSettingsView() {
 
             {/* Logo Upload */}
             <div>
-              <label className="block font-mono text-micro uppercase text-themed-muted mb-1.5">Brand Logo</label>
+              <label className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted mb-1.5">Brand Logo</label>
               <div className="flex items-center gap-4">
                 <div className="h-20 w-20 overflow-hidden border border-[var(--hairline)] surface-secondary flex items-center justify-center">
                   <ImageIcon className="h-8 w-8 text-themed-dim" />
@@ -2222,14 +2222,14 @@ function BrandSettingsView() {
             </div>
 
             <div>
-              <label className="block font-mono text-micro uppercase text-themed-muted mb-1.5">Description</label>
+              <label className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted mb-1.5">Description</label>
               <div className="glass-input w-full px-4 py-3 text-sm text-themed min-h-[80px]">
                 Acme Corp is building clean, reef-safe skincare for outdoor people. We want real creators making real reviews: no scripts, just your honest take.
               </div>
             </div>
 
             <div>
-              <label className="block font-mono text-micro uppercase text-themed-muted mb-1.5">Default Hashtags &amp; @mentions</label>
+              <label className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted mb-1.5">Default Hashtags &amp; @mentions</label>
               <div className="glass-input w-full px-4 py-2.5 text-sm flex items-center gap-2 text-themed">
                 <Hash className="h-4 w-4 text-themed-dim" />
                 #acme #ugc #skincare
@@ -2240,7 +2240,7 @@ function BrandSettingsView() {
             </div>
 
             <div>
-              <label className="block font-mono text-micro uppercase text-themed-muted mb-1.5">Daily Video Target</label>
+              <label className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted mb-1.5">Daily Video Target</label>
               <div className="glass-input w-full px-4 py-2.5 text-sm text-themed">
                 1
               </div>
@@ -2266,7 +2266,7 @@ function BrandSettingsView() {
           <div className="space-y-5">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block font-mono text-micro uppercase text-themed-muted mb-1.5">Primary Color</label>
+                <label className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted mb-1.5">Primary Color</label>
                 <div className="flex items-center gap-3">
                   <div
                     className="h-12 w-12 border border-[var(--border-strong)]"
@@ -2278,7 +2278,7 @@ function BrandSettingsView() {
                 </div>
               </div>
               <div>
-                <label className="block font-mono text-micro uppercase text-themed-muted mb-1.5">Secondary Color</label>
+                <label className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted mb-1.5">Secondary Color</label>
                 <div className="flex items-center gap-3">
                   <div
                     className="h-12 w-12 border border-[var(--border-strong)]"
@@ -2291,7 +2291,7 @@ function BrandSettingsView() {
               </div>
             </div>
             <div>
-              <label className="block font-mono text-micro uppercase text-themed-muted mb-2">Preview</label>
+              <label className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted mb-2">Preview</label>
               <div className="flex items-center gap-4 p-4 border border-[var(--hairline)] surface-secondary">
                 <div
                   className="h-10 w-10 border border-[var(--border-strong)]"
@@ -2578,7 +2578,7 @@ export default function BrandOnboardingPage() {
                   style={{ transformOrigin: "left" }}
                 />
               </div>
-              <span className="font-mono text-micro uppercase whitespace-nowrap text-[var(--loud-muted)]">
+              <span className="nums text-[11px] font-semibold uppercase tracking-[0.14em] whitespace-nowrap text-[var(--loud-muted)]">
                 {currentPhaseIndex + 1} / {BRAND_TOTAL_PHASES} - {BRAND_PHASE_LABELS[currentPhase]}
               </span>
             </div>
@@ -2626,7 +2626,7 @@ export default function BrandOnboardingPage() {
             <ChevronLeft className="h-4 w-4 mr-1" />
             Previous
           </Button>
-          <span className="font-mono text-micro uppercase text-themed-muted hidden sm:inline">
+          <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted hidden sm:inline">
             Use the popover below to walk through each section
           </span>
           <Button

@@ -529,7 +529,7 @@ export function ComposerAssetsStep({
               {refusal !== null && (
                 <span
                   data-testid="assets-auto-edit-lock-badge"
-                  className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-micro uppercase tracking-wide text-[var(--color-warning)]"
+                  className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--color-warning)]"
                   style={{
                     backgroundColor:
                       "color-mix(in srgb, var(--color-warning) 16%, transparent)",

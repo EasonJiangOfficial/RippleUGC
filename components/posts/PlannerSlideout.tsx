@@ -3440,7 +3440,7 @@ export function PlannerSlideout({
                   <div className="w-full h-2 bg-[var(--surface-secondary)] rounded-full overflow-hidden">
                     <div className="h-full bg-[var(--color-warning)] transition-all duration-500" style={{ width: `${pct}%` }} />
                   </div>
-                  <p className="text-micro font-mono nums text-themed-dim mt-1">{done}/{total} targets · {pct}%</p>
+                  <p className="text-micro nums text-themed-dim mt-1">{done}/{total} targets · {pct}%</p>
                 </div>
               );
             })()}
@@ -3598,7 +3598,7 @@ export function PlannerSlideout({
               />
             </div>
             <div className="px-3 py-2 border-t border-[var(--hairline)] bg-[var(--surface)] flex items-center justify-between">
-              <p className="text-mono-data font-mono text-themed-dim truncate">{existingPost.video.filename}</p>
+              <p className="text-mono-data text-themed-dim truncate">{existingPost.video.filename}</p>
               {canReplaceVideo && (
                 <button
                   onClick={() => setShowReplace(!showReplace)}
@@ -3805,12 +3805,12 @@ export function PlannerSlideout({
                   : "grid-cols-3"
               }`}
             >
-              {/* Money is the data voice: mono, tabular, so the four columns
+              {/* Money is the data voice: Inter with tabular numerals, so the four columns
                   align digit-for-digit. Green stays SEMANTIC (earnings), not
                   decorative — Base is neutral ink, the earned parts are `ok`. */}
               <div>
-                <p className="text-micro font-mono uppercase text-themed-dim">Base</p>
-                <p className="text-mono-data font-mono nums font-semibold text-themed">{fmtMoney(existingPost.revenue.base)}</p>
+                <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim">Base</p>
+                <p className="text-mono-data nums font-semibold text-themed">{fmtMoney(existingPost.revenue.base)}</p>
               </div>
               <div>
                 <p className="text-[10px] text-themed-dim">Bonus</p>
@@ -4008,7 +4008,7 @@ export function PlannerSlideout({
                   <span className="block text-xs font-medium text-themed truncate">
                     {attachedReference.snapshot.title?.trim() || "Reference video"}
                   </span>
-                  <span className="block text-micro font-mono uppercase text-themed-dim">
+                  <span className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim">
                     {attachedReference.snapshot.platform ?? "linked"}
                   </span>
                 </span>
@@ -5015,7 +5015,7 @@ export function PlannerSlideout({
                     <span className="block text-xs font-medium text-themed truncate">
                       {attachedReference.snapshot.title?.trim() || "Reference video"}
                     </span>
-                    <span className="block text-micro font-mono uppercase text-themed-dim">
+                    <span className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim">
                       {attachedReference.snapshot.platform ?? "linked"}
                     </span>
                   </span>

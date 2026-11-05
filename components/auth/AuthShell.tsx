@@ -153,7 +153,7 @@ export function AuthHeading({
         </div>
       ) : null}
       {eyebrow ? (
-        <p className="mb-2.5 font-mono text-[11px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
+        <p className="mb-2.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">
           {eyebrow}
         </p>
       ) : null}

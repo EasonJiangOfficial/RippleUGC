@@ -116,7 +116,7 @@ export function StepPay({
         <div className="surface-card p-5 space-y-4">
           {readOnly && (
             <p
-              className="inline-flex items-center gap-1.5 rounded-sm border border-[var(--border-strong)] px-2 py-0.5 font-mono text-micro uppercase text-themed-muted"
+              className="inline-flex items-center gap-1.5 rounded-sm border border-[var(--border-strong)] px-2 py-0.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted"
               role="note"
             >
               Set by the brand

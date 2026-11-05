@@ -912,7 +912,7 @@ export default function AdminStatsTab({
                           style={{ height: `${Math.max(pct, 4)}%` }}
                           title={`${d.date}: ${d.count}`}
                         >
-                          <div className="absolute -top-6 left-1/2 -translate-x-1/2 hidden group-hover:block text-xs text-themed bg-[var(--surface-secondary)] px-1.5 py-0.5 rounded whitespace-nowrap font-mono tabular-nums">
+                          <div className="absolute -top-6 left-1/2 -translate-x-1/2 hidden group-hover:block text-xs text-themed bg-[var(--surface-secondary)] px-1.5 py-0.5 rounded whitespace-nowrap nums">
                             {d.count}
                           </div>
                         </div>
@@ -974,7 +974,7 @@ export default function AdminStatsTab({
                   <div className="space-y-2">
                     {stats.posts.topUsers.map((u, i) => (
                       <div key={u.id} className="flex items-center gap-3 text-sm">
-                        <span className="w-6 text-right text-themed-dim font-mono">#{i + 1}</span>
+                        <span className="w-6 text-right text-themed-dim nums">#{i + 1}</span>
                         <span className="flex-1 text-themed truncate">{u.name || u.email}</span>
                         {/* ⛳ The shared selector. This badge was the WORST of
                             the four: it imported `adminPlanBadgeClass` and
@@ -1018,7 +1018,7 @@ export default function AdminStatsTab({
                         >
                           {togglingOnboardingId === u.id ? "..." : u.onboardingCompleted ? "Onboarded" : "Not onboarded"}
                         </button>
-                        <span className="text-themed-muted font-mono tabular-nums">{u.postCount} posts</span>
+                        <span className="text-themed-muted nums">{u.postCount} posts</span>
                       </div>
                     ))}
                   </div>
@@ -1145,12 +1145,12 @@ export default function AdminStatsTab({
                                   title={c.name}
                                 >
                                   <span className="truncate">{c.name}</span>
-                                  <span className="font-mono tabular-nums text-themed-muted">{c.postCount}</span>
+                                  <span className="nums text-themed-muted">{c.postCount}</span>
                                 </span>
                               ))}
                               {idle > 0 && (
                                 <span className="text-xs text-themed-dim" data-testid="admin-brand-idle">
-                                  <span className="font-mono tabular-nums">{idle}</span> idle
+                                  <span className="nums">{idle}</span> idle
                                 </span>
                               )}
                             </div>
@@ -1158,7 +1158,7 @@ export default function AdminStatsTab({
                         </div>
                         <div className="flex shrink-0 items-center gap-2">
                           <span className="text-xs text-themed-muted">
-                            <span className="font-mono tabular-nums">{b.campaignCount}</span> UGC Deal{b.campaignCount !== 1 ? "s" : ""}
+                            <span className="nums">{b.campaignCount}</span> UGC Deal{b.campaignCount !== 1 ? "s" : ""}
                           </span>
                           <button
                             onClick={() => onDeleteBrand(b.id)}

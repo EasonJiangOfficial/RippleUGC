@@ -15,7 +15,7 @@
  *   danger edge down their left side, and state the fix inline. You should not
  *   have to read a passing row to find a failing one.
  * - **Status NEVER depends on colour alone.** Every row's state is a 7px
- *   square dot PLUS a micro mono caps word (PASS / FAIL / CANNOT TELL). The
+ *   square dot PLUS a micro caps word (PASS / FAIL / CANNOT TELL). The
  *   word is the signal; the colour only reinforces it. Printed in greyscale,
  *   read by a colour-blind operator, or rendered before the theme resolves,
  *   the row still says what it means.
@@ -66,7 +66,7 @@ function StatusMark({ state }: { state: DiscordCheckState }) {
         style={{ backgroundColor: meta.color }}
       />
       <span
-        className="font-mono text-micro uppercase"
+        className="text-[11px] font-semibold uppercase tracking-[0.14em]"
         style={{ color: meta.color }}
       >
         {meta.word}
@@ -95,7 +95,7 @@ function CheckRow({ check }: { check: DiscordHealthCheck }) {
       <p className="text-xs leading-relaxed text-themed-muted">{check.detail}</p>
       {check.fix ? (
         <p className="text-xs leading-relaxed text-themed">
-          <span className="mr-2 font-mono text-micro uppercase text-themed-muted">
+          <span className="mr-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
             Fix
           </span>
           {check.fix}
@@ -198,7 +198,7 @@ export function AdminDiscordHealthCard({
             </p>
           ) : null}
 
-          <p className="font-mono text-micro uppercase text-themed-muted">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
             <span className="tabular-nums">{count("fail")}</span> failing ·{" "}
             <span className="tabular-nums">{count("unknown")}</span> cannot tell ·{" "}
             <span className="tabular-nums">{count("pass")}</span> passing
@@ -211,13 +211,13 @@ export function AdminDiscordHealthCard({
           </ul>
 
           <div className="space-y-2 border-t border-themed pt-4">
-            <p className="font-mono text-micro uppercase text-themed-muted">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
               Environment variables · {report.environment}
             </p>
             <p className="text-xs leading-relaxed text-themed-muted">
               Presence only, never a value. A running process can read only its
               own environment, so this describes{" "}
-              <span className="font-mono">{report.environment}</span> and cannot
+              {report.environment} and cannot
               speak for any other deployment.
             </p>
             <ul className="grid gap-x-6 gap-y-1 sm:grid-cols-2">
@@ -231,7 +231,7 @@ export function AdminDiscordHealthCard({
                     {v.name}
                   </span>
                   <span
-                    className="shrink-0 font-mono text-micro uppercase"
+                    className="shrink-0 text-[11px] font-semibold uppercase tracking-[0.14em]"
                     style={{
                       color: v.set
                         ? "var(--color-success)"
@@ -245,7 +245,7 @@ export function AdminDiscordHealthCard({
             </ul>
           </div>
 
-          <p className="font-mono text-micro uppercase text-themed-dim">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim">
             Checked {new Date(report.checkedAt).toLocaleString()}
           </p>
         </>

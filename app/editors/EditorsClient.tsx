@@ -8,7 +8,7 @@
  * This is a display surface in the spec's own taxonomy ("marketing"), so it is
  * allowed the poster moves the workspace is not: the near-black instrument
  * panel (--loud), the graticule, the signal trace at full amplitude, display-1
- * type. Everything else is structure: hairlines, radius 0, mono numerals, one
+ * type. Everything else is structure: hairlines, radius 0, tabular numerals, one
  * pigment. Depth stays structural (no blur, no glass, no offset plates), motion
  * is an event (one-shot reveals, no infinite loops outside RippleLoader), and
  * sub-display text on a graticule sits on an opaque shield plate.
@@ -197,7 +197,7 @@ export function Reveal({
 function SectionHead({ idx, title, note }: { idx: string; title: string; note?: string }) {
   return (
     <Reveal>
-      <p className="font-mono text-micro uppercase text-themed-dim">{idx}</p>
+      <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim">{idx}</p>
       <h2 className="mt-3 text-heading-1 text-themed">{title}</h2>
       {note && <p className="mt-3 max-w-[52ch] text-body text-themed-muted">{note}</p>}
     </Reveal>
@@ -239,9 +239,9 @@ export function EditorsClient() {
      ⚠️ EVERY FIGURE IS A `{token}`, NEVER GLUED ONTO A TRANSLATED STRING.
      `translate()` wraps a substituted value in FSI…PDI, which is the only
      thing keeping `72` on the correct side of an Urdu sentence. The bare
-     mono readouts (`$3.50`, `24H`) are digits and unit codes, not
+     readouts (`$3.50`, `24H`) are digits and unit codes, not
      copy, and stay as they are. */
-  /* ⚠️ `ltr` MARKS A MONO READOUT, AND IT IS NOT DECORATION. `$3.50` is a
+  /* ⚠️ `ltr` MARKS A FIGURE READOUT, AND IT IS NOT DECORATION. `$3.50` is a
      figure and its currency sign: ONE left-to-right run that means nothing in
      the other order. In an Urdu paragraph a figure and its unit can become two
      separate LTR runs with a neutral between them, and bidi rule L1 then
@@ -394,7 +394,7 @@ export function EditorsClient() {
         <section className="graticule relative overflow-hidden">
           <div className="mx-auto w-full max-w-[1200px] px-5 pb-40 pt-12 sm:px-8 sm:pt-16 lg:pb-44">
             <Reveal>
-              <p className="inline-block shield px-2 py-1 font-mono text-micro uppercase text-[var(--loud-muted)]">
+              <p className="inline-block shield px-2 py-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--loud-muted)]">
                 {t("editors.hero.eyebrow")}
               </p>
             </Reveal>
@@ -433,7 +433,7 @@ export function EditorsClient() {
               <Reveal delay={0.3}>
                 <dl className="shield border border-[var(--loud-hairline)]">
                   <div className="border-b border-[var(--loud-hairline)] px-4 py-2.5">
-                    <span className="font-mono text-micro uppercase text-[var(--loud-muted)]">
+                    <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--loud-muted)]">
                       {t("editors.specs.heading")}
                     </span>
                   </div>
@@ -447,7 +447,7 @@ export function EditorsClient() {
                       </dt>
                       <dd
                         dir={spec.ltr ? "ltr" : undefined}
-                        className="nums font-mono text-body text-[var(--loud-text)]"
+                        className="nums text-body text-[var(--loud-text)]"
                       >
                         {spec.value}
                       </dd>
@@ -469,10 +469,10 @@ export function EditorsClient() {
               draw
               style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }}
             />
-            <span className="absolute bottom-3 start-5 shield px-2 py-1 font-mono text-micro uppercase text-[var(--loud-muted)] sm:start-8">
+            <span className="absolute bottom-3 start-5 shield px-2 py-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--loud-muted)] sm:start-8">
               {t("editors.trace.label")}
             </span>
-            <span className="absolute bottom-3 end-5 shield px-2 py-1 font-mono text-micro uppercase text-[var(--loud-muted)] sm:end-8">
+            <span className="absolute bottom-3 end-5 shield px-2 py-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--loud-muted)] sm:end-8">
               T+{EDIT_REQUEST_DELIVERY_WINDOW_HOURS}H
             </span>
           </div>
@@ -491,7 +491,7 @@ export function EditorsClient() {
             {steps.map((step, i) => (
               <Reveal key={step.idx} delay={i * 0.06}>
                 <div className="grid grid-cols-1 gap-3 border-t border-[var(--hairline)] py-6 last:border-b sm:grid-cols-[80px_1fr_2fr] sm:gap-8 sm:py-8">
-                  <span className="nums font-mono text-mono-data text-themed-dim">
+                  <span className="nums text-mono-data text-themed-dim">
                     {step.idx}
                   </span>
                   <h3 className="text-heading-3 text-themed">{step.title}</h3>
@@ -518,11 +518,11 @@ export function EditorsClient() {
                 style={{ outline: "1px solid var(--hairline)", outlineOffset: "5px" }}
               >
                 <div className="border-b border-[var(--hairline)] px-5 py-3">
-                  <span className="font-mono text-micro uppercase text-themed-muted">
+                  <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
                     {t("editors.rate.heading")}
                   </span>
                 </div>
-                <dl className="nums font-mono">
+                <dl className="nums">
                   {/* ONE ROW. The creator-pays and Ripple-keeps rows and the
                       credit-parity row were deleted (owner, 2026-10-23): an
                       editor is told what they earn, in dollars, and nothing
@@ -561,7 +561,7 @@ export function EditorsClient() {
                   <div className="flex h-full gap-6 border-t border-[var(--hairline)] py-7 sm:pe-10">
                     <span
                       dir="ltr"
-                      className="nums w-20 shrink-0 text-start font-mono text-heading-1 text-[var(--link)]"
+                      className="nums w-20 shrink-0 text-start text-heading-1 text-[var(--link)]"
                     >
                       {rule.figure}
                     </span>
@@ -616,7 +616,7 @@ export function EditorsClient() {
 
       <footer className="border-t border-[var(--hairline)]">
         <div className="mx-auto flex w-full max-w-[1200px] flex-wrap items-center justify-between gap-4 px-5 py-8 sm:px-8">
-          <span className="font-mono text-micro uppercase text-themed-dim">
+          <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim">
             {t("editors.footer.wordmark")}
           </span>
           <div className="flex items-center gap-6">

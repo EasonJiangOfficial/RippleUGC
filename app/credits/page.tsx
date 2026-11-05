@@ -147,11 +147,11 @@ function PerCreditNote({
   const saving = packSavingPercent(pack, packs);
   return (
     <p className={cn("flex flex-wrap items-center gap-x-2 gap-y-1 text-label", className)}>
-      <span className="font-mono nums text-themed">{priceLabel(pack.priceCents)}</span>
+      <span className="nums text-themed">{priceLabel(pack.priceCents)}</span>
       {saving > 0 && (
         <span
           data-testid={`credit-pack-saving-${pack.id}`}
-          className="border border-[var(--link)] px-1.5 py-0.5 font-mono text-micro uppercase text-[var(--link)]"
+          className="border border-[var(--link)] px-1.5 py-0.5 text-micro uppercase text-[var(--link)]"
         >
           Save {saving}%
         </span>
@@ -173,7 +173,7 @@ function Stat({
 }) {
   return (
     <div className="min-w-0 px-5 py-4">
-      <p className="font-mono text-micro uppercase text-themed-dim">{label}</p>
+      <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim">{label}</p>
       <div className="mt-2" data-testid={testId}>
         {children}
       </div>
@@ -348,7 +348,7 @@ function CreditsPageInner() {
           <div className="grid divide-y divide-[var(--hairline)] sm:grid-cols-2 sm:divide-x sm:divide-y-0">
             <Stat label="Your balance">
               <p
-                className="font-mono text-[32px] leading-none nums text-themed"
+                className="text-[32px] leading-none nums text-themed"
                 data-testid="credits-page-balance-amount"
               >
                 {credits(balance.balanceCredits)}
@@ -366,7 +366,7 @@ function CreditsPageInner() {
                     : "Not enough for another edit. A pack below unblocks you."}
                 </p>
               ) : (
-                <p className="font-mono text-[22px] leading-none nums text-themed">
+                <p className="text-[22px] leading-none nums text-themed">
                   {Math.floor(balance.balanceCredits / editUnitCredits)} edits
                 </p>
               )}
@@ -478,7 +478,7 @@ function CreditsPageInner() {
 
                   <div className="flex flex-1 flex-col p-5">
                     <h3 className="text-heading-3 text-themed">{pack.name}</h3>
-                    <p className="mt-1 font-mono text-[26px] leading-none nums text-themed">
+                    <p className="mt-1 text-[26px] leading-none nums text-themed">
                       {pack.credits}
                       <span className="ml-1.5 text-label text-themed-muted">
                         credits

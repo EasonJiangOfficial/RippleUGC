@@ -622,7 +622,7 @@ function Meta({ label, value }: { label: string; value: string }) {
       <p className="text-micro uppercase text-themed-dim">
         {label}
       </p>
-      <p className="text-sm font-medium font-mono tabular-nums text-themed">
+      <p className="text-sm font-medium nums text-themed">
         {value}
       </p>
     </div>

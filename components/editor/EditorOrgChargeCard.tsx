@@ -223,7 +223,7 @@ export function EditorOrgChargeCard({
                         [org.brandId]: { ...draft, usd: e.target.value },
                       }))
                     }
-                    className="h-10 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 font-mono text-sm tabular-nums text-themed disabled:cursor-not-allowed disabled:opacity-50"
+                    className="h-10 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 text-sm tabular-nums text-themed disabled:cursor-not-allowed disabled:opacity-50"
                   />
                 </div>
                 <button
@@ -266,7 +266,7 @@ export function EditorOrgChargeCard({
                       <p className="text-sm font-medium text-themed">
                         {creator.creatorName}
                       </p>
-                      <p className="font-mono text-xs tabular-nums text-themed-muted">
+                      <p className="text-xs tabular-nums text-themed-muted">
                         {creator.videosEdited} · ${creator.usdLabel}
                       </p>
                     </div>
@@ -324,7 +324,7 @@ export function EditorOrgChargeCard({
                                         },
                                       }))
                                     }
-                                    className="h-10 w-full rounded-lg border border-themed bg-[var(--surface)] px-3 font-mono text-sm tabular-nums text-themed disabled:cursor-not-allowed disabled:opacity-50"
+                                    className="h-10 w-full rounded-lg border border-themed bg-[var(--surface)] px-3 text-sm tabular-nums text-themed disabled:cursor-not-allowed disabled:opacity-50"
                                   />
                                 </div>
                                 <button
@@ -353,7 +353,7 @@ export function EditorOrgChargeCard({
                     )}
                   </div>
                 ))}
-                <p className="font-mono text-sm tabular-nums text-themed">
+                <p className="text-sm tabular-nums text-themed">
                   {t("orgCharge.totals")} · {org.totals.videosEdited} · $
                   {org.totals.usdLabel}
                 </p>

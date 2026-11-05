@@ -111,7 +111,7 @@ export function PortfolioEditView({
         </Link>
         {/* Mode banner — an inset Klein edge, not a tinted pill. */}
         <div className="mt-4 border-l-2 border-[var(--color-primary)] pl-3">
-          <p className="font-mono text-micro uppercase text-[var(--link)]">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--link)]">
             Editing your portfolio
           </p>
           <p className="mt-1 text-body-sm text-themed-muted">

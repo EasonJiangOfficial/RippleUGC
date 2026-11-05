@@ -158,7 +158,7 @@ export function ApprovalModeCard() {
 
         {requireApproval && (
           <div data-testid="approval-mode-picker">
-            <label className="mb-2 block font-mono text-micro uppercase text-themed-muted">
+            <label className="mb-2 block text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
               Where do you want to review held posts?
             </label>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">

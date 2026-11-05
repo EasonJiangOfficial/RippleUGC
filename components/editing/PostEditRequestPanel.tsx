@@ -459,7 +459,7 @@ function PlannerRemakeForm({
     <div className="mt-3" data-testid="post-edit-request-remake-form">
       <label
         htmlFor="post-edit-request-remake-note"
-        className="mb-1 block font-mono text-micro uppercase text-themed-muted"
+        className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted"
       >
         What should the editor change?
       </label>
@@ -539,10 +539,10 @@ export function CreatorRequestStatePanel({
       data-state={request.state}
     >
       {/* Status is TYPOGRAPHIC in V2.1: a 7px square in the status colour plus
-          a micro-caps mono label. No filled pill. */}
+          a micro-caps Inter label. No filled pill. */}
       <div className="flex items-center gap-2 mb-1.5">
         <div className={`w-[7px] h-[7px] shrink-0 bg-current ${meta.tone}`} />
-        <span className={`text-micro font-mono uppercase ${meta.tone}`}>
+        <span className={`text-[11px] font-semibold uppercase tracking-[0.14em] ${meta.tone}`}>
           {creatorRequestLabel(request)}
         </span>
       </div>
