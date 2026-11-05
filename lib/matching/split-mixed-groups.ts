@@ -8,10 +8,11 @@
  * group collapses to ONE video paid on the best copy's deal, so the other deal
  * shows a video too few. Nothing else ever splits it.
  *
- * A group whose only "mix" is a no-deal member is NOT split: a no-deal copy
- * never reaches pay, and splitting it would turn one real video into
- * duplicate tiles (production 2026-11-05: 1,148 deal + no-deal groups vs 94
- * multi-deal ones).
+ * A group whose only "mix" is a no-deal member is NOT split. The matchers no
+ * longer create such groups (exact buckets, deal-rule.ts) and never grow one,
+ * but 1,148 already exist (production 2026-11-05, vs 94 multi-deal groups). A
+ * no-deal copy never reaches pay, so splitting them would only turn one real
+ * video into duplicate tiles. They stay as they are, by decision.
  *
  * splitMixedBucketGroups runs at the start of matchByCaption, which the daily
  * view sync and every match job already call. It keeps the largest deal's
