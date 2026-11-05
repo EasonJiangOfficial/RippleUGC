@@ -20,7 +20,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const mockPrisma = vi.hoisted(() => ({
   user: { findMany: vi.fn() },
   connectedAccount: { findMany: vi.fn() },
-  platformPost: { findMany: vi.fn(), groupBy: vi.fn(), findFirst: vi.fn() },
+  platformPost: { findMany: vi.fn(), findFirst: vi.fn() },
+  postViewSnapshot: { findMany: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
@@ -64,15 +65,31 @@ interface CreatorFixture {
   shape: "decline" | "surge" | "quiet" | "mixed" | "breakout";
 }
 
-function postsFor(c: CreatorFixture, now: Date) {
-  const post = (id: string, viewCount: number, daysAgo: number) => ({
+/** One video row in the shared loader's select shape (one TikTok copy). */
+function videoRow(creatorId: string, id: string, viewCount: number, postedAt: Date) {
+  return {
     id,
+    connectedAccountId: `acc-${creatorId}`,
+    connectedAccount: { userId: creatorId, campaignId: null },
+    platform: "TIKTOK",
+    platformPostId: id,
+    permalinkUrl: null,
+    mediaType: "VIDEO",
+    unifiedVideoLink: null,
+    scheduledPostTarget: null,
+    facebookCrosspostTarget: null,
     viewCount,
     likeCount: 0,
     commentCount: 0,
-    postedAt: at(daysAgo, now),
-    connectedAccount: { userId: c.id },
-  });
+    shareCount: 0,
+    savedCount: 0,
+    postedAt,
+  };
+}
+
+function postsFor(c: CreatorFixture, now: Date) {
+  const post = (id: string, viewCount: number, daysAgo: number) =>
+    videoRow(c.id, id, viewCount, at(daysAgo, now));
   switch (c.shape) {
     case "decline":
       return [
@@ -109,8 +126,8 @@ function stubCreators(creators: CreatorFixture[], now: Date = NOW) {
   mockPrisma.user.findMany.mockReset();
   mockPrisma.connectedAccount.findMany.mockReset();
   mockPrisma.platformPost.findMany.mockReset();
-  mockPrisma.platformPost.groupBy.mockReset();
   mockPrisma.platformPost.findFirst.mockReset();
+  mockPrisma.postViewSnapshot.findMany.mockReset();
   mockEnqueueEmail.mockReset();
   mockRecordAlert.mockReset();
   mockRecordAlert.mockResolvedValue(undefined);
@@ -127,17 +144,35 @@ function stubCreators(creators: CreatorFixture[], now: Date = NOW) {
   mockPrisma.connectedAccount.findMany.mockResolvedValue(
     creators.map((c) => ({ id: `acc-${c.id}`, userId: c.id })),
   );
-  mockPrisma.platformPost.findMany.mockResolvedValue(
-    creators.flatMap((c) => postsFor(c, now)),
+  const posts = creators.flatMap((c) => postsFor(c, now));
+  // The windowed scan selects grouping edges (mediaType); the lifetime scan
+  // does not. BREAKOUT_POST needs >= 5 lifetime videos; everyone else stays
+  // at 4 so the breakout rule cannot leak into the other shapes.
+  mockPrisma.platformPost.findMany.mockImplementation((args) =>
+    Promise.resolve(
+      args.select.mediaType
+        ? posts
+        : creators.flatMap((c) =>
+            Array.from({ length: c.shape === "breakout" ? 5 : 4 }, (_, i) => ({
+              id: `lifetime-${c.id}-${i}`,
+              connectedAccountId: `acc-${c.id}`,
+              platform: "TIKTOK",
+              platformPostId: `lifetime-${c.id}-${i}`,
+              permalinkUrl: null,
+              unifiedVideoLink: null,
+              scheduledPostTarget: null,
+              facebookCrosspostTarget: null,
+              postedAt: at(1, now),
+            })),
+          ),
+    ),
   );
-  mockPrisma.platformPost.groupBy.mockResolvedValue(
-    creators.map((c) => ({
-      connectedAccountId: `acc-${c.id}`,
-      // BREAKOUT_POST needs >= 5 lifetime videos; everyone else stays at 4
-      // so the breakout rule cannot leak into the other shapes.
-      _count: { _all: c.shape === "breakout" ? 5 : 4 },
-      _max: { postedAt: at(1, now) },
-    })),
+  // Same-age momentum: each prior-cohort video's views at now − 7d equal its
+  // fixture views (the shapes' prior figures are the same-age figures).
+  mockPrisma.postViewSnapshot.findMany.mockResolvedValue(
+    posts
+      .filter((p) => p.id.startsWith("post-prior-"))
+      .map((p) => ({ platformPostId: p.id, views: p.viewCount })),
   );
   mockPrisma.platformPost.findFirst.mockResolvedValue({
     caption: "Latest reel",
@@ -428,15 +463,67 @@ describe("runCreatorPerformanceEmails · scan shape", () => {
     expect(arg.where.connectedAccount).not.toHaveProperty("campaign");
     expect(arg.where).not.toHaveProperty("markedIrrelevantAt");
     expect(arg.where.postedAt).toEqual({ gte: utcDaysAgo(34, NOW) });
+    expect(arg.where.mediaType).toEqual({ in: ["VIDEO", "REELS", "REEL"] });
+    // Metrics + video identity only: never a pay-snapshot column.
     expect(Object.keys(arg.select).sort()).toEqual(
       [
-        "id",
-        "viewCount",
-        "likeCount",
-        "commentCount",
-        "postedAt",
-        "connectedAccount",
+        "id", "connectedAccountId", "connectedAccount", "platformPostId", "platform",
+        "permalinkUrl", "mediaType", "unifiedVideoLink", "scheduledPostTarget",
+        "facebookCrosspostTarget", "viewCount", "likeCount", "commentCount",
+        "shareCount", "savedCount", "postedAt",
       ].sort(),
     );
+  });
+
+  it("judges one video once: a cross-posted decline counts its best copy, not the sum", async () => {
+    stubCreators([{ id: "creator-a", email: "a@x.com", shape: "decline" }]);
+    // The recent video also lives on Instagram (same unified video). Best copy
+    // 500 vs 1,000 = 0.5: a decline. Summed per row it would read 500 + 400 =
+    // 900 (0.9) and nothing would fire.
+    const link = { unifiedVideoId: "uv-recent" };
+    const posts = [
+      videoRow("creator-a", "post-prior-creator-a", 1_000, at(8)),
+      { ...videoRow("creator-a", "post-recent-creator-a", 500, at(1)), unifiedVideoLink: link },
+      { ...videoRow("creator-a", "post-recent-ig", 400, at(1)), platform: "INSTAGRAM", unifiedVideoLink: link },
+    ];
+    mockPrisma.platformPost.findMany.mockImplementation((args) =>
+      Promise.resolve(args.select.mediaType ? posts : []),
+    );
+
+    await runCreatorPerformanceEmails(NOW);
+
+    expect(mockEnqueueEmail).toHaveBeenCalledTimes(1);
+    const arg = mockEnqueueEmail.mock.calls[0][0];
+    expect(arg.html).toContain("Views dipped");
+    expect(arg.html).toContain("-50%"); // 500 vs 1,000, never the 900 sum
+    // One batched snapshot read for the batch's prior-cohort copies.
+    expect(mockPrisma.postViewSnapshot.findMany).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.postViewSnapshot.findMany.mock.calls[0][0].where.platformPostId)
+      .toEqual({ in: ["post-prior-creator-a"] });
+  });
+
+  it("hides the views comparison when the same-age figure is unknown", async () => {
+    // mixed: CADENCE_COLLAPSE still fires; momentum is unknown without snapshots.
+    stubCreators([{ id: "creator-m", email: "m@x.com", shape: "mixed" }]);
+    mockPrisma.postViewSnapshot.findMany.mockResolvedValue([]);
+
+    await runCreatorPerformanceEmails(NOW);
+
+    const arg = mockEnqueueEmail.mock.calls[0][0];
+    expect(arg.html).toContain("Posting slowed down");
+    expect(arg.html).not.toContain("views vs the week before");
+    expect(arg.html).not.toMatch(/>Views<\/p>/);
+    expect(arg.html).not.toContain("holding steady");
+  });
+
+  it("skips momentum when the prior cohort has no same-age snapshot", async () => {
+    stubCreators([{ id: "creator-b", email: "b@x.com", shape: "surge" }]);
+    mockPrisma.postViewSnapshot.findMany.mockResolvedValue([]);
+
+    const summary = await runCreatorPerformanceEmails(NOW);
+
+    // The surge was the only rule; without same-age views nothing fires.
+    expect(summary.emailed).toBe(0);
+    expect(mockEnqueueEmail).not.toHaveBeenCalled();
   });
 });

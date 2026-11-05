@@ -39,6 +39,7 @@ import {
   aggregateHeroKpis,
 } from "@/lib/community/dashboard/trends";
 import type { DashboardPlatform } from "@/lib/community/dashboard-types";
+import { aggregateMemberViewStats } from "@/lib/brand-view-stats";
 
 // ── Date helpers — build fixtures relative to "now" so windows stay valid. ───
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -67,10 +68,17 @@ interface PostStub {
   unifiedVideoId?: string | null;
 }
 
+let postSeq = 0;
+
 /** Build a PlatformPost row shaped like the trends select (current-rate model). */
 function post(stub: PostStub) {
   const userId = stub.userId ?? "creator-a";
+  postSeq += 1;
   return {
+    // Same-video identity (the hero's best-copy count groups on these).
+    id: `pp-${postSeq}`,
+    platformPostId: `media-${postSeq}`,
+    permalinkUrl: null,
     viewCount: stub.viewCount ?? null,
     platform: stub.platform ?? "INSTAGRAM",
     postedAt: stub.postedAt ?? null,
@@ -532,10 +540,39 @@ describe("aggregateHeroKpis · creator on multiple platforms (dedup videos)", ()
 
     // 3 platform rows, ONE de-duped video.
     expect(hero.totalVideos).toBe(1);
-    // views are TOTAL REACH — every platform's views sum (100+700+300=1100) —
-    // matching the views-by-platform charts and the members table.
-    expect(hero.totalViews).toBe(1100);
+    // Views count the video once at its best copy (700), never the sum of
+    // copies (1,100): the members table's rule (countMemberViewStats).
+    expect(hero.totalViews).toBe(700);
     expect(hero.deltas.videos.current).toBe(1);
+  });
+});
+
+describe("aggregateHeroKpis · a collab media shared by two members", () => {
+  it("credits each member, so the hero equals the sum of the members-table rows (2 videos)", async () => {
+    mockPrisma.brandMembership.findMany.mockResolvedValue([
+      { joinedAt: daysAgo(2) },
+      { joinedAt: daysAgo(2) },
+    ]);
+    const a = post({ viewCount: 5000, postedAt: daysAgo(3), userId: "m1" });
+    const b = post({ viewCount: 4800, postedAt: daysAgo(3), userId: "m2" });
+    // One Instagram collab: both members' accounts sync the same media id.
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      { ...a, platformPostId: "ig-collab" },
+      { ...b, platformPostId: "ig-collab" },
+    ]);
+
+    const [hero, table] = await Promise.all([
+      aggregateHeroKpis(["m1", "m2"], "community-1"),
+      // The members table's source (app/api/community/dashboard/aggregate.ts).
+      aggregateMemberViewStats(["m1", "m2"]),
+    ]);
+    const rows = [...table.byCreator.values()];
+    expect(hero.totalVideos).toBe(rows.reduce((s, r) => s + r.videosPosted, 0));
+    expect(hero.totalViews).toBe(rows.reduce((s, r) => s + r.totalViews, 0));
+    // The org-wide `totals` would read 1 video / 5,000: the hero must not.
+    expect(hero.totalVideos).toBe(2);
+    expect(hero.totalViews).toBe(9800);
+    expect(hero.deltas.videos.current).toBe(2);
   });
 });
 

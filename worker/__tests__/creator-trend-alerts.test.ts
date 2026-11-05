@@ -7,7 +7,7 @@
  *     cross-brand leak guard) + `markedIrrelevantAt: null`; the COMMUNITY
  *     lens scans ALL member content with neither filter,
  *   - the money-free invariant: the PlatformPost select carries ONLY
- *     id/views/likes/comments/postedAt — never a pay-snapshot column.
+ *     metrics and grouping edges — never a pay-snapshot column.
  *
  * Unlike worker/index.ts (top-level side effects), creator-trend-alerts.ts is
  * a clean module — it is imported directly with prisma + recordAlert mocked.
@@ -19,7 +19,8 @@ const mockPrisma = vi.hoisted(() => ({
   brandMembership: { findMany: vi.fn() },
   brandTeamMember: { findMany: vi.fn() },
   connectedAccount: { findMany: vi.fn() },
-  platformPost: { findMany: vi.fn(), groupBy: vi.fn() },
+  platformPost: { findMany: vi.fn() },
+  postViewSnapshot: { findMany: vi.fn() },
   creatorTrendAlert: {
     findMany: vi.fn(),
     create: vi.fn(),
@@ -45,8 +46,16 @@ vi.mock("@/lib/email/outbox", () => ({
   normaliseEmail: (email: string) => email.trim().toLowerCase(),
 }));
 
-import { evaluateAllCreatorTrends } from "@/worker/creator-trend-alerts";
+const mockReadHeartbeat = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/worker-heartbeat", () => ({ readHeartbeat: mockReadHeartbeat }));
+
+import {
+  evaluateAllCreatorTrends,
+  shouldRunAfterViewSync,
+  shouldRunCreatorTrendAlerts,
+} from "@/worker/creator-trend-alerts";
 import { utcDaysAgo } from "@/lib/alerts/creator-trends/evaluate";
+import * as trendEvaluator from "@/lib/alerts/creator-trends/evaluate";
 
 const NOW = new Date("2026-06-10T05:30:00.000Z");
 
@@ -70,32 +79,55 @@ function stubOrg(orgType: "BRAND" | "COMMUNITY") {
     { id: "acc-a", userId: "creator-a" },
     { id: "acc-b", userId: "creator-b" },
   ]);
-  mockPrisma.platformPost.findMany.mockResolvedValue([
-    {
-      id: "post-prior",
-      viewCount: 50,
-      likeCount: 0,
-      commentCount: 0,
-      postedAt: at(8),
-      connectedAccount: { userId: "creator-a" },
-    },
-    {
-      id: "post-recent",
-      viewCount: 100,
-      likeCount: 0,
-      commentCount: 0,
-      postedAt: at(1),
-      connectedAccount: { userId: "creator-a" },
-    },
-  ]);
-  mockPrisma.platformPost.groupBy.mockResolvedValue([
-    { connectedAccountId: "acc-a", _count: { _all: 3 }, _max: { postedAt: at(1) } },
-    { connectedAccountId: "acc-b", _count: { _all: 6 }, _max: { postedAt: at(40) } },
+  const posts = [videoRow("post-prior", 8, 50), videoRow("post-recent", 1, 100)];
+  mockPrisma.platformPost.findMany.mockImplementation((args) =>
+    Promise.resolve(args.select.mediaType ? posts : lifetimeRows()),
+  );
+  mockPrisma.postViewSnapshot.findMany.mockResolvedValue([
+    { platformPostId: "post-prior", views: 50 },
   ]);
   mockPrisma.creatorTrendAlert.findMany.mockResolvedValue([]);
 }
 
+function videoRow(id: string, daysAgo: number, views: number, over: Record<string, unknown> = {}) {
+  return {
+    id,
+    connectedAccountId: "acc-a",
+    connectedAccount: { userId: "creator-a", campaignId: null },
+    platform: "TIKTOK",
+    platformPostId: id,
+    permalinkUrl: null,
+    mediaType: "VIDEO",
+    unifiedVideoLink: null,
+    scheduledPostTarget: null,
+    facebookCrosspostTarget: null,
+    viewCount: views,
+    likeCount: 0,
+    commentCount: 0,
+    shareCount: 0,
+    savedCount: 0,
+    postedAt: at(daysAgo),
+    ...over,
+  };
+}
+
+function lifetimeRow(account: string, platformPostId: string, postedAt: Date, over: Record<string, unknown> = {}) {
+  return {
+    id: `life-${account}-${platformPostId}`, connectedAccountId: account, platform: "TIKTOK",
+    platformPostId, permalinkUrl: null, unifiedVideoLink: null, scheduledPostTarget: null,
+    facebookCrosspostTarget: null, postedAt, ...over,
+  };
+}
+
+function lifetimeRows() {
+  return [
+    ...Array.from({ length: 3 }, (_, i) => lifetimeRow("acc-a", `a-${i}`, at(1))),
+    ...Array.from({ length: 6 }, (_, i) => lifetimeRow("acc-b", `b-${i}`, at(40))),
+  ];
+}
+
 beforeEach(() => {
+  vi.restoreAllMocks();
   vi.clearAllMocks();
   // vi.clearAllMocks() clears call history but does NOT drain queued *Once
   // values. A digest/fan-out test whose creator-name lookup never runs (an
@@ -106,6 +138,8 @@ beforeEach(() => {
   // (summary.orgs=2). Fully reset user.findMany so its once-queue can never
   // leak across tests — every test re-stubs it before use.
   mockPrisma.user.findMany.mockReset();
+  mockPrisma.platformPost.findMany.mockReset();
+  mockPrisma.postViewSnapshot.findMany.mockResolvedValue([]);
   mockPrisma.creatorTrendAlert.create.mockResolvedValue({});
   // The executor's guarded update matches nothing on a fresh store, so the
   // first run falls through to create per candidate.
@@ -169,12 +203,10 @@ describe("evaluateAllCreatorTrends · lens scoping", () => {
   // `id` is post IDENTITY (money-free) — required so BREAKOUT_POST can key
   // each breakout post's alert row separately. Still no pay-snapshot column.
   const MONEY_FREE_SELECT_KEYS = [
-    "id",
-    "viewCount",
-    "likeCount",
-    "commentCount",
-    "postedAt",
-    "connectedAccount",
+    "id", "connectedAccountId", "connectedAccount", "platformPostId", "platform",
+    "permalinkUrl", "mediaType", "unifiedVideoLink", "scheduledPostTarget",
+    "facebookCrosspostTarget", "viewCount", "likeCount", "commentCount",
+    "shareCount", "savedCount", "postedAt",
   ].sort();
 
   it("BRAND lens pins campaign.brandId AND markedIrrelevantAt: null", async () => {
@@ -187,8 +219,8 @@ describe("evaluateAllCreatorTrends · lens scoping", () => {
     // Account universe + lifetime counts carry the same lens.
     const accountsArg = mockPrisma.connectedAccount.findMany.mock.calls[0][0];
     expect(accountsArg.where.campaign).toEqual({ brandId: "org-1" });
-    const groupByArg = mockPrisma.platformPost.groupBy.mock.calls[0][0];
-    expect(groupByArg.where.markedIrrelevantAt).toBeNull();
+    const lifetimeArg = mockPrisma.platformPost.findMany.mock.calls[1][0];
+    expect(lifetimeArg.where.markedIrrelevantAt).toBeNull();
   });
 
   it("COMMUNITY lens scans ALL member content (no campaign scope, keeps marked-irrelevant)", async () => {
@@ -200,8 +232,8 @@ describe("evaluateAllCreatorTrends · lens scoping", () => {
     expect(arg.where).not.toHaveProperty("markedIrrelevantAt");
     const accountsArg = mockPrisma.connectedAccount.findMany.mock.calls[0][0];
     expect(accountsArg.where).not.toHaveProperty("campaign");
-    const groupByArg = mockPrisma.platformPost.groupBy.mock.calls[0][0];
-    expect(groupByArg.where).not.toHaveProperty("markedIrrelevantAt");
+    const lifetimeArg = mockPrisma.platformPost.findMany.mock.calls[1][0];
+    expect(lifetimeArg.where).not.toHaveProperty("markedIrrelevantAt");
   });
 
   it("selects ONLY money-free columns on both lenses (no pay snapshots)", async () => {
@@ -216,7 +248,7 @@ describe("evaluateAllCreatorTrends · lens scoping", () => {
       const arg = mockPrisma.platformPost.findMany.mock.calls[0][0];
       expect(Object.keys(arg.select).sort()).toEqual(MONEY_FREE_SELECT_KEYS);
       expect(arg.select.connectedAccount).toEqual({
-        select: { userId: true },
+        select: { userId: true, campaignId: true },
       });
     }
   });
@@ -241,29 +273,15 @@ describe("evaluateAllCreatorTrends · fail-soft", () => {
     mockPrisma.connectedAccount.findMany.mockResolvedValue([
       { id: "acc-a", userId: "creator-a" },
     ]);
-    // org-bad's scan throws; org-good's succeeds with a surge fixture.
+    // org-bad's scan throws; org-good's scan and lifetime read succeed.
     mockPrisma.platformPost.findMany
+      .mockImplementation(() => Promise.resolve(lifetimeRows()))
       .mockRejectedValueOnce(new Error("scan exploded"))
       .mockResolvedValueOnce([
-        {
-          id: "post-prior",
-          viewCount: 50,
-          likeCount: 0,
-          commentCount: 0,
-          postedAt: at(8),
-          connectedAccount: { userId: "creator-a" },
-        },
-        {
-          id: "post-recent",
-          viewCount: 100,
-          likeCount: 0,
-          commentCount: 0,
-          postedAt: at(1),
-          connectedAccount: { userId: "creator-a" },
-        },
+        videoRow("post-prior", 8, 50), videoRow("post-recent", 1, 100),
       ]);
-    mockPrisma.platformPost.groupBy.mockResolvedValue([
-      { connectedAccountId: "acc-a", _count: { _all: 3 }, _max: { postedAt: at(1) } },
+    mockPrisma.postViewSnapshot.findMany.mockResolvedValue([
+      { platformPostId: "post-prior", views: 50 },
     ]);
     mockPrisma.creatorTrendAlert.findMany.mockResolvedValue([]);
 
@@ -615,4 +633,239 @@ describe("evaluateAllCreatorTrends · alertsEnabled master toggle (org selection
       }),
     );
   });
+});
+
+describe("shouldRunCreatorTrendAlerts", () => {
+  it("waits for the sync, runs once today, and falls back at 14 UTC", () => {
+    const yesterday = "2026-11-04T08:00:00Z";
+    const today = "2026-11-05T09:00:00Z";
+    expect(shouldRunCreatorTrendAlerts({
+      now: new Date("2026-11-05T08:15:00Z"), ownLastOkAt: yesterday, viewSyncLastRunAt: yesterday,
+    })).toBe(false);
+    expect(shouldRunCreatorTrendAlerts({
+      now: new Date("2026-11-05T09:15:00Z"), ownLastOkAt: yesterday, viewSyncLastRunAt: today,
+    })).toBe(true);
+    expect(shouldRunCreatorTrendAlerts({
+      now: new Date("2026-11-05T10:15:00Z"), ownLastOkAt: "2026-11-05T09:16:00Z", viewSyncLastRunAt: today,
+    })).toBe(false);
+    expect(shouldRunCreatorTrendAlerts({
+      now: new Date("2026-11-05T14:15:00Z"), ownLastOkAt: yesterday, viewSyncLastRunAt: yesterday,
+    })).toBe(true);
+    expect(shouldRunCreatorTrendAlerts({
+      now: new Date("2026-11-05T14:15:00Z"), ownLastOkAt: today, viewSyncLastRunAt: null,
+    })).toBe(false);
+  });
+
+  it("handles missing, invalid and future heartbeats across the UTC day boundary", () => {
+    const now = new Date("2026-11-05T08:15:00Z");
+    for (const value of [null, "invalid", "2026-11-06T00:00:00Z", "2026-11-05T09:00:00Z"]) {
+      expect(shouldRunCreatorTrendAlerts({ now, ownLastOkAt: null, viewSyncLastRunAt: value })).toBe(false);
+    }
+    expect(shouldRunCreatorTrendAlerts({ now, ownLastOkAt: "2026-11-04T23:59:59Z", viewSyncLastRunAt: "2026-11-05T00:00:00Z" })).toBe(true);
+  });
+});
+
+describe("shouldRunAfterViewSync", () => {
+  const now = new Date("2026-11-05T09:30:00Z");
+  function stubHeartbeats(own: object | null, viewSync: object | null) {
+    mockReadHeartbeat.mockReset();
+    mockReadHeartbeat.mockImplementation((service: string) =>
+      Promise.resolve(service === "auto-refresh-views" ? viewSync : own),
+    );
+  }
+
+  it("runs the email cron after today's sync and reads its OWN heartbeat", async () => {
+    stubHeartbeats(null, { status: "ok", lastRunAt: "2026-11-05T08:40:00Z", message: "5 users, 9 posts synced, 0 errors" });
+    expect(await shouldRunAfterViewSync("creator-performance-emails", now)).toBe(true);
+    expect(mockReadHeartbeat.mock.calls.map((c) => c[0]).sort())
+      .toEqual(["auto-refresh-views", "creator-performance-emails"]);
+  });
+
+  it("skips after an ok run today, but retries after a thrown (error) run", async () => {
+    const sync = { status: "ok", lastRunAt: "2026-11-05T08:40:00Z", message: "done" };
+    stubHeartbeats({ status: "ok", lastRunAt: "2026-11-05T08:45:00Z" }, sync);
+    expect(await shouldRunAfterViewSync("creator-trend-alerts", now)).toBe(false);
+    stubHeartbeats({ status: "error", lastRunAt: "2026-11-05T08:45:00Z" }, sync);
+    expect(await shouldRunAfterViewSync("creator-trend-alerts", now)).toBe(true);
+  });
+
+  it("does not count a settings-load failure as today's sync (an errored completed pass still counts)", async () => {
+    stubHeartbeats(null, { status: "error", lastRunAt: "2026-11-05T08:40:00Z", message: "settings-load-failed: db down" });
+    expect(await shouldRunAfterViewSync("creator-trend-alerts", now)).toBe(false);
+    stubHeartbeats(null, { status: "error", lastRunAt: "2026-11-05T08:40:00Z", message: "Completed with errors: 5 users, 9 posts synced, 2 errors" });
+    expect(await shouldRunAfterViewSync("creator-trend-alerts", now)).toBe(true);
+  });
+});
+
+describe("video identity and same-age views", () => {
+  function stubVideos(posts: ReturnType<typeof videoRow>[], snapshots: { platformPostId: string; views: number }[] = [], lifetime = lifetimeRows()) {
+    stubOrg("COMMUNITY");
+    mockPrisma.brandMembership.findMany.mockResolvedValue([{ creatorId: "creator-a" }]);
+    mockPrisma.platformPost.findMany.mockImplementation((args) =>
+      Promise.resolve(args.select.mediaType ? posts : lifetime),
+    );
+    mockPrisma.postViewSnapshot.findMany.mockResolvedValue(snapshots);
+  }
+
+  function firedTypes() {
+    return mockPrisma.creatorTrendAlert.create.mock.calls.map(c => c[0].data.alertType);
+  }
+
+  it("treats IG 100 + TikTok 900 + FB 2000 as one 2000-view video, below a 3x breakout", async () => {
+    const baseline = Array.from({ length: 5 }, (_, i) => videoRow(`baseline-${i}`, 20, 1000));
+    const shared = { unifiedVideoLink: { unifiedVideoId: "one-video" } };
+    const aggregate = vi.spyOn(trendEvaluator, "computeCreatorAggregates");
+    stubVideos([
+      ...baseline,
+      videoRow("ig", 1, 100, { ...shared, platform: "INSTAGRAM" }),
+      videoRow("tt", 1, 900, shared),
+      videoRow("fb", 1, 2000, { ...shared, platform: "FACEBOOK" }),
+    ], [], [
+      ...lifetimeRows(),
+      lifetimeRow("acc-a", "extra-1", at(1)),
+      lifetimeRow("acc-a", "extra-2", at(1)),
+    ]);
+    await evaluateAllCreatorTrends(NOW);
+    expect(aggregate.mock.calls[0][1]).toHaveLength(6);
+    expect(aggregate.mock.calls[0][1].find(p => p.postId === "fb")).toMatchObject({
+      viewCount: 2000, postedAt: at(1),
+    });
+    expect(firedTypes()).not.toContain("BREAKOUT_POST");
+    expect(mockPrisma.platformPost.findMany.mock.calls[0][0].where.mediaType.in).toEqual(["VIDEO", "REELS", "REEL"]);
+  });
+
+  it("counts twin account copies of one TikTok post once and ignores non-video rows", async () => {
+    stubVideos([
+      videoRow("prior", 8, 1000),
+      videoRow("twin-a", 1, 1000, { platformPostId: "same-tiktok" }),
+      videoRow("twin-b", 1, 2000, { platformPostId: "same-tiktok", connectedAccountId: "acc-twin" }),
+      videoRow("image", 1, 100000, { mediaType: "IMAGE" }),
+    ], [{ platformPostId: "prior", views: 1000 }]);
+    await evaluateAllCreatorTrends(NOW);
+    const surge = mockPrisma.creatorTrendAlert.create.mock.calls.find(c => c[0].data.alertType === "MOMENTUM_SURGE");
+    expect(surge?.[0].data.context).toMatchObject({ recentViews: 2000, priorViews: 1000 });
+    expect(firedTypes()).not.toContain("BREAKOUT_POST");
+  });
+
+  it("uses the best prior copy snapshot (30000), not today's lifetime 60000", async () => {
+    const shared = { unifiedVideoLink: { unifiedVideoId: "prior-video" } };
+    stubVideos([
+      videoRow("prior-tt", 8, 50000, shared),
+      videoRow("prior-fb", 8, 60000, { ...shared, platform: "FACEBOOK" }),
+      videoRow("recent", 1, 28000),
+    ], [{ platformPostId: "prior-tt", views: 20000 }, { platformPostId: "prior-fb", views: 30000 }]);
+    await evaluateAllCreatorTrends(NOW);
+    expect(firedTypes()).not.toContain("MOMENTUM_DECLINE");
+    expect(firedTypes()).not.toContain("AVG_VIEWS_DECLINE");
+    expect(mockPrisma.postViewSnapshot.findMany).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.postViewSnapshot.findMany.mock.calls[0][0]).toEqual({
+      where: {
+        platformPostId: { in: ["prior-fb", "prior-tt"] },
+        // Bounded: the in-memory distinct never reads a post's whole history.
+        capturedAt: { gte: new Date(NOW.getTime() - 15 * 86400000), lte: new Date(NOW.getTime() - 7 * 86400000) },
+      },
+      orderBy: [{ platformPostId: "asc" }, { capturedAt: "desc" }],
+      distinct: ["platformPostId"], select: { platformPostId: true, views: true },
+    });
+  });
+
+  it("dismisses recovered cadence and dormancy rows through the guarded write", async () => {
+    stubVideos([videoRow("recent", 1, 100)]);
+    mockPrisma.creatorTrendAlert.findMany.mockResolvedValue([
+      { id: "cadence", creatorId: "creator-a", alertType: "CADENCE_COLLAPSE", period: "7d", cooldownUntil: at(-1), dismissedAt: null },
+      { id: "dormant", creatorId: "creator-a", alertType: "GOING_DORMANT", period: "30d", cooldownUntil: at(-1), dismissedAt: null },
+      { id: "dismissed", creatorId: "creator-a", alertType: "CADENCE_COLLAPSE", period: "7d", cooldownUntil: at(-1), dismissedAt: at(1) },
+    ]);
+    await evaluateAllCreatorTrends(NOW);
+    // cooldownUntil = now too, so a real relapse inside the old cooldown fires.
+    expect(mockPrisma.creatorTrendAlert.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ["cadence", "dormant"] }, brandId: "org-1", dismissedAt: null },
+      data: { dismissedAt: NOW, cooldownUntil: NOW },
+    });
+  });
+
+  it("never reads a creator with no live account in the lens as recovered", async () => {
+    stubVideos([]);
+    mockPrisma.connectedAccount.findMany.mockResolvedValue([]); // all disconnected / off the deal
+    mockPrisma.creatorTrendAlert.findMany.mockResolvedValue([
+      { id: "dormant", creatorId: "creator-a", alertType: "GOING_DORMANT", period: "30d", cooldownUntil: at(-1), dismissedAt: null },
+      { id: "cadence", creatorId: "creator-a", alertType: "CADENCE_COLLAPSE", period: "7d", cooldownUntil: at(-1), dismissedAt: null },
+    ]);
+    await evaluateAllCreatorTrends(NOW);
+    expect(mockPrisma.creatorTrendAlert.updateMany.mock.calls.some((c) => c[0].where.id)).toBe(false);
+  });
+
+  it("keeps ONE breakout alert when the video's best copy flips (IG -> TikTok)", async () => {
+    const baseline = Array.from({ length: 10 }, (_, i) => videoRow(`base-${i}`, 10 + i, 200));
+    const shared = { scheduledPostTarget: { scheduledPostId: "sp-1" } };
+    // Yesterday's run keyed the alert on the Instagram copy; today TikTok leads.
+    stubVideos([
+      ...baseline,
+      videoRow("ig", 1, 3100, { ...shared, platform: "INSTAGRAM", platformPostId: "ig-1" }),
+      videoRow("tt", 1, 5000, shared),
+    ], [], Array.from({ length: 12 }, (_, i) => lifetimeRow("acc-a", `life-${i}`, at(1))));
+    const existing = (cooldownUntil: Date) => [{
+      id: "breakout-ig", creatorId: "creator-a", alertType: "BREAKOUT_POST", period: "7d#ig",
+      cooldownUntil, dismissedAt: null, createdAt: NOW,
+    }];
+    mockPrisma.creatorTrendAlert.findMany.mockResolvedValue(existing(at(-3)));
+    await evaluateAllCreatorTrends(NOW);
+    expect(firedTypes()).not.toContain("BREAKOUT_POST");
+
+    // Out of cooldown: the re-fire updates the SAME row (its period kept).
+    mockPrisma.creatorTrendAlert.create.mockClear();
+    mockPrisma.creatorTrendAlert.updateMany.mockClear();
+    mockPrisma.creatorTrendAlert.updateMany.mockResolvedValue({ count: 0 });
+    mockPrisma.creatorTrendAlert.findMany.mockResolvedValue(existing(at(2)));
+    await evaluateAllCreatorTrends(NOW);
+    const breakoutUpdate = mockPrisma.creatorTrendAlert.updateMany.mock.calls
+      .find((c) => c[0].where.alertType === "BREAKOUT_POST");
+    expect(breakoutUpdate?.[0].where.period).toBe("7d#ig");
+    // Its guard matched nothing (a racing dismiss): no second row is created.
+    expect(firedTypes()).not.toContain("BREAKOUT_POST");
+  });
+
+  it("dismisses pre-cutover per-row breakouts keyed on a non-representative copy", async () => {
+    const shared = { scheduledPostTarget: { scheduledPostId: "sp-1" } };
+    stubVideos([
+      videoRow("ig", 9, 3000, { ...shared, platform: "INSTAGRAM", platformPostId: "ig-1" }),
+      videoRow("fb", 9, 800, { ...shared, platform: "FACEBOOK", platformPostId: "fb-1" }),
+    ]);
+    const before = new Date("2026-11-04T05:30:00Z");
+    mockPrisma.creatorTrendAlert.findMany.mockResolvedValue([
+      { id: "fb-copy", creatorId: "creator-a", alertType: "BREAKOUT_POST", period: "7d#fb", cooldownUntil: at(-3), dismissedAt: null, createdAt: before },
+      { id: "ig-rep", creatorId: "creator-a", alertType: "BREAKOUT_POST", period: "7d#ig", cooldownUntil: at(-3), dismissedAt: null, createdAt: before },
+    ]);
+    await evaluateAllCreatorTrends(NOW);
+    expect(mockPrisma.creatorTrendAlert.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ["fb-copy"] }, brandId: "org-1", dismissedAt: null },
+      data: { dismissedAt: NOW },
+    });
+  });
+
+  it("counts lifetime videos distinctly across platforms and twin accounts", async () => {
+    stubOrg("COMMUNITY");
+    mockPrisma.brandMembership.findMany.mockResolvedValue([{ creatorId: "creator-a" }]);
+    // 2 videos x 3 platforms, joined ONLY by their scheduled post (no unified
+    // link): 6 rows, 2 videos, under the >= 5 lifetime guard.
+    const copies = Array.from({ length: 6 }, (_, i) => lifetimeRow("acc-a", `copy-${i}`, at(40), {
+      platform: ["TIKTOK", "INSTAGRAM", "FACEBOOK"][i % 3],
+      scheduledPostTarget: { scheduledPostId: `sp-${i < 3 ? 1 : 2}` },
+    }));
+    mockPrisma.platformPost.findMany.mockImplementation(args => Promise.resolve(args.select.mediaType ? [] : copies));
+    await evaluateAllCreatorTrends(NOW);
+    expect(firedTypes()).not.toContain("GOING_DORMANT");
+    expect(mockPrisma.platformPost.findMany.mock.calls[1][0].where.mediaType.in).toEqual(["VIDEO", "REELS", "REEL"]);
+  });
+});
+
+it("does not clear cadence alerts for a creator whose evaluation fails", async () => {
+  stubOrg("COMMUNITY");
+  vi.spyOn(trendEvaluator, "evaluateCreatorTrends").mockImplementationOnce(() => { throw new Error("bad creator"); });
+  mockPrisma.creatorTrendAlert.findMany.mockResolvedValue([
+    { id: "cadence", creatorId: "creator-a", alertType: "CADENCE_COLLAPSE", period: "7d", cooldownUntil: at(-1), dismissedAt: null },
+  ]);
+  const summary = await evaluateAllCreatorTrends(NOW);
+  expect(summary.errors).toBe(1);
+  expect(mockPrisma.creatorTrendAlert.updateMany.mock.calls.some(c => c[0].where.id)).toBe(false);
 });

@@ -36,16 +36,20 @@ export type TrendAlertSeverity = "WIN" | "INFO" | "WARN";
 export type TrendAlertGroup = "WINS" | "NEEDS_ATTENTION";
 
 /**
- * One scanned post (the lean money-free projection of `PlatformPost`).
+ * One grouped video, with best-platform counts and its earliest post date.
  * Null counts coalesce to 0 at accumulation time.
  */
 export interface TrendPostInput {
   /**
-   * `PlatformPost.id` — post identity for BREAKOUT_POST: each breakout post
+   * Representative `PlatformPost.id` — video identity for BREAKOUT_POST: each breakout post
    * keys its own alert row (the period gets a `#<postId>` suffix), so two
    * breakouts in one window never collapse into one alert.
    */
   postId: string;
+  /** Best copy snapshot at or before now − 7 days; missing means unknown. */
+  priorViewCount?: number | null;
+  /** Every PlatformPost id of the video (the per-video alert identity). */
+  videoPostIds?: string[];
   viewCount: number | null;
   likeCount: number | null;
   commentCount: number | null;
@@ -56,11 +60,13 @@ export interface TrendPostInput {
 export interface BreakoutCandidatePost {
   postId: string;
   views: number;
+  videoPostIds?: string[];
 }
 
 /** A post within the viral-velocity recency window (see viral-velocity.ts). */
 export interface ViralCandidatePost {
   postId: string;
+  videoPostIds?: string[];
   views: number;
   likeCount: number | null;
   commentCount: number | null;
@@ -88,6 +94,12 @@ export interface CreatorTrendAggregates {
   recentVideos: number;
   /** Prior 7d window — `utcDaysAgo(13) <= postedAt < utcDaysAgo(6)`. */
   priorViews: number;
+  /**
+   * Prior cohort views at now − 7d: the covered videos' average × priorVideos
+   * (so AVG_VIEWS_DECLINE's prior average is the covered average); null when
+   * prior-video coverage is below 80%.
+   */
+  priorViewsAtSameAge: number | null;
   priorInteractions: number;
   priorVideos: number;
   /** 30d window — `postedAt >= utcDaysAgo(29)`. */
@@ -100,7 +112,7 @@ export interface CreatorTrendAggregates {
   baselinePosts28d: number;
   /**
    * Consecutive UTC days with >= 1 post, counted backwards from today; a
-   * streak is still "current" when today has no post yet (the 05:30 UTC cron
+   * streak is still "current" when today has no post yet (the morning UTC cron
    * runs before most posting), so counting may start at yesterday instead.
    */
   streakDays: number;
@@ -131,6 +143,12 @@ export interface CandidateAlert {
   /** Metric snapshot used to render the card chip + interpolate copy. */
   context: Record<string, number | string | null>;
   cooldownDays: number;
+  /**
+   * Per-video alerts (BREAKOUT_POST / VIRAL_VELOCITY): every PlatformPost id
+   * of the video. An existing row keyed on ANY of them is the same alert, so
+   * a best-copy flip never opens a second one.
+   */
+  videoPostIds?: string[];
 }
 
 /** Serialized alert row for the API responses (ISO timestamp strings). */

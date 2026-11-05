@@ -34,6 +34,7 @@ function agg(over: Partial<CreatorTrendAggregates>): CreatorTrendAggregates {
     recentInteractions: 0,
     recentVideos: 0,
     priorViews: 0,
+    priorViewsAtSameAge: over.priorViews ?? 0,
     priorInteractions: 0,
     priorVideos: 0,
     views30d: 0,
@@ -911,5 +912,53 @@ describe("VIRAL_VELOCITY", () => {
 
   it("does not fire for a slow-burn post below the velocity floor", () => {
     expect(typesFromPosts([post(10, 150_000, 100, 10, "slow-1")])).not.toContain("VIRAL_VELOCITY");
+  });
+});
+
+describe("same-age snapshot coverage", () => {
+  const lifetime = { lifetimeVideos: 10, lastPostedAt: NOW };
+  const ageSensitiveTypes = ["MOMENTUM_DECLINE", "MOMENTUM_SURGE", "AVG_VIEWS_DECLINE"];
+
+  it.each([100, 100000])("skips all three age-sensitive rules below 80%% coverage (recent %i)", recentViews => {
+    const posts = Array.from({ length: 5 }, (_, i) => ({
+      ...post(8, 2000), priorViewCount: i < 3 ? 1000 : null,
+    }));
+    const a = computeCreatorAggregates("c1", [...posts, post(1, recentViews)], lifetime, NOW);
+    expect(a.priorViewsAtSameAge).toBeNull();
+    expect(evaluateCreatorTrends(a, undefined, NOW).map(c => c.alertType).filter(t => ageSensitiveTypes.includes(t))).toEqual([]);
+  });
+
+  it("enables same-age comparisons at exactly 80% coverage, including zero snapshots", () => {
+    const posts = Array.from({ length: 5 }, (_, i) => ({
+      ...post(8, 12000), priorViewCount: i < 4 ? 0 : null,
+    }));
+    expect(computeCreatorAggregates("c1", posts, lifetime, NOW).priorViewsAtSameAge).toBe(0);
+    posts[0].priorViewCount = 30000;
+    const a = computeCreatorAggregates("c1", [...posts, post(1, 1000)], lifetime, NOW);
+    // Covered average 7,500 x 5 prior videos (the uncovered one is not a 0).
+    expect(a.priorViewsAtSameAge).toBe(37500);
+    expect(evaluateCreatorTrends(a, undefined, NOW).map(c => c.alertType)).toContain("MOMENTUM_DECLINE");
+  });
+
+  it("compares like with like at partial coverage (no false surge, no hidden decline)", () => {
+    // 5 prior videos, 4 covered at 1,000 each: true same-age total 5,000.
+    const prior = Array.from({ length: 5 }, (_, i) => ({ ...post(8, 9000), priorViewCount: i < 4 ? 1000 : null }));
+    const surge = computeCreatorAggregates("c1", [...prior, post(1, 8000)], lifetime, NOW);
+    expect(surge.priorViewsAtSameAge).toBe(5000);
+    expect(evaluateCreatorTrends(surge, undefined, NOW).map(c => c.alertType)).not.toContain("MOMENTUM_SURGE");
+    // 2,800 / 5,000 = 0.56: a real decline the uncovered-as-0 sum (0.7) hid.
+    const decline = computeCreatorAggregates("c1", [...prior, post(1, 2800)], lifetime, NOW);
+    expect(evaluateCreatorTrends(decline, undefined, NOW).map(c => c.alertType)).toContain("MOMENTUM_DECLINE");
+  });
+
+  it("keeps engagement's denominator at lifetime views while momentum uses snapshots", () => {
+    const a = computeCreatorAggregates("c1", [
+      { ...post(8, 60000, 600), priorViewCount: 30000 },
+      post(1, 28000, 280),
+    ], lifetime, NOW);
+    expect(a.priorViews).toBe(60000);
+    expect(a.priorViewsAtSameAge).toBe(30000);
+    expect(evaluateCreatorTrends(a, undefined, NOW).map(c => c.alertType)).not.toContain("MOMENTUM_DECLINE");
+    expect(evaluateCreatorTrends(a, undefined, NOW).map(c => c.alertType)).not.toContain("ENGAGEMENT_DECLINE");
   });
 });

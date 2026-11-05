@@ -63,6 +63,7 @@ vi.mock("@/lib/storage", () => ({
 vi.mock("@/lib/refresh-cap", () => ({ claimDailyRefresh: vi.fn() }));
 
 import { GET } from "@/app/api/dashboard/route";
+import { isStatsCall, statsRow } from "./stats-row";
 
 const USER_ID = "user-1";
 const NOW = new Date("2026-07-21T12:00:00.000Z");
@@ -134,44 +135,30 @@ beforeEach(() => {
           : [],
       ),
   );
-  mocks.prisma.platformPost.aggregate.mockResolvedValue({
-    _sum: { viewCount: 100, likeCount: 10, commentCount: 5 },
-    _count: 3,
-  });
-  mocks.prisma.platformPost.count.mockResolvedValue(2);
-  mocks.prisma.platformPost.groupBy.mockResolvedValue([
-    { platform: "INSTAGRAM", _sum: { viewCount: 60 } },
-    { platform: "TIKTOK", _sum: { viewCount: 40 } },
-  ]);
-  // Two DISTINCT ungrouped posts for the unique-video lane; the earnings lane
-  // (selected by shape) stays empty.
+  // Stats lane: one cross-posted video (IG 50 + TikTok 30) + two standalone
+  // posts. The earnings lane (selected by shape) stays empty.
+  const rows = [
+    statsRow({ platform: "INSTAGRAM", views: 50, likes: 5, comments: 2, uv: "uv-1" }),
+    statsRow({ platform: "TIKTOK", views: 30, likes: 4, comments: 3, uv: "uv-1" }),
+    statsRow({ platform: "INSTAGRAM", views: 10, likes: 3, comments: 1, platformPostId: "ig-1" }),
+    statsRow({ platform: "TIKTOK", views: 10, likes: 2, comments: 1, platformPostId: "tt-1" }),
+  ];
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   mocks.prisma.platformPost.findMany.mockImplementation((args: any) =>
-    Promise.resolve(
-      args?.select?.excludeFromEarnings
-        ? []
-        : [
-            { platform: "INSTAGRAM", platformPostId: "ig-1" },
-            { platform: "TIKTOK", platformPostId: "tt-1" },
-          ],
-    ),
+    Promise.resolve(isStatsCall(args) ? rows : []),
   );
-  mocks.prisma.unifiedVideo.count.mockResolvedValue(1);
 });
 
 
 /**
- * The ungrouped unique-video lane is a `findMany` selecting the identity
- * columns, not a `count()` — a row count reads one post synced under two
- * providers as two videos (lib/platform-post-identity.ts). Select the call by
- * its SELECT shape rather than by position, so adding a lane can never
- * silently re-point these assertions at the wrong query.
+ * The stats lane (views, likes, comments, videos, per-platform views) is ONE
+ * `findMany` over SAME_VIDEO_SELECT. Select the call by its SELECT shape
+ * rather than by position, so adding a lane can never silently re-point these
+ * assertions at the wrong query.
  */
-function uniqueVideoLaneCall() {
-  return mocks.prisma.platformPost.findMany.mock.calls.find(
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (c: any) => c[0]?.select?.platformPostId && !c[0]?.select?.excludeFromEarnings,
-  )![0];
+function statsLaneCall() {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return mocks.prisma.platformPost.findMany.mock.calls.find((c: any) => isStatsCall(c[0]))![0];
 }
 
 /** The earnings lane, likewise selected by shape. */
@@ -195,8 +182,8 @@ describe("GET /api/dashboard — from/to validation", () => {
     expect(res.status).toBe(400);
     const body = await res.json();
     expect(body.error).toContain(param);
-    // Fail-closed BEFORE any aggregate ran.
-    expect(mocks.prisma.platformPost.aggregate).not.toHaveBeenCalled();
+    // Fail-closed BEFORE any platform-post read ran.
+    expect(mocks.prisma.platformPost.findMany).not.toHaveBeenCalled();
   });
 
   it("from AFTER to → 400", async () => {
@@ -211,18 +198,9 @@ describe("GET /api/dashboard — NO params = all-time = historical behavior", ()
     const res = await GET(req());
     expect(res.status).toBe(200);
 
-    // Engagement aggregate, per-platform groupBy, ungrouped count: no postedAt.
-    expect(
-      mocks.prisma.platformPost.aggregate.mock.calls[0][0].where.postedAt,
-    ).toBeUndefined();
-    expect(
-      mocks.prisma.platformPost.groupBy.mock.calls[0][0].where.postedAt,
-    ).toBeUndefined();
-    expect(uniqueVideoLaneCall().where.postedAt).toBeUndefined();
-    // Unified-video count: a bare { userId } where — NO links predicate at
-    // all off-window/off-impersonation (byte-identical query).
-    expect(mocks.prisma.unifiedVideo.count.mock.calls[0][0].where).toEqual({
-      userId: USER_ID,
+    // Stats lane: no postedAt, and no scope predicate off-impersonation.
+    expect(statsLaneCall().where).toEqual({
+      connectedAccount: { userId: USER_ID, disconnectedAt: null },
     });
     // Earnings source rows: no postedAt.
     expect(earningsLaneCall().where.postedAt).toBeUndefined();
@@ -242,12 +220,13 @@ describe("GET /api/dashboard — NO params = all-time = historical behavior", ()
     const second = await (await GET(req())).json();
     expect(JSON.stringify(first)).toBe(JSON.stringify(second));
     // Pin the aggregate numbers so a windowing regression can't silently
-    // reshape the default payload.
+    // reshape the default payload. Views/likes/comments: each video once at
+    // its best copy (cross-post IG 50, not + TikTok 30).
     expect(first).toMatchObject({
-      totalViews: 100,
+      totalViews: 70,
       totalLikes: 10,
       totalComments: 5,
-      totalPosted: 3, // 1 unified group + 2 ungrouped
+      totalPosted: 3, // 1 cross-posted video + 2 standalone
       platformPostCount: 3,
       instagramViews: 60,
       tiktokViews: 40,
@@ -271,18 +250,8 @@ describe("GET /api/dashboard — windowed vs unwindowed split", () => {
     expect(res.status).toBe(200);
 
     const expected = { postedAt: { gte: fromDate, lte: toEod } };
-    expect(
-      mocks.prisma.platformPost.aggregate.mock.calls[0][0].where,
-    ).toMatchObject(expected);
-    expect(
-      mocks.prisma.platformPost.groupBy.mock.calls[0][0].where,
-    ).toMatchObject(expected);
-    expect(uniqueVideoLaneCall().where).toMatchObject(expected);
-    // Unified groups count when ANY platform copy was posted in the window.
-    expect(mocks.prisma.unifiedVideo.count.mock.calls[0][0].where).toEqual({
-      userId: USER_ID,
-      links: { some: { platformPost: expected } },
-    });
+    // Stats lane: a video counts when ANY of its copies is in the window.
+    expect(statsLaneCall().where).toMatchObject(expected);
     // Earnings window rides the earning event's own timestamp (postedAt).
     expect(earningsLaneCall().where).toMatchObject(expected);
   });
@@ -328,7 +297,7 @@ describe("GET /api/dashboard — windowed vs unwindowed split", () => {
 
   it("`to` defaults to now when only `from` is sent", async () => {
     await GET(req(`?from=${FROM}`));
-    const agg = mocks.prisma.platformPost.aggregate.mock.calls[0][0].where;
+    const agg = statsLaneCall().where;
     expect(agg.postedAt.gte.getTime()).toBe(fromDate.getTime());
     expect(agg.postedAt.lte.getTime()).toBe(NOW.getTime());
   });
@@ -337,7 +306,7 @@ describe("GET /api/dashboard — windowed vs unwindowed split", () => {
     const fromIso = new Date(NOW.getTime() - 7 * DAY_MS).toISOString();
     const toIso = NOW.toISOString();
     await GET(req(`?from=${encodeURIComponent(fromIso)}&to=${encodeURIComponent(toIso)}`));
-    const agg = mocks.prisma.platformPost.aggregate.mock.calls[0][0].where;
+    const agg = statsLaneCall().where;
     expect(agg.postedAt.gte.toISOString()).toBe(fromIso);
     expect(agg.postedAt.lte.toISOString()).toBe(toIso);
   });

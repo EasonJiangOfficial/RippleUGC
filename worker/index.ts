@@ -3746,21 +3746,23 @@ if (roles.has("housekeeping")) cron.schedule("0 * * * *", () => {
   });
 }, { name: "clip-retention-sweep" });
 
-// ─── Creator trend alerts — runs daily at 05:30 UTC ─────────────────────────
-// Evaluates the 9-type creator trend catalog (lib/alerts/creator-trends) for
-// every BRAND-role org (brands AND communities) and upserts CreatorTrendAlert
-// rows. 05:30 runs after token-refresh (02:00) and the 04:00 reconciler;
-// 05:00 is taken by stripe-reconciliation. Idempotent within a UTC day
-// (composite-unique upsert + cooldown-skip), so the lock TTL is a safety net,
-// not a correctness requirement.
+// ─── Creator trend alerts — hourly 08:15–14:15 UTC, once after view sync ─────
+// Evaluate all orgs after today's view-sync completion heartbeat. Retry each
+// hour; 14:15 is the fallback if the sync never completes. An ok own
+// heartbeat today (any completed run) gates repeat runs; a thrown run retries.
 
-if (roles.has("housekeeping")) cron.schedule("30 5 * * *", () => {
+if (roles.has("housekeeping")) cron.schedule("15 8-14 * * *", () => {
   // 15 min TTL — full sweep over every org; well under the daily cadence.
   void safeWithCronLock("creator-trend-alerts", 15 * 60 * 1000, async () => {
-    console.log("[cron] Running creator trend evaluation...");
     const start = Date.now();
     try {
-      const r = await evaluateAllCreatorTrends();
+      const now = new Date();
+      const { shouldRunAfterViewSync } = await import("./creator-trend-alerts");
+      if (!(await shouldRunAfterViewSync("creator-trend-alerts", now))) return;
+      console.log("[cron] Running creator trend evaluation...");
+      const r = await evaluateAllCreatorTrends(now);
+      // A completed run is ok (the message names its error count); only a
+      // thrown run writes error, so the next gated tick retries it.
       await heartbeat(
         "creator-trend-alerts",
         "ok",
@@ -3788,7 +3790,7 @@ if (roles.has("housekeeping")) cron.schedule("30 5 * * *", () => {
 
 
 // ─── Editor trend alerts — runs daily at 05:45 UTC ──────────────────────────
-// Evaluates editor queue/throughput alerts after creator-trend-alerts (05:30).
+// Evaluates editor queue/throughput alerts on its own daily cadence.
 
 if (roles.has("housekeeping")) cron.schedule("45 5 * * *", () => {
   void safeWithCronLock("editor-trend-alerts", 15 * 60 * 1000, async () => {
@@ -3866,23 +3868,26 @@ if (roles.has("housekeeping")) cron.schedule("31 6 * * *", () => {
   });
 }, { name: "campaign-pace-alerts" });
 
-// ─── Creator performance check-in emails — runs daily at 06:15 UTC ──────────
+// ─── Creator performance check-in emails — hourly 08:30–14:30 UTC, gated ────
 // Re-evaluates the pure trend rules for EVERY creator with an active
 // connected account (community-style lens, no org scoping) and sends the
 // weekly motivational check-in email when at least one type fired in either
 // direction: wins get the celebration tone, declines the coaching tone, and
 // a mixed week sends ONE email leading with the wins. One email per creator
 // per ISO week (outbox messageKey), so daily re-runs after the first send of
-// the week are no-ops. 06:15 runs after the 05:30 trend cron so both read
-// the same UTC-day windows.
+// the week are no-ops. Same gate as the trend alerts: once per UTC day after
+// today's view sync, 14:30 fallback, a thrown run retries the next tick.
 
-if (roles.has("housekeeping")) cron.schedule("15 6 * * *", () => {
+if (roles.has("housekeeping")) cron.schedule("30 8-14 * * *", () => {
   // 15 min TTL — full creator sweep; well under the daily cadence.
   void safeWithCronLock("creator-performance-emails", 15 * 60 * 1000, async () => {
-    console.log("[cron] Running creator performance check-in emails...");
     const start = Date.now();
     try {
-      const r = await runCreatorPerformanceEmails();
+      const now = new Date();
+      const { shouldRunAfterViewSync } = await import("./creator-trend-alerts");
+      if (!(await shouldRunAfterViewSync("creator-performance-emails", now))) return;
+      console.log("[cron] Running creator performance check-in emails...");
+      const r = await runCreatorPerformanceEmails(now);
       await heartbeat(
         "creator-performance-emails",
         "ok",
