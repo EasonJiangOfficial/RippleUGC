@@ -367,10 +367,10 @@ export function PayoutMethodDisplay({
       <span className="text-body-sm font-medium text-themed">
         {PAYOUT_METHOD_LABEL[method.kind]}
       </span>
-      {/* Status is typographic in V2.1 — a micro-caps mono label in the status
+      {/* Status is typographic in V2.1 — an Inter micro-caps label in the status
           colour, never a filled pill. */}
       <span
-        className={`font-mono text-micro uppercase ${
+        className={`text-[11px] font-semibold uppercase tracking-[0.14em] ${
           method.ready
             ? "text-[var(--color-success)]"
             : "text-[var(--color-warning)]"
@@ -748,25 +748,25 @@ export function PaymentsCreatorRoster({
                   <tr> that the primitive has no seam for.) */}
               <thead>
                 <tr className="border-b border-[var(--border-strong)]">
-                  <th className="px-4 py-2 text-left font-mono text-micro uppercase text-themed-muted">
+                  <th className="px-4 py-2 text-left text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
                     Creator
                   </th>
-                  <th className="px-3 py-2 text-right font-mono text-micro uppercase text-themed-muted">
+                  <th className="px-3 py-2 text-right text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
                     Videos
                   </th>
-                  <th className="px-3 py-2 text-right font-mono text-micro uppercase text-themed-muted">
+                  <th className="px-3 py-2 text-right text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
                     Views
                   </th>
-                  <th className="px-3 py-2 text-right font-mono text-micro uppercase text-themed-muted">
+                  <th className="px-3 py-2 text-right text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
                     Amount due
                   </th>
-                  <th className="px-3 py-2 text-left font-mono text-micro uppercase text-themed-muted">
+                  <th className="px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
                     Payout via
                   </th>
-                  <th className="px-3 py-2 text-center font-mono text-micro uppercase text-themed-muted">
+                  <th className="px-3 py-2 text-center text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
                     Auto
                   </th>
-                  <th className="px-3 py-2 text-left font-mono text-micro uppercase text-themed-muted">
+                  <th className="px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
                     Status
                   </th>
                   <th className="w-10 px-2 py-2" aria-hidden />
@@ -797,7 +797,7 @@ export function PaymentsCreatorRoster({
                               <p className="truncate text-body-sm font-medium text-themed">
                                 {creator.name ?? "Unknown creator"}
                               </p>
-                              <p className="flex min-w-0 items-center gap-1.5 font-mono text-micro text-themed-dim">
+                              <p className="flex min-w-0 items-center gap-1.5 text-micro text-themed-dim">
                                 {creator.accounts.length === 0 ? (
                                   <span>No connected accounts</span>
                                 ) : (
@@ -819,22 +819,22 @@ export function PaymentsCreatorRoster({
                             </div>
                           </div>
                         </td>
-                        <td className="px-3 py-2 text-right font-mono text-mono-data tabular-nums text-themed-muted">
+                        <td className="px-3 py-2 text-right text-mono-data tabular-nums text-themed-muted">
                           {creator.videoCount}
                         </td>
                         <td className="px-3 py-2 text-right">
-                          <span className="block font-mono text-mono-data tabular-nums text-themed-muted">
+                          <span className="block text-mono-data tabular-nums text-themed-muted">
                             {fmtViews(creator.totalViews)}
                           </span>
                           {creator.accounts.length > 0 && (
-                            <span className="block font-mono text-micro leading-tight text-themed-dim">
+                            <span className="nums block text-micro leading-tight text-themed-dim">
                               {creator.viewsSyncedAt
                                 ? formatAgo(creator.viewsSyncedAt)
                                 : "not refreshed"}
                             </span>
                           )}
                         </td>
-                        <td className="px-3 py-2 text-right font-mono text-mono-data font-semibold tabular-nums text-themed">
+                        <td className="px-3 py-2 text-right text-mono-data font-semibold tabular-nums text-themed">
                           {fmtMoney(creator.totalPay)}
                         </td>
                         <td
@@ -886,7 +886,7 @@ export function PaymentsCreatorRoster({
                             </p>
                           )}
                           {rail && !rail.effectiveAutoPayout && (
-                            <p className="mt-0.5 font-mono text-micro uppercase leading-tight text-themed-dim">
+                            <p className="mt-0.5 text-[11px] font-semibold uppercase tracking-[0.14em] leading-tight text-themed-dim">
                               Manual payout
                             </p>
                           )}
@@ -927,10 +927,10 @@ export function PaymentsCreatorRoster({
                         { label: "Bonus", value: fmtMoney(creator.bonusPay) },
                       ].map((cell) => (
                         <div key={cell.label} className="min-w-0">
-                          <p className="font-mono text-micro uppercase text-themed-muted">
+                          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
                             {cell.label}
                           </p>
-                          <p className="truncate font-mono text-mono-data font-semibold tabular-nums text-themed">
+                          <p className="truncate text-mono-data font-semibold tabular-nums text-themed">
                             {cell.value}
                           </p>
                         </div>

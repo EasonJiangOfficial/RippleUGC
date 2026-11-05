@@ -151,12 +151,12 @@ export default function VideoDetailPage() {
         <div className="flex items-center gap-2">
           {/* Tag variant: 1px current-colour border, 2px radius, no fill. */}
           {video.type === "unified" && (
-            <span className="rounded-sm border border-current px-2 py-0.5 font-mono text-micro uppercase text-[var(--color-primary)]">
+            <span className="rounded-sm border border-current px-2 py-0.5 text-micro uppercase text-[var(--color-primary)]">
               Cross-platform match
             </span>
           )}
           {video.type === "inspiration" && (
-            <span className="rounded-sm border border-current px-2 py-0.5 font-mono text-micro uppercase text-[var(--color-warning)]">
+            <span className="rounded-sm border border-current px-2 py-0.5 text-micro uppercase text-[var(--color-warning)]">
               Inspiration
             </span>
           )}
@@ -210,7 +210,7 @@ export default function VideoDetailPage() {
                 {video.postedAt && (
                   <p className="text-body-sm text-themed-muted">
                     Posted{" "}
-                    <span className="font-mono tabular-nums">
+                    <span className="tabular-nums">
                       {format(new Date(video.postedAt), "MMM d, yyyy · h:mm a")}
                     </span>{" "}
                     ({timeAgo(video.postedAt)})
@@ -261,23 +261,23 @@ export default function VideoDetailPage() {
           </div>
           <div className="grid grid-cols-3 gap-4">
             <div>
-              <p className="font-mono text-micro uppercase text-themed-muted">Base Payment</p>
-              <p className="mt-1 font-mono text-[20px] font-semibold leading-none tabular-nums text-themed">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">Base Payment</p>
+              <p className="mt-1 text-[20px] font-semibold leading-none tabular-nums text-themed">
                 {fmtMoney(basePay)}
               </p>
             </div>
             <div>
-              <p className="font-mono text-micro uppercase text-themed-muted">View Bonus</p>
-              <p className="mt-1 font-mono text-[20px] font-semibold leading-none tabular-nums text-[var(--color-success)]">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">View Bonus</p>
+              <p className="mt-1 text-[20px] font-semibold leading-none tabular-nums text-[var(--color-success)]">
                 {fmtMoney(bonus)}
               </p>
               {tier && (
-                <p className="mt-1.5 font-mono text-micro uppercase text-themed-dim">Tier: {tier}</p>
+                <p className="mt-1.5 text-micro uppercase text-themed-dim">Tier: {tier}</p>
               )}
             </div>
             <div>
-              <p className="font-mono text-micro uppercase text-themed-muted">Total</p>
-              <p className="mt-1 font-mono text-[28px] font-semibold leading-none tracking-tight tabular-nums text-[var(--color-success)]">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">Total</p>
+              <p className="mt-1 text-[28px] font-semibold leading-none tracking-tight tabular-nums text-[var(--color-success)]">
                 {fmtMoney(totalEarned)}
               </p>
             </div>

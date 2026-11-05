@@ -123,7 +123,7 @@ export function LeaderVaOverviewView({
         </div>
       ) : (
         <div>
-          <p className="mb-2 font-mono text-micro uppercase text-themed-muted">
+          <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
             <Link
               href={teamHref}
               className="text-[var(--color-primary)] hover:underline"

@@ -460,7 +460,7 @@ function Header({
     <div>
       {/* The eyebrow sits ABOVE PageHeader — same call the primitive makes for
           back-links: not common enough across pages to be a prop. */}
-      <p className="mb-1.5 font-mono text-micro uppercase text-[var(--link)]">
+      <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--link)]">
         {variant === "brand" ? "Brand analytics" : "Community analytics"}
       </p>
       <PageHeader
@@ -469,9 +469,9 @@ function Header({
             Alerts
             {unreadCount !== null && unreadCount > 0 && (
               // Tag, not a filled pill: 1px current-colour border, 2px radius,
-              // mono figures (visual spec § Status). Day #BE123C 6.02:1 /
+              // tabular figures (visual spec § Status). Day #BE123C 6.02:1 /
               // Night #F26D7E 6.89:1 on their grounds.
-              <span className="nums inline-flex items-center rounded-sm border border-current px-1.5 py-0.5 font-mono text-micro text-[var(--color-danger)]">
+              <span className="nums inline-flex items-center rounded-sm border border-current px-1.5 py-0.5 text-micro text-[var(--color-danger)]">
                 {unreadCount > 99 ? "99+" : unreadCount}
               </span>
             )}
@@ -506,7 +506,7 @@ function AlertGroup({
 }) {
   return (
     <section aria-label={heading}>
-      <h2 className={`mb-3 font-mono text-micro uppercase ${accentClass}`}>
+      <h2 className={`mb-3 text-[11px] font-semibold uppercase tracking-[0.14em] ${accentClass}`}>
         {heading}
         <span className="nums ml-2 text-themed-dim">{alerts.length}</span>
       </h2>

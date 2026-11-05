@@ -223,9 +223,9 @@ export default function AdminCostsTab() {
             </div>
             <div>
               <p className="text-micro text-themed-dim uppercase">Monthly Revenue</p>
-              <p className="text-2xl font-bold font-mono tabular-nums text-[var(--color-success)]">${summary.totalRevenue.toFixed(2)}</p>
+              <p className="text-2xl font-bold nums text-[var(--color-success)]">${summary.totalRevenue.toFixed(2)}</p>
               {!!summary.totalOneTimeRevenue && (
-                <p className="text-micro font-mono tabular-nums text-themed-dim">+ ${summary.totalOneTimeRevenue.toFixed(2)} one-time</p>
+                <p className="text-micro nums text-themed-dim">+ ${summary.totalOneTimeRevenue.toFixed(2)} one-time</p>
               )}
             </div>
           </div>
@@ -238,9 +238,9 @@ export default function AdminCostsTab() {
             </div>
             <div>
               <p className="text-micro text-themed-dim uppercase">Monthly Costs</p>
-              <p className="text-2xl font-bold font-mono tabular-nums text-[var(--color-danger)]">${summary.totalMonthlyCost.toFixed(2)}</p>
+              <p className="text-2xl font-bold nums text-[var(--color-danger)]">${summary.totalMonthlyCost.toFixed(2)}</p>
               {!!summary.totalOneTimeCost && (
-                <p className="text-micro font-mono tabular-nums text-themed-dim">+ ${summary.totalOneTimeCost.toFixed(2)} one-time</p>
+                <p className="text-micro nums text-themed-dim">+ ${summary.totalOneTimeCost.toFixed(2)} one-time</p>
               )}
             </div>
           </div>
@@ -253,7 +253,7 @@ export default function AdminCostsTab() {
             </div>
             <div>
               <p className="text-micro text-themed-dim uppercase">Net Profit</p>
-              <p className={`text-2xl font-bold font-mono tabular-nums ${summary.netProfit >= 0 ? "text-[var(--color-success)]" : "text-[var(--color-danger)]"}`}>
+              <p className={`text-2xl font-bold nums ${summary.netProfit >= 0 ? "text-[var(--color-success)]" : "text-[var(--color-danger)]"}`}>
                 {summary.netProfit >= 0 ? "+" : ""}${summary.netProfit.toFixed(2)}
               </p>
             </div>
@@ -496,7 +496,7 @@ export default function AdminCostsTab() {
                     </div>
                     <div className="text-right shrink-0">
                       {service.monthlyCost !== null ? (
-                        <span className={`text-sm font-semibold font-mono tabular-nums ${
+                        <span className={`text-sm font-semibold nums ${
                           service.category === "revenue" ? "text-[var(--color-success)]" : "text-themed"
                         }`}>
                           ${service.monthlyCost.toFixed(2)}

@@ -129,7 +129,7 @@ interface Course {
 /* ── V2.1 recipes (Signal · Grid · Klein) ───────────────────────────────
    36px controls, 1px borders, radius 0 (collapsed globally by
    tailwind.config), depth from hairlines rather than shadow, and every
-   label/numeral in the mono data voice. Mirrors the roadmap builder's block
+   label in the Inter eyebrow and every numeral tabular (`nums`); no mono (owner 2026-11-04). Mirrors the roadmap builder's block
    so the two shared org surfaces read as one product. `CARD` is spelled out
    rather than using `.surface-card` because several call sites override the
    border colour on hover, and a utility can't reliably beat that class's
@@ -137,7 +137,7 @@ interface Course {
 const CARD = "border border-[var(--hairline)] bg-[var(--surface)]";
 const INPUT = "glass-input h-9 px-3 text-body-sm";
 /** Labels, statuses, column headers — never sentences. */
-const MICRO = "font-mono text-micro uppercase text-themed-muted";
+const MICRO = "text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted";
 const BTN_PRIMARY =
   "inline-flex h-9 items-center gap-1.5 border border-[var(--accent-fill-border)] bg-[var(--color-primary)] px-4 text-body-sm font-medium text-[var(--color-primary-foreground)] transition-colors duration-state ease-state hover:bg-[var(--color-primary-hover)] active:translate-y-px";
 const BTN_SECONDARY =
@@ -499,7 +499,7 @@ function CourseCard({
               await api(`/api/community/courses/${course.id}`, "PATCH", { published: !course.published });
               onChange();
             }}
-            // Status is typographic in V2.1: a bordered mono micro-caps label
+            // Status is typographic in V2.1: a bordered Inter micro-caps label
             // in the status colour, never a filled pill.
             className={`inline-flex h-9 items-center gap-2 border px-3 text-control transition-colors duration-state ease-state ${
               course.published
@@ -1134,8 +1134,8 @@ function LessonRow({
           )}
           {lesson.isEmpty && (
             // The spec's tag: 1px current-colour border, 2px radius,
-            // transparent fill, mono micro-caps. Never a filled pill.
-            <span className="shrink-0 rounded-sm border border-current px-1.5 py-0.5 font-mono text-micro uppercase text-[var(--color-warning)]">
+            // transparent fill, Inter micro-caps. Never a filled pill.
+            <span className="shrink-0 rounded-sm border border-current px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--color-warning)]">
               Needs content
             </span>
           )}

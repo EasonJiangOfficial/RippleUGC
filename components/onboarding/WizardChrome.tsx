@@ -60,7 +60,7 @@ function ProgressRail({ current }: { readonly current: number }) {
             {i < TOTAL_WIZARD_STEPS - 1 && (
               <div
                 className={cn(
-                  "h-px w-3 sm:w-5 transition-colors duration-state ease-state",
+                  "h-px w-3 transition-colors duration-state ease-state",
                   done ? "bg-[var(--color-primary)]" : "bg-[var(--hairline)]",
                 )}
               />
@@ -88,17 +88,22 @@ export function WizardShell({ step, children, onSkip, skipping }: WizardShellPro
       {/* Top bar */}
       <div className="sticky top-0 z-40 border-b border-themed bg-[var(--surface)]">
         <div className="mx-auto max-w-3xl px-4 sm:px-6 py-4 flex items-center justify-between gap-4">
-          <span className="text-sm font-semibold text-themed hidden sm:inline">
+          <span className="text-sm font-semibold text-themed hidden sm:inline whitespace-nowrap">
             Set up your first UGC deal
           </span>
           <ProgressRail current={step} />
-          {/* The step label is micro CAPS with +8% tracking, which is wider than
-              the sentence-case original — at 390px the rail plus a full
-              "6/6 · TOUR THE ESSENTIALS" pushed the page to 425px. The counter
-              always shows; the name joins it once there is room. */}
-          <span className="font-mono text-micro uppercase text-themed-muted whitespace-nowrap">
+          {/* The step label is an Inter eyebrow (11px, 600, 0.14em caps; owner
+              2026-11-04 took mono off product UI). It is wider than the old
+              10px mono: "2/6 · DEFAULT HASHTAGS & @MENTIONS" measures 275px.
+              With 20px rail connectors (rail 258) the title (175) and gaps (32)
+              left 253 of the 718px bar, so that label truncated at EVERY
+              desktop width. The connectors are 12px at all sizes now (rail
+              218, leaving 293), the name joins the counter from md, the title
+              never wraps, and `truncate` stays as the floor. At 390px only
+              "2/6" shows, as before. */}
+          <span className="min-w-0 truncate nums text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
             {step}/{TOTAL_WIZARD_STEPS}
-            <span className="hidden sm:inline"> · {label}</span>
+            <span className="hidden md:inline"> · {label}</span>
           </span>
         </div>
       </div>
@@ -152,7 +157,7 @@ export function StepHeading({ icon: Icon, kicker, title, sub }: StepHeadingProps
     <motion.div variants={stepItemVariants} className="mb-8">
       <div className="flex items-center gap-2 text-[var(--color-primary)]">
         <Icon className="h-4 w-4" />
-        <span className="font-mono text-micro uppercase">{kicker}</span>
+        <span className="text-[11px] font-semibold uppercase tracking-[0.14em]">{kicker}</span>
       </div>
       {/* ⚠️ `text-heading-2` (32px / 400), not a DISPLAY size.
             Owner, 2026-08-28: *"if theres any surfaces with that big ass ugly

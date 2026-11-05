@@ -326,7 +326,7 @@ function EditorWorkspace({
       mobileBadge={
         <span
           data-testid="editor-mobile-role-badge"
-          className="shrink-0 rounded-sm border border-current px-1.5 py-0.5 font-mono text-micro uppercase text-themed-muted"
+          className="shrink-0 rounded-sm border border-current px-1.5 py-0.5 text-micro uppercase text-themed-muted"
         >
           {roleLabel}
         </span>

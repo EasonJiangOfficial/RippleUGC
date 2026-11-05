@@ -72,7 +72,7 @@ export function WorkspaceQueueBars({
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-body-sm text-themed">{title}</h2>
         {!loading && total > 0 && (
-          <span className="font-mono text-micro uppercase tabular-nums text-themed-muted">
+          <span className="text-micro uppercase tabular-nums text-themed-muted">
             {t("dashboard.queue.total", { count: total })}
           </span>
         )}
@@ -143,7 +143,7 @@ export function WorkspaceQueueBars({
                   />
                   <span className="truncate text-themed">{bar.label}</span>
                 </div>
-                <span className="shrink-0 font-mono text-mono-data font-medium tabular-nums text-themed">
+                <span className="shrink-0 text-mono-data font-medium tabular-nums text-themed">
                   {bar.count}
                 </span>
               </li>

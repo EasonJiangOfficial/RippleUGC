@@ -342,12 +342,12 @@ export function MemberRoadmapView({ communityId, lessonPath }: MemberRoadmapView
       <div className="mb-6">
         <div className="flex items-baseline justify-between gap-3">
           <h2 className="text-heading-2 text-themed">{title}</h2>
-          <span className="font-mono text-body-sm font-medium tabular-nums text-themed">
+          <span className="text-body-sm font-medium tabular-nums text-themed">
             {Math.round((doneCount / steps.length) * 100)}%
           </span>
         </div>
         <p className="mt-1 text-body-sm text-themed-muted">
-          <span className="font-mono tabular-nums">
+          <span className="tabular-nums">
             {doneCount}/{steps.length}
           </span>{" "}
           complete
@@ -365,7 +365,7 @@ export function MemberRoadmapView({ communityId, lessonPath }: MemberRoadmapView
       <div className="space-y-6">
         {[...byWeek.entries()].map(([week, ws]) => (
           <section key={week}>
-            <h3 className="mb-2 font-mono text-micro uppercase text-themed-muted">
+            <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
               Week <span className="tabular-nums">{week}</span>
               {weekTitle.get(week) && (
                 <span className="text-themed-dim"> · {weekTitle.get(week)}</span>
@@ -621,7 +621,7 @@ export function MemberRoadmapView({ communityId, lessonPath }: MemberRoadmapView
                           )}
                         </div>
                       )}
-                      <p className="mt-1 font-mono text-mono-data tabular-nums text-themed-dim">
+                      <p className="mt-1 text-mono-data tabular-nums text-themed-dim">
                         {s.kind === "LESSON"
                           ? s.lessonsTotal === 0
                             ? "" // no-strand: nothing linked, this is a plain manual checklist item

@@ -359,7 +359,7 @@ export function EditorJobsView() {
           capacity ? (
             <span
               data-testid="editor-jobs-capacity"
-              className="font-mono text-label uppercase tabular-nums text-themed-muted"
+              className="text-[11px] font-semibold uppercase tracking-[0.14em] tabular-nums text-themed-muted"
             >
               {t("view.capacity", {
                 active: capacity.activeClaims,

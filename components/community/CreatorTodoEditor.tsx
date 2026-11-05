@@ -152,7 +152,7 @@ export function CreatorTodoEditor({
           <ListChecks className="h-5 w-5 text-[var(--color-primary)]" />
           <h2 className="text-heading-3 text-themed">Personal to-dos</h2>
           {todos && todos.length > 0 && (
-            <span className="ml-auto font-mono text-micro uppercase tabular-nums text-themed-muted">
+            <span className="ml-auto text-[11px] font-semibold uppercase tracking-[0.14em] tabular-nums text-themed-muted">
               {todos.filter((t) => t.completedAt).length}/{todos.length} done
             </span>
           )}
@@ -160,7 +160,7 @@ export function CreatorTodoEditor({
       )}
       {embedded && todos && todos.length > 0 && (
         <div className="mb-4 flex justify-end">
-          <span className="font-mono text-micro uppercase tabular-nums text-themed-muted">
+          <span className="text-[11px] font-semibold uppercase tracking-[0.14em] tabular-nums text-themed-muted">
             {todos.filter((t) => t.completedAt).length}/{todos.length} done
           </span>
         </div>
@@ -204,7 +204,7 @@ export function CreatorTodoEditor({
                   {t.description && (
                     <p className="mt-0.5 text-xs text-themed-muted">{t.description}</p>
                   )}
-                  <p className="mt-0.5 font-mono text-mono-data tabular-nums text-themed-dim">
+                  <p className="mt-0.5 text-mono-data tabular-nums text-themed-dim">
                     {t.startDate ? `${fmt(t.startDate)} – ${fmt(t.dueDate)}` : `Due ${fmt(t.dueDate)}`}
                     {t.status === "overdue" && !t.completedAt && (
                       <span className="ml-1 uppercase text-[var(--color-danger)]">· overdue</span>

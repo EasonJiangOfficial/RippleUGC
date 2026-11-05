@@ -146,11 +146,11 @@ export default function AdminPortfoliosPage() {
                     <p className="font-semibold">{p.slug}</p>
                     <p className="text-xs text-[var(--glass-text-muted)]">
                       {p.email} ·{" "}
-                      <span className="font-mono tabular-nums">
+                      <span className="nums">
                         {p._count.assets}
                       </span>{" "}
                       assets · regen{" "}
-                      <span className="font-mono tabular-nums">
+                      <span className="nums">
                         {p.regenerationCount}/{p.regenLimit}
                       </span>
                     </p>

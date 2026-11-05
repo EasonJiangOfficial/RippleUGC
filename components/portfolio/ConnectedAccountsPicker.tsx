@@ -154,7 +154,7 @@ export function ConnectedAccountsPicker({
   if (signedOut) {
     return (
       <div className="border border-dashed border-[var(--border-strong)] bg-[var(--surface)] p-4">
-        <p className="font-mono text-micro uppercase text-themed-muted">
+        <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
           Use my connected accounts
         </p>
         <p className="mt-1.5 text-body-sm text-themed-muted">
@@ -202,7 +202,7 @@ export function ConnectedAccountsPicker({
   return (
     <div className="space-y-3">
       <div>
-        <p className="font-mono text-micro uppercase text-themed-muted">
+        <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
           Use my connected accounts
         </p>
         <p className="mt-1.5 text-body-sm text-themed-muted">
@@ -237,7 +237,7 @@ export function ConnectedAccountsPicker({
                   {formatHandle(account.username)}
                 </span>
                 <span className="block truncate text-body-sm text-themed-muted">
-                  <span className="font-mono tabular-nums">
+                  <span className="tabular-nums">
                     {account.postCount}
                   </span>{" "}
                   posts
@@ -254,7 +254,7 @@ export function ConnectedAccountsPicker({
 
       {selectedIds.length > 0 && (
         <div className="surface-card p-3">
-          <p className="flex items-center gap-1.5 font-mono text-micro uppercase text-themed-muted">
+          <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
             {previewLoading ? (
               <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />
             ) : (
@@ -276,7 +276,7 @@ export function ConnectedAccountsPicker({
                   key={item.id}
                   className="flex flex-wrap items-center gap-2 text-body-sm text-themed-muted"
                 >
-                  <span className="font-mono font-semibold tabular-nums text-themed">
+                  <span className="font-semibold tabular-nums text-themed">
                     {item.viewsDisplay}
                   </span>
                   <span>views</span>

@@ -150,7 +150,7 @@ export function CreatorWeeklyGoalEditor({
           <Target className="h-5 w-5 text-[var(--color-primary)]" />
           <h2 className="text-heading-3 text-themed">Weekly goals</h2>
           {goals && goals.length > 0 && (
-            <span className="ml-auto font-mono text-micro uppercase tabular-nums text-themed-muted">
+            <span className="ml-auto text-[11px] font-semibold uppercase tracking-[0.14em] tabular-nums text-themed-muted">
               {goals.filter((g) => g.completedAt).length}/{goals.length} done this week
             </span>
           )}
@@ -158,7 +158,7 @@ export function CreatorWeeklyGoalEditor({
       )}
       {embedded && goals && goals.length > 0 && (
         <div className="mb-4 flex justify-end">
-          <span className="font-mono text-micro uppercase tabular-nums text-themed-muted">
+          <span className="text-[11px] font-semibold uppercase tracking-[0.14em] tabular-nums text-themed-muted">
             {goals.filter((g) => g.completedAt).length}/{goals.length} done this week
           </span>
         </div>
@@ -206,7 +206,7 @@ export function CreatorWeeklyGoalEditor({
                 <div className="min-w-0 flex-1">
                   <p className={`text-body-sm ${g.completedAt ? "text-themed-dim line-through" : "text-themed"}`}>{g.title}</p>
                   {g.description && <p className="mt-0.5 text-xs text-themed-muted">{g.description}</p>}
-                  <p className="mt-0.5 font-mono text-mono-data tabular-nums text-themed-dim">
+                  <p className="mt-0.5 text-mono-data tabular-nums text-themed-dim">
                     {g.completedAt ? (
                       <>
                         Done {fmtDone(g.completedAt)}

@@ -186,13 +186,13 @@ export function LeaderEditorDetailView({
                       {student.name ?? student.email}
                     </p>
                     {student.name && (
-                      <p className="truncate font-mono text-mono-data text-themed-muted">
+                      <p className="truncate text-mono-data text-themed-muted">
                         {student.email}
                       </p>
                     )}
                   </div>
                 </div>
-                <span className="font-mono text-micro nums uppercase text-themed-muted">
+                <span className="nums text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
                   {student.inEditing} in editing
                 </span>
               </div>

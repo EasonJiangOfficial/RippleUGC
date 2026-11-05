@@ -72,7 +72,7 @@ export function PlanRefusalNotice({
         className,
       )}
     >
-      <span className="inline-flex items-center gap-1.5 text-micro font-mono uppercase text-[var(--color-warning)]">
+      <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--color-warning)]">
         <span
           aria-hidden="true"
           className="h-[7px] w-[7px] shrink-0 bg-[var(--color-warning)]"

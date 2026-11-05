@@ -16,7 +16,7 @@ already encode.
 | **Sans — the ONE sans** | Inter (`--font-inter`) | `font-sans` (default) | Every heading, every body line, buttons, nav, the word stack, card titles | — |
 | **Serif accent** | PP Editorial New (`--font-display`) | `font-display` | One accent word inside a sans heading (the hero's italic *10x*), an editorial pull-quote, a large numeral | Body copy, labels, buttons, anything under ~2rem |
 | **Pixel accent** | PP Mondwest (`--font-pixel`) | `font-pixel` | Pixel moments at **16px and up**, where the pixel grid is visible: the ribbon's "used by creators at:", a large tag or stamp, a statement label | Anything under 16px (the pixels vanish and it reads as an odd serif — owner, 2026-09-03, on an 11px card eyebrow: *"what is this weird serif font placement"*), headings, body |
-| **Mono** | JetBrains Mono (`--font-mono`) | `font-mono` | Technical readouts only: IDs, keyboard shortcuts, metric values, timestamps | Marketing copy, labels, headings (that is what `font-pixel` is for) |
+| **Mono** | JetBrains Mono (`--font-mono`) | `font-mono` | Technical strings only: raw IDs, keys, code, keyboard shortcuts, file paths | Metric values, timestamps, handles, labels or card stats (those are Inter, with numbers in `.nums`), marketing copy, headings |
 
 Rules that follow:
 
@@ -30,6 +30,18 @@ Rules that follow:
   is a theme; three is noise. **Small eyebrows and kickers are Inter**:
   uppercase, 11px, tracked (`font-semibold uppercase tracking-[0.14em]`),
   muted token colour.
+- **Mono is for strings a person copies or compares character by character**
+  (owner, 2026-11-04, on the community creators roster cards, where @handles,
+  video counts, views and averages and the "SORT BY" label were all mono):
+  *"For the UI, I'm not really sure why, but there's this weird mono font in some of the places. Look at the design doc and standardize the fonts when they are used throughout the UI elements. This mono font just doesn't look good on this page for the cards."*
+  Technical strings only: raw IDs, keys, code, keyboard shortcuts, file paths.
+  Never metric values, timestamps, handles, labels or card stats; those are
+  Inter, with numbers in `.nums` (tabular lining numerals). Never use
+  `font-mono` to make digits line up: that is what `.nums` is for. A small
+  caps label that was mono becomes the Inter eyebrow above. Chart axis ticks
+  and tooltips inherit Inter with tabular numerals (on a recharts tick, put
+  `fontVariantNumeric` under `style`: recharts drops non-SVG tick props).
+  If in doubt, Inter.
 - **Weights:** Inter 400 / 600 / 800; Editorial New Regular + Italic (200 and
   800 are loaded for emergencies); Mondwest Regular only.
 

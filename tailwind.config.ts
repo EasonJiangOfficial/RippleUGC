@@ -80,8 +80,13 @@ const config: Config = {
   			//                               heading, a pull-quote, a large
   			//                               numeral. Never a whole line, never
   			//                               body copy, never under ~2rem.
-  			//   font-pixel   Mondwest     — small-caps eyebrows and labels.
-  			//   font-mono    JetBrains    — technical readouts ONLY.
+  			//   font-pixel   Mondwest     — pixel moments at 16px and up only.
+  			//                               Small eyebrows and labels are Inter.
+  			//   font-mono    JetBrains    — technical strings ONLY: raw IDs,
+  			//                               keys, code, keyboard shortcuts, file
+  			//                               paths. Never metric values, timestamps,
+  			//                               handles, labels or card stats; those
+  			//                               are Inter, with numbers in `.nums`.
   			//
   			// The display SIZES (display-1 … heading-3 below) are a separate
   			// axis from the display FACE and are set in Inter; their negative
@@ -109,12 +114,14 @@ const config: Config = {
   				'Sloop Script Bold Two',
   				'cursive'
   			],
-  			// Mono is for IDs, keyboard shortcuts, technical metadata and
-  			// metric readouts ONLY (spec §3) — never headings, never
-  			// marketing copy. Wired in app/layout.tsx; `--font-geist-mono`
-  			// is aliased to the same face in app/globals.css because two
-  			// workspace charts already reference that (previously undefined)
-  			// name in inline styles.
+  			// Mono: technical strings only: raw IDs, keys, code, keyboard
+  			// shortcuts, file paths. Never metric values, timestamps,
+  			// handles, labels or card stats; those are Inter, with numbers
+  			// in `.nums`. Owner, 2026-11-04: "This mono font just doesn't
+  			// look good on this page for the cards." (full line in
+  			// DESIGN.md § Type). Wired in app/layout.tsx; `--font-geist-mono`
+  			// is aliased to the same face in app/globals.css for any inline
+  			// style that still names it.
   			mono: [
   				'var(--font-mono)',
   				'ui-monospace',
@@ -125,8 +132,9 @@ const config: Config = {
   		},
   		// ── Type scale (visual spec § Type) ──────────────────────────
   		// size / line-height / tracking / weight, so a single utility
-  		// carries the whole style. Mono sizes are paired with tabular
-  		// numerals by the existing `.nums` utility in globals.css.
+  		// carries the whole style. Figures that must align are paired
+  		// with tabular numerals by the existing `.nums` utility in
+  		// globals.css, in Inter (never `font-mono` for alignment).
   		fontSize: {
   			'display-1': ['clamp(56px, 9vw, 104px)', { lineHeight: '0.94', letterSpacing: '-0.035em', fontWeight: '660' }],
   			'display-2': ['clamp(34px, 4.5vw, 48px)', { lineHeight: '1.02', letterSpacing: '-0.03em', fontWeight: '650' }],

@@ -93,12 +93,12 @@ export function MemberTodoView({ communityId }: { communityId: string }) {
       <div className="mb-6">
         <div className="flex items-baseline justify-between gap-3">
           <h2 className="text-heading-2 text-themed">Your to-dos</h2>
-          <span className="font-mono text-body-sm font-medium tabular-nums text-themed">
+          <span className="text-body-sm font-medium tabular-nums text-themed">
             {Math.round((doneCount / todos.length) * 100)}%
           </span>
         </div>
         <p className="mt-1 text-body-sm text-themed-muted">
-          <span className="font-mono tabular-nums">
+          <span className="tabular-nums">
             {doneCount}/{todos.length}
           </span>{" "}
           complete
@@ -126,7 +126,7 @@ export function MemberTodoView({ communityId }: { communityId: string }) {
               {t.description && (
                 <p className="mt-0.5 text-xs text-themed-muted">{t.description}</p>
               )}
-              <p className="mt-1 font-mono text-mono-data tabular-nums text-themed-dim">
+              <p className="mt-1 text-mono-data tabular-nums text-themed-dim">
                 {t.startDate
                   ? `${fmtDate(t.startDate)} – ${fmtDate(t.dueDate)}`
                   : `Due ${fmtDate(t.dueDate)}`}

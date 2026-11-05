@@ -43,7 +43,7 @@ export function BrandSectionHeading({
         style={{ background: "var(--border-strong)" }}
       />
       <div className="min-w-0">
-        <p className="font-mono text-[11px] font-medium uppercase tracking-[0.16em] text-themed-dim">
+        <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim">
           {eyebrow}
         </p>
         <h2 className="text-body-sm truncate text-themed">{title}</h2>

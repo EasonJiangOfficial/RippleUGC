@@ -219,7 +219,7 @@ export function PlatformsStep({
               {groups.length > 1 && (
                 <p
                   data-testid={`composer-account-group-${group.id || "none"}`}
-                  className="px-1 font-mono text-micro uppercase text-themed-dim"
+                  className="px-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim"
                 >
                   {group.name ?? "No UGC deal"}
                 </p>

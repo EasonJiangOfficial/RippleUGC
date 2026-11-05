@@ -13,7 +13,7 @@
  * behaviour is untouched; this is presentation only.
  *
  * V2.1 (Signal · Grid · Klein): the medal EMOJIS are gone. Every figure in this
- * system is a mono tabular numeral, and three emoji glyphs render at three
+ * system is a tabular numeral (Inter, never mono), and three emoji glyphs render at three
  * different metrics on three different platforms — the podium is marked
  * STRUCTURALLY instead: the top three take the Klein fill (with the lifted
  * border Night needs, since that fill measures only 1.86:1 against the dark
@@ -33,7 +33,7 @@ export function CreatorRankBadge({ rank }: { rank: number }) {
       role="img"
       aria-label={`rank ${rank}`}
       title={podium ? ORDINAL[rank - 1] : `Rank ${rank}`}
-      className={`inline-flex h-7 min-w-[28px] shrink-0 items-center justify-center px-1.5 font-mono text-mono-data tabular-nums ${
+      className={`inline-flex h-7 min-w-[28px] shrink-0 items-center justify-center px-1.5 text-mono-data tabular-nums ${
         podium
           ? "border border-[var(--accent-fill-border)] bg-[var(--accent-fill)] font-semibold text-[var(--accent-fill-label)]"
           : "border border-themed text-themed-muted"

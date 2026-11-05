@@ -12,7 +12,7 @@
  *     pair, inside an already-framed divided strip → `layout="row"` + `bare`,
  *     plus a `loading` skeleton.
  *   • app/admin/components/AdminUI — micro-caps label with the icon opposite,
- *     the figure set large in mono → the default `layout="stack"`. (Its
+ *     the figure set large → the default `layout="stack"`. (Its
  *     `suffix` prop has ZERO call sites repo-wide and is not carried over;
  *     `value` takes a ReactNode, which covers it if it ever comes back.)
  *   • app/(dashboard)/referrals — same stack, plus a secondary line → `sub`.
@@ -22,7 +22,7 @@
  * adoption is Waves 3–6).
  *
  * V2.1 notes: flat card, hairline border, radius 0 (global `--radius`), the
- * figure always mono + tabular. `tone` tints ONLY the icon and only with real
+ * figure always Inter + tabular numerals (never mono). `tone` tints ONLY the icon and only with real
  * status meaning — a grid of these stays quiet, and Klein is not spent on
  * decoration. The loading placeholder is deliberately STATIC: motion is an
  * event, never an ambience, and `animate-pulse` is an infinite loop the
@@ -64,7 +64,7 @@ export interface StatCardProps {
   className?: string;
 }
 
-const LABEL_CLASS = "font-mono text-micro uppercase text-themed-muted";
+const LABEL_CLASS = "text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted";
 
 export function StatCard({
   label,
@@ -103,7 +103,7 @@ export function StatCard({
           {/* Wrap, never truncate — a long label like "Completed this week"
               stays fully legible at every width. */}
           <p className={LABEL_CLASS}>{label}</p>
-          <p className="mt-1 font-mono text-[20px] font-semibold leading-none tabular-nums text-themed">
+          <p className="mt-1 text-[20px] font-semibold leading-none tabular-nums text-themed">
             {value}
           </p>
           {sub && <p className="mt-1 text-body-sm text-themed-muted">{sub}</p>}
@@ -118,7 +118,7 @@ export function StatCard({
         <span className={LABEL_CLASS}>{label}</span>
         {Icon && <Icon className={cn("h-4 w-4 shrink-0", statToneClass(tone))} aria-hidden="true" />}
       </div>
-      <p className="mt-3 font-mono text-[28px] font-semibold leading-none tabular-nums tracking-tight text-themed">
+      <p className="mt-3 text-[28px] font-semibold leading-none tabular-nums tracking-tight text-themed">
         {value}
       </p>
       {sub && <p className="mt-2 text-body-sm text-themed-muted">{sub}</p>}

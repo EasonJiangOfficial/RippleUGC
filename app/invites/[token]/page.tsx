@@ -200,12 +200,12 @@ export default function InviteLandingPage({
             {authStatus === "unauthenticated" && (
               <p className="pt-3 text-body-sm text-themed-dim">
                 Invited as{" "}
-                <span className="font-mono text-themed-muted">
+                <span className="text-themed-muted">
                   {invite.email}
                 </span>
               </p>
             )}
-            <p className="mt-6 font-mono text-micro uppercase text-themed-dim">
+            <p className="mt-6 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim">
               Expires{" "}
               {new Date(invite.expiresAt).toLocaleDateString("en-US", {
                 month: "short",

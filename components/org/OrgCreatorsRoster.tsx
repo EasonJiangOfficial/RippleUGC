@@ -81,7 +81,7 @@ import { UserAvatar } from "@/components/ui/UserAvatar";
  * a handle is case-bearing.
  */
 const CHIP =
-  "inline-flex items-center gap-1 rounded-sm border border-current px-1.5 py-0.5 font-mono text-mono-data text-themed-muted";
+  "inline-flex items-center gap-1 rounded-sm border border-current px-1.5 py-0.5 text-mono-data text-themed-muted";
 
 /** Which org's roster this is — drives ONLY the detail href and the noun. */
 export type OrgRosterKind = "brand" | "community";
@@ -335,10 +335,10 @@ export function OrgCreatorsRoster({
           You can browse but not change anything; exit anytime from the banner.
         </p>
         <div className="flex min-w-0 items-center gap-2">
-          {/* Field labels are micro-caps mono in `muted` (spec § Inputs). */}
+          {/* Field labels are the Inter micro-caps eyebrow in `muted` (spec § Inputs). */}
           <label
             htmlFor="creator-sort"
-            className="font-mono text-micro uppercase text-themed-muted"
+            className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted"
           >
             Sort by
           </label>
@@ -551,7 +551,7 @@ function CreatorCard({
             {c.name ?? "Unknown Member"}
           </Link>
           {subline && (
-            <span className="block truncate font-mono text-mono-data text-themed-dim">
+            <span className="block truncate text-mono-data text-themed-dim">
               {subline}
             </span>
           )}
@@ -559,8 +559,8 @@ function CreatorCard({
       </div>
 
       {/* Metrics — videos / views / avg per video (the table's metric columns). */}
-      {/* Figures are the mono data voice, always tabular (V2.1 § Type). */}
-      <p className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-mono-data tabular-nums text-themed-dim">
+      {/* Figures are Inter, always tabular (owner 2026-11-04: no mono on cards). */}
+      <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-mono-data tabular-nums text-themed-dim">
         <span className="inline-flex items-center gap-1.5">
           <Video className="h-3.5 w-3.5 shrink-0" />
           {c.videoCount.toLocaleString()} videos
@@ -578,7 +578,7 @@ function CreatorCard({
       {/* MONEY — brand lens only (CR-8). The community page never passes
           showEarnings, so nothing below renders for it. */}
       {showEarnings && (
-        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-mono-data tabular-nums text-themed-muted">
+        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-mono-data tabular-nums text-themed-muted">
           <span className="inline-flex items-center gap-1.5 text-themed">
             <DollarSign className="h-3.5 w-3.5 text-[var(--color-success)]" />
             {fmtMoney(c.totalPaid ?? 0)} paid
@@ -666,7 +666,7 @@ function CreatorCard({
           ))}
           {extraDeals > 0 && (
             <span
-              className="shrink-0 font-mono text-mono-data text-themed-dim"
+              className="shrink-0 text-mono-data text-themed-dim"
               title={c.deals
                 .slice(MAX_VISIBLE_DEALS)
                 .map((d) => `${d.campaignName} (${d.brandName})`)

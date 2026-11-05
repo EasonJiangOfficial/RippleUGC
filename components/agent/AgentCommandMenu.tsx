@@ -323,7 +323,7 @@ export function AgentCommandMenu({ access, onUseTemplate }: AgentCommandMenuProp
         >
           {GROUPS.map((group) => (
             <div key={group.verb} className="px-1 py-0.5">
-              <p className="flex items-center gap-1.5 px-1.5 py-1 font-mono text-[10px] uppercase tracking-wider text-themed-dim">
+              <p className="flex items-center gap-1.5 px-1.5 py-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim">
                 <span aria-hidden>{group.icon}</span>
                 {group.verb}
               </p>

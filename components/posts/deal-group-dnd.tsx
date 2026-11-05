@@ -187,7 +187,7 @@ export function dropEdgeFor(
 export function DealDragGhost({ label }: { readonly label: string }) {
   return (
     <div className="px-2.5 py-2 rounded-md bg-[var(--surface-secondary)] border border-themed overlay-shadow opacity-95 max-w-md">
-      <div className="flex items-center gap-2 text-themed text-micro font-mono uppercase truncate">
+      <div className="flex items-center gap-2 text-themed text-[11px] font-semibold uppercase tracking-[0.14em] truncate">
         <GripVertical className="w-3.5 h-3.5 text-themed-dim shrink-0" aria-hidden="true" />
         <span className="truncate">{label}</span>
       </div>

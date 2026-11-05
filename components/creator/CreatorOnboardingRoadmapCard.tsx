@@ -326,7 +326,7 @@ export function CreatorOnboardingRoadmapCard({
                         lied about why. So the badge is tied to the step it was
                         written for, not to the flag two steps share. */}
                     {step.id === "discord" && step.optional === true && (
-                      <span className="ml-2 font-mono text-micro uppercase text-themed-dim">
+                      <span className="ml-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim">
                         Not checked
                       </span>
                     )}

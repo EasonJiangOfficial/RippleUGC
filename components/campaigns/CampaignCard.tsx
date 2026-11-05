@@ -16,8 +16,8 @@
  *     edge (a hard 3px rule bled to the frame) and the square swatch. Only its
  *     hardcoded `#2563eb` fallback moved onto `--color-primary`.
  *   • "Sponsored" is the spec's tag — 1px current-colour border, 2px radius,
- *     transparent fill, micro mono caps — not a filled pill.
- *   • Handles and counts are the mono data voice with tabular numerals.
+ *     transparent fill, micro caps (Inter) — not a filled pill.
+ *   • Handles and counts are Inter with tabular numerals.
  *   • The delete affordance is a square crimson plate on the page ground, not a
  *     shadowed red circle.
  */
@@ -168,7 +168,7 @@ export function CampaignCard({
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="text-heading-3 text-themed">{campaign.name}</h3>
               {campaign.isSponsored && (
-                <span className="shrink-0 rounded-sm border border-current px-1.5 py-0.5 font-mono text-micro uppercase text-[var(--link)]">
+                <span className="shrink-0 rounded-sm border border-current px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--link)]">
                   Sponsored
                 </span>
               )}
@@ -207,7 +207,7 @@ export function CampaignCard({
           <div className="flex items-center gap-2 text-body-sm text-themed-muted">
             <CalendarClock className="h-4 w-4 shrink-0 text-themed-dim" aria-hidden="true" />
             <span>
-              <span className="font-mono tabular-nums">
+              <span className="tabular-nums">
                 {campaign._count?.scheduledPosts ?? 0}
               </span>{" "}
               scheduled posts

@@ -37,7 +37,7 @@ import type { MessageKey } from "@/lib/i18n/catalogue";
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="grid grid-cols-1 gap-0.5 sm:grid-cols-[9.5rem_1fr] sm:gap-3">
-      <dt className="font-mono text-micro uppercase leading-5 text-themed-dim">
+      <dt className="text-[11px] font-semibold uppercase tracking-[0.14em] leading-5 text-themed-dim">
         {label}
       </dt>
       <dd className="min-w-0 break-words text-sm text-themed">{children}</dd>
@@ -143,12 +143,12 @@ export function EditorApplicationSummary({
         {translateOption(EDITOR_TURNAROUND_OPTIONS, answers.turnaround) ?? "—"}
       </Row>
       <Row label={t("summary.row.discord")}>
-        <span className="font-mono">{answers.discordHandle || "—"}</span>
+        {answers.discordHandle || "—"}
       </Row>
       {answers.niches ? <Row label={t("summary.row.niches")}>{answers.niches}</Row> : null}
       {answers.timezone ? (
         <Row label={t("summary.row.timezone")}>
-          <span className="font-mono">{answers.timezone}</span>
+          {answers.timezone}
         </Row>
       ) : null}
       {answers.notes ? (

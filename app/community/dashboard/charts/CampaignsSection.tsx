@@ -262,7 +262,7 @@ function CampaignLeaderboard({ entries }: CampaignLeaderboardProps) {
               className="flex items-center gap-3 rounded-lg px-1.5 py-1.5 transition-colors hover:bg-[var(--surface-hover)]"
             >
               <span
-                className={`nums inline-flex h-6 w-6 shrink-0 items-center justify-center border font-mono text-mono-data tabular-nums ${
+                className={`nums inline-flex h-6 w-6 shrink-0 items-center justify-center border text-mono-data tabular-nums ${
                   isPodium
                     ? "bg-[color-mix(in_srgb,var(--chart-5)_16%,transparent)] text-[var(--color-warning)]"
                     : "bg-[var(--surface-secondary)] text-themed-dim"

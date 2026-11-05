@@ -18,9 +18,10 @@ import "./globals.css";
 // which is what makes the 510/538/590 weights the design language is built
 // on real weights rather than synthesised bold. See tailwind.config fontWeight.
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
-// Mono is for IDs, keyboard shortcuts, technical metadata and metric
-// readouts only (RIPPLE-LINEAR-SPEC §3). `font-mono` (128 call sites) and
-// the two workspace charts' `var(--font-geist-mono)` both resolve here.
+// Mono: technical strings only: raw IDs, keys, code, keyboard shortcuts,
+// file paths. Never metric values, timestamps, handles, labels or card
+// stats; those are Inter, with numbers in `.nums` (owner 2026-11-04, see
+// DESIGN.md § Type). `font-mono` and `var(--font-geist-mono)` resolve here.
 const jetbrainsMono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-mono" });
 // PP Editorial New — the serif the owner pointed at on newformcap.com
 // (2026-09-03: "I like their serif font, use that instead"). Licensed files in
