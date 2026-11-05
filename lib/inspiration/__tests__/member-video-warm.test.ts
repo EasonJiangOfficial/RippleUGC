@@ -675,7 +675,7 @@ describe("the warm pool and the claim", () => {
     expect(byId("tt-1").videoMirrorAttemptedAt).toBeNull();
   });
 
-  it("an UNCONFIRMED enqueue may still land: its slot and pending claim are kept; 3 in a row stop the tick", async () => {
+  it("an UNCONFIRMED enqueue may still land: its slot and pending claim are kept; 3 in a row stop paid picks", async () => {
     fiveTikToks();
     const t = tick();
     t.enqueueWarm.mockResolvedValue(false);

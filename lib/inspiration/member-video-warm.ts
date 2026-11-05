@@ -485,11 +485,11 @@ export interface MemberVideoWarmSummary {
   readonly cooldown: number;
   readonly settled: number;
   readonly pending: number;
-  /** Seeds the daily cap left for tomorrow. */
+  /** Seeds whose paid pick the daily cap left for tomorrow (free work after the cap is counted as usual). */
   readonly droppedByCap: number;
-  /** A provider tier was refused: nothing reserved or claimed, retried next tick. */
+  /** A provider tier was refused, or the queue stopped paid picks: nothing reserved or claimed; decided free-only once its group is read. */
   readonly deferredBudget: number;
-  /** Over MAX_LOOTER2_PER_TICK: nothing reserved or claimed, retried next tick. */
+  /** Over MAX_LOOTER2_PER_TICK: nothing reserved or claimed; decided free-only once its group is read. */
   readonly deferredPerTickCap: number;
   /** Over MAX_GROUP_READS_PER_TICK: retried next tick. */
   readonly deferredReadCap: number;
@@ -762,7 +762,7 @@ export async function runMemberVideoWarmTick(deps: MemberVideoWarmDeps = {}): Pr
   type FreeOnly = false | "refused" | "cap" | "queue";
   /** What made decide() stop: Redis (ends the tick), or the cap / the queue (ends PAID picks only). */
   type Stop = "redis" | "cap" | "queue" | undefined;
-  /** Decide one seed. True = stop the tick (Redis is down, or the cap or the queue says so). */
+  /** Decide one seed. Returns why it stopped: "redis" ends the tick; "cap" / "queue" end PAID picks only. */
   const decide = async (seed: MemberVideoSeed, freeOnly: FreeOnly): Promise<Stop> => {
     const creatorId = seed.connectedAccount.userId;
     const instagramAllowed = instagramOk && !instagramStopped && s.looter2Calls < MAX_LOOTER2_PER_TICK;
