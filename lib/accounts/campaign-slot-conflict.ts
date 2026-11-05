@@ -13,13 +13,15 @@
 import type { Platform, Prisma } from "@prisma/client";
 import { formatHandle } from "@/lib/platform-display";
 import { platformLabel } from "@/lib/community/platform-labels";
-import { sameRailWhere } from "@/lib/connected-account/rails";
+import type { sameRailWhere } from "@/lib/connected-account/rails";
 
 /**
  * The live account that holds `platform` on `campaignId` on the SAME rail as
- * the account being bound (`apiRail`: it has an OAuth token), other than that
- * account. A boosted deal's partner handle and the creator's own login account
- * for one platform are two different slots (rails.ts sameRailWhere).
+ * the account being bound, other than that account. `rail` is that account's
+ * rail filter: `sameRailAsWhere(account)` for a row you hold with its token,
+ * `sameRailWhere(apiRail)` for one you read without it. A boosted deal's
+ * partner handle and the creator's own login account for one platform are two
+ * different slots (rails.ts sameRailWhere).
  *
  * The ONE holder predicate: the student's attach and Page switch
  * (app/api/campaigns/[id]/accounts) and a coach's assign
@@ -29,14 +31,14 @@ export function campaignPlatformHolderWhere(args: {
   campaignId: string;
   platform: Platform | string;
   accountId: string;
-  apiRail: boolean;
+  rail: ReturnType<typeof sameRailWhere>;
 }): Prisma.ConnectedAccountWhereInput {
   return {
     campaignId: args.campaignId,
     platform: args.platform as Platform,
     disconnectedAt: null,
     id: { not: args.accountId },
-    ...sameRailWhere(args.apiRail),
+    ...args.rail,
   };
 }
 

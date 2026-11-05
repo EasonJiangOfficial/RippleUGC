@@ -483,7 +483,12 @@ async function moveStudentAccount(args: {
       // The account's rail, read as a filter: this module never selects a token.
       const apiRail = (await tx.connectedAccount.count({ where: { id: account.id, ...sameRailWhere(true) } })) > 0;
       const holder = await tx.connectedAccount.findFirst({
-        where: campaignPlatformHolderWhere({ campaignId, platform: "FACEBOOK", accountId: account.id, apiRail }),
+        where: campaignPlatformHolderWhere({
+          campaignId,
+          platform: "FACEBOOK",
+          accountId: account.id,
+          rail: sameRailWhere(apiRail),
+        }),
         select: { username: true },
       });
       if (holder) return campaignPlatformTakenMessage("FACEBOOK", holder.username);

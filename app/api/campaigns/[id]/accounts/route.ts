@@ -25,7 +25,7 @@ import {
   refuseAdminControlledCampaignWrite,
   adminControlledCampaignWriteResponse,
 } from "@/lib/connected-account/campaign-bind-guard";
-import { hasApiRail, PARTNER_PROVIDER } from "@/lib/connected-account/rails";
+import { PARTNER_PROVIDER, sameRailAsWhere } from "@/lib/connected-account/rails";
 import {
   refusesTrackingOnlyOnBrandDeal,
   TRACKING_ONLY_BRAND_DEAL_MESSAGE,
@@ -128,7 +128,7 @@ async function switchAccountSlot(
             campaignId,
             platform: acc.platform,
             accountId: acc.id,
-            apiRail: hasApiRail(acc),
+            rail: sameRailAsWhere(acc),
           }),
           select: { id: true },
         });
@@ -316,7 +316,7 @@ async function postHandler(req: NextRequest, { params }: Params) {
           campaignId,
           platform: account.platform,
           accountId,
-          apiRail: hasApiRail(account),
+          rail: sameRailAsWhere(account),
         }),
         select: { username: true },
       });
