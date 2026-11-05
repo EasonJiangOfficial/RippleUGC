@@ -203,6 +203,21 @@ describe("getPlatformVideoUrl — the post-or-nothing builder (clickable thumbna
 });
 
 describe("getPlatformProfileUrl", () => {
+  // 2026-11-04: a Post for Me `spc_<id>` username is an id, not a handle:
+  // tiktok.com/@spc_… 404s. Only a hint (permalink, channel id) can link it.
+  it("never builds a profile URL from a provider spc_ id; a hint still links it", () => {
+    expect(getPlatformProfileUrl("TIKTOK", "spc_tclXIrbK3fRx")).toBeNull();
+    expect(getPlatformProfileUrl("TIKTOK", "@SPC_tclXIrbK3fRx")).toBeNull();
+    expect(getPlatformProfileUrl("INSTAGRAM", "spc_tclXIrbK3fRx")).toBeNull();
+    expect(
+      getPlatformProfileUrl("TIKTOK", "spc_tclXIrbK3fRx", {
+        sampleVideoUrl: "https://www.tiktok.com/@maya.daily/video/123",
+      }),
+    ).toBe("https://www.tiktok.com/@maya.daily");
+    // A real handle that merely contains the letters is untouched.
+    expect(getPlatformProfileUrl("TIKTOK", "maya_spc_fan")).toBe("https://www.tiktok.com/@maya_spc_fan");
+  });
+
   it("builds an Instagram profile URL", () => {
     expect(getPlatformProfileUrl("INSTAGRAM", "eason.lifts")).toBe(
       "https://www.instagram.com/eason.lifts/",

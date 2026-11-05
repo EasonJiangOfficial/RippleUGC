@@ -32,6 +32,11 @@ const mockMatch = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => undefined))
 vi.mock("@/lib/matching/trigger", () => ({
   triggerMatchIfCampaignCrossPlatform: (...a: unknown[]) => mockMatch(...a),
 }));
+// The inspiration step the student's own attach runs (tested with that route).
+const mockInspiration = vi.hoisted(() => vi.fn(async (..._a: unknown[]): Promise<string[]> => []));
+vi.mock("@/lib/accounts/account-move-inspiration", () => ({
+  syncInspirationAfterAccountMove: (...a: unknown[]) => mockInspiration(...a),
+}));
 
 import { PATCH, DELETE } from "@/app/api/org/members/[creatorId]/accounts/[accountId]/route";
 import { IMPERSONATION_ROUTE_CLASSES } from "@/lib/community/impersonation-route-classes";
@@ -178,9 +183,70 @@ describe("PATCH · assign and unassign", () => {
         provider: { not: "PARTNER" },
         id: "acc-login",
         campaignId: null,
+        // Still on this org's roster at write time.
+        user: { creatorMemberships: { some: { brandId: "org-c" } } },
       },
       data: { campaignId: "d-own" },
     });
+  });
+
+  it("a student who left the roster mid-request is not written to: 404", async () => {
+    signIn("org-c", "BRAND");
+    // The gate read the roster; by the write the student has left.
+    const findFirst = mockPrisma.campaign.findFirst.getMockImplementation()!;
+    mockPrisma.campaign.findFirst.mockImplementationOnce(async (args) => {
+      world.members.delete("org-c|creator-1");
+      return findFirst(args);
+    });
+    const res = await assign("acc-login", "d-own");
+    expect(res.status).toBe(404);
+    expect(acc("acc-login").campaignId).toBeNull();
+    expect(mockInspiration).not.toHaveBeenCalled();
+  });
+
+  it("an archive that lands between the read and the write refuses the bind: never onto an archived deal", async () => {
+    signIn("org-c", "BRAND");
+    // The pre-read sees the brand deal active; the archive commits before the
+    // transaction's re-read under the FOR SHARE row lock.
+    mockPrisma.$queryRaw.mockImplementationOnce(async () => {
+      world.deals.find((d) => d.id === "d-sponsored")!.archivedAt = new Date("2026-11-04T12:00:00Z");
+      return [];
+    });
+    const res = await assign("acc-login", "d-sponsored");
+    expect(res.status).toBe(404);
+    expect(acc("acc-login").campaignId).toBeNull();
+    const [strings, ...values] = mockPrisma.$queryRaw.mock.calls[0] as unknown as [TemplateStringsArray, ...unknown[]];
+    expect(strings.join("?").replace(/\s+/g, " ")).toContain(`SELECT id FROM "Campaign" WHERE id = ? FOR SHARE`);
+    expect(values).toEqual(["d-sponsored"]);
+  });
+
+  it("an account left on an archived BRAND deal can still be moved off", async () => {
+    signIn("org-c", "BRAND");
+    world.deals.find((d) => d.id === "d-sponsored")!.archivedAt = new Date("2026-11-04T12:00:00Z");
+    expect((await assign("acc-on-brand", "d-own")).status).toBe(200);
+    expect(acc("acc-on-brand").campaignId).toBe("d-own");
+  });
+
+  it("the inspiration links follow the account: the new deal synced, the old one reconciled", async () => {
+    signIn("org-c", "BRAND");
+    expect((await assign("acc-on-brand", "d-own")).status).toBe(200);
+    expect(mockInspiration).toHaveBeenLastCalledWith({
+      creatorId: "creator-1",
+      target: { id: "d-own", brandId: null, masterCampaignId: null },
+      previousCampaignId: "d-sponsored",
+    });
+    expect((await assign("acc-on-brand", null)).status).toBe(200);
+    expect(mockInspiration).toHaveBeenLastCalledWith({ creatorId: "creator-1", target: null, previousCampaignId: "d-own" });
+  });
+
+  it("a failed inspiration sync never fails the assign", async () => {
+    signIn("org-c", "BRAND");
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    mockInspiration.mockRejectedValueOnce(new Error("redis down"));
+    expect((await assign("acc-login", "d-sponsored")).status).toBe(200);
+    expect(acc("acc-login").campaignId).toBe("d-sponsored");
+    expect(error).toHaveBeenCalled();
+    error.mockRestore();
   });
 
   it.each([
@@ -241,7 +307,28 @@ describe("PATCH · assign and unassign", () => {
     const res = await assign("acc-fb-2", "d-sponsored");
     expect(res.status).toBe(409);
     expect(acc("acc-fb-2").campaignId).toBeNull();
-    expect(mockPrisma.$queryRaw).toHaveBeenCalledTimes(1);
+    // The target row lock, then the Facebook row locks.
+    expect(mockPrisma.$queryRaw).toHaveBeenCalledTimes(2);
+  });
+
+  // The student's own holder predicate (campaignPlatformHolderWhere): a
+  // partner handle and the creator's own login Page are two different slots.
+  it("the holder check is per rail: a token-less partner Page on the deal does not block a login Page", async () => {
+    signIn("org-c", "BRAND");
+    world.accounts.push(
+      fakeAccount({ id: "acc-fb-partner", userId: "creator-2", platform: "FACEBOOK", username: "Partner Page", provider: "PARTNER", accessToken: "", campaignId: "d-own-2" }),
+    );
+    expect((await assign("acc-fb-2", "d-own-2")).status).toBe(200);
+    const holderCall = mockPrisma.connectedAccount.findFirst.mock.calls.find(
+      (c) => (c[0] as { where: { platform?: string } }).where.platform === "FACEBOOK",
+    )![0] as { where: Record<string, unknown> };
+    expect(holderCall.where).toEqual({
+      campaignId: "d-own-2",
+      platform: "FACEBOOK",
+      disconnectedAt: null,
+      id: { not: "acc-fb-2" },
+      accessToken: { not: "" },
+    });
   });
 
   it("moves an account off a brand-sponsored deal, and from one deal to another", async () => {
@@ -279,7 +366,8 @@ describe("PATCH · assign and unassign", () => {
   it("a Facebook Page assign checks the holder under the Page switch's row locks", async () => {
     signIn("org-c", "BRAND");
     expect((await assign("acc-fb-2", "d-own-2")).status).toBe(200);
-    const [strings, ...values] = mockPrisma.$queryRaw.mock.calls[0] as unknown as [TemplateStringsArray, ...unknown[]];
+    // [0] is the target deal's FOR SHARE lock; [1] the Page switch's row locks.
+    const [strings, ...values] = mockPrisma.$queryRaw.mock.calls[1] as unknown as [TemplateStringsArray, ...unknown[]];
     expect(strings.join("?").replace(/\s+/g, " ")).toContain(
       `WHERE platform = 'FACEBOOK' AND ("userId" = ? OR "campaignId" = ?) ORDER BY id FOR UPDATE`,
     );
@@ -342,6 +430,24 @@ describe("DELETE · remove", () => {
     acc("acc-track").campaignId = "d-archived";
     expect((await remove("acc-track")).status).toBe(200);
     expect(acc("acc-track").campaignId).toBeNull();
+  });
+
+  it("removing takes it off its deal: that deal's inspiration links are reconciled", async () => {
+    signIn("org-c", "BRAND");
+    acc("acc-track").campaignId = "d-own";
+    expect((await remove("acc-track")).status).toBe(200);
+    expect(mockInspiration).toHaveBeenCalledWith({ creatorId: "creator-1", target: null, previousCampaignId: "d-own" });
+  });
+
+  it("a student who left the roster mid-request: 404, the account stays", async () => {
+    signIn("org-c", "BRAND");
+    const transaction = mockPrisma.$transaction.getMockImplementation()!;
+    mockPrisma.$transaction.mockImplementationOnce(async (fn) => {
+      world.members.delete("org-c|creator-1");
+      return transaction(fn);
+    });
+    expect((await remove("acc-track")).status).toBe(404);
+    expect(acc("acc-track").disconnectedAt).toBeNull();
   });
 
   it("a logged-in account is 403: only the student can disconnect it", async () => {

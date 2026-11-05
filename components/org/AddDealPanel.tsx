@@ -46,6 +46,7 @@ import {
   accountLabel,
   accountState,
   LOCKED_REASON,
+  notOnDealNote,
   TRACKING_CHIP,
   TRACKING_ON_BRAND_DEAL,
   TRACKING_TITLE,
@@ -108,6 +109,8 @@ export interface AddDealPanelProps {
   movableDealIds: ReadonlySet<string>;
   /** Every deal name the page knows, to say where an account is now. */
   dealNames: ReadonlyMap<string, string>;
+  /** The student's archived deals: an account left on one is on no UGC deal. */
+  archivedDealIds?: ReadonlySet<string>;
   /** The deal exists now: refetch, select its chip. */
   onAdded: (added: AddedDeal) => void;
   /** The coach is done here: close, and open the editor when there is one. */
@@ -575,6 +578,7 @@ function JoinPicked({ deal: j, ...p }: Shared & { deal: JoinableDeal }) {
         accounts={p.accounts}
         sponsored
         movableDealIds={p.movableDealIds}
+        archivedDealIds={p.archivedDealIds}
         dealNames={p.dealNames}
         picked={picked}
         onPickedChange={setPicked}
@@ -795,6 +799,7 @@ function DealForm({
         accounts={p.accounts}
         sponsored={false}
         movableDealIds={p.movableDealIds}
+        archivedDealIds={p.archivedDealIds}
         dealNames={p.dealNames}
         picked={picked}
         onPickedChange={setPicked}
@@ -865,6 +870,7 @@ function AccountsCard({
   accounts,
   sponsored,
   movableDealIds,
+  archivedDealIds,
   dealNames,
   picked,
   onPickedChange,
@@ -872,6 +878,7 @@ function AccountsCard({
   accounts: readonly StudentAccount[];
   sponsored: boolean;
   movableDealIds: ReadonlySet<string>;
+  archivedDealIds?: ReadonlySet<string>;
   dealNames: ReadonlyMap<string, string>;
   picked: ReadonlySet<string>;
   onPickedChange: (next: ReadonlySet<string>) => void;
@@ -898,10 +905,10 @@ function AccountsCard({
       {accounts.length > 0 && (
         <ul className="mt-3 divide-y divide-[var(--glass-border)]" aria-label="Their accounts">
           {accounts.map((a) => {
-            const state = accountState(a, sponsored, movableDealIds, dealNames);
+            const state = accountState(a, sponsored, movableDealIds, dealNames, archivedDealIds);
             const disabled = state.kind === "locked" || state.kind === "tracking-blocked";
             const checked = !disabled && picked.has(a.id);
-            const handle = accountLabel(a.platform, a.username);
+            const handle = accountLabel(a.platform, a.username, accounts);
             const note =
               state.kind === "locked"
                 ? state.dealName
@@ -913,7 +920,9 @@ function AccountsCard({
                     : `On ${state.dealName}`
                   : state.kind === "tracking-blocked" && state.dealName
                     ? `On ${state.dealName}`
-                    : null;
+                    : state.kind === "free" && state.wasOn
+                      ? notOnDealNote(state)
+                      : null;
             return (
               <li key={a.id} data-testid="pick-account-row" data-state={state.kind}>
                 <label
@@ -967,7 +976,7 @@ function BindResult({
 }) {
   const handleOf = (id: string) => {
     const a = accounts.find((x) => x.id === id);
-    return a ? accountLabel(a.platform, a.username) : "An account";
+    return a ? accountLabel(a.platform, a.username, accounts) : "An account";
   };
   const warn =
     "rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_8%,transparent)] px-4 py-3 text-body-sm";

@@ -41,6 +41,11 @@ vi.mock("@/lib/plan", async (orig) => {
   };
 });
 vi.mock("@/lib/matching/trigger", () => ({ triggerMatchIfCampaignCrossPlatform: vi.fn(async () => undefined) }));
+// The inspiration step the student's own attach runs (tested with that route).
+const mockInspiration = vi.hoisted(() => vi.fn(async (..._a: unknown[]): Promise<string[]> => []));
+vi.mock("@/lib/accounts/account-move-inspiration", () => ({
+  syncInspirationAfterAccountMove: (...a: unknown[]) => mockInspiration(...a),
+}));
 
 import { POST } from "@/app/api/org/members/[creatorId]/deals/route";
 import { DEAL_EDITABLE_FIELDS } from "@/lib/campaigns/deal-fields";

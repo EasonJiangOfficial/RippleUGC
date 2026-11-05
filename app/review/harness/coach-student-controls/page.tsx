@@ -11,6 +11,8 @@ import { HARNESS_STATES, type HarnessState } from "./states";
  *
  *   chips          3 deal chips with account counts (one brand-sponsored, one
  *                  with none), Archived (2), "2 accounts not on a UGC deal"
+ *   chips-one      1 deal chip, nothing archived
+ *   chips-six      6 deal chips (one with a very long name): the row wraps
  *   editor         a coach-editable deal's panel: 3 accounts (one a TikTok
  *                  with only a provider id), Link an account, its terms
  *   editor-revenue that panel with Revenue Tracking open for editing

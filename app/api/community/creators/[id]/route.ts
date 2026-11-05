@@ -17,8 +17,9 @@
  *    2026-11-03: the coach edits the student's personal UGC deals, pay
  *    included): `dealTerms` and `activeDeals` carry each deal's pay SETTINGS
  *    (rates, tiers), never an earning, payment or payout. A brand-sponsored
- *    deal's terms are shown read-only, as the coach's join picker already
- *    shows them. Every other key stays money-free.
+ *    deal's terms are shown read-only, at the pay THIS creator is resolved
+ *    to (their CreatorPaymentOverride, if the brand set one), as the coach's
+ *    join picker already shows a brand's terms. Every other key stays money-free.
  *  - COMMUNITY-SCOPED. Stats aggregate the member's activity across ALL their
  *    connected accounts / campaigns / brands (keyed on their `userId`), NOT a
  *    single `campaign.brandId`. This mirrors `app/api/community/creators` and
@@ -296,8 +297,20 @@ export async function GET(
   // and the deals this coach may edit (lib/org/member-deal-edit.ts: every
   // field the student edits, pay included; no account needed on the deal),
   // plus the archived ones, listed for restore.
+  // The coach's deal panel (owner, 2026-11-04: "just have their ugc deals show
+  // up and then each ugc deal when I click into it has their accounts or lets
+  // me link their accounts"): every live account with its deal, profile link
+  // and reconnect flag, and every deal an account may be linked to with the
+  // number of those accounts on it.
+  const reauthIds = new Set(connectedAccounts.filter((a) => a.needsReauthAt).map((a) => a.id));
+  const studentAccounts = toStudentAccounts(connectedAccounts).map((a) => ({
+    ...a,
+    profileUrl: accountProfileUrls.get(a.id) ?? null,
+    needsReauth: reauthIds.has(a.id),
+  }));
+
   const dealGate = { orgId: communityId, orgKind: "COMMUNITY" as const };
-  const [nowFacts, dealTerms, archivedDeals, linkableDeals] = await Promise.all([
+  const [nowFacts, dealTerms, archivedDeals, activeDeals] = await Promise.all([
     loadCreatorNowFacts({
       orgId: communityId,
       creatorId,
@@ -307,7 +320,7 @@ export async function GET(
     }),
     coachEditableDeals(dealGate, creatorId),
     coachArchivedDeals(dealGate, creatorId),
-    coachActiveDeals(dealGate, creatorId),
+    coachActiveDeals(dealGate, creatorId, studentAccounts),
   ]);
 
   // The deal chips and the Top Videos / Latest Posts filter: every deal this
@@ -329,21 +342,6 @@ export async function GET(
       .map((a) => `${a.platform}:${a.username}`),
   );
 
-  // The coach's deal panel (owner, 2026-11-04: "just have their ugc deals show
-  // up and then each ugc deal when I click into it has their accounts or lets
-  // me link their accounts"): every live account with its deal, profile link
-  // and reconnect flag, and every deal an account may be linked to with the
-  // number of those accounts on it.
-  const reauthIds = new Set(connectedAccounts.filter((a) => a.needsReauthAt).map((a) => a.id));
-  const studentAccounts = toStudentAccounts(connectedAccounts).map((a) => ({
-    ...a,
-    profileUrl: accountProfileUrls.get(a.id) ?? null,
-    needsReauth: reauthIds.has(a.id),
-  }));
-  const activeDeals = linkableDeals.map((d) => ({
-    ...d,
-    accountCount: studentAccounts.filter((a) => a.campaignId === d.id).length,
-  }));
 
   return NextResponse.json({
     now: nowFacts,

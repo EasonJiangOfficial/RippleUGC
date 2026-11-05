@@ -48,7 +48,7 @@
  * tracking-only one says so), every deal chip and brand chip, no control.
  */
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   ArrowLeft,
   Building2,
@@ -142,6 +142,16 @@ const CHIP =
  * instead of on a text baseline that an icon or a plain text button shifts.
  */
 const CHIP_ITEM = "flex min-w-0 max-w-full max-sm:max-w-[14rem] max-sm:shrink-0";
+/**
+ * The coach row WRAPS on a phone too (verifier, 2026-11-04: in the sideways
+ * scroller "+ UGC deal" and "Archived (n)" sat off-screen). With no handle
+ * chips it is short; a long deal name truncates inside its chip.
+ */
+const COACH_ROW = "flex min-w-0 flex-wrap items-center gap-1.5";
+const COACH_ITEM = "flex min-w-0 max-w-full";
+/** View-as and the brand twin: one row that scrolls sideways on a phone (it wrapped to four rows). */
+const SCROLL_ROW =
+  "flex min-w-0 flex-wrap items-center gap-1.5 max-sm:-mx-4 max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:px-4 max-sm:[scrollbar-width:none] max-sm:[&::-webkit-scrollbar]:hidden max-sm:[mask-image:linear-gradient(to_right,transparent,#000_1rem,#000_calc(100%_-_1rem),transparent)]";
 /** A coach action in the chip row: a dashed chip, the same height as its neighbours. */
 const ACTION_CHIP =
   "inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-dashed border-[var(--input-border)] px-2 py-px text-xs font-medium text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
@@ -296,23 +306,6 @@ export function CreatorIdentityBlock({
   const openAdder = () => setAdder((a) => ({ open: true, key: (a?.key ?? 0) + 1 }));
   const closeAdder = useCallback(() => setAdder((a) => (a ? { ...a, open: false } : a)), []);
 
-  const chipRow = useRef<HTMLUListElement>(null);
-  const firstDealId = coachDeals[0]?.id ?? null;
-  // On a phone line 2 is a sideways scroller: scroll just far enough to show
-  // the first deal chip whole, clear of the edge fade; the wrapping row never
-  // overflows. The just-added deal's chip, once selected, is revealed the
-  // same way.
-  const revealChip = (id: string | null) => {
-    const row = chipRow.current;
-    if (!row || !id || row.scrollWidth <= row.clientWidth) return;
-    const chip = row.querySelector<HTMLElement>(`[data-deal-id="${CSS.escape(id)}"]`);
-    if (!chip) return;
-    const pad = parseFloat(getComputedStyle(row).paddingRight) || 0;
-    const overshoot = chip.getBoundingClientRect().right - (row.getBoundingClientRect().right - pad);
-    if (overshoot > 0) row.scrollLeft += overshoot;
-  };
-  useEffect(() => revealChip(firstDealId), [firstDealId]);
-  useEffect(() => revealChip(selectedDeal?.id ?? null), [selectedDeal]);
   const displayName = name?.trim() || (username ? formatHandle(username) : "Unknown creator");
   const firstName = name?.trim().split(/\s+/)[0] || (username ? formatHandle(username) : "them");
   // Every deal name the page knows, a community's program row included (the
@@ -399,10 +392,10 @@ export function CreatorIdentityBlock({
         {/* Line 2: where they post and what they post for. On a phone it is
             one row that scrolls sideways (it wrapped to four rows). */}
         <ul
-          ref={chipRow}
-          // On a phone the row scrolls sideways with no scrollbar; both edges
-          // fade over the gutter, so a cut chip reads as "more this way".
-          className="flex min-w-0 flex-wrap items-center gap-1.5 max-sm:-mx-4 max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:px-4 max-sm:[scrollbar-width:none] max-sm:[&::-webkit-scrollbar]:hidden max-sm:[mask-image:linear-gradient(to_right,transparent,#000_1rem,#000_calc(100%_-_1rem),transparent)]"
+          // The view-only row scrolls sideways on a phone with no scrollbar;
+          // both edges fade over the gutter, so a cut chip reads as "more this
+          // way". The coach row wraps.
+          className={coach ? COACH_ROW : SCROLL_ROW}
           aria-label={coach ? "UGC deals" : "Accounts and UGC deals"}
           data-testid="identity-chips"
         >
@@ -410,11 +403,11 @@ export function CreatorIdentityBlock({
             <>
               {coachDeals.map((d) => {
                 const selected = selectedDeal?.id === d.id;
-                // Inset: the phone row scrolls, and its overflow would clip an outer ring.
+                // Inset, so the ring sits inside the chip's own box.
                 const ring = selected ? " ring-2 ring-inset ring-[color-mix(in_srgb,var(--color-primary)_55%,transparent)]" : "";
                 const Icon = d.brandSponsored ? Building2 : Handshake;
                 return (
-                  <li key={d.id} className={CHIP_ITEM}>
+                  <li key={d.id} className={COACH_ITEM}>
                     <button
                       type="button"
                       title={d.name}
@@ -437,7 +430,7 @@ export function CreatorIdentityBlock({
                   </li>
                 );
               })}
-              <li className={CHIP_ITEM}>
+              <li className={COACH_ITEM}>
                 <button
                   type="button"
                   aria-label="Add UGC deal"
@@ -452,13 +445,15 @@ export function CreatorIdentityBlock({
                 </button>
               </li>
               {archivedDeals.length > 0 && (
-                <li className={CHIP_ITEM}>
+                <li className={COACH_ITEM}>
                   <button
                     type="button"
                     aria-haspopup="dialog"
                     aria-expanded={sheet?.kind === "archived"}
                     onClick={(e) => setSheet({ kind: "archived", anchor: e.currentTarget })}
-                    className={QUIET_BUTTON}
+                    // -ml-1: a chip's gap away beside a chip, and on the row's
+                    // edge when it wraps to a line of its own.
+                    className={`-ml-1 ${QUIET_BUTTON}`}
                     data-testid="archived-deals"
                   >
                     {`Archived (${archivedDeals.length})`}
@@ -470,7 +465,7 @@ export function CreatorIdentityBlock({
             <>
               {handleChips.map((a) => (
                 <li key={`${a.platform}:${a.username}`} className={CHIP_ITEM}>
-                  <HandleChip account={a} />
+                  <HandleChip account={a} label={accountLabel(a.platform, a.username, handleChips)} />
                 </li>
               ))}
               {dealChips.map((d) => (
@@ -498,7 +493,7 @@ export function CreatorIdentityBlock({
             <button
               type="button"
               aria-haspopup="dialog"
-              aria-expanded={sheet?.kind === "link" || undefined}
+              aria-expanded={sheet?.kind === "link"}
               // No deal yet: adding one is how they get onto one (its panel picks accounts).
               onClick={(e) => (coachDeals.length > 0 ? setSheet({ kind: "link", anchor: e.currentTarget }) : openAdder())}
               // -ml-1: the text starts on the line of the facts below, not 4px in.
@@ -528,6 +523,7 @@ export function CreatorIdentityBlock({
           onReload={() => onStale?.()}
           accounts={studentAccounts}
           movableDealIds={movableDealIds}
+          archivedDealIds={archivedIds}
           dealNames={dealNames}
           onAccountsChanged={() => onStale?.()}
           focusLink={panel.focusLink}
@@ -543,6 +539,7 @@ export function CreatorIdentityBlock({
           onClose={closeAdder}
           accounts={studentAccounts}
           movableDealIds={movableDealIds}
+          archivedDealIds={archivedIds}
           dealNames={dealNames}
           onAdded={(added) => {
             setSelectedDeal({ id: added.id, name: added.name });
@@ -591,9 +588,8 @@ export function CreatorIdentityBlock({
   );
 }
 
-function HandleChip({ account: a }: { account: CreatorIdentityAccount }) {
+function HandleChip({ account: a, label: handle }: { account: CreatorIdentityAccount; label: string }) {
   const href = accountProfileHref(a);
-  const handle = accountLabel(a.platform, a.username);
   const body = (
     <>
       <PlatformMark platform={a.platform} className="h-3.5 w-3.5" />

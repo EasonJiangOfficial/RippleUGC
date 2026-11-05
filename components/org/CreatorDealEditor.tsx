@@ -85,6 +85,8 @@ export interface CreatorDealEditorProps {
   accounts: readonly StudentAccount[];
   /** Deals an account may move off (see CreatorAccountsPanel's accountState). */
   movableDealIds: ReadonlySet<string>;
+  /** The student's archived deals: an account left on one is on no UGC deal. */
+  archivedDealIds?: ReadonlySet<string>;
   /** Every deal name the page knows. */
   dealNames: ReadonlyMap<string, string>;
   /** An account was linked, removed, added or deleted: refetch. */
@@ -142,6 +144,7 @@ export function CreatorDealEditor({
   onReload,
   accounts,
   movableDealIds,
+  archivedDealIds,
   dealNames,
   onAccountsChanged,
   focusLink = false,
@@ -251,6 +254,7 @@ export function CreatorDealEditor({
           deal={{ id: current.id, name: current.name, brandSponsored: deal.brandSponsored }}
           accounts={accounts}
           movableDealIds={movableDealIds}
+          archivedDealIds={archivedDealIds}
           dealNames={dealNames}
           onChanged={onAccountsChanged}
         />

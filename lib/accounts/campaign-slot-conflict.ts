@@ -10,8 +10,35 @@
  * button is now always rendered, so the instruction is followable — and it
  * names the button's actual label.
  */
+import type { Platform, Prisma } from "@prisma/client";
 import { formatHandle } from "@/lib/platform-display";
 import { platformLabel } from "@/lib/community/platform-labels";
+import { sameRailWhere } from "@/lib/connected-account/rails";
+
+/**
+ * The live account that holds `platform` on `campaignId` on the SAME rail as
+ * the account being bound (`apiRail`: it has an OAuth token), other than that
+ * account. A boosted deal's partner handle and the creator's own login account
+ * for one platform are two different slots (rails.ts sameRailWhere).
+ *
+ * The ONE holder predicate: the student's attach and Page switch
+ * (app/api/campaigns/[id]/accounts) and a coach's assign
+ * (lib/org/member-account-edit.ts) all ask it.
+ */
+export function campaignPlatformHolderWhere(args: {
+  campaignId: string;
+  platform: Platform | string;
+  accountId: string;
+  apiRail: boolean;
+}): Prisma.ConnectedAccountWhereInput {
+  return {
+    campaignId: args.campaignId,
+    platform: args.platform as Platform,
+    disconnectedAt: null,
+    id: { not: args.accountId },
+    ...sameRailWhere(args.apiRail),
+  };
+}
 
 export function campaignPlatformTakenMessage(
   platform: string,

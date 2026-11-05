@@ -139,9 +139,9 @@ describe("CreatorIdentityBlock — identity", () => {
   // 2026-10-25 (review leftovers c/d). jsdom has no layout, so these pin the
   // classes; the measured proof is the 1200/1440/390 harness capture (first
   // tile top < 300 under the View-as banner, identity <= 240 at 390).
-  it("the chip row scrolls sideways on a phone instead of wrapping, and indents only from xl", () => {
+  it("View-as: the chip row scrolls sideways on a phone instead of wrapping, and indents only from xl", () => {
     installFetch();
-    render(<CreatorIdentityBlock {...props({ brands: ["Acme"] })} />);
+    render(<CreatorIdentityBlock {...props({ ...viewAs, brands: ["Acme"] })} />);
     const chips = screen.getByTestId("identity-chips");
     expect(chips.className).toMatch(/max-sm:flex-nowrap/);
     expect(chips.className).toMatch(/max-sm:overflow-x-auto/);
@@ -434,7 +434,60 @@ describe("CreatorIdentityBlock — the coach's deal chips and deal panel", () =>
     const link = within(panel).getByTestId("deal-link");
     expect(within(link).getByRole("button", { name: "Link @francismakes" })).toBeInTheDocument();
     expect(within(link).getByRole("button", { name: "Link Francis Page" })).toBeInTheDocument();
+    // The line and the list agree: the account left on an archived deal is on no UGC deal.
+    const page = within(link).getByText("Francis Page").closest("li")!;
+    expect(page).toHaveTextContent("Not on a UGC deal (was on Old, archived)");
+    expect(page).not.toHaveTextContent("Moves from");
   });
+
+  it("the line tells a screen reader whether its sheet is open", async () => {
+    installFetch();
+    render(<CreatorIdentityBlock {...coachProps()} />);
+    const line = screen.getByRole("button", { name: "1 account not on a UGC deal" });
+    expect(line).toHaveAttribute("aria-haspopup", "dialog");
+    expect(line).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(line);
+    await screen.findByRole("dialog", { name: "Link to a UGC deal" });
+    expect(line).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("two provider-id TikTok accounts never read the same, on screen or to a screen reader", async () => {
+    installFetch();
+    render(
+      <CreatorIdentityBlock
+        {...coachProps({
+          studentAccounts: [
+            { id: "a8", platform: "TIKTOK", username: "spc_tclXIrbK3fRx", kind: "LOGIN", campaignId: "d1" },
+            { id: "a9", platform: "TIKTOK", username: "spc_9QwErTy7uIoP", kind: "LOGIN", campaignId: null },
+          ],
+        })}
+      />,
+    );
+    const panel = await openDeal(/^Mohammed Studies/);
+    expect(within(panel).getByTestId("deal-account-row")).toHaveTextContent("TikTok account · 3fRx");
+    expect(within(panel).getByRole("button", { name: "Remove TikTok account · 3fRx from this UGC deal" })).toBeInTheDocument();
+    expect(within(panel).getByRole("button", { name: "Link TikTok account · uIoP" })).toBeInTheDocument();
+    expect(panel.textContent).not.toMatch(/spc_/);
+  });
+
+  it("one provider-id account stays plain 'TikTok account'; a profile URL built from the id is never linked", async () => {
+    installFetch();
+    render(
+      <CreatorIdentityBlock
+        {...coachProps({
+          studentAccounts: [
+            { id: "a8", platform: "TIKTOK", username: "spc_tclXIrbK3fRx", kind: "LOGIN", campaignId: "d1", profileUrl: "https://www.tiktok.com/@spc_tclXIrbK3fRx" },
+          ],
+        })}
+      />,
+    );
+    const row = within(await openDeal(/^Mohammed Studies/)).getByTestId("deal-account-row");
+    expect(row).toHaveTextContent("TikTok account");
+    expect(row).not.toHaveTextContent("·");
+    expect(within(row).queryByRole("link")).toBeNull();
+  });
+
+
 
   it("no line when every account is on a deal; with no deal at all it opens Add a UGC deal", async () => {
     installFetch();
@@ -673,27 +726,24 @@ describe("CreatorIdentityBlock — the coach's deal chips and deal panel", () =>
     expect(await within(dialog).findByTestId("deal-editor-error")).toHaveTextContent("A UGC deal with this name already exists");
   });
 
-  // Verifier, 2026-10-29: at 390 the row scrolls sideways and a deal chip sat
-  // past its right edge. The row scrolls to show the first deal chip.
-  it("phone scroller: the row scrolls just far enough to show the first deal chip", () => {
+  // Verifier, 2026-11-04: in the sideways scroller "+ UGC deal" and
+  // "Archived (n)" sat off-screen at 375. The coach row has no handle chips
+  // now, so it WRAPS on a phone too; a long name truncates inside its chip.
+  it("the coach row wraps on a phone: no sideways scroll, no edge fade, every control on screen", () => {
     installFetch();
-    const rect = (left: number, right: number) => ({ left, right, top: 0, bottom: 20, width: right - left, height: 20, x: left, y: 0, toJSON() {} }) as DOMRect;
-    const sw = vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(600);
-    const cw = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(390);
-    const br = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-      if (this.dataset.testid === "identity-chips") return rect(0, 390);
-      if (this.dataset.dealId === "d2") return rect(380, 500);
-      return rect(0, 0);
-    });
-    try {
-      render(<CreatorIdentityBlock {...coachProps()} />);
-      // 500 (chip right) - 390 (row right) = 110; jsdom's computed padding is 0.
-      expect(screen.getByTestId("identity-chips").scrollLeft).toBe(110);
-    } finally {
-      sw.mockRestore();
-      cw.mockRestore();
-      br.mockRestore();
+    render(<CreatorIdentityBlock {...coachProps()} />);
+    const chips = screen.getByTestId("identity-chips");
+    expect(chips.className).toMatch(/(^|\s)flex-wrap(\s|$)/);
+    for (const cls of [/max-sm:flex-nowrap/, /overflow-x-auto/, /mask-image/, /max-sm:-mx-4/]) {
+      expect(chips.className).not.toMatch(cls);
     }
+    for (const li of within(chips).getAllByRole("listitem")) {
+      // A chip may shrink to the row and truncate; it never forces a scroll.
+      expect(li.className).not.toMatch(/shrink-0/);
+      expect(li.className).toMatch(/max-w-full/);
+    }
+    const name = within(chips).getByText("Mohammed Studies");
+    expect(name.className).toMatch(/truncate/);
   });
 
   it("wrapping row (no overflow): the row is never scrolled", () => {

@@ -87,6 +87,9 @@ function seed() {
     { id: "a-tt-id", platform: "TIKTOK", username: "spc_tclXIrbK3fRx", kind: "LOGIN", campaignId: "d-spring", profileUrl: "https://www.tiktok.com/@maya.daily" },
     { id: "a-yt", platform: "YOUTUBE", username: "mayamakes", kind: "TRACKING", campaignId: "d-spring" },
     { id: "a-ig2", platform: "INSTAGRAM", username: "maya.studio", kind: "LOGIN", campaignId: "d-acme", needsReauth: true },
+    // A second provider-id TikTok: the two read "TikTok account · 3fRx" / "· uIoP".
+    // Its server link was built from the id (tiktok.com/@spc_…): never linked.
+    { id: "a-tt-id2", platform: "TIKTOK", username: "spc_9QwErTy7uIoP", kind: "LOGIN", campaignId: "d-acme", profileUrl: "https://www.tiktok.com/@spc_9QwErTy7uIoP" },
     // Not on a UGC deal: one on none, one left on an archived deal.
     { id: "a-tt", platform: "TIKTOK", username: "maya.clips", kind: "TRACKING", campaignId: null },
     { id: "a-fb", platform: "FACEBOOK", username: "Maya Chen Studio", kind: "LOGIN", campaignId: "d-summer" },
@@ -235,11 +238,32 @@ function payload() {
 
 const stamp = () => new Date(Date.parse(V1) + ++store.n * 60_000).toISOString();
 
+/** Deal chips at 1 and 6 deals (the coach row wraps; a long name truncates). */
+function sizeDeals(state: HarnessState) {
+  if (state === "chips-one") {
+    store.deals = store.deals.filter((d) => d.id === "d-spring");
+    store.brandDeals = [];
+    store.archived = [];
+  }
+  if (state === "chips-six") {
+    store.deals = [
+      ...store.deals,
+      { ...BASE_DEAL, id: "d-campus", name: "Campus Creators", color: "#7c3aed" },
+      { ...BASE_DEAL, id: "d-morning", name: "Morning Routine Shorts", color: "#f59e0b" },
+    ];
+    store.brandDeals = [
+      ...store.brandDeals,
+      { ...BASE_DEAL, id: "d-dorm", name: "Back-to-School Dorm Essentials Holiday Mega Series", color: "#0ea5e9", paymentPerVideo: 12.5 },
+    ];
+  }
+}
+
 let installed = false;
 function installFakeServer(state: HarnessState) {
   if (installed || typeof window === "undefined") return;
   installed = true;
   store = seed();
+  sizeDeals(state);
   store.cap = state === "cap";
   store.conflict = state === "conflict";
   store.bindFail = state === "bind-errors";

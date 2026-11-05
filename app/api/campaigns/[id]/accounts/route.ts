@@ -15,19 +15,17 @@ import { requireSession } from "@/lib/session";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { prisma } from "@/lib/prisma";
 import { triggerMatchIfCampaignCrossPlatform } from "@/lib/matching/trigger";
-import {
-  reconcileBrandInspiration,
-  reconcileGroupInspiration,
-  syncBrandInspirationForCreator,
-  syncGroupInspirationForCreator,
-} from "@/lib/brand-inspiration";
 import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
-import { campaignPlatformTakenMessage } from "@/lib/accounts/campaign-slot-conflict";
+import {
+  campaignPlatformHolderWhere,
+  campaignPlatformTakenMessage,
+} from "@/lib/accounts/campaign-slot-conflict";
+import { syncInspirationAfterAccountMove } from "@/lib/accounts/account-move-inspiration";
 import {
   refuseAdminControlledCampaignWrite,
   adminControlledCampaignWriteResponse,
 } from "@/lib/connected-account/campaign-bind-guard";
-import { PARTNER_PROVIDER, sameRailAsWhere } from "@/lib/connected-account/rails";
+import { hasApiRail, PARTNER_PROVIDER } from "@/lib/connected-account/rails";
 import {
   refusesTrackingOnlyOnBrandDeal,
   TRACKING_ONLY_BRAND_DEAL_MESSAGE,
@@ -126,13 +124,12 @@ async function switchAccountSlot(
         }
 
         const holder = await tx.connectedAccount.findFirst({
-          where: {
+          where: campaignPlatformHolderWhere({
             campaignId,
             platform: acc.platform,
-            disconnectedAt: null,
-            id: { not: acc.id },
-            ...sameRailAsWhere(acc),
-          },
+            accountId: acc.id,
+            apiRail: hasApiRail(acc),
+          }),
           select: { id: true },
         });
         if (holder) {
@@ -315,13 +312,12 @@ async function postHandler(req: NextRequest, { params }: Params) {
       // `sameRailWhere`. On a normal deal there are no partner handles, so this
       // reads exactly as the old one-per-platform rule.
       const existingSamePlatform = await prisma.connectedAccount.findFirst({
-        where: {
+        where: campaignPlatformHolderWhere({
           campaignId,
           platform: account.platform,
-          disconnectedAt: null,
-          id: { not: accountId },
-          ...sameRailAsWhere(account),
-        },
+          accountId,
+          apiRail: hasApiRail(account),
+        }),
         select: { username: true },
       });
       if (existingSamePlatform) {
@@ -349,60 +345,19 @@ async function postHandler(req: NextRequest, { params }: Params) {
   // cross-platform matching so the same video on both platforms groups.
   await triggerMatchIfCampaignCrossPlatform(userId!, campaignId);
 
-  // The account is now campaign-scoped — surface it in campaign-mates'
-  // "Same-Campaign Creators" sections right away (both helpers swallow their
-  // own errors; awaited because fire-and-forget is dropped on serverless).
-  if (campaign.brandId) {
-    await syncBrandInspirationForCreator(campaign.brandId, userId!);
-  } else if (campaign.masterCampaignId) {
-    await syncGroupInspirationForCreator(campaign.masterCampaignId, userId!);
-  }
-
-  // Moving the account here from ANOTHER campaign un-scopes it there — drop
-  // it from the OLD campaign's peers' sync-managed rows right away, exactly
-  // like the detach route does (the sync above is add-only, so this is needed
-  // even when both campaigns share a brand). An account that still has posts
-  // targeting the old campaign keeps qualifying via PostTarget.
-  const warnings: string[] = [];
-  // A switch also UNBOUND the Page that held this slot — drop it from this
-  // deal's peers' rows the way the detach route does.
-  if (detachedId) {
-    const result = campaign.brandId
-      ? await reconcileBrandInspiration(campaign.brandId)
-      : campaign.masterCampaignId
-        ? await reconcileGroupInspiration(campaign.masterCampaignId)
-        : { ok: true };
-    if (!result.ok) {
-      warnings.push(
-        "Inspiration cleanup failed. Stale Same-Campaign Creators may remain until the daily reconcile.",
-      );
-    }
-  }
+  // The account is now campaign-scoped: surface it in campaign-mates'
+  // "Same-Campaign Creators" right away; a switch also unbound the Page that
+  // held this slot; and moving it here from ANOTHER campaign un-scopes it
+  // there. One helper, shared with a coach's assign
+  // (lib/accounts/account-move-inspiration.ts). A failed cleanup is a
+  // non-fatal warning, never a route failure.
   const previousCampaignId = account.campaignId;
-  if (previousCampaignId && previousCampaignId !== campaignId) {
-    const previousCampaign = await prisma.campaign.findUnique({
-      where: { id: previousCampaignId },
-      select: { brandId: true, masterCampaignId: true },
-    });
-    // The reconcile helpers swallow their own errors but report ok — the move
-    // itself succeeded, so a failed cleanup is a non-fatal warning, never a
-    // route failure (the daily reconcile converges the stale links later).
-    if (previousCampaign?.brandId) {
-      const result = await reconcileBrandInspiration(previousCampaign.brandId);
-      if (!result.ok) {
-        warnings.push(
-          "Inspiration cleanup for the previous UGC deal failed — stale Same-Campaign Creators may remain until the daily reconcile.",
-        );
-      }
-    } else if (previousCampaign?.masterCampaignId) {
-      const result = await reconcileGroupInspiration(previousCampaign.masterCampaignId);
-      if (!result.ok) {
-        warnings.push(
-          "Inspiration cleanup for the previous UGC deal group failed — stale Same-Campaign Creators may remain until the daily reconcile.",
-        );
-      }
-    }
-  }
+  const warnings = await syncInspirationAfterAccountMove({
+    creatorId: userId!,
+    target: campaign,
+    targetLostAccount: detachedId !== null,
+    previousCampaignId: previousCampaignId && previousCampaignId !== campaignId ? previousCampaignId : null,
+  });
 
   return NextResponse.json(warnings.length > 0 ? { ...updated, warnings } : updated);
 }

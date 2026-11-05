@@ -264,7 +264,7 @@ describe("A deal's accounts: link, move, delete, add by username", () => {
     expect(within(row).queryByRole("button")).toBeNull();
   });
 
-  it("an account on an ARCHIVED personal deal is not locked: the coach moves it here", async () => {
+  it("an account on an ARCHIVED personal deal is not locked: the coach links it here", async () => {
     const { writes } = installFetch((c) =>
       c.method === "PATCH"
         ? json({ account: { id: "a-old", platform: "INSTAGRAM", username: "maya.old", kind: "LOGIN", campaignId: "d2" } })
@@ -281,7 +281,8 @@ describe("A deal's accounts: link, move, delete, add by username", () => {
     expect(screen.getByRole("button", { name: "1 account not on a UGC deal" })).toBeInTheDocument();
     const panel = await openDeal(/^Study Content,/);
     const row = within(panel).getByTestId("link-account-row");
-    expect(row).toHaveTextContent("Moves from Summer Reels");
+    // On an archived deal it is on no UGC deal, as the line above counts it.
+    expect(row).toHaveTextContent("Not on a UGC deal (was on Summer Reels, archived)");
     fireEvent.click(within(row).getByRole("button", { name: "Link @maya.old" }));
     await waitFor(() => expect(writes()[0]).toMatchObject({ method: "PATCH", body: { campaignId: "d2" } }));
   });

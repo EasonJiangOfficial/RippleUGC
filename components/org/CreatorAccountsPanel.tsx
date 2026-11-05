@@ -34,7 +34,12 @@ import { SelectField } from "@/components/ui/SelectField";
 import { Button } from "@/components/ui/Button";
 import { DealSectionHeader } from "@/components/campaigns/RevenueTrackingCard";
 import { PlatformMark } from "@/components/org/CreatorPostSlideout";
-import { formatHandle, getPlatformProfileUrl, platformDisplayName } from "@/lib/platform-display";
+import {
+  formatHandle,
+  getPlatformProfileUrl,
+  isProviderPlaceholderUsername,
+  platformDisplayName,
+} from "@/lib/platform-display";
 import { normalizeHandle, TRACKABLE_HANDLE_PLATFORMS } from "@/lib/connected-account/handle-format";
 import { coachRequest, coachUrls, type StudentAccount } from "@/components/org/coach-api";
 import { FIELD_LABEL } from "@/components/org/CoachDealSheets";
@@ -55,29 +60,43 @@ const REAUTH_CHIP =
 const PLATFORM_OPTIONS = TRACKABLE_HANDLE_PLATFORMS.map((p) => ({ value: p, label: platformDisplayName(p) }));
 
 /**
- * Post for Me stamps `spc_<id>` as the username when the platform gave it no
- * handle (TikTok is the live case; lib/scrape/pfm-preferred.ts
- * PFM_FALLBACK_USERNAME_PREFIX). It is an id, never a handle to show.
+ * The name an account goes by on the coach's surfaces:
+ *   "@maya.chen";
+ *   a Facebook Page by its name (a Page has no @handle);
+ *   "TikTok account" for a Post for Me provider id (`spc_…`,
+ *   isProviderPlaceholderUsername), never the id itself. When the student has
+ *   2+ such accounts on one platform, each takes the id's last 4 characters
+ *   ("TikTok account · 3fRx") so they never read the same, on screen or to a
+ *   screen reader. `all`: every account in view.
  * ponytail: local to the coach's account surfaces; lib/platform-display's
  * formatHandle has 50+ callers that take no platform, so it stays as it is.
  */
-const isProviderId = (username: string) => /^@*spc_/i.test(username.trim());
-
-/** "@maya.chen"; a Facebook Page by its name (it has no @handle); "TikTok account" for a provider id. */
-export function accountLabel(platform: string, username: string): string {
-  if (isProviderId(username)) return `${platformDisplayName(platform)} account`;
-  return platform.toUpperCase() === "FACEBOOK" ? username.trim().replace(/^@+/, "") : formatHandle(username);
+export function accountLabel(
+  platform: string,
+  username: string,
+  all: readonly { platform: string; username: string }[] = [],
+): string {
+  if (!isProviderPlaceholderUsername(username)) {
+    return platform.toUpperCase() === "FACEBOOK" ? username.trim().replace(/^@+/, "") : formatHandle(username);
+  }
+  const base = `${platformDisplayName(platform)} account`;
+  const twins = all.filter((a) => a.platform === platform && isProviderPlaceholderUsername(a.username));
+  return twins.length > 1 ? `${base} · ${username.trim().slice(-4)}` : base;
 }
+
+/** A profile URL whose handle is a provider id 404s: never link one. */
+const PROVIDER_ID_URL = /\/@?spc_/i;
 
 /** The server's profile link, else one built from a real handle; never one built from a provider id. */
 export function accountProfileHref(a: { platform: string; username: string; profileUrl?: string | null }): string | null {
-  if (a.profileUrl) return a.profileUrl;
-  return isProviderId(a.username) ? null : getPlatformProfileUrl(a.platform, a.username);
+  if (a.profileUrl && !PROVIDER_ID_URL.test(a.profileUrl)) return a.profileUrl;
+  return getPlatformProfileUrl(a.platform, a.username);
 }
 
 /** Where an account stands against one UGC deal it could be linked to. */
 export type AccountState =
-  | { kind: "free" }
+  /** On no deal; `wasOn`: left on this archived deal, so on no UGC deal either. */
+  | { kind: "free"; wasOn?: string }
   | { kind: "moves"; dealName: string }
   | { kind: "locked"; dealName: string | null }
   | { kind: "tracking-blocked"; dealName: string | null };
@@ -85,23 +104,35 @@ export type AccountState =
 /**
  * `movable`: the deals a coach may move an account off (the server's rule:
  * every active deal but a community's program row, and the archived personal
- * ones). `sponsored`: the deal it would go on is a brand's.
+ * ones). `sponsored`: the deal it would go on is a brand's. `archived`: the
+ * archived deals. An account left on one is on no UGC deal (the line under
+ * the chips counts it so), not "on" a deal it would move from.
  */
 export function accountState(
   a: StudentAccount,
   sponsored: boolean,
   movable: ReadonlySet<string>,
   dealNames: ReadonlyMap<string, string> = new Map(),
+  archived: ReadonlySet<string> = new Set(),
 ): AccountState {
   if (a.campaignId !== null && !movable.has(a.campaignId)) {
     return { kind: "locked", dealName: dealNames.get(a.campaignId) ?? null };
   }
+  const wasOn = a.campaignId !== null && archived.has(a.campaignId) ? (dealNames.get(a.campaignId) ?? "a UGC deal") : null;
   if (sponsored && a.kind === "TRACKING") {
-    return { kind: "tracking-blocked", dealName: a.campaignId ? (dealNames.get(a.campaignId) ?? "another UGC deal") : null };
+    return {
+      kind: "tracking-blocked",
+      dealName: a.campaignId && !wasOn ? (dealNames.get(a.campaignId) ?? "another UGC deal") : null,
+    };
   }
+  if (wasOn) return { kind: "free", wasOn };
   if (a.campaignId !== null) return { kind: "moves", dealName: dealNames.get(a.campaignId) ?? "another UGC deal" };
   return { kind: "free" };
 }
+
+/** The "where it is" line for an account on no UGC deal. */
+export const notOnDealNote = (state: { wasOn?: string }) =>
+  state.wasOn ? `Not on a UGC deal (was on ${state.wasOn}, archived)` : "Not on a UGC deal";
 
 const lockedNote = (dealName: string | null) => (dealName ? `On ${dealName}. Only the student can move it.` : LOCKED_REASON);
 
@@ -112,6 +143,8 @@ export interface DealAccountsProps {
   accounts: readonly StudentAccount[];
   /** Deals an account may move off (see {@link accountState}). */
   movableDealIds: ReadonlySet<string>;
+  /** The student's archived deals: an account left on one is on no UGC deal. */
+  archivedDealIds?: ReadonlySet<string>;
   /** Every deal name the page knows, to say where an account is now. */
   dealNames: ReadonlyMap<string, string>;
   onChanged: () => void;
@@ -121,7 +154,7 @@ type RowNote = { id: string; tone: "danger" | "warning"; text: string } | null;
 
 /** The "Accounts" and "Link an account" cards. The ref is the Link card, for "link an account" flows that open on it. */
 export const DealAccounts = forwardRef<HTMLDivElement, DealAccountsProps>(function DealAccounts(
-  { creatorId, deal, accounts, movableDealIds, dealNames, onChanged },
+  { creatorId, deal, accounts, movableDealIds, archivedDealIds, dealNames, onChanged },
   linkRef,
 ) {
   // Local rows answer a write at once; a refetched payload replaces them.
@@ -150,7 +183,7 @@ export const DealAccounts = forwardRef<HTMLDivElement, DealAccountsProps>(functi
   const order = { free: 0, moves: 1, "tracking-blocked": 2, locked: 3 } as const;
   const others = rows
     .filter((r) => r.campaignId !== deal.id)
-    .map((r) => ({ row: r, state: accountState(r, deal.brandSponsored, movableDealIds, dealNames) }))
+    .map((r) => ({ row: r, state: accountState(r, deal.brandSponsored, movableDealIds, dealNames, archivedDealIds) }))
     .sort((a, b) => order[a.state.kind] - order[b.state.kind]);
 
   const move = async (row: StudentAccount, campaignId: string | null) => {
@@ -187,6 +220,7 @@ export const DealAccounts = forwardRef<HTMLDivElement, DealAccountsProps>(functi
   };
 
   const noteFor = (id: string) => (note?.id === id ? note : null);
+  const labelOf = (r: StudentAccount) => accountLabel(r.platform, r.username, rows);
 
   return (
     <>
@@ -199,7 +233,7 @@ export const DealAccounts = forwardRef<HTMLDivElement, DealAccountsProps>(functi
         ) : (
           <ul ref={accountsRef} className="-mb-2 mt-2 divide-y divide-[var(--glass-border)]" aria-label={`Accounts on ${deal.name}`}>
             {onDeal.map((row) => (
-              <AccountRow key={row.id} row={row} note={noteFor(row.id)} testId="deal-account-row">
+              <AccountRow key={row.id} row={row} label={labelOf(row)} note={noteFor(row.id)} testId="deal-account-row">
                 <Button
                   type="button"
                   variant="ghost"
@@ -207,7 +241,7 @@ export const DealAccounts = forwardRef<HTMLDivElement, DealAccountsProps>(functi
                   isLoading={busy === row.id}
                   disabled={busy !== null}
                   onClick={() => void move(row, null)}
-                  aria-label={`Remove ${accountLabel(row.platform, row.username)} from this UGC deal`}
+                  aria-label={`Remove ${labelOf(row)} from this UGC deal`}
                 >
                   {/* A phone keeps the handle whole: the short word, the same action. */}
                   <span className="sm:hidden">Remove</span>
@@ -232,23 +266,22 @@ export const DealAccounts = forwardRef<HTMLDivElement, DealAccountsProps>(functi
           <ul className="mt-2 divide-y divide-[var(--glass-border)]" aria-label="Their other accounts">
             {others.map(({ row, state }) => {
               const disabled = state.kind === "locked" || state.kind === "tracking-blocked";
-              const label = accountLabel(row.platform, row.username);
+              const label = labelOf(row);
               const where =
                 state.kind === "locked"
                   ? lockedNote(state.dealName)
                   : state.kind === "moves"
                     ? `Moves from ${state.dealName}`
-                    : state.kind === "tracking-blocked"
-                      ? state.dealName
-                        ? `On ${state.dealName}`
-                        : "Not on a UGC deal"
-                      : "Not on a UGC deal";
+                    : state.kind === "tracking-blocked" && state.dealName
+                      ? `On ${state.dealName}`
+                      : notOnDealNote(state.kind === "free" ? state : {});
               const deletable = row.kind === "TRACKING" && row.campaignId === null;
               const confirming = confirmDelete === row.id;
               return (
                 <AccountRow
                   key={row.id}
                   row={row}
+                  label={label}
                   where={confirming ? `Delete ${label}? Its posts and views stay.` : where}
                   dim={disabled}
                   note={noteFor(row.id)}
@@ -329,6 +362,7 @@ export const DealAccounts = forwardRef<HTMLDivElement, DealAccountsProps>(functi
 /** One account: glyph, handle (its profile link), marks, where it is, and the row's action. */
 function AccountRow({
   row,
+  label,
   where,
   dim = false,
   note,
@@ -337,6 +371,7 @@ function AccountRow({
   children,
 }: {
   row: StudentAccount;
+  label: string;
   where?: string;
   dim?: boolean;
   note: RowNote;
@@ -344,7 +379,6 @@ function AccountRow({
   state?: string;
   children: React.ReactNode;
 }) {
-  const label = accountLabel(row.platform, row.username);
   const href = accountProfileHref(row);
   return (
     <li className="py-2.5" data-testid={testId} data-kind={row.kind} data-state={state} data-account-id={row.id}>

@@ -50,8 +50,8 @@ vi.mock("@/lib/org/member-deal-edit", () => ({
   coachArchivedDeals: (...a: unknown[]) => mockCoachArchivedDeals(...a),
 }));
 // The linkable deal set (`activeDeals`) is lib/org/member-account-edit.ts's
-// read, tested there against its own where; here it rides the payload with
-// the account count the route adds. `toStudentAccounts` stays real.
+// read, tested in lib/org/__tests__/member-account-edit.test.ts; here it rides
+// the payload. `toStudentAccounts` stays real.
 const mockCoachActiveDeals = vi.hoisted(() => vi.fn(async (..._a: unknown[]): Promise<unknown[]> => []));
 vi.mock("@/lib/org/member-account-edit", async (orig) => ({
   ...(await orig<typeof import("@/lib/org/member-account-edit")>()),
@@ -592,26 +592,22 @@ describe("GET /api/community/creators/[id] · now facts + needsReauth", () => {
   // deal when I clikck into it has their accounts or lets me link their
   // accounts"): every deal an account may be linked to, with its flags and the
   // number of the student's live accounts on it.
-  it("activeDeals: every linkable deal for this community and member, with its account count", async () => {
+  it("activeDeals: read for this community and member, counted over the student's own accounts", async () => {
     mockPrisma.platformPost.findMany.mockResolvedValue([]);
     mockPrisma.connectedAccount.findMany.mockResolvedValueOnce([
       { id: "acc-a", platform: "INSTAGRAM", username: "alice", platformUserId: "ig-1", provider: "POST_FOR_ME", campaignId: "d1", needsReauthAt: null, campaign: { id: "d1", name: "Spring Push", archivedAt: null } },
-      { id: "acc-b", platform: "TIKTOK", username: "alice.tt", platformUserId: "tt-1", provider: "POST_FOR_ME", campaignId: "d1", needsReauthAt: null, campaign: { id: "d1", name: "Spring Push", archivedAt: null } },
-      { id: "acc-c", platform: "YOUTUBE", username: "alicemakes", platformUserId: "yt-1", provider: "POST_FOR_ME", campaignId: "d-acme", needsReauthAt: null, campaign: { id: "d-acme", name: "Acme", archivedAt: null } },
-      // A legacy partner row is not one of their accounts: it never counts.
+      // A legacy partner row is not one of their accounts: it is never counted.
       { id: "acc-p", platform: "INSTAGRAM", username: "partner", platformUserId: "partner:partner", provider: "PARTNER", campaignId: "d1", needsReauthAt: null, campaign: { id: "d1", name: "Spring Push", archivedAt: null } },
     ]);
-    mockCoachActiveDeals.mockResolvedValueOnce([
-      { ...DEAL, id: "d-acme", name: "Acme", editable: false, brandSponsored: true },
-      { ...DEAL, editable: true, brandSponsored: false },
-      { ...DEAL, id: "d-empty", name: "Study", editable: true, brandSponsored: false },
-    ]);
+    const rows = [{ ...DEAL, editable: true, brandSponsored: false, accountCount: 1 }];
+    mockCoachActiveDeals.mockResolvedValueOnce(rows);
     const body = await (await GET(req(), params("creator-a"))).json();
-    expect(mockCoachActiveDeals).toHaveBeenCalledWith({ orgId: "community-1", orgKind: "COMMUNITY" }, "creator-a");
-    expect(body.activeDeals).toEqual([
-      { ...DEAL, id: "d-acme", name: "Acme", editable: false, brandSponsored: true, accountCount: 1 },
-      { ...DEAL, editable: true, brandSponsored: false, accountCount: 2 },
-      { ...DEAL, id: "d-empty", name: "Study", editable: true, brandSponsored: false, accountCount: 0 },
+    // The deals, their flags and counts are lib/org/member-account-edit.ts's
+    // (lib/org/__tests__/member-account-edit.test.ts); the route hands it the
+    // student's accounts, partner rows already dropped.
+    expect(mockCoachActiveDeals).toHaveBeenCalledWith({ orgId: "community-1", orgKind: "COMMUNITY" }, "creator-a", [
+      expect.objectContaining({ id: "acc-a", campaignId: "d1" }),
     ]);
+    expect(body.activeDeals).toEqual(rows);
   });
 });

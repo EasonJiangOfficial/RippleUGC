@@ -25,6 +25,16 @@ function cleanUsername(username: string): string {
 }
 
 /**
+ * Post for Me stamps `spc_<id>` as the username when the platform gave it no
+ * handle (TikTok is the live case; lib/scrape/pfm-preferred.ts
+ * PFM_FALLBACK_USERNAME_PREFIX). It is an id: never a handle to show, never a
+ * profile URL to build.
+ */
+export function isProviderPlaceholderUsername(username: string | null | undefined): boolean {
+  return /^@*spc_/i.test((username ?? "").trim());
+}
+
+/**
  * The ONE way to render a handle to a user. Strips any leading "@"s and
  * surrounding whitespace, then puts exactly one "@" back.
  *
@@ -218,7 +228,8 @@ export function getPlatformProfileUrl(
   if (isPlaceholderHandle(username)) return null;
 
   const p = platform.toUpperCase();
-  const u = cleanUsername(username);
+  // A provider id is no handle: only a hint (channel id, permalink) can link it.
+  const u = isProviderPlaceholderUsername(username) ? "" : cleanUsername(username);
 
   if (p === "YOUTUBE") {
     // Channel id ALWAYS resolves; the title-based @handle usually doesn't.
