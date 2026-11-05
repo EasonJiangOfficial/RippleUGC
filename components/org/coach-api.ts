@@ -89,7 +89,66 @@ export const coachUrls = {
   accounts: (creatorId: string) => `/api/org/members/${enc(creatorId)}/accounts${lens}`,
   account: (creatorId: string, accountId: string) =>
     `/api/org/members/${enc(creatorId)}/accounts/${enc(accountId)}${lens}`,
+  /** POST re-syncs every account's videos; GET reads the day's budget. */
+  refresh: (creatorId: string) => `/api/org/members/${enc(creatorId)}/refresh${lens}`,
 };
+
+/** POST .../refresh, 200: every account was re-synced inside the request (10-60 s). */
+export interface CoachRefreshOk {
+  synced: number;
+  accounts: number;
+  refreshedAt: string;
+  remainingToday: number;
+}
+
+/** GET .../refresh. */
+export interface CoachRefreshStatus {
+  remainingToday: number;
+  lastRefreshedAt: string | null;
+}
+
+export type CoachRefreshResult =
+  | { kind: "ok"; body: CoachRefreshOk }
+  /** 429: the server's sentence and when the next refresh is allowed. */
+  | { kind: "limited"; error: string; retryAfterSec: number }
+  /** 403, 404, 5xx, a network failure or a malformed body. */
+  | { kind: "error" };
+
+/** Refresh every video across every account of the student, as they would themselves. */
+export async function refreshStudent(creatorId: string): Promise<CoachRefreshResult> {
+  try {
+    const res = await fetch(coachUrls.refresh(creatorId), { method: "POST" });
+    const json = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+    if (
+      res.ok &&
+      typeof json?.synced === "number" &&
+      typeof json.accounts === "number" &&
+      typeof json.refreshedAt === "string" &&
+      typeof json.remainingToday === "number"
+    ) {
+      return { kind: "ok", body: json as unknown as CoachRefreshOk };
+    }
+    if (res.status === 429) {
+      const sec = Number(json?.retryAfterSec);
+      return {
+        kind: "limited",
+        error: typeof json?.error === "string" && json.error.trim() ? json.error.trim() : "No refreshes left today.",
+        retryAfterSec: Number.isFinite(sec) && sec > 0 ? sec : 0,
+      };
+    }
+  } catch {
+    // Network failure: the plain error below.
+  }
+  return { kind: "error" };
+}
+
+/** "45 minutes", "3 hours": rounded up, so retrying at that time works. */
+export function retryAfterLabel(sec: number): string {
+  const m = Math.max(1, Math.ceil(sec / 60));
+  if (m < 60) return `${m} ${m === 1 ? "minute" : "minutes"}`;
+  const h = Math.ceil(sec / 3600);
+  return `${h} ${h === 1 ? "hour" : "hours"}`;
+}
 
 export type CoachResult<T> =
   | { ok: true; status: number; body: T }
