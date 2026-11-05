@@ -12,7 +12,7 @@ import {
   isMatchablePlatform,
   unsupportedMatchPlatformMessage,
 } from "@/lib/matching/platforms";
-import { fitsOneDeal } from "@/lib/matching/deal-rule";
+import { oneBucket } from "@/lib/matching/deal-rule";
 import {
   findBrandLockGroupConflict,
   BRAND_LOCKED_OVERRIDE_MESSAGE,
@@ -134,16 +134,16 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  // One-deal rule (lib/matching/deal-rule.ts, the same rule every
-  // auto-matcher uses). A group never spans two DIFFERENT UGC deals: every
-  // earnings surface pays a group once, on its best copy's deal, so a second
-  // deal would lose that video. Posts on no deal fit with any deal and with
-  // each other — a no-deal copy never reaches pay.
-  if (!fitsOneDeal(posts.map((p) => p.connectedAccount.campaignId))) {
+  // Exact-bucket rule (lib/matching/deal-rule.ts, the same rule every
+  // auto-matcher uses): all posts on ONE UGC deal, or all on no deal. Two
+  // deals in one group pay as one video, so a deal loses it; a no-deal copy
+  // in a deal's group can carry an override that pays twice once its account
+  // joins another deal.
+  if (!oneBucket(posts.map((p) => p.connectedAccount.campaignId))) {
     return NextResponse.json(
       {
         error:
-          "These posts belong to two different UGC deals: a unified video can only hold posts from one UGC deal.",
+          "All posts must be on the same UGC deal, or all without a deal: a unified video can only hold posts from one UGC deal.",
       },
       { status: 409 }
     );

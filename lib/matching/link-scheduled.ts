@@ -7,7 +7,7 @@
  */
 import { prisma } from "@/lib/prisma";
 import { findBrandLockGroupConflict } from "@/lib/override-source";
-import { fitsOneDeal, pickKeeperDeal } from "./deal-rule";
+import { oneBucket, pickKeeperBucket, type Bucket } from "./deal-rule";
 
 interface LinkResult {
   groupsCreated: number;
@@ -163,37 +163,27 @@ export async function linkFromScheduledPosts(
       },
     });
 
-    // A UnifiedVideo never spans two DIFFERENT deals (deal-rule.ts). Legs on
-    // two deals keep the old behaviour: the deal with the most legs wins (a
-    // tie goes to the smaller campaignId — pickKeeperDeal, the same rule the
-    // multi-deal repair uses). Legs on no deal fit any deal, so they always
-    // join: they never reach pay, and leaving them out split one real video
-    // into extra tiles. The deal's legs come FIRST so that, when a deal leg
-    // and a no-deal leg share a platform, the deal's leg takes the slot.
-    const byDeal = new Map<string, (typeof allPlatformPosts)[number][]>();
-    const noDealPosts: (typeof allPlatformPosts)[number][] = [];
+    // Exact buckets (deal-rule.ts): a UnifiedVideo holds ONE bucket — one
+    // deal, or all no deal. Group the legs by bucket and keep the largest
+    // cohort. A tie goes to a deal, then to the smaller campaignId
+    // (pickKeeperBucket), so allowing the no-deal bucket never costs a deal
+    // the grouping it had before.
+    const byBucket = new Map<Bucket, (typeof allPlatformPosts)[number][]>();
     for (const p of allPlatformPosts) {
-      const deal = p.connectedAccount.campaignId;
-      if (deal === null) {
-        noDealPosts.push(p);
-        continue;
-      }
-      const list = byDeal.get(deal);
+      const key = p.connectedAccount.campaignId;
+      const list = byBucket.get(key);
       if (list) list.push(p);
-      else byDeal.set(deal, [p]);
+      else byBucket.set(key, [p]);
     }
-    const keep = pickKeeperDeal(byDeal);
-    const oneDealPosts = [
-      ...(keep === undefined ? [] : (byDeal.get(keep) ?? [])),
-      ...noDealPosts,
-    ];
+    const keep = pickKeeperBucket(byBucket);
+    const oneBucketPosts = keep === undefined ? [] : (byBucket.get(keep) ?? []);
 
     // Take at most one post per platform — a UnifiedVideo holds one
     // Instagram + one TikTok + one YouTube + one Facebook post (max 4).
     // A video the user published to ANY 2+ platforms (IG+TikTok, IG+FB,
     // TikTok+YouTube, … or all four) should be grouped.
     const byPlatform = new Map<string, (typeof allPlatformPosts)[number]>();
-    for (const p of oneDealPosts) {
+    for (const p of oneBucketPosts) {
       const platform = p.platform ?? p.connectedAccount.platform;
       if (!byPlatform.has(platform)) byPlatform.set(platform, p);
     }
@@ -248,12 +238,12 @@ export async function linkFromScheduledPosts(
         where: { unifiedVideoLink: { unifiedVideoId: existingGroupId } },
         select: {
           ...BRAND_LOCK_FLAG_SELECT,
-          // deal-rule.ts: the group may already hold another deal's post (a
-          // rebind, or a no-deal leg that joined a different deal's group).
+          // deal-rule.ts: the group may hold a post from another bucket (a
+          // deal rebind after grouping).
           connectedAccount: { select: { campaignId: true } },
         },
       });
-      const memberDeals = existingMemberFlags.map(
+      const memberBuckets = existingMemberFlags.map(
         (m) => m.connectedAccount.campaignId,
       );
       const acceptedFlags: {
@@ -265,11 +255,11 @@ export async function linkFromScheduledPosts(
       }[] = [...existingMemberFlags];
       const safeCandidates: typeof candidates = [];
       for (const p of candidates) {
-        // Never two DIFFERENT deals in the group (deal-rule.ts).
-        if (!fitsOneDeal([...memberDeals, p.connectedAccount.campaignId])) {
+        // The leg and EVERY member must share one bucket (deal-rule.ts).
+        if (!oneBucket([...memberBuckets, p.connectedAccount.campaignId])) {
           console.log(
             `[Matching] Skipped scheduled add of ${p.id} into group ` +
-              `${existingGroupId}: the group is on another deal`,
+              `${existingGroupId}: the group holds another bucket`,
           );
           continue;
         }

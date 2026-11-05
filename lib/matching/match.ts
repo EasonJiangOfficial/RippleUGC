@@ -11,7 +11,7 @@ import {
   isConcurrentLinkConflict,
   MATCH_THRESHOLD,
 } from "./utils";
-import { fitsOneDeal } from "./deal-rule";
+import { oneBucket } from "./deal-rule";
 import {
   findBrandLockGroupConflict,
   isBrandLockedOverride,
@@ -174,12 +174,12 @@ export async function matchByHash(userId: string): Promise<MatchResult> {
         continue;
       }
 
-      // Skip pairs on two DIFFERENT deals, even if their thumbnail hashes
-      // collide (deal-rule.ts). No deal fits with any deal and with no deal:
-      // a no-deal copy never reaches pay.
+      // Exact buckets (deal-rule.ts): the same deal, or both no deal. Two
+      // deals, or a deal and no deal, never group even if their thumbnail
+      // hashes collide.
       const campA = a.platformPost.connectedAccount.campaignId;
       const campB = b.platformPost.connectedAccount.campaignId;
-      if (!fitsOneDeal([campA, campB])) {
+      if (!oneBucket([campA, campB])) {
         continue;
       }
 
@@ -410,9 +410,9 @@ function pairKey(idA: string, idB: string): string {
  *     independent of which side happens to survive),
  *   - platform sets are disjoint and the union stays ≤ 4 (one post per
  *     IG / TikTok / YouTube / Facebook),
- *   - the members of BOTH groups fit ONE deal: at most one distinct non-null
- *     campaignId across the union (deal-rule.ts). No-deal members fit any
- *     deal; two different deals never merge — the same rule as every matcher,
+ *   - every member of BOTH groups sits in ONE bucket (deal-rule.ts): one
+ *     deal, or all no deal. Two deals, or a deal and no deal, never merge —
+ *     the same rule as every matcher,
  *   - no manual-unmatch MatchExclusion exists between any cross-group pair
  *     (a merge co-groups every cross pair, including pairs never directly
  *     hash-compared — an unmatched pair must never silently reunite).
@@ -507,8 +507,8 @@ async function mergeGroupsUnderLock(params: {
     const platforms = new Set(links.map((l) => l.platformPost.platform));
     if (platforms.size !== links.length) return false;
 
-    // At most ONE deal across EVERY member of both groups; no deal fits any.
-    if (!fitsOneDeal(links.map((l) => l.platformPost.connectedAccount.campaignId))) {
+    // ONE bucket across EVERY member of both groups (one deal, or all no deal).
+    if (!oneBucket(links.map((l) => l.platformPost.connectedAccount.campaignId))) {
       return false;
     }
 
@@ -585,20 +585,19 @@ async function mergeGroupsUnderLock(params: {
 
 /**
  * Whether a UnifiedVideo group can accept a new post of `platform` whose
- * account is on `deal` (campaignId, null = no deal).
+ * account is in `bucket` (campaignId, null = no deal).
  *
  * A group holds at most 4 posts — one Instagram + one TikTok + one
  * YouTube + one Facebook. The group is full at 4 links, and a platform
- * that is already represented can never take a second post. The post plus
- * EVERY member must fit one deal (deal-rule.ts): the matched pair already
- * does, but another member can be on a different deal (an IG on deal A
- * joined via a no-deal TikTok, or a deal rebind), and adding would make the
- * group span two deals.
+ * that is already represented can never take a second post. The post and
+ * EVERY member must share one bucket (deal-rule.ts): the matched pair
+ * already does, but a deal rebind can leave another member in a different
+ * bucket, and adding to that group would grow it.
  */
 async function groupAcceptsPlatform(
   groupId: string,
   platform: string,
-  deal: string | null
+  bucket: string | null
 ): Promise<boolean> {
   const links = await prisma.unifiedVideoLink.findMany({
     where: { unifiedVideoId: groupId },
@@ -613,8 +612,8 @@ async function groupAcceptsPlatform(
   });
   if (links.length >= 4) return false;
   if (links.some((l) => l.platformPost.platform === platform)) return false;
-  return fitsOneDeal([
-    deal,
+  return oneBucket([
+    bucket,
     ...links.map((l) => l.platformPost.connectedAccount.campaignId),
   ]);
 }

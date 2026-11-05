@@ -19,7 +19,7 @@ import {
 } from "./utils";
 import { findBrandLockGroupConflict } from "@/lib/override-source";
 import { splitMixedBucketGroups } from "./split-mixed-groups";
-import { fitsOneDeal } from "./deal-rule";
+import { oneBucket, type Bucket } from "./deal-rule";
 
 /**
  * Pay-relevant flags the matcher must read to enforce the brand-lock rule
@@ -175,9 +175,9 @@ function scoreSignals(
  * already matched still joins that pair.
  */
 export async function matchByCaption(userId: string): Promise<MatchResult> {
-  // Keep the one-deal invariant FIRST: split any auto group a deal rebind
-  // left spanning two deals, so its unlinked members regroup on their own
-  // deal in the phases below. Best-effort — a failed repair must not stop
+  // Split any auto group a deal rebind left spanning two DIFFERENT deals
+  // FIRST, so its unlinked members regroup on their own deal in the phases
+  // below. Best-effort — a failed repair must not stop
   // matching; the next pass retries it.
   try {
     await splitMixedBucketGroups(userId);
@@ -277,11 +277,11 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
       if (a.connectedAccountId === b.connectedAccountId) continue;
       if ((a.platform ?? a.connectedAccount.platform) === (b.platform ?? b.connectedAccount.platform)) continue;
 
-      // Never two DIFFERENT deals (deal-rule.ts): a time/caption coincidence
-      // must not join a liftoff video to a Phrasly one. No deal fits with any
-      // deal and with no deal — a no-deal copy never reaches pay.
+      // Exact buckets (deal-rule.ts): the same deal, or both no deal. A
+      // time/caption coincidence must never join a liftoff video to a Phrasly
+      // one, and a no-deal post must never bridge into a deal's group.
       if (
-        !fitsOneDeal([
+        !oneBucket([
           a.connectedAccount.campaignId,
           b.connectedAccount.campaignId,
         ])
@@ -373,12 +373,11 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
     postIds: Set<string>;
     platforms: Set<string>;
     /**
-     * The group's deal, or null while every member is on no deal. Needed
-     * because "fits one deal" is NOT transitive: IG on deal A + TikTok on no
-     * deal + YouTube on deal B are pairwise fine through the TikTok, but the
-     * three together span two deals. Every add and merge checks the GROUP.
+     * The group's bucket (deal-rule.ts). Every add and merge checks the GROUP's
+     * bucket, not just the matched pair, so the group can never end up
+     * holding two buckets whatever the pairs that built it.
      */
-    deal: string | null;
+    bucket: Bucket;
   }
   const groups = new Map<number, Group>();
   let nextGroupId = 0;
@@ -422,8 +421,8 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
     const gA = groupOfPost.get(cand.a.id);
     const gB = groupOfPost.get(cand.b.id);
 
-    const aDeal = cand.a.connectedAccount.campaignId;
-    const bDeal = cand.b.connectedAccount.campaignId;
+    const aBucket = cand.a.connectedAccount.campaignId;
+    const bBucket = cand.b.connectedAccount.campaignId;
 
     if (gA === undefined && gB === undefined) {
       // Neither grouped → new group with both posts.
@@ -431,7 +430,7 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
       groups.set(id, {
         postIds: new Set([cand.a.id, cand.b.id]),
         platforms: new Set([aPlatform, bPlatform]),
-        deal: aDeal ?? bDeal,
+        bucket: aBucket,
       });
       groupOfPost.set(cand.a.id, id);
       groupOfPost.set(cand.b.id, id);
@@ -441,12 +440,11 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
       const group = groups.get(gA)!;
       if (
         !group.platforms.has(bPlatform) &&
-        fitsOneDeal([group.deal, bDeal]) &&
+        group.bucket === bBucket &&
         !postExcludedFromGroup(cand.b.id, group)
       ) {
         group.postIds.add(cand.b.id);
         group.platforms.add(bPlatform);
-        group.deal = group.deal ?? bDeal;
         groupOfPost.set(cand.b.id, gA);
       }
     } else if (gA === undefined && gB !== undefined) {
@@ -455,12 +453,11 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
       const group = groups.get(gB)!;
       if (
         !group.platforms.has(aPlatform) &&
-        fitsOneDeal([group.deal, aDeal]) &&
+        group.bucket === aBucket &&
         !postExcludedFromGroup(cand.a.id, group)
       ) {
         group.postIds.add(cand.a.id);
         group.platforms.add(aPlatform);
-        group.deal = group.deal ?? aDeal;
         groupOfPost.set(cand.a.id, gB);
       }
     } else if (gA !== undefined && gB !== undefined && gA !== gB) {
@@ -480,7 +477,7 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
       if (
         disjoint &&
         groupA.platforms.size + groupB.platforms.size <= 4 &&
-        fitsOneDeal([groupA.deal, groupB.deal]) &&
+        groupA.bucket === groupB.bucket &&
         !groupsHaveExclusion(groupA, groupB)
       ) {
         for (const id of groupB.postIds) {
@@ -488,7 +485,6 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
           groupOfPost.set(id, gA);
         }
         for (const p of groupB.platforms) groupA.platforms.add(p);
-        groupA.deal = groupA.deal ?? groupB.deal;
         groups.delete(gB);
       }
     }
@@ -597,17 +593,6 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
         );
         if (memberPlatforms.has(postPlatform)) continue; // platform slot taken
 
-        // The post plus EVERY member must fit one deal (deal-rule.ts). A no-deal
-        // post fits a one-deal group; nothing joins a group that already spans
-        // two deals (the multi-deal repair splits those).
-        if (
-          !fitsOneDeal([
-            post.connectedAccount.campaignId,
-            ...group.links.map((l) => l.platformPost.connectedAccount.campaignId),
-          ])
-        ) {
-          continue;
-        }
 
         // Money-safety (F3): don't backfill this post into this group if the
         // union would pair a brand-locked member with a dirty one (in EITHER
@@ -670,10 +655,28 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
     const assignedPosts = new Set<string>();
     const filledSlots = new Set<string>(); // `${groupId}:${platform}`
 
+    // Exact buckets (deal-rule.ts), held for EVERY member — including the
+    // posts this pass has already assigned. Each group's bucket set starts as
+    // its members' buckets and grows with every assignment, so a post joins
+    // only when it shares the one bucket of everything already in the group.
+    // A legacy group that already holds two buckets (deal + no deal from
+    // before this rule) takes nothing. Without the running set, two posts
+    // could each pass a check against the snapshot and land together.
+    const groupBuckets = new Map<string, Set<Bucket>>(
+      existingGroups.map((g) => [
+        g.id,
+        new Set(g.links.map((l) => l.platformPost.connectedAccount.campaignId)),
+      ]),
+    );
+
     for (const cand of backfillCandidates) {
       if (assignedPosts.has(cand.post.id)) continue;
       const slotKey = `${cand.groupId}:${cand.platform}`;
       if (filledSlots.has(slotKey)) continue;
+      const buckets = groupBuckets.get(cand.groupId) ?? new Set<Bucket>();
+      if (!oneBucket([...buckets, cand.post.connectedAccount.campaignId])) {
+        continue;
+      }
 
       try {
         await prisma.unifiedVideoLink.create({
@@ -689,6 +692,8 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
       }
       assignedPosts.add(cand.post.id);
       filledSlots.add(slotKey);
+      buckets.add(cand.post.connectedAccount.campaignId);
+      groupBuckets.set(cand.groupId, buckets);
       linksCreated++;
       console.log(
         `[Matching] Backfilled ${cand.platform} post ${cand.post.id} ` +

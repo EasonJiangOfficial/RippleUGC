@@ -639,14 +639,14 @@ describe("matchByHash — same-campaign constraint", () => {
     expect(result.linksCreated).toBe(0);
   });
 
-  it("GROUPS a no-deal post with a deal post (no deal fits any deal)", async () => {
+  it("does NOT group a no-deal post with a deal post (EITHER campaignId null)", async () => {
     store.hashes = [
       { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig", campaignId: null },
       { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt", campaignId: "camp-x" },
     ];
 
     const result = await matchByHash(store.userId);
-    expect(result.groupsCreated).toBe(1);
+    expect(result.groupsCreated).toBe(0);
   });
 
   it("does NOT add a free cross-campaign post into an existing group", async () => {
@@ -667,9 +667,10 @@ describe("matchByHash — same-campaign constraint", () => {
   });
 });
 
-describe("matchByHash — the no-deal rule (deal-rule.ts)", () => {
-  // A no-deal post groups with a no-deal post AND with a deal post, on the
-  // same hash threshold. Only two DIFFERENT deals never group.
+describe("matchByHash — the no-deal bucket (deal-rule.ts, exact buckets)", () => {
+  // Two posts of ONE user whose accounts are BOTH on no deal group on the
+  // same hash threshold as two posts of one deal. A deal vs no deal, and deal
+  // A vs deal B, never group — on the pair, the add path and the merge.
   it("groups an IG + TikTok pair whose accounts are BOTH on no deal", async () => {
     store.hashes = [
       { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig", campaignId: null },
@@ -705,7 +706,7 @@ describe("matchByHash — the no-deal rule (deal-rule.ts)", () => {
     expect(store.links.some((l) => l.unifiedVideoId === "g1" && l.platformPostId === "tt")).toBe(true);
   });
 
-  it("ADDS a free no-deal post into a deal group", async () => {
+  it("does NOT add a free no-deal post into a deal group", async () => {
     store.hashes = [
       { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig", campaignId: "camp-x" },
       { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt", campaignId: null },
@@ -715,17 +716,17 @@ describe("matchByHash — the no-deal rule (deal-rule.ts)", () => {
     ];
 
     const result = await matchByHash(store.userId);
-    expect(result.linksCreated).toBe(1);
-    expect(store.links.some((l) => l.unifiedVideoId === "g1" && l.platformPostId === "tt")).toBe(true);
+    expect(result.linksCreated).toBe(0);
+    expect(store.links.some((l) => l.platformPostId === "tt")).toBe(false);
   });
 
-  it("does NOT add a deal-B post through a no-deal member into a deal-A group", async () => {
-    // g1 = ig (camp-x) + yt (no deal). tt (camp-y) hash-matches yt — the pair
-    // is fine, but the group would then hold camp-x AND camp-y.
+  it("does NOT grow a legacy MIXED group, even when the matched member shares the post's deal", async () => {
+    // g1 = ig (camp-x) + yt (no deal), grouped before this rule. tt (camp-x)
+    // hash-matches ig, but EVERY member must share its bucket.
     store.hashes = [
-      { platformPostId: "ig", hashValue: FAR, platform: "INSTAGRAM", accountId: "a-ig", campaignId: "camp-x" },
-      { platformPostId: "yt", hashValue: SAME, platform: "YOUTUBE", accountId: "a-yt", campaignId: null },
-      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt", campaignId: "camp-y" },
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig", campaignId: "camp-x" },
+      { platformPostId: "yt", hashValue: FAR, platform: "YOUTUBE", accountId: "a-yt", campaignId: null },
+      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt", campaignId: "camp-x" },
     ];
     store.links = [
       { id: "L0", unifiedVideoId: "g1", platformPostId: "ig", manualOverride: false },
@@ -737,26 +738,10 @@ describe("matchByHash — the no-deal rule (deal-rule.ts)", () => {
     expect(store.links.some((l) => l.platformPostId === "tt")).toBe(false);
   });
 
-  it("STILL adds a same-deal post through a no-deal member into that deal's group", async () => {
-    store.hashes = [
-      { platformPostId: "ig", hashValue: FAR, platform: "INSTAGRAM", accountId: "a-ig", campaignId: "camp-x" },
-      { platformPostId: "yt", hashValue: SAME, platform: "YOUTUBE", accountId: "a-yt", campaignId: null },
-      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt", campaignId: "camp-x" },
-    ];
-    store.links = [
-      { id: "L0", unifiedVideoId: "g1", platformPostId: "ig", manualOverride: false },
-      { id: "L1", unifiedVideoId: "g1", platformPostId: "yt", manualOverride: false },
-    ];
-
-    const result = await matchByHash(store.userId);
-    expect(result.linksCreated).toBe(1);
-    expect(store.links.some((l) => l.unifiedVideoId === "g1" && l.platformPostId === "tt")).toBe(true);
-  });
-
-  it("a manual unmatch between a no-deal post and a deal post still holds", async () => {
+  it("a manual unmatch between two no-deal posts still holds", async () => {
     store.hashes = [
       { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig", campaignId: null },
-      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt", campaignId: "camp-x" },
+      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt", campaignId: null },
     ];
     store.exclusions = [{ platformPostIdA: "ig", platformPostIdB: "tt" }];
 
@@ -777,9 +762,9 @@ describe("matchByHash — the no-deal rule (deal-rule.ts)", () => {
     expect(result.linksCreated).toBe(0);
   });
 
-  it("the brand-lock veto still holds between a deal post and a no-deal post", async () => {
+  it("the brand-lock veto still holds between two no-deal posts", async () => {
     store.hashes = [
-      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig", campaignId: "camp-x", manualEarningsOverride: 42.5, overrideSource: "BRAND" },
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig", campaignId: null, manualEarningsOverride: 42.5, overrideSource: "BRAND" },
       { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt", campaignId: null, excludeFromEarnings: true },
     ];
 
@@ -1003,7 +988,7 @@ describe("matchByHash — cross-group merge", () => {
     expect(store.links.filter((l) => l.unifiedVideoId === "g2")).toHaveLength(2);
   });
 
-  it("MERGES a deal group with a group holding a no-deal member (no deal fits any deal)", async () => {
+  it("does NOT merge a deal group with a group holding a no-deal member", async () => {
     store.hashes = [
       { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig", campaignId: "camp-x" },
       { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt", campaignId: "camp-x" },
@@ -1021,9 +1006,8 @@ describe("matchByHash — cross-group merge", () => {
 
     const result = await matchByHash(store.userId);
 
-    expect(result.groupsMerged).toBe(1);
-    expect(store.groups.map((g) => g.id)).toEqual(["g1"]);
-    expect(store.links.every((l) => l.unifiedVideoId === "g1")).toBe(true);
+    expect(result.groupsMerged).toBe(0);
+    expect(store.groups.map((g) => g.id).sort()).toEqual(["g1", "g2"]);
   });
 
   it("does NOT merge two groups whose no-deal members match but whose deals differ", async () => {

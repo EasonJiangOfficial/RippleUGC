@@ -432,21 +432,30 @@ describe("POST /api/unified-videos/[id]/link", () => {
   });
 });
 
-describe("POST /api/unified-videos/[id]/link — one-deal rule (lib/matching/deal-rule.ts)", () => {
-  // Refuse only two DIFFERENT deals. No deal fits any deal and no deal.
-  it("adds a NO-DEAL post into a deal group (201)", async () => {
+describe("POST /api/unified-videos/[id]/link — exact-bucket rule (lib/matching/deal-rule.ts)", () => {
+  // One deal, or all no deal. A deal + no deal, or two deals, is refused.
+  it("returns 409 for a NO-DEAL post into a deal group", async () => {
     store.uvs = [{ id: "uv1", userId: "user-1", linkPlatforms: ["INSTAGRAM"] }];
     store.posts = [{ id: "tt", platform: "TIKTOK", userId: "user-1", linked: false, campaignId: null }];
     const res = await POST(makeReq({ platformPostId: "tt" }), ctx("uv1"));
-    expect(res.status).toBe(201);
-    expect(store.createdLinks).toEqual([{ unifiedVideoId: "uv1", platformPostId: "tt" }]);
+    expect(res.status).toBe(409);
+    expect(store.createdLinks).toHaveLength(0);
   });
 
-  it("adds a deal post into an all-no-deal group (201)", async () => {
+  it("returns 409 for a deal post into an all-no-deal group", async () => {
     store.uvs = [{ id: "uv1", userId: "user-1", linkPlatforms: ["INSTAGRAM", "TIKTOK"], linkCampaigns: [null, null] }];
     store.posts = [{ id: "yt", platform: "YOUTUBE", userId: "user-1", linked: false, campaignId: "camp-2" }];
     const res = await POST(makeReq({ platformPostId: "yt" }), ctx("uv1"));
+    expect(res.status).toBe(409);
+    expect(store.createdLinks).toHaveLength(0);
+  });
+
+  it("adds a no-deal post into an all-no-deal group (201)", async () => {
+    store.uvs = [{ id: "uv1", userId: "user-1", linkPlatforms: ["INSTAGRAM", "TIKTOK"], linkCampaigns: [null, null] }];
+    store.posts = [{ id: "yt", platform: "YOUTUBE", userId: "user-1", linked: false, campaignId: null }];
+    const res = await POST(makeReq({ platformPostId: "yt" }), ctx("uv1"));
     expect(res.status).toBe(201);
+    expect(store.createdLinks).toEqual([{ unifiedVideoId: "uv1", platformPostId: "yt" }]);
   });
 
   it("returns 409 for a post on a DIFFERENT deal than the group", async () => {
@@ -457,20 +466,20 @@ describe("POST /api/unified-videos/[id]/link — one-deal rule (lib/matching/dea
     expect(store.createdLinks).toHaveLength(0);
   });
 
-  it("returns 409 when the group's FIRST link is no deal but a later one is another deal", async () => {
+  it("returns 409 when the group's FIRST link matches but a later one is another bucket", async () => {
     // The old check read only links[0]; every member counts now.
     store.uvs = [{ id: "uv1", userId: "user-1", linkPlatforms: ["INSTAGRAM", "TIKTOK"], linkCampaigns: [null, "camp-1"] }];
-    store.posts = [{ id: "yt", platform: "YOUTUBE", userId: "user-1", linked: false, campaignId: "camp-2" }];
+    store.posts = [{ id: "yt", platform: "YOUTUBE", userId: "user-1", linked: false, campaignId: null }];
     const res = await POST(makeReq({ platformPostId: "yt" }), ctx("uv1"));
     expect(res.status).toBe(409);
     expect(store.createdLinks).toHaveLength(0);
   });
 
-  it("returns 409 when a concurrent add put ANOTHER deal's post in the group before our lock", async () => {
-    // Pre-read: a no-deal group, so a camp-2 post looks fine. At the lock a
-    // camp-1 post has joined — the under-lock re-check must refuse.
+  it("returns 409 when a concurrent add put ANOTHER bucket's post in the group before our lock", async () => {
+    // Pre-read: an all-no-deal group, so a no-deal post looks fine. At the
+    // lock a camp-1 post has joined — the under-lock re-check must refuse.
     store.uvs = [{ id: "uv1", userId: "user-1", linkPlatforms: ["INSTAGRAM"], linkCampaigns: [null] }];
-    store.posts = [{ id: "yt", platform: "YOUTUBE", userId: "user-1", linked: false, campaignId: "camp-2" }];
+    store.posts = [{ id: "yt", platform: "YOUTUBE", userId: "user-1", linked: false, campaignId: null }];
     store.onLock = () => {
       store.uvs[0].linkPlatforms = ["INSTAGRAM", "TIKTOK"];
       store.uvs[0].linkCampaigns = [null, "camp-1"];

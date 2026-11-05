@@ -3,7 +3,7 @@
  * 2026-05-21 audit pass.
  *
  *   - cross-feature P0-2: manual unified-video link must enforce the
- *     one-deal rule (never two different deals; no deal fits any deal).
+ *     exact-bucket rule (one deal, or all no deal — never mixed).
  *   - scenarios P0-5: PFM webhook secret compare must be constant-time.
  *   - cross-feature P1-4: a PFM `disconnected` event must mark the local row.
  *   - architecture P1-5: the rate limiter must not count denied requests.
@@ -13,39 +13,39 @@
 import { describe, it, expect } from "vitest";
 import { timingSafeEqual } from "crypto";
 import { getClientIp } from "@/lib/rate-limit";
-import { fitsOneDeal } from "@/lib/matching/deal-rule";
+import { oneBucket } from "@/lib/matching/deal-rule";
 
-// ─── One-deal rule for manual link (cross-feature P0-2) ───────────────────────
+// ─── Exact-bucket rule for manual link (cross-feature P0-2) ──────────────────
 
 /**
  * The manual-link guard in app/api/unified-videos/[id]/link/route.ts (and the
- * create route, and every auto-matcher) is `fitsOneDeal` over the group's
+ * create route, and every auto-matcher) is `oneBucket` over the group's
  * members plus the incoming post. Tested on the REAL helper, not a mirror.
- * 2026-11-05 rule: refuse only two DIFFERENT deals; no deal fits any deal.
+ * Rule v3 (2026-11-05): one deal, or all no deal — never mixed.
  */
-describe("manual unified-video link — one-deal rule (cross-feature P0-2)", () => {
+describe("manual unified-video link — exact-bucket rule (cross-feature P0-2)", () => {
   it("allows linking a post from the same deal", () => {
-    expect(fitsOneDeal(["camp-A", "camp-A"])).toBe(true);
+    expect(oneBucket(["camp-A", "camp-A"])).toBe(true);
   });
 
   it("rejects linking a post from a different deal", () => {
-    expect(fitsOneDeal(["camp-A", "camp-B"])).toBe(false);
+    expect(oneBucket(["camp-A", "camp-B"])).toBe(false);
   });
 
-  it("allows linking a post with no deal into a deal group", () => {
-    expect(fitsOneDeal(["camp-A", null])).toBe(true);
+  it("rejects linking a post with no deal into a deal group", () => {
+    expect(oneBucket(["camp-A", null])).toBe(false);
   });
 
-  it("allows linking a deal post into a group whose anchor post has no deal", () => {
-    expect(fitsOneDeal([null, "camp-A"])).toBe(true);
+  it("rejects linking a deal post into a group whose anchor post has no deal", () => {
+    expect(oneBucket([null, "camp-A"])).toBe(false);
   });
 
-  it("rejects a deal-B post into a group holding a no-deal anchor AND a deal-A member", () => {
-    expect(fitsOneDeal([null, "camp-A", "camp-B"])).toBe(false);
+  it("allows linking a no-deal post into an all-no-deal group", () => {
+    expect(oneBucket([null, null])).toBe(true);
   });
 
   it("allows the first post into an empty group regardless of deal", () => {
-    expect(fitsOneDeal(["camp-A"])).toBe(true);
+    expect(oneBucket(["camp-A"])).toBe(true);
   });
 });
 

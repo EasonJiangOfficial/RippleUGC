@@ -1,5 +1,5 @@
 /**
- * The one-deal rule (lib/matching/deal-rule.ts) and the multi-deal repair
+ * The exact-bucket rule (lib/matching/deal-rule.ts) and the multi-deal repair
  * against REAL Postgres: the raw SQL, the FOR UPDATE row lock, the unique
  * link constraint and the cascades are production's, not a double's.
  *
@@ -124,7 +124,7 @@ afterAll(async () => {
   await db.$disconnect();
 });
 
-describe("the one-deal rule", () => {
+describe("the exact-bucket rule", () => {
   it("groups a no-deal creator's copies: 3 videos -> 3 groups, each counted once", async () => {
     // Meer's shape: every account on no deal, each video on several platforms.
     const v0 = await Promise.all(PLATFORMS.map((p) => post(p, 0)));
@@ -140,18 +140,36 @@ describe("the one-deal rule", () => {
     await expectInvariants();
   });
 
-  it("groups deal copies WITH no-deal copies, but never deal A with deal B", async () => {
+  it("never groups a deal copy with a no-deal copy, nor deal A with deal B", async () => {
     await bind("INSTAGRAM", DEAL_A);
     await bind("TIKTOK", DEAL_B);
     await Promise.all(PLATFORMS.map((p) => post(p, 0)));
 
     await matchByCaption(U);
 
-    // One group: FACEBOOK + YOUTUBE (no deal) + exactly ONE of the two deals.
+    // Only FACEBOOK + YOUTUBE share a bucket (no deal).
     const g = await groups();
     expect(g).toHaveLength(1);
-    expect(g[0].posts).toHaveLength(3);
-    expect(g[0].deals).toHaveLength(1);
+    expect(g[0].posts).toHaveLength(2);
+    expect(g[0].deals).toEqual([]);
+    await expectInvariants();
+  });
+
+  it("(c) a deal-A copy and a deal-B copy never backfill into an existing no-deal group", async () => {
+    const noDeal = await Promise.all((["FACEBOOK", "YOUTUBE"] as const).map((p) => post(p, 0)));
+    await matchByCaption(U);
+    expect((await groups())[0].posts).toEqual([...noDeal].sort());
+
+    // Same video, now posted on accounts bound to two different deals.
+    await bind("INSTAGRAM", DEAL_A);
+    await bind("TIKTOK", DEAL_B);
+    const dealPosts = await Promise.all((["INSTAGRAM", "TIKTOK"] as const).map((p) => post(p, 0)));
+    await matchByCaption(U);
+
+    const g = await groups();
+    expect(g).toHaveLength(1);
+    expect(g[0].posts).toEqual([...noDeal].sort());
+    expect(await db.unifiedVideoLink.count({ where: { platformPostId: { in: dealPosts } } })).toBe(0);
     await expectInvariants();
   });
 });
@@ -171,12 +189,14 @@ describe("splitMixedBucketGroups", () => {
     expect(g[0].posts).toHaveLength(3);
     expect(g[0].deals).toEqual([DEAL_A]);
 
-    // YouTube is detached (no deal): one deal + no deal is NOT split.
+    // YouTube is detached (no deal): one deal + no deal is NOT split (the
+    // repair only splits two DIFFERENT deals), and nothing grows it either.
     await bind("YOUTUBE", null);
     await matchByCaption(U);
     g = await groups();
     expect(g).toHaveLength(1);
     expect(g[0].posts).toHaveLength(3);
+    expect(await db.unifiedVideoLink.count({ where: { platformPostId: v0[PLATFORMS.indexOf("TIKTOK")] } })).toBe(0);
     await expectInvariants();
   });
 

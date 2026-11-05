@@ -9,7 +9,7 @@ import {
   isMatchablePlatform,
   unsupportedMatchPlatformMessage,
 } from "@/lib/matching/platforms";
-import { fitsOneDeal } from "@/lib/matching/deal-rule";
+import { oneBucket } from "@/lib/matching/deal-rule";
 import {
   findBrandLockGroupConflict,
   BRAND_LOCKED_OVERRIDE_MESSAGE,
@@ -23,7 +23,7 @@ const schema = z.object({
 class LinkConflict extends Error {}
 
 const DIFFERENT_DEAL_MESSAGE =
-  "This post belongs to a different UGC deal than the group: a unified video can only hold posts from one UGC deal.";
+  "This post's UGC deal doesn't match the group: a unified video can only hold posts from one UGC deal, or posts that all have no deal.";
 
 /** Thrown when the group vanished (dissolved) before the lock — a 404. */
 class GroupGone extends Error {}
@@ -107,16 +107,14 @@ export async function POST(
     );
   }
 
-  // One-deal rule (cross-feature P0-2; lib/matching/deal-rule.ts, the same
-  // rule every auto-matcher uses). A group never spans two DIFFERENT UGC
-  // deals: every earnings surface pays a group once, on its best copy's deal,
-  // so a second deal would lose that video. A post on no deal fits any deal
-  // and no deal — a no-deal copy never reaches pay. Checked against EVERY
-  // member (a group's first link can be a no-deal post), and again under the
-  // group lock below.
+  // Exact-bucket rule (cross-feature P0-2; lib/matching/deal-rule.ts, the
+  // same rule every auto-matcher uses): the incoming post and EVERY member on
+  // one UGC deal, or all on no deal. Checked against every member (a legacy
+  // group can hold two buckets, and links[0] alone would miss it), and again
+  // under the group lock below.
   const incomingCampaignId = platformPost.connectedAccount.campaignId;
   if (
-    !fitsOneDeal([
+    !oneBucket([
       incomingCampaignId,
       ...uv.links.map((l) => l.platformPost.connectedAccount.campaignId),
     ])
@@ -224,12 +222,11 @@ export async function POST(
       if (currentLinks.length >= 4) {
         throw new LinkConflict("A unified video can hold at most 4 posts");
       }
-      // Re-check the one-deal rule on the members AS THEY ARE under the lock:
-      // "no deal fits any deal" is not transitive, so two concurrent adds of
-      // a deal-A and a deal-B post into a no-deal group would each pass the
+      // Re-check the bucket rule on the members AS THEY ARE under the lock: a
+      // concurrent add (or a rebind) may have changed the group since the
       // pre-read above.
       if (
-        !fitsOneDeal([
+        !oneBucket([
           incomingCampaignId,
           ...currentLinks.map((l) => l.platformPost.connectedAccount.campaignId),
         ])
