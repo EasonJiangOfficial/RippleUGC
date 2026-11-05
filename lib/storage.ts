@@ -629,10 +629,22 @@ export async function copyStorageObject(
   await client.send(
     new CopyObjectCommand({
       Bucket: bucket,
-      CopySource: `${bucket}/${srcPath}`,
+      CopySource: copySourceFor(bucket, srcPath),
       Key: destPath,
     }),
   );
+}
+
+/**
+ * `x-amz-copy-source` is `bucket/key`, and S3 requires it URL-ENCODED; the AWS
+ * SDK v3 sends it exactly as given. Unencoded, a key with a space or a
+ * non-ASCII character (a Drive-imported filename such as `Clíp 1.mp4`) fails
+ * the copy every time. Each key segment is percent-encoded and the `/`
+ * separators are kept, so a plain key is unchanged. `Key` and `Bucket` are
+ * encoded by the SDK itself and must not be.
+ */
+export function copySourceFor(bucket: string, srcPath: string): string {
+  return `${bucket}/${srcPath.split("/").map(encodeURIComponent).join("/")}`;
 }
 
 /** Copy to a suffixed key when needed; returns the path that exists in S3. */
