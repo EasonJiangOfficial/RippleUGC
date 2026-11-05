@@ -28,6 +28,11 @@ const db = vi.hoisted(() => ({
   accounts: [] as Acc[],
   campaigns: [] as Array<{ id: string; userId: string; name: string; brandId: null; masterCampaignId: null }>,
   pending: {} as Record<string, number>,
+  /** Every raw row lock, in order: "<sql> | <values>". */
+  raw: [] as string[],
+  /** Transactions started, and aborts to throw from the next ones. */
+  tx: 0,
+  aborts: [] as unknown[],
 }));
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -73,14 +78,23 @@ vi.mock("@/lib/prisma", () => {
       count: async ({ where }: any) => db.pending[where.connectedAccountId] ?? 0,
     },
     // The row locks and the Drive-folder repoint are SQL; the real database
-    // proves them (facebook-page-switch.db.test.ts).
-    $queryRaw: async () => [],
+    // proves them (facebook-page-switch.db.test.ts, and the lock order against
+    // a Drive import: integration/facebook-page-switch-lock-order). Here the
+    // locks are recorded, in order.
+    $queryRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      db.raw.push(`${strings.join("?").replace(/\s+/g, " ").trim()} | ${values.join(",")}`);
+      return [];
+    },
     $executeRaw: async () => 0,
   };
   return {
     prisma: {
       ...client,
-      $transaction: async (fn: (tx: typeof client) => unknown) => fn(client),
+      $transaction: async (fn: (tx: typeof client) => unknown) => {
+        db.tx += 1;
+        if (db.aborts.length) throw db.aborts.shift();
+        return fn(client);
+      },
     },
   };
 });
@@ -132,6 +146,9 @@ beforeEach(() => {
   ];
   db.accounts = [page("p1", "deal-B"), page("p2", null), page("p3", "deal-A"), page("p9", null, "u2")];
   db.pending = {};
+  db.raw = [];
+  db.tx = 0;
+  db.aborts = [];
 });
 
 describe("Facebook Page switch", () => {
@@ -222,5 +239,41 @@ describe("Facebook Page switch", () => {
     expect(res.status).toBe(400);
     expect(byId("ig0").campaignId).toBe("deal-B");
     expect(byId("ig1").campaignId).toBeNull();
+  });
+});
+
+// Verifier, 2026-11-04: the Drive import locks the deal, then its folder,
+// then the posting accounts (lib/swello/drive-settings.ts). The switch used
+// to lock the Pages first and UPDATE the folder after them: a deadlock. It
+// now takes the import's order.
+describe("Facebook Page switch: lock order and aborts", () => {
+  it("locks the deal FOR SHARE, then its Drive folders FOR UPDATE, then the Pages, in that order", async () => {
+    const { res } = await switchTo("p2");
+    expect(res.status).toBe(200);
+    expect(db.raw).toEqual([
+      `SELECT id FROM "Campaign" WHERE id = ? FOR SHARE | deal-B`,
+      `SELECT id FROM "DriveWatchFolder" WHERE "campaignId" = ? AND "userId" = ? ORDER BY id FOR UPDATE | deal-B,u1`,
+      `SELECT id FROM "ConnectedAccount" WHERE platform = 'FACEBOOK' AND ("userId" = ? OR "campaignId" = ?) ORDER BY id FOR UPDATE | u1,deal-B`,
+    ]);
+  });
+
+  it("a deadlock on a row lock (P2010, meta.code 40P01) is replayed once, and the switch lands", async () => {
+    db.aborts = [Object.assign(new Error("Raw query failed. Code: `40P01`"), { code: "P2010", meta: { code: "40P01" } })];
+    const { res } = await switchTo("p2");
+    expect(res.status).toBe(200);
+    expect(db.tx).toBe(2);
+    expect(byId("p2").campaignId).toBe("deal-B");
+  });
+
+  it("two aborts in a row: 409 'Try again', nothing moved", async () => {
+    db.aborts = [
+      Object.assign(new Error("write conflict"), { code: "P2034" }),
+      Object.assign(new Error("deadlock detected"), { code: "40P01" }),
+    ];
+    const { res, body } = await switchTo("p2");
+    expect(res.status).toBe(409);
+    expect(body).toMatchObject({ error: "Try again", code: "conflict" });
+    expect(byId("p2").campaignId).toBeNull();
+    expect(byId("p1").campaignId).toBe("deal-B");
   });
 });

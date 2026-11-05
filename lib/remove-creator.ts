@@ -145,6 +145,20 @@ export async function removeCreatorFromOrg(
     // brand-org path (no opportunities), which shares this helper.
     await lockCommunityRow(tx, orgId);
 
+    // Lock-order step 2: the creator's campaigns this removal unlinks, BEFORE
+    // the membership row and any ConnectedAccount row. Campaign before
+    // ConnectedAccount is the codebase convention (lib/org/member-account-edit.ts
+    // moveStudentAccount, lib/swello/drive-settings.ts, the analytics link and
+    // the Swello paths), and campaign before membership is the join / absorb /
+    // group / invite-accept order. FOR NO KEY UPDATE, the lock the unlink UPDATE
+    // below takes anyway: it still lets an account bind's foreign-key check
+    // (KEY SHARE) through, as before.
+    await tx.$queryRaw`
+      SELECT id FROM "Campaign"
+      WHERE "brandId" = ${orgId} AND "userId" = ${creatorId}
+      ORDER BY id
+      FOR NO KEY UPDATE`;
+
     // Membership is the trust boundary AND the atomic claim: only a CURRENT
     // member of THIS org can be removed. `deleteMany` keyed on (orgId,
     // creatorId) is concurrency-safe — a second/concurrent remove sees

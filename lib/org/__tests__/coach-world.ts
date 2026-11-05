@@ -4,8 +4,9 @@
  * from their `vi.mock` factories.
  *
  * It EVALUATES the where it is handed: equality, `in`, `not`, case-insensitive
- * `equals`, AND / OR, and the one relation the coach writes use (the roster
- * membership on `user`). Any other key THROWS, so a widened or reshaped filter
+ * `equals`, AND / OR / NOT, and the relations the coach writes use (the
+ * roster membership on a deal's or an account's `user`, the deal's `brand`
+ * org by `is`, an override's `campaign`). Any other key THROWS, so a widened or reshaped filter
  * (an account requirement creeping back onto the deal set, say) goes red.
  * `$transaction` runs one callback at a time, which is what the advisory locks
  * the real code takes give it. `updateMany` / `create` on a campaign bump
@@ -47,6 +48,8 @@ export const world = {
   rateCounts: new Map<string, number>(),
   /** The student's plan cap. Unset = uncapped. */
   caps: {} as Record<string, { plan: string; limit: number; trialEnded?: boolean }>,
+  /** CreatorPaymentOverride rows: `campaignId` names a deal in `deals`; unset pay fields inherit. */
+  overrides: [] as (Record<string, unknown> & { id: string; creatorId: string; campaignId: string; createdAt: Date })[],
   clock: Date.parse("2026-11-03T12:00:00.000Z"),
 };
 
@@ -134,6 +137,9 @@ function matchRow(row: Record<string, unknown>, where: Record<string, unknown>, 
       if (!(c as Record<string, unknown>[]).every((w) => matchRow(row, w, rel))) return false;
     } else if (key === "OR") {
       if (!(c as Record<string, unknown>[]).some((w) => matchRow(row, w, rel))) return false;
+    } else if (key === "NOT") {
+      const all = Array.isArray(c) ? (c as Record<string, unknown>[]) : [c as Record<string, unknown>];
+      if (all.some((w) => matchRow(row, w, rel))) return false;
     } else if (key in rel) {
       if (!rel[key](row, c)) return false;
     } else if (!(key in row)) {
@@ -150,10 +156,33 @@ const dealRelations: Relations = {
     const brandId = (c as { creatorMemberships: { some: { brandId: string } } }).creatorMemberships.some.brandId;
     return world.members.has(`${brandId}|${row.userId}`);
   },
+  // A deal's live accounts: `some` matched with the account rules.
+  connectedAccounts: (row, c) => {
+    const some = (c as { some?: Record<string, unknown> }).some;
+    if (!some) throw new Error(`unknown connectedAccounts condition ${JSON.stringify(c)}`);
+    return world.accounts.some((a) => a.campaignId === row.id && matchAccount(a, some));
+  },
+  brand: (row, c) => {
+    const o = c as { is?: Record<string, unknown> | null };
+    if (!("is" in o)) throw new Error(`unknown brand condition ${JSON.stringify(c)}`);
+    const org = brandOf(row);
+    return o.is === null ? org === null : org !== null && matchRow(org, o.is!, {});
+  },
 };
 
 export const matchDeal = (d: FakeDeal, where: Record<string, unknown>) => matchRow(d, where, dealRelations);
-export const matchAccount = (a: FakeAccount, where: Record<string, unknown>) => matchRow(a, where, {});
+// An account's `user` is the same roster relation a deal's is.
+export const matchAccount = (a: FakeAccount, where: Record<string, unknown>) => matchRow(a, where, { user: dealRelations.user });
+
+/** An override's `campaign` relation: the deal it names, matched on the where's fields. */
+function matchOverride(o: (typeof world.overrides)[number], where: Record<string, unknown>): boolean {
+  const { campaign, ...rest } = where as { campaign?: Record<string, unknown> };
+  if (campaign) {
+    const deal = world.deals.find((d) => d.id === o.campaignId);
+    if (!deal || !matchDeal(deal, campaign)) return false;
+  }
+  return matchRow(o, rest, {});
+}
 
 /** A deal's `brand` relation: the org it names in `world.orgs`, or null. */
 function brandOf(row: Record<string, unknown>) {
@@ -236,6 +265,10 @@ export const mockPrisma = {
       return dealShape(d, args);
     }),
     count: vi.fn(async ({ where }: { where: Record<string, unknown> }) => world.deals.filter((x) => matchDeal(x, where)).length),
+    findUnique: vi.fn(async (args: { where: { id: string }; select?: Record<string, unknown> }) => {
+      const d = world.deals.find((x) => x.id === args.where.id);
+      return d ? dealShape(d, args) : null;
+    }),
     updateMany: vi.fn(async ({ where, data }: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
       const hits = world.deals.filter((x) => matchDeal(x, where));
       for (const d of hits) {
@@ -260,7 +293,14 @@ export const mockPrisma = {
       return dealShape(d, { include });
     }),
   },
+  creatorPaymentOverride: {
+    findFirst: vi.fn(async ({ where }: { where: Record<string, unknown> }) => {
+      const hits = world.overrides.filter((o) => matchOverride(o, where));
+      return hits.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())[0] ?? null;
+    }),
+  },
   connectedAccount: {
+    count: vi.fn(async ({ where }: { where: Record<string, unknown> }) => world.accounts.filter((x) => matchAccount(x, where)).length),
     findFirst: vi.fn(async ({ where, select }: { where: Record<string, unknown>; select?: Record<string, unknown> }) => {
       const a = world.accounts.find((x) => matchAccount(x, where));
       return a ? (select ? pick(a, select) : { ...a }) : null;
@@ -341,6 +381,7 @@ export function resetWorld() {
   world.notifications = [];
   world.rateCounts = new Map();
   world.caps = {};
+  world.overrides = [];
   world.clock = Date.parse("2026-11-03T12:00:00.000Z");
   world.orgs = {
     "org-c": { role: "BRAND", orgType: "COMMUNITY", brandName: "User Generated Motion", name: null },

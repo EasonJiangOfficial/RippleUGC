@@ -49,6 +49,16 @@ vi.mock("@/lib/org/member-deal-edit", () => ({
   coachEditableDeals: (...a: unknown[]) => mockCoachEditableDeals(...a),
   coachArchivedDeals: (...a: unknown[]) => mockCoachArchivedDeals(...a),
 }));
+// The linkable deal set (`activeDeals`) is lib/org/member-account-edit.ts's
+// read, tested in lib/org/__tests__/member-account-edit.test.ts; here it rides
+// the payload. `toStudentAccounts` stays real.
+const mockCoachActiveDeals = vi.hoisted(() => vi.fn(async (..._a: unknown[]): Promise<unknown[]> => []));
+const mockCoachArchivedBrandDeals = vi.hoisted(() => vi.fn(async (..._a: unknown[]): Promise<unknown[]> => []));
+vi.mock("@/lib/org/member-account-edit", async (orig) => ({
+  ...(await orig<typeof import("@/lib/org/member-account-edit")>()),
+  coachActiveDeals: (...a: unknown[]) => mockCoachActiveDeals(...a),
+  coachArchivedBrandDeals: (...a: unknown[]) => mockCoachArchivedBrandDeals(...a),
+}));
 
 const mockRoadmap = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/community/roadmap", () => ({
@@ -507,8 +517,8 @@ describe("GET /api/community/creators/[id] · now facts + needsReauth", () => {
       "creator-a",
     );
     expect(body.dealTerms).toEqual([DEAL]);
-    // Money lives in dealTerms ONLY: strip it and the payload is money-free.
-    const rest = JSON.stringify({ ...body, dealTerms: undefined }).toLowerCase();
+    // Money lives in the coach's deal terms ONLY: strip them and the payload is money-free.
+    const rest = JSON.stringify({ ...body, dealTerms: undefined, activeDeals: undefined }).toLowerCase();
     for (const banned of ["earning", "payment", "payout", "amount", "cpm", "bonus", "retainer", "\"email\""]) {
       expect(rest).not.toContain(banned);
     }
@@ -540,6 +550,15 @@ describe("GET /api/community/creators/[id] · now facts + needsReauth", () => {
     expect(body.campaignOptions).toEqual([{ id: "d-live", name: "Live" }]);
   });
 
+  it("archivedBrandDeals: this member's archived brand deals (id + name), apart from the restorable list", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
+    mockCoachArchivedBrandDeals.mockResolvedValueOnce([{ id: "d-fall", name: "Fall Brand Push" }]);
+    const body = await (await GET(req(), params("creator-a"))).json();
+    expect(mockCoachArchivedBrandDeals).toHaveBeenCalledWith({ orgId: "community-1", orgKind: "COMMUNITY" }, "creator-a");
+    expect(body.archivedBrandDeals).toEqual([{ id: "d-fall", name: "Fall Brand Push" }]);
+    expect(body.archivedDeals).toEqual([]);
+  });
+
   it("archivedDeals: this member's archived coach-editable deals, for restore", async () => {
     mockPrisma.platformPost.findMany.mockResolvedValue([]);
     mockCoachArchivedDeals.mockResolvedValueOnce([{ id: "d9", name: "Old", archivedAt: "2026-10-01T00:00:00.000Z" }]);
@@ -557,10 +576,49 @@ describe("GET /api/community/creators/[id] · now facts + needsReauth", () => {
     ]);
     const body = await (await GET(req(), params("creator-a"))).json();
     expect(body.studentAccounts).toEqual([
-      { id: "acc-a", platform: "INSTAGRAM", username: "alice", kind: "LOGIN", campaignId: "d1" },
-      { id: "acc-t", platform: "TIKTOK", username: "alice.tt", kind: "TRACKING", campaignId: null },
+      {
+        id: "acc-a",
+        platform: "INSTAGRAM",
+        username: "alice",
+        kind: "LOGIN",
+        campaignId: "d1",
+        profileUrl: "https://www.instagram.com/alice/",
+        needsReauth: true,
+      },
+      {
+        id: "acc-t",
+        platform: "TIKTOK",
+        username: "alice.tt",
+        kind: "TRACKING",
+        campaignId: null,
+        profileUrl: "https://www.tiktok.com/@alice.tt",
+        needsReauth: false,
+      },
     ]);
     const serialized = JSON.stringify(body.studentAccounts);
     for (const field of CONNECTED_ACCOUNT_FORBIDDEN_RESPONSE_FIELDS) expect(serialized).not.toContain(field);
+  });
+
+  // 2026-11-04 (owner: "just have their ugc deals show up and then each ugc
+  // deal when I clikck into it has their accounts or lets me link their
+  // accounts"): every deal an account may be linked to, with its flags and the
+  // number of the student's live accounts on it.
+  it("activeDeals: read for this community and member, counted over the student's own accounts", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
+    mockPrisma.connectedAccount.findMany.mockResolvedValueOnce([
+      { id: "acc-a", platform: "INSTAGRAM", username: "alice", platformUserId: "ig-1", provider: "POST_FOR_ME", campaignId: "d1", needsReauthAt: null, campaign: { id: "d1", name: "Spring Push", archivedAt: null } },
+      // A legacy partner row is not one of their accounts: it is never counted.
+      { id: "acc-p", platform: "INSTAGRAM", username: "partner", platformUserId: "partner:partner", provider: "PARTNER", campaignId: "d1", needsReauthAt: null, campaign: { id: "d1", name: "Spring Push", archivedAt: null } },
+    ]);
+    const rows = [{ ...DEAL, editable: true, brandSponsored: false, accountCount: 1 }];
+    mockCoachActiveDeals.mockResolvedValueOnce(rows);
+    const body = await (await GET(req(), params("creator-a"))).json();
+    // The deals, their flags and counts are lib/org/member-account-edit.ts's
+    // (lib/org/__tests__/member-account-edit.test.ts); the route hands it the
+    // student's accounts, partner rows already dropped.
+    expect(mockCoachActiveDeals).toHaveBeenCalledWith({ orgId: "community-1", orgKind: "COMMUNITY" }, "creator-a", [
+      expect.objectContaining({ id: "acc-a", campaignId: "d1" }),
+    ]);
+    expect(body.activeDeals).toEqual(rows);
   });
 });

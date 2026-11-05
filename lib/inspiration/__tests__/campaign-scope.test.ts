@@ -44,6 +44,15 @@ describe("isSyncableInspirationUsername", () => {
     expect(isSyncableInspirationUsername("salsa_dancer")).toBe(true);
     expect(isSyncableInspirationUsername("my_spc_handle")).toBe(true);
   });
+
+  // 2026-11-04: the shared predicate (lib/platform-display.ts) matches the
+  // stored PFM id's SHAPE, so a real handle that merely starts with spc_ / sa_
+  // syncs; the ids above still never do.
+  it("syncs a real handle that STARTS with spc_ or sa_", () => {
+    expect(isSyncableInspirationUsername("spc_studio")).toBe(true);
+    expect(isSyncableInspirationUsername("spc_designs")).toBe(true);
+    expect(isSyncableInspirationUsername("sa_maria.lifts")).toBe(true);
+  });
 });
 
 describe("normalizeInspirationUsername", () => {

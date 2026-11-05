@@ -1,8 +1,12 @@
 /**
  * PATCH / DELETE /api/org/members/[creatorId]/accounts/[accountId] — a
- * community coach puts a student's account on one of their UGC deals (or takes
- * it off), and removes a tracking-only account. A logged-in account is the
- * student's to disconnect, never the coach's.
+ * community coach puts a student's account on any of their active UGC deals
+ * (or takes it off), and removes a tracking-only account. A logged-in account
+ * is the student's to disconnect, never the coach's.
+ *
+ * Owner, 2026-11-04: "I should be able to connect social medai accounts to
+ * camapigns ... from my side". A joined brand-sponsored deal is linkable now,
+ * through the student's own bind guards; a community's program row never is.
  *
  * Real: the gate, lib/org/member-account-edit.ts, the shared bind guard and
  * public-handle.ts's soft disconnect, against lib/org/__tests__/coach-world.ts.
@@ -27,6 +31,11 @@ vi.mock("@/lib/prisma", async () => ({ prisma: (await import("@/lib/org/__tests_
 const mockMatch = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => undefined));
 vi.mock("@/lib/matching/trigger", () => ({
   triggerMatchIfCampaignCrossPlatform: (...a: unknown[]) => mockMatch(...a),
+}));
+// The inspiration step the student's own attach runs (tested with that route).
+const mockInspiration = vi.hoisted(() => vi.fn(async (..._a: unknown[]): Promise<string[]> => []));
+vi.mock("@/lib/accounts/account-move-inspiration", () => ({
+  syncInspirationAfterAccountMove: (...a: unknown[]) => mockInspiration(...a),
 }));
 
 import { PATCH, DELETE } from "@/app/api/org/members/[creatorId]/accounts/[accountId]/route";
@@ -65,10 +74,17 @@ beforeEach(() => {
   world.deals = [
     fakeDeal({ id: "d-own", name: "Glow" }),
     fakeDeal({ id: "d-own-2", name: "Serum" }),
-    fakeDeal({ id: "d-sponsored", name: "Acme", brandId: "org-b" }),
+    // A joined brand-sponsored deal (a replica of the brand's master).
+    fakeDeal({ id: "d-sponsored", name: "Acme", brandId: "org-b", masterCampaignId: "m-acme" }),
     fakeDeal({ id: "d-other", userId: "creator-2", name: "Theirs" }),
-    // A legacy boosted deal the admin controls.
+    // A legacy boosted deal the admin controls, and a boosted brand deal.
     fakeDeal({ id: "d-boosted", name: "Boosted", fulfilment: "BOOSTED" }),
+    fakeDeal({ id: "d-sponsored-boosted", name: "Acme Boost", brandId: "org-b", fulfilment: "BOOSTED" }),
+    // The community's own program row: never one of the student's UGC deals.
+    fakeDeal({ id: "d-program", name: "UGM Program", brandId: "org-c", masterCampaignId: "m-ugm" }),
+    // Another community's program row, and the brand's master itself.
+    fakeDeal({ id: "d-program-2", name: "Other Program", brandId: "org-c2" }),
+    fakeDeal({ id: "d-master", name: "Acme Master", isMaster: true, brandId: "org-b" }),
   ];
   world.accounts = [
     fakeAccount({ id: "acc-login", username: "maya" }),
@@ -85,6 +101,9 @@ beforeEach(() => {
     fakeAccount({ id: "acc-sam", userId: "creator-2", username: "sam" }),
     fakeAccount({ id: "acc-fb-1", platform: "FACEBOOK", username: "Maya Page", campaignId: "d-own" }),
     fakeAccount({ id: "acc-fb-2", platform: "FACEBOOK", username: "Maya Page 2" }),
+    fakeAccount({ id: "acc-on-program", platform: "TIKTOK", username: "maya.ugm", campaignId: "d-program" }),
+    // A token-less row that is not tracking-only: the shared bind guard's case.
+    fakeAccount({ id: "acc-tokenless", platform: "TIKTOK", username: "maya.nt", accessToken: "" }),
   ];
 });
 
@@ -164,14 +183,180 @@ describe("PATCH · assign and unassign", () => {
         provider: { not: "PARTNER" },
         id: "acc-login",
         campaignId: null,
+        // Still on this org's roster at write time.
+        user: { creatorMemberships: { some: { brandId: "org-c" } } },
       },
       data: { campaignId: "d-own" },
     });
   });
 
+  it("a student who left the roster mid-request is not written to: 404", async () => {
+    signIn("org-c", "BRAND");
+    // The gate read the roster; by the write the student has left.
+    const findFirst = mockPrisma.campaign.findFirst.getMockImplementation()!;
+    mockPrisma.campaign.findFirst.mockImplementationOnce(async (args) => {
+      world.members.delete("org-c|creator-1");
+      return findFirst(args);
+    });
+    const res = await assign("acc-login", "d-own");
+    expect(res.status).toBe(404);
+    expect(acc("acc-login").campaignId).toBeNull();
+    expect(mockInspiration).not.toHaveBeenCalled();
+  });
+
+  it("an archive that lands between the read and the write refuses the bind: never onto an archived deal", async () => {
+    signIn("org-c", "BRAND");
+    // The pre-read sees the brand deal active; the archive commits before the
+    // transaction's re-read under the FOR SHARE row lock.
+    mockPrisma.$queryRaw.mockImplementationOnce(async () => {
+      world.deals.find((d) => d.id === "d-sponsored")!.archivedAt = new Date("2026-11-04T12:00:00Z");
+      return [];
+    });
+    const res = await assign("acc-login", "d-sponsored");
+    expect(res.status).toBe(404);
+    expect(acc("acc-login").campaignId).toBeNull();
+  });
+
+  // Verifier, 2026-11-04: ONE lock convention, Campaign BEFORE ConnectedAccount
+  // (the Drive import, the analytics link, the Swello paths, and now
+  // removeCreatorFromOrg). The coach bind takes it too, or it deadlocks (40P01)
+  // with them. A real two-connection proof is
+  // integration/coach-bind-lock-order.integration.test.ts.
+  const rawSql = () =>
+    mockPrisma.$queryRaw.mock.calls.map((c) => {
+      const [strings, ...values] = c as unknown as [TemplateStringsArray, ...unknown[]];
+      return { sql: strings.join("?").replace(/\s+/g, " ").trim(), values };
+    });
+
+  it("lock order: the target deal FOR SHARE first, then the account row FOR UPDATE, then the write", async () => {
+    signIn("org-c", "BRAND");
+    expect((await assign("acc-login", "d-sponsored")).status).toBe(200);
+    expect(rawSql()).toEqual([
+      { sql: `SELECT id FROM "Campaign" WHERE id = ? FOR SHARE`, values: ["d-sponsored"] },
+      { sql: `SELECT id FROM "ConnectedAccount" WHERE id = ? FOR UPDATE`, values: ["acc-login"] },
+    ]);
+    // The write comes after both locks.
+    const writeOrder = mockPrisma.connectedAccount.updateMany.mock.invocationCallOrder[0];
+    expect(writeOrder).toBeGreaterThan(mockPrisma.$queryRaw.mock.invocationCallOrder[1]);
+  });
+
+  it("lock order for a Facebook Page: the target deal first, then the Page switch's row locks", async () => {
+    signIn("org-c", "BRAND");
+    expect((await assign("acc-fb-2", "d-own-2")).status).toBe(200);
+    const sql = rawSql();
+    expect(sql[0]).toEqual({ sql: `SELECT id FROM "Campaign" WHERE id = ? FOR SHARE`, values: ["d-own-2"] });
+    expect(sql[1].sql).toContain(`FROM "ConnectedAccount" WHERE platform = 'FACEBOOK'`);
+    expect(sql[1].sql).toContain("ORDER BY id FOR UPDATE");
+    expect(sql).toHaveLength(2);
+  });
+
+  it("taking an account OFF its deal locks only the account", async () => {
+    signIn("org-c", "BRAND");
+    expect((await assign("acc-on-brand", null)).status).toBe(200);
+    expect(rawSql()).toEqual([{ sql: `SELECT id FROM "ConnectedAccount" WHERE id = ? FOR UPDATE`, values: ["acc-on-brand"] }]);
+  });
+
+  const deadlock = () => Object.assign(new Error("Transaction failed due to a write conflict or a deadlock"), { code: "P2034" });
+
+  it("a deadlock or serialization abort is replayed once, and the bind lands", async () => {
+    signIn("org-c", "BRAND");
+    mockPrisma.$transaction.mockRejectedValueOnce(deadlock());
+    const res = await assign("acc-login", "d-own");
+    expect(res.status).toBe(200);
+    expect(acc("acc-login").campaignId).toBe("d-own");
+    expect(mockPrisma.$transaction).toHaveBeenCalledTimes(2);
+  });
+
+  // Measured on real Postgres (integration/coach-bind-lock-order): a deadlock
+  // on one of the raw row locks surfaces as P2010 with meta.code "40P01".
+  it("a deadlock on a raw row lock (P2010, meta.code 40P01) is replayed too", async () => {
+    signIn("org-c", "BRAND");
+    mockPrisma.$transaction.mockRejectedValueOnce(
+      Object.assign(new Error("Raw query failed. Code: `40P01`. Message: `ERROR: deadlock detected`"), {
+        code: "P2010",
+        meta: { code: "40P01", message: "ERROR: deadlock detected" },
+      }),
+    );
+    expect((await assign("acc-login", "d-own")).status).toBe(200);
+    expect(acc("acc-login").campaignId).toBe("d-own");
+    expect(mockPrisma.$transaction).toHaveBeenCalledTimes(2);
+  });
+
+  it("two aborts in a row: a retryable 409 with a plain sentence, never a 500", async () => {
+    signIn("org-c", "BRAND");
+    mockPrisma.$transaction.mockRejectedValueOnce(deadlock()).mockRejectedValueOnce(
+      Object.assign(new Error("deadlock detected"), { code: "40P01" }),
+    );
+    const res = await assign("acc-login", "d-own");
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toBe("Someone changed this account at the same moment. Try again.");
+    expect(acc("acc-login").campaignId).toBeNull();
+  });
+
+  it("an error that is not an abort is never retried", async () => {
+    signIn("org-c", "BRAND");
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    mockPrisma.$transaction.mockRejectedValueOnce(new Error("db down"));
+    await expect(assign("acc-login", "d-own")).rejects.toThrow("db down");
+    expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
+    error.mockRestore();
+  });
+
+  it("lost the compare-and-set to a disconnect: 404, not 'changed'", async () => {
+    signIn("org-c", "BRAND");
+    mockPrisma.$queryRaw.mockImplementationOnce(async () => {
+      acc("acc-track").disconnectedAt = new Date("2026-11-04T12:00:00Z");
+      return [];
+    });
+    const res = await assign("acc-track", "d-own");
+    expect(res.status).toBe(404);
+  });
+
+  it("lost the compare-and-set to a real concurrent move: 409", async () => {
+    signIn("org-c", "BRAND");
+    mockPrisma.$queryRaw.mockImplementationOnce(async () => {
+      acc("acc-login").campaignId = "d-own-2";
+      return [];
+    });
+    const res = await assign("acc-login", "d-own");
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toBe("This account changed since you opened it.");
+  });
+
+  it("an account left on an archived BRAND deal can still be moved off", async () => {
+    signIn("org-c", "BRAND");
+    world.deals.find((d) => d.id === "d-sponsored")!.archivedAt = new Date("2026-11-04T12:00:00Z");
+    expect((await assign("acc-on-brand", "d-own")).status).toBe(200);
+    expect(acc("acc-on-brand").campaignId).toBe("d-own");
+  });
+
+  it("the inspiration links follow the account: the new deal synced, the old one reconciled", async () => {
+    signIn("org-c", "BRAND");
+    expect((await assign("acc-on-brand", "d-own")).status).toBe(200);
+    expect(mockInspiration).toHaveBeenLastCalledWith({
+      creatorId: "creator-1",
+      target: { id: "d-own", brandId: null, masterCampaignId: null },
+      previousCampaignId: "d-sponsored",
+    });
+    expect((await assign("acc-on-brand", null)).status).toBe(200);
+    expect(mockInspiration).toHaveBeenLastCalledWith({ creatorId: "creator-1", target: null, previousCampaignId: "d-own" });
+  });
+
+  it("a failed inspiration sync never fails the assign", async () => {
+    signIn("org-c", "BRAND");
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    mockInspiration.mockRejectedValueOnce(new Error("redis down"));
+    expect((await assign("acc-login", "d-sponsored")).status).toBe(200);
+    expect(acc("acc-login").campaignId).toBe("d-sponsored");
+    expect(error).toHaveBeenCalled();
+    error.mockRestore();
+  });
+
   it.each([
     ["another student's deal", "d-other"],
-    ["a brand-sponsored deal", "d-sponsored"],
+    ["the community's own program row", "d-program"],
+    ["another community's program row", "d-program-2"],
+    ["a master", "d-master"],
     ["an unknown deal", "nope"],
   ])("404s a target that is %s", async (_l, campaignId) => {
     signIn("org-c", "BRAND");
@@ -189,12 +374,81 @@ describe("PATCH · assign and unassign", () => {
     expect(mockPrisma.connectedAccount.updateMany).not.toHaveBeenCalled();
   });
 
-  it("never moves an account off a deal the coach cannot edit", async () => {
+  it("links a logged-in account onto a joined brand-sponsored deal", async () => {
     signIn("org-c", "BRAND");
-    const res = await assign("acc-on-brand", null);
+    const res = await assign("acc-login", "d-sponsored");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      account: { id: "acc-login", platform: "INSTAGRAM", username: "maya", kind: "LOGIN", campaignId: "d-sponsored" },
+    });
+    expect(acc("acc-login").campaignId).toBe("d-sponsored");
+    expect(mockMatch).toHaveBeenCalledWith("creator-1", "d-sponsored");
+  });
+
+  it("a tracking-only account never goes on a brand-sponsored deal (the student's own rule)", async () => {
+    signIn("org-c", "BRAND");
+    const res = await assign("acc-track", "d-sponsored");
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toBe(
+      "A username-only account can't be attached to a brand-sponsored UGC deal. Connect the account with login first.",
+    );
+    expect(acc("acc-track").campaignId).toBeNull();
+    expect(mockPrisma.connectedAccount.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("the shared bind guard still refuses a token-less row onto a boosted brand deal", async () => {
+    signIn("org-c", "BRAND");
+    const res = await assign("acc-tokenless", "d-sponsored-boosted");
+    expect(res.status).toBe(403);
+    expect((await res.json()).reason).toBe("ADMIN_CONTROLLED");
+    expect(acc("acc-tokenless").campaignId).toBeNull();
+  });
+
+  it("a Facebook Page keeps the one-Page-per-deal rule on a brand deal too, under the row locks", async () => {
+    signIn("org-c", "BRAND");
+    world.accounts.push(fakeAccount({ id: "acc-fb-3", platform: "FACEBOOK", username: "Maya Page 3", campaignId: "d-sponsored" }));
+    const res = await assign("acc-fb-2", "d-sponsored");
+    expect(res.status).toBe(409);
+    expect(acc("acc-fb-2").campaignId).toBeNull();
+    // The target row lock, then the Facebook row locks.
+    expect(mockPrisma.$queryRaw).toHaveBeenCalledTimes(2);
+  });
+
+  // The student's own holder predicate (campaignPlatformHolderWhere): a
+  // partner handle and the creator's own login Page are two different slots.
+  it("the holder check is per rail: a token-less partner Page on the deal does not block a login Page", async () => {
+    signIn("org-c", "BRAND");
+    world.accounts.push(
+      fakeAccount({ id: "acc-fb-partner", userId: "creator-2", platform: "FACEBOOK", username: "Partner Page", provider: "PARTNER", accessToken: "", campaignId: "d-own-2" }),
+    );
+    expect((await assign("acc-fb-2", "d-own-2")).status).toBe(200);
+    const holderCall = mockPrisma.connectedAccount.findFirst.mock.calls.find(
+      (c) => (c[0] as { where: { platform?: string } }).where.platform === "FACEBOOK",
+    )![0] as { where: Record<string, unknown> };
+    expect(holderCall.where).toEqual({
+      campaignId: "d-own-2",
+      platform: "FACEBOOK",
+      disconnectedAt: null,
+      id: { not: "acc-fb-2" },
+      accessToken: { not: "" },
+    });
+  });
+
+  it("moves an account off a brand-sponsored deal, and from one deal to another", async () => {
+    signIn("org-c", "BRAND");
+    expect((await assign("acc-on-brand", "d-own")).status).toBe(200);
+    expect(acc("acc-on-brand").campaignId).toBe("d-own");
+    expect((await assign("acc-on-brand", "d-sponsored")).status).toBe(200);
+    expect((await assign("acc-on-brand", null)).status).toBe(200);
+    expect(acc("acc-on-brand").campaignId).toBeNull();
+  });
+
+  it("never moves an account off the community's program row", async () => {
+    signIn("org-c", "BRAND");
+    const res = await assign("acc-on-program", "d-own");
     expect(res.status).toBe(403);
     expect((await res.json()).error).toBe("This account is on a UGC deal you can't change.");
-    expect(acc("acc-on-brand").campaignId).toBe("d-sponsored");
+    expect(acc("acc-on-program").campaignId).toBe("d-program");
   });
 
   it("the shared bind guard refuses a token-less row onto an admin-controlled deal", async () => {
@@ -215,7 +469,8 @@ describe("PATCH · assign and unassign", () => {
   it("a Facebook Page assign checks the holder under the Page switch's row locks", async () => {
     signIn("org-c", "BRAND");
     expect((await assign("acc-fb-2", "d-own-2")).status).toBe(200);
-    const [strings, ...values] = mockPrisma.$queryRaw.mock.calls[0] as unknown as [TemplateStringsArray, ...unknown[]];
+    // [0] is the target deal (Campaign first), [1] the Page switch's row locks.
+    const [strings, ...values] = mockPrisma.$queryRaw.mock.calls[1] as unknown as [TemplateStringsArray, ...unknown[]];
     expect(strings.join("?").replace(/\s+/g, " ")).toContain(
       `WHERE platform = 'FACEBOOK' AND ("userId" = ? OR "campaignId" = ?) ORDER BY id FOR UPDATE`,
     );
@@ -263,13 +518,13 @@ describe("DELETE · remove", () => {
     expect(world.accounts.map((a) => a.id)).toContain("acc-track");
   });
 
-  it("a tracking-only account on a deal the coach cannot edit is 403 and stays", async () => {
+  it("a tracking-only account on the community's program row is 403 and stays", async () => {
     signIn("org-c", "BRAND");
-    acc("acc-track").campaignId = "d-sponsored";
+    acc("acc-track").campaignId = "d-program";
     const res = await remove("acc-track");
     expect(res.status).toBe(403);
     expect((await res.json()).error).toBe("This account is on a UGC deal you can't change.");
-    expect(acc("acc-track")).toMatchObject({ disconnectedAt: null, campaignId: "d-sponsored" });
+    expect(acc("acc-track")).toMatchObject({ disconnectedAt: null, campaignId: "d-program" });
   });
 
   it("a tracking-only account on the student's archived personal deal can be removed", async () => {
@@ -278,6 +533,24 @@ describe("DELETE · remove", () => {
     acc("acc-track").campaignId = "d-archived";
     expect((await remove("acc-track")).status).toBe(200);
     expect(acc("acc-track").campaignId).toBeNull();
+  });
+
+  it("removing takes it off its deal: that deal's inspiration links are reconciled", async () => {
+    signIn("org-c", "BRAND");
+    acc("acc-track").campaignId = "d-own";
+    expect((await remove("acc-track")).status).toBe(200);
+    expect(mockInspiration).toHaveBeenCalledWith({ creatorId: "creator-1", target: null, previousCampaignId: "d-own" });
+  });
+
+  it("a student who left the roster mid-request: 404, the account stays", async () => {
+    signIn("org-c", "BRAND");
+    const transaction = mockPrisma.$transaction.getMockImplementation()!;
+    mockPrisma.$transaction.mockImplementationOnce(async (fn) => {
+      world.members.delete("org-c|creator-1");
+      return transaction(fn);
+    });
+    expect((await remove("acc-track")).status).toBe(404);
+    expect(acc("acc-track").disconnectedAt).toBeNull();
   });
 
   it("a logged-in account is 403: only the student can disconnect it", async () => {

@@ -1,8 +1,10 @@
 /**
  * PATCH  /api/org/members/[creatorId]/accounts/[accountId]?orgKind=community
  *   Body (strict) { campaignId: string | null }. 200 { account }.
- *   Put one live account of the student on one of their coach-editable UGC
- *   deals, or take it off (null). Any live account, login or tracking-only.
+ *   Put one live account of the student on any of their active UGC deals
+ *   (personal, joined or brand-sponsored; never a community's program row), or
+ *   take it off (null). Any live account, login or tracking-only; a
+ *   tracking-only account never goes on a brand-sponsored deal (403).
  *
  * DELETE /api/org/members/[creatorId]/accounts/[accountId]?orgKind=community
  *   200 { ok: true }. Remove a TRACKING-ONLY account (soft disconnect, history
@@ -11,7 +13,7 @@
  * Rules: lib/org/member-account-edit.ts. Gate order as every coach route:
  * requireOrgMemberGate -> guardAdminImpersonation -> community only (403).
  * 404 for an account that is not a live account of THIS student, or a deal
- * outside their coach-editable set. No GET handler; under "View as" the
+ * outside that set. 403 for an account on a deal a coach can't change. No GET handler; under "View as" the
  * middleware 403s both verbs. Silent.
  */
 import { NextRequest, NextResponse } from "next/server";

@@ -10,8 +10,8 @@
  *   - brand-sponsored: the brand's terms, read-only; tracking-only accounts off
  *   - not sponsored: editable and prefilled; only what the coach changed is sent
  *   - Create: every field, pay and accounts in ONE POST; the plan cap's sentence
- *   - success: the new chip is selected, the editor opens only for a deal the
- *     coach can edit; accounts the server did not move are listed
+ *   - success: the new chip is selected and its deal panel opens (a brand's
+ *     deal once the refetch lists it); accounts the server did not move are listed
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, render, screen, within, fireEvent, waitFor } from "@testing-library/react";
@@ -19,7 +19,7 @@ import { PREVIEW_LOAD_TIMEOUT_MS } from "@/components/campaigns/wizard/join-wiza
 import { DEFAULT_COLOR } from "@/components/ui/ColorPicker";
 import { DEAL_EDITABLE_FIELDS } from "@/lib/campaigns/deal-fields";
 import type { JoinableDeal, StudentAccount } from "@/components/org/coach-api";
-import { coachDeal } from "./coach-fixtures";
+import { activeDeal, brandDeal, coachDeal } from "./coach-fixtures";
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }));
 vi.mock("@/lib/toast-context", () => ({ useToast: () => toast }));
@@ -29,11 +29,13 @@ import { CreatorIdentityBlock, type CreatorIdentityBlockProps } from "@/componen
 const V1 = "2026-11-01T10:00:00.000Z";
 const V2 = "2026-11-02T09:00:00.000Z";
 const SPRING = coachDeal({ id: "d1", name: "Spring Push", updatedAt: V1 });
+const ACME = brandDeal({ id: "d-brand", name: "Acme Q4 Launch", updatedAt: V1 });
 
 const ACCOUNTS: StudentAccount[] = [
   { id: "a-ig", platform: "INSTAGRAM", username: "maya.chen", kind: "LOGIN", campaignId: "d1" },
   { id: "a-tt", platform: "TIKTOK", username: "maya.clips", kind: "TRACKING", campaignId: null },
-  { id: "a-yt", platform: "YOUTUBE", username: "maya.studio", kind: "LOGIN", campaignId: "d-brand" },
+  // On the community's own program row: only the student moves it.
+  { id: "a-yt", platform: "YOUTUBE", username: "maya.studio", kind: "LOGIN", campaignId: "d-program" },
 ];
 
 function joinable(over: Partial<JoinableDeal> & Pick<JoinableDeal, "id" | "name">): JoinableDeal {
@@ -117,11 +119,13 @@ function props(over: Partial<CreatorIdentityBlockProps> = {}): CreatorIdentityBl
     deals: [
       { id: "d1", name: "Spring Push" },
       { id: "d-brand", name: "Acme Q4 Launch" },
+      { id: "d-program", name: "UGM Program" },
     ],
     brands: [],
     now: null,
     readOnly: false,
     dealTerms: [SPRING],
+    activeDeals: [ACME, activeDeal(SPRING, { accountCount: 1 })],
     archivedDeals: [],
     studentAccounts: ACCOUNTS,
     ...over,
@@ -343,7 +347,7 @@ describe("joining a brand-sponsored deal", () => {
     expect(tracking).toBeDisabled();
     const locked = within(accounts).getByRole("checkbox", { name: /@maya\.studio/ });
     expect(locked).toBeDisabled();
-    expect(within(accounts).getByText("On Acme Q4 Launch. Only the student can move it.")).toBeInTheDocument();
+    expect(within(accounts).getByText("On UGM Program. Only the student can move it.")).toBeInTheDocument();
 
     const moves = within(accounts).getByRole("checkbox", { name: /@maya\.chen/ });
     expect(moves).toBeEnabled();
@@ -405,27 +409,30 @@ describe("joining a brand-sponsored deal", () => {
     expect(row).toHaveTextContent("On Spring Push");
   });
 
-  it("success: no editor (a brand's deal), the panel closes and the new chip is selected", async () => {
+  it("success: the panel closes; once the refetch lists it, its chip is selected and its read-only panel opens", async () => {
     installFetch((c) =>
       c.url === JOIN_URL
         ? json({ deal: { id: "r-glow", name: "Glow Serum Launch", brandSponsored: true, updatedAt: V2 } }, 201)
         : undefined,
     );
     const onDealsChanged = vi.fn();
-    render(<CreatorIdentityBlock {...props({ onDealsChanged })} />);
+    const { rerender } = render(<CreatorIdentityBlock {...props({ onDealsChanged })} />);
     const tab = await joinTab(await openPanel());
     pick(tab, "Glow Serum Launch");
     fireEvent.click(within(tab).getByRole("button", { name: "Join for Maya" }));
 
     await waitFor(() => expect(onDealsChanged).toHaveBeenCalledTimes(1));
     expect(toast.success).toHaveBeenCalledWith("UGC deal joined");
+    // A brand's join answers with no terms: nothing opens until the payload has it.
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    // The payload does not list it yet (no account on it): the chip shows anyway, selected, not editable.
-    const chips = screen.getByRole("list", { name: "Accounts and UGC deals" });
-    const chip = within(chips).getByText("Glow Serum Launch").closest("[data-deal-id]")!;
+
+    const glow = brandDeal({ id: "r-glow", name: "Glow Serum Launch", updatedAt: V2 });
+    rerender(<CreatorIdentityBlock {...props({ onDealsChanged, activeDeals: [ACME, glow, activeDeal(SPRING, { accountCount: 1 })] })} />);
+    const chip = screen.getByRole("button", { name: "Glow Serum Launch, 0 accounts" });
     expect(chip).toHaveAttribute("data-deal-id", "r-glow");
     expect(chip).toHaveAttribute("data-selected", "true");
-    expect(chip.tagName).toBe("SPAN");
+    const panel = await screen.findByRole("dialog", { name: "Glow Serum Launch" });
+    expect(within(panel).getByTestId("deal-terms-readonly")).toHaveTextContent("The brand sets these terms.");
   });
 });
 
@@ -624,11 +631,19 @@ describe("Create your own", () => {
     // The editor and the add panel are siblings: their keys never collide.
     expect(consoleError.mock.calls.flat().join(" ")).not.toMatch(/same key/);
     consoleError.mockRestore();
-    // The reload brings the new deal: its chip is the editable one, selected.
-    rerender(<CreatorIdentityBlock {...props({ onDealsChanged, dealTerms: [SPRING, created] })} />);
-    const chip = screen.getByRole("button", { name: "Edit Back to School" });
+    // The reload brings the new deal: its chip is selected.
+    rerender(
+      <CreatorIdentityBlock
+        {...props({
+          onDealsChanged,
+          dealTerms: [SPRING, created],
+          activeDeals: [ACME, activeDeal(created, { accountCount: 2 }), activeDeal(SPRING)],
+        })}
+      />,
+    );
+    const chip = screen.getByRole("button", { name: "Back to School, 2 accounts" });
     expect(chip).toHaveAttribute("data-selected", "true");
-    expect(screen.getByRole("button", { name: "Edit Spring Push" })).not.toHaveAttribute("data-selected");
+    expect(screen.getByRole("button", { name: "Spring Push, 0 accounts" })).not.toHaveAttribute("data-selected");
   });
 
   it("no accounts picked and no hashtags: neither key is sent", async () => {

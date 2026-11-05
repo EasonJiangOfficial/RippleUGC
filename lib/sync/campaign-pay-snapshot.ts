@@ -81,6 +81,54 @@ function toJsonSnapshot(
 }
 
 /**
+ * The CreatorPaymentOverride that applies to `creatorId` on `campaign`, or
+ * null. Overrides are a brand-side feature; creator-own campaigns (brandId
+ * null) never have one.
+ *
+ * SCOPED lookup (verification-sweep HIGH): brands can now own SEVERAL
+ * masters (admin Campaigns tab / group flow), so the old brand-wide match
+ * could stamp master A's override onto master B's posts. Resolution order:
+ *   1. exact chain — an override on THIS campaign row or its master;
+ *   2. legacy replicas without a master link — the brand's same-name master;
+ *   3. brand-wide ONLY when the brand still has a single master (the
+ *      pre-multi-master invariant, where brand-wide was always correct).
+ *
+ * Shared by the sync snapshot below and the coach's read-only view of a
+ * brand deal's terms (lib/org/member-account-edit.ts coachActiveDeals), so
+ * the coach sees the pay this creator is actually snapshotted at.
+ */
+export async function findCreatorPayOverride(
+  client: typeof prisma | Prisma.TransactionClient,
+  creatorId: string,
+  campaign: { id: string; name: string; brandId: string | null; masterCampaignId: string | null },
+) {
+  if (!campaign.brandId) return null;
+  const brandId = campaign.brandId;
+  const chainIds = [campaign.id, campaign.masterCampaignId].filter((v): v is string => Boolean(v));
+  const exact = await client.creatorPaymentOverride.findFirst({
+    where: { creatorId, campaignId: { in: chainIds } },
+    orderBy: { createdAt: "asc" },
+  });
+  if (exact) return exact;
+  const byName = await client.creatorPaymentOverride.findFirst({
+    where: {
+      creatorId,
+      campaign: { brandId, userId: brandId, name: campaign.name },
+    },
+    orderBy: { createdAt: "asc" },
+  });
+  if (byName) return byName;
+  const masterCount = await client.campaign.count({
+    where: { brandId, userId: brandId, archivedAt: null },
+  });
+  if (masterCount > 1) return null;
+  return client.creatorPaymentOverride.findFirst({
+    where: { creatorId, campaign: { brandId } },
+    orderBy: { createdAt: "asc" },
+  });
+}
+
+/**
  * Look up the campaign pay rate for a connected account at sync time.
  * Returned values must be written into a PlatformPost's snapshot fields on
  * CREATE only — re-syncs must never overwrite an existing snapshot, or the
@@ -125,56 +173,8 @@ export async function loadCampaignPaySnapshot(
   const campaign = account?.campaign;
   if (!campaign) return { ...EMPTY_SNAPSHOT };
 
-  // Brand campaigns only: pull this creator's override (if any) and resolve
-  // per-field. Overrides are a brand-side feature; creator-own campaigns
-  // (brandId null) never have one.
-  //
-  // SCOPED lookup (verification-sweep HIGH): brands can now own SEVERAL
-  // masters (admin Campaigns tab / group flow), so the old brand-wide match
-  // could stamp master A's override onto master B's posts. Resolution order:
-  //   1. exact chain — an override on THIS campaign row or its master;
-  //   2. legacy replicas without a master link — the brand's same-name master;
-  //   3. brand-wide ONLY when the brand still has a single master (the
-  //      pre-multi-master invariant, where brand-wide was always correct).
-  const override = campaign.brandId
-    ? await (async () => {
-        const chainIds = [campaign.id, campaign.masterCampaignId].filter(
-          (v): v is string => Boolean(v),
-        );
-        const exact = await client.creatorPaymentOverride.findFirst({
-          where: { creatorId: account.userId, campaignId: { in: chainIds } },
-          orderBy: { createdAt: "asc" },
-        });
-        if (exact) return exact;
-        const byName = await client.creatorPaymentOverride.findFirst({
-          where: {
-            creatorId: account.userId,
-            campaign: {
-              brandId: campaign.brandId,
-              userId: campaign.brandId!,
-              name: campaign.name,
-            },
-          },
-          orderBy: { createdAt: "asc" },
-        });
-        if (byName) return byName;
-        const masterCount = await client.campaign.count({
-          where: {
-            brandId: campaign.brandId,
-            userId: campaign.brandId!,
-            archivedAt: null,
-          },
-        });
-        if (masterCount > 1) return null;
-        return client.creatorPaymentOverride.findFirst({
-          where: {
-            creatorId: account.userId,
-            campaign: { brandId: campaign.brandId },
-          },
-          orderBy: { createdAt: "asc" },
-        });
-      })()
-    : null;
+  // Brand campaigns only: this creator's override (if any), resolved per field.
+  const override = await findCreatorPayOverride(client, account.userId, campaign);
 
   const effective: CampaignPayFields = resolveEffectivePayFields(
     {

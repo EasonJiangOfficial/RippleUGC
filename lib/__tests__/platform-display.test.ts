@@ -11,6 +11,7 @@ import {
   getPlatformPostUrl,
   getPlatformProfileUrl,
   getPlatformVideoUrl,
+  isProviderPlaceholderUsername,
   extractTikTokHandle,
   platformStyles,
   platformShortLabel,
@@ -203,6 +204,45 @@ describe("getPlatformVideoUrl — the post-or-nothing builder (clickable thumbna
 });
 
 describe("getPlatformProfileUrl", () => {
+  // 2026-11-04: a Post for Me `spc_<id>` username is an id, not a handle:
+  // tiktok.com/@spc_… 404s. Only a hint (permalink, channel id) can link it.
+  it("never builds a profile URL from a provider spc_ id; a hint still links it", () => {
+    expect(getPlatformProfileUrl("TIKTOK", "spc_tclXIrbK3fRx")).toBeNull();
+    expect(getPlatformProfileUrl("TIKTOK", "@SPC_tclXIrbK3fRx")).toBeNull();
+    expect(getPlatformProfileUrl("INSTAGRAM", "spc_tclXIrbK3fRx")).toBeNull();
+    expect(
+      getPlatformProfileUrl("TIKTOK", "spc_tclXIrbK3fRx", {
+        sampleVideoUrl: "https://www.tiktok.com/@maya.daily/video/123",
+      }),
+    ).toBe("https://www.tiktok.com/@maya.daily");
+    // A real handle that merely contains the letters is untouched.
+    expect(getPlatformProfileUrl("TIKTOK", "maya_spc_fan")).toBe("https://www.tiktok.com/@maya_spc_fan");
+  });
+
+  // Verifier, 2026-11-04: the prefix alone caught real handles. The predicate
+  // matches the stored PFM id's SHAPE (sa_/spc_, base62, <= 16).
+  it("a real handle that starts with spc_ or sa_ still links; PFM-shaped sa_ and spc_ ids do not", () => {
+    expect(getPlatformProfileUrl("INSTAGRAM", "spc_studio")).toBe("https://www.instagram.com/spc_studio/");
+    expect(getPlatformProfileUrl("TIKTOK", "spc_designs")).toBe("https://www.tiktok.com/@spc_designs");
+    expect(getPlatformProfileUrl("INSTAGRAM", "sa_maria.lifts")).toBe("https://www.instagram.com/sa_maria.lifts/");
+    expect(getPlatformProfileUrl("INSTAGRAM", "sa_1AbCdEfGhIjKl")).toBeNull();
+    expect(getPlatformProfileUrl("TIKTOK", "spc_zN5luhJMvD6U")).toBeNull();
+  });
+
+  it("a permalink whose handle is a provider id gives no profile URL", () => {
+    expect(
+      getPlatformProfileUrl("TIKTOK", "spc_tclXIrbK3fRx", {
+        sampleVideoUrl: "https://www.tiktok.com/@spc_tclXIrbK3fRx/video/123",
+      }),
+    ).toBeNull();
+    // Over a real username, such a permalink falls back to the username.
+    expect(
+      getPlatformProfileUrl("TIKTOK", "maya.daily", {
+        sampleVideoUrl: "https://www.tiktok.com/@spc_tclXIrbK3fRx/video/123",
+      }),
+    ).toBe("https://www.tiktok.com/@maya.daily");
+  });
+
   it("builds an Instagram profile URL", () => {
     expect(getPlatformProfileUrl("INSTAGRAM", "eason.lifts")).toBe(
       "https://www.instagram.com/eason.lifts/",
@@ -495,5 +535,20 @@ describe("formatHandle", () => {
     expect(formatHandle("@")).toBe("");
     expect(formatHandle(null)).toBe("");
     expect(formatHandle(undefined)).toBe("");
+  });
+});
+
+describe("isProviderPlaceholderUsername", () => {
+  it("matches the stored Post for Me id: sa_/spc_, letters and digits, at most 16, with a capital", () => {
+    // Raw, and lowercased (the inspiration sync compares lowercased): 16 long.
+    for (const id of ["spc_tclXIrbK3fRx", "spc_zN5luhJMvD6U", "@spc_9QwErTy7uIoP", "sa_1AbCdEfGh", "sa_1AbCdEfGhIjKl", "SPC_UPPER", "spc_zn5iuhjmvd6u", "sa_0tzxyeuexnlgq", "sa_abc123"]) {
+      expect(isProviderPlaceholderUsername(id), id).toBe(true);
+    }
+  });
+
+  it("never matches a real handle", () => {
+    for (const h of ["spc_studio", "spc_designs", "sa_maria.lifts", "salsa_dancer", "my_spc_handle", "spc_tclXIrbK3fRxLonger", "", null]) {
+      expect(isProviderPlaceholderUsername(h), String(h)).toBe(false);
+    }
   });
 });

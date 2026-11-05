@@ -1,9 +1,11 @@
 "use client";
 
 /**
- * The small sheet a coach opens from the "Archived (n)" chip on a student's
- * page: their archived UGC deals, each with Restore. (Adding a deal is the
- * AddDealPanel slideout.) Plus the field constants the coach's deal forms share.
+ * The small sheets a coach opens from a student's identity block: "Archived
+ * (n)" lists their archived UGC deals, each with Restore; "n accounts not on a
+ * UGC deal" picks the deal to link them to (then that deal's panel opens on
+ * "Link an account"). (Adding a deal is the AddDealPanel slideout.) Plus the
+ * field constants the coach's deal forms share.
  *
  * AnchoredSheet is a bottom sheet on a phone, a popover hung under the control
  * that opened it from `sm` up. Portalled to <body>: the chip row scrolls
@@ -15,7 +17,7 @@
  */
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { X } from "lucide-react";
+import { Building2, ChevronRight, Handshake, UserRound, X } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { useFocusTrap } from "@/lib/use-focus-trap";
 import { coachRequest, coachUrls, type ArchivedDeal } from "@/components/org/coach-api";
@@ -208,3 +210,52 @@ export function ArchivedDealsSheet({
     </AnchoredSheet>
   );
 }
+
+/**
+ * "n accounts not on a UGC deal": pick the deal to link them to. The deal's
+ * panel then opens on "Link an account", where every one of them is listed.
+ */
+export function LinkToDealSheet({
+  deals,
+  anchor,
+  onClose,
+  onPick,
+}: {
+  deals: readonly { id: string; name: string; brandSponsored: boolean; accountCount: number }[];
+  anchor: HTMLElement | null;
+  onClose: () => void;
+  onPick: (id: string) => void;
+}) {
+  return (
+    <AnchoredSheet anchor={anchor} title="Link to a UGC deal" onClose={onClose} testId="link-to-deal-sheet">
+      <ul className="-mx-2" aria-label="Their UGC deals">
+        {deals.map((d, i) => {
+          const Icon = d.brandSponsored ? Building2 : Handshake;
+          return (
+            <li key={d.id}>
+              <button
+                type="button"
+                data-autofocus={i === 0 ? true : undefined}
+                onClick={() => onPick(d.id)}
+                className="flex w-full items-center gap-2 rounded-control px-2 py-2 text-left transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <Icon className="h-4 w-4 shrink-0 text-themed-dim" aria-hidden />
+                <span className="min-w-0 flex-1 truncate text-body-sm text-themed" title={d.name}>
+                  {d.name}
+                </span>
+                <span className="nums inline-flex shrink-0 items-center gap-0.5 text-caption text-themed-dim" aria-label={accountsLabel(d.accountCount)}>
+                  <UserRound className="h-3 w-3" aria-hidden />
+                  {d.accountCount}
+                </span>
+                <ChevronRight className="h-4 w-4 shrink-0 text-themed-dim" aria-hidden />
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </AnchoredSheet>
+  );
+}
+
+/** "1 account", "3 accounts". */
+export const accountsLabel = (n: number) => `${n} account${n === 1 ? "" : "s"}`;

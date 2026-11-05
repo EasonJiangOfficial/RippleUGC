@@ -1,17 +1,27 @@
 "use client";
 
 /**
- * CreatorDealEditor — a community coach edits one of a student's UGC deals.
+ * CreatorDealEditor — a community coach opens one of a student's UGC deals.
  *
  * Owner, 2026-11-03: "I want to be able to change whatever for them, add
- * deals, change info about deals". Opened from the deal chip in
+ * deals, change info about deals". Owner, 2026-11-04: "just have their ugc
+ * deals show up and then each ugc deal when I clikck into it has their
+ * accounts or lets me link their accounts". Opened from the deal chip in
  * CreatorIdentityBlock, as a slideout titled with the deal's name:
  *
+ *   Accounts          the deal's accounts, each with "Remove from deal"
+ *   Link an account   their other accounts, or one added by username
+ *                     (DealAccounts, components/org/CreatorAccountsPanel.tsx)
  *   Details           name, description, color (saved together)
  *   DealSettingsCard  the SAME card the student sees on their deal page:
  *                     Revenue Tracking, Hashtags & @mentions, Posting Target,
  *                     each with its own Edit and Save
- *   Archive UGC deal  with a confirm (restore lives in the Archived sheet)
+ *   Archive UGC deal  with a confirm (restore lives in the Archived sheet).
+ *                     No hard delete: archive keeps its posts, views and pay.
+ *
+ * A brand-sponsored deal (or any deal the coach can't edit) shows the same
+ * card read-only under "The brand sets these terms.", with no Details and no
+ * Archive.
  *
  * Every save is PATCH /api/org/members/[creatorId]/deals/[campaignId] with
  * only that section's fields and the version the editor holds
@@ -23,7 +33,7 @@
  * breakdown and income outlook would read $0.00. They are hidden here (see
  * HIDE_EARNINGS).
  */
-import { useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Handshake } from "lucide-react";
 import { SlideoutPanel } from "@/components/ui/SlideoutPanel";
 import { Button } from "@/components/ui/Button";
@@ -32,8 +42,10 @@ import { ColorPickerPanel } from "@/components/ui/ColorPicker";
 import { DealSettingsCard } from "@/components/campaigns/DealSettingsCard";
 import { DealSectionHeader } from "@/components/campaigns/RevenueTrackingCard";
 import { useToast } from "@/lib/toast-context";
-import { coachRequest, coachUrls, type CoachDeal } from "@/components/org/coach-api";
+import { coachRequest, coachUrls, type ActiveDeal, type CoachDeal, type StudentAccount } from "@/components/org/coach-api";
 import { DAILY_MAX, DAILY_MIN, DEAL_NAME_MAX, FIELD_LABEL } from "@/components/org/CoachDealSheets";
+import { DealAccounts } from "@/components/org/CreatorAccountsPanel";
+import { SPONSORED_TERMS_NOTE } from "@/components/org/AddDealPanel";
 
 const DESCRIPTION_MAX = 500;
 export const DEAL_CHANGED = "This UGC deal changed since you opened it.";
@@ -60,7 +72,7 @@ const SAVE_CLS =
 export interface CreatorDealEditorProps {
   creatorId: string;
   /** The deal as the page payload has it now (adopted when a newer version arrives). */
-  deal: CoachDeal;
+  deal: ActiveDeal;
   open: boolean;
   onClose: () => void;
   /** A save landed: the server's new version of the deal. */
@@ -69,6 +81,18 @@ export interface CreatorDealEditorProps {
   onArchived: (deal: CoachDeal) => void;
   /** A 409: refetch the payload so the newer version flows back in. */
   onReload: () => void;
+  /** Every live account of the student (the payload's studentAccounts). */
+  accounts: readonly StudentAccount[];
+  /** Deals an account may move off (see CreatorAccountsPanel's accountState). */
+  movableDealIds: ReadonlySet<string>;
+  /** The student's archived deals: an account left on one is on no UGC deal. */
+  archivedDealIds?: ReadonlySet<string>;
+  /** Every deal name the page knows. */
+  dealNames: ReadonlyMap<string, string>;
+  /** An account was linked, removed, added or deleted: refetch. */
+  onAccountsChanged: () => void;
+  /** Open scrolled to "Link an account" (the "n accounts not on a UGC deal" flow). */
+  focusLink?: boolean;
 }
 
 type Details = { name: string; description: string; color: string };
@@ -98,6 +122,16 @@ function payInitial(d: CoachDeal) {
 
 const NO_EARNINGS = { base: { count: 0, subtotal: 0 }, tiers: [], cpmTotal: 0 };
 
+/** A section of the card the coach only reads (a brand's terms). */
+const READ_ONLY_SECTION = {
+  readOnly: true,
+  editing: false,
+  saving: false,
+  onStartEditing: () => undefined,
+  onCancel: () => undefined,
+  onSave: () => undefined,
+} as const;
+
 type Section = "details" | "revenue" | "hashtags" | "target" | "archive";
 
 export function CreatorDealEditor({
@@ -108,9 +142,26 @@ export function CreatorDealEditor({
   onSaved,
   onArchived,
   onReload,
+  accounts,
+  movableDealIds,
+  archivedDealIds,
+  dealNames,
+  onAccountsChanged,
+  focusLink = false,
 }: CreatorDealEditorProps) {
   const toast = useToast();
-  const [current, setCurrent] = useState(deal);
+  // "Link an account" first: scroll to it once, when the slideout mounts it
+  // (its body renders in a portal after the first commit, so a callback ref).
+  const scrolled = useRef(false);
+  const linkRef = useCallback(
+    (el: HTMLDivElement | null) => {
+      if (!el || !focusLink || scrolled.current) return;
+      scrolled.current = true;
+      requestAnimationFrame(() => el.scrollIntoView?.({ block: "start" }));
+    },
+    [focusLink],
+  );
+  const [current, setCurrent] = useState<CoachDeal>(deal);
   const [details, setDetails] = useState<Details>(() => detailsOf(deal));
   const [editing, setEditing] = useState<Section | null>(null);
   const [hashtagsDraft, setHashtagsDraft] = useState("");
@@ -182,10 +233,11 @@ export function CreatorDealEditor({
   };
 
   const idPrefix = `deal-${current.id}`;
+  const editable = deal.editable;
 
   return (
     <SlideoutPanel open={open} onClose={onClose} title={current.name} width="max-w-4xl">
-      <div className="space-y-4" data-testid="deal-editor">
+      <div className="space-y-4" data-testid="deal-editor" data-editable={editable}>
         {error && (
           <p
             role="alert"
@@ -196,158 +248,202 @@ export function CreatorDealEditor({
           </p>
         )}
 
-        <Card className="p-5" data-testid="deal-details-card">
-          <DealSectionHeader icon={<Handshake className="h-4 w-4" />} title="Details" />
-          <form
-            className="mt-4"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (detailsDirty && detailsValid) void patch("details", changes);
-            }}
-          >
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-[minmax(0,1fr)_auto]">
-              <div className="min-w-0 space-y-3">
-                <div>
-                  <label htmlFor={`${idPrefix}-name`} className={FIELD_LABEL}>
-                    Name
-                  </label>
-                  <input
-                    id={`${idPrefix}-name`}
-                    value={details.name}
-                    maxLength={DEAL_NAME_MAX}
-                    onChange={(e) => setDetails((d) => ({ ...d, name: e.target.value }))}
-                    className="glass-input h-10 w-full px-3 text-body-sm"
-                    aria-invalid={name.length === 0 || undefined}
-                  />
-                </div>
-                <div>
-                  <label htmlFor={`${idPrefix}-description`} className={FIELD_LABEL}>
-                    Description
-                  </label>
-                  <textarea
-                    id={`${idPrefix}-description`}
-                    value={details.description}
-                    maxLength={DESCRIPTION_MAX}
-                    rows={3}
-                    onChange={(e) => setDetails((d) => ({ ...d, description: e.target.value }))}
-                    className="glass-input block w-full resize-y px-3 py-2 text-body-sm"
-                  />
-                </div>
-              </div>
-              <div>
-                <span className={FIELD_LABEL}>Color</span>
-                <ColorPickerPanel
-                  value={details.color}
-                  onChange={(color) => setDetails((d) => ({ ...d, color }))}
-                  disabled={saving === "details"}
-                  idPrefix={`${idPrefix}-color`}
-                />
-              </div>
+        <DealAccounts
+          ref={linkRef}
+          creatorId={creatorId}
+          deal={{ id: current.id, name: current.name, brandSponsored: deal.brandSponsored }}
+          accounts={accounts}
+          movableDealIds={movableDealIds}
+          archivedDealIds={archivedDealIds}
+          dealNames={dealNames}
+          onChanged={onAccountsChanged}
+        />
+
+        {!editable ? (
+          <div className="space-y-3" data-testid="deal-terms-readonly">
+            <p className="text-body-sm text-themed-muted">{SPONSORED_TERMS_NOTE}</p>
+            <div className={HIDE_EARNINGS}>
+              <DealSettingsCard
+                revenue={{
+                  campaignId: current.id,
+                  brandControlled: true,
+                  brandLabel: "the brand",
+                  editingRevenue: false,
+                  onStartEditing: () => undefined,
+                  onCancelEditing: () => undefined,
+                  savingRevenue: false,
+                  onSubmit: () => undefined,
+                  payFormKey: `view:${current.updatedAt}`,
+                  payFormInitial: payInitial(current),
+                  videoCount: 0,
+                  tierSummary: NO_EARNINGS,
+                  payPerVideo: current.paymentPerVideo ?? 0,
+                  cpmRateVal: current.cpmRate,
+                  cpmViewUnitVal: current.cpmViewUnit,
+                  grandTotal: 0,
+                  retainerPerCycle: 0,
+                }}
+                hashtags={{ ...READ_ONLY_SECTION, value: current.defaultHashtags, draft: "", onDraftChange: () => undefined }}
+                postingTarget={{ ...READ_ONLY_SECTION, dailyVideos: current.dailyVideos, draft: 1, onDraftChange: () => undefined }}
+              />
             </div>
-            {detailsDirty && (
-              <div className="mt-4 flex justify-end gap-2">
-                <button
-                  type="button"
-                  className={CANCEL_CLS}
-                  disabled={saving === "details"}
-                  onClick={() => setDetails(detailsOf(current))}
-                >
-                  Cancel
-                </button>
-                <button type="submit" className={SAVE_CLS} disabled={!detailsValid || saving === "details"}>
-                  {saving === "details" ? "Saving…" : "Save"}
-                </button>
-              </div>
-            )}
-          </form>
-        </Card>
-
-        <div className={HIDE_EARNINGS}>
-          <DealSettingsCard
-            revenue={{
-              campaignId: current.id,
-              brandControlled: false,
-              brandLabel: "",
-              editingRevenue: editing === "revenue",
-              onStartEditing: () => setEditing("revenue"),
-              onCancelEditing: () => setEditing(null),
-              savingRevenue: saving === "revenue",
-              onSubmit: (body) => void patch("revenue", body),
-              payFormKey: `${editing === "revenue" ? "edit" : "view"}:${current.updatedAt}`,
-              payFormInitial: payInitial(current),
-              videoCount: 0,
-              tierSummary: NO_EARNINGS,
-              payPerVideo: current.paymentPerVideo ?? 0,
-              cpmRateVal: current.cpmRate,
-              cpmViewUnitVal: current.cpmViewUnit,
-              grandTotal: 0,
-              retainerPerCycle: 0,
-            }}
-            hashtags={{
-              value: current.defaultHashtags,
-              readOnly: false,
-              editing: editing === "hashtags",
-              saving: saving === "hashtags",
-              draft: hashtagsDraft,
-              onDraftChange: setHashtagsDraft,
-              onStartEditing: () => {
-                setHashtagsDraft(current.defaultHashtags ?? "");
-                setEditing("hashtags");
-              },
-              onCancel: () => setEditing(null),
-              onSave: () => void patch("hashtags", { defaultHashtags: hashtagsDraft.trim() || null }),
-            }}
-            postingTarget={{
-              dailyVideos: current.dailyVideos,
-              readOnly: false,
-              editing: editing === "target",
-              saving: saving === "target",
-              draft: targetDraft,
-              onDraftChange: setTargetDraft,
-              onStartEditing: () => {
-                setTargetDraft(current.dailyVideos);
-                setEditing("target");
-              },
-              onCancel: () => setEditing(null),
-              onSave: () =>
-                void patch("target", {
-                  dailyVideos: Math.min(DAILY_MAX, Math.max(DAILY_MIN, Math.round(Number(targetDraft) || 1))),
-                }),
-            }}
-          />
-        </div>
-
-        <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2 border-t border-themed pt-4">
-          {confirmArchive ? (
-            <>
-              <p className="mr-auto min-w-0 text-body-sm text-themed-muted">
-                Archive this UGC deal? They keep its posts and stats. You can restore it later.
-              </p>
-              <Button type="button" variant="ghost" size="sm" onClick={() => setConfirmArchive(false)}>
-                Cancel
-              </Button>
-              <Button
-                type="button"
-                variant="danger"
-                size="sm"
-                isLoading={saving === "archive"}
-                onClick={() => void archive()}
+          </div>
+        ) : (
+          <>
+            <Card className="p-5" data-testid="deal-details-card">
+              <DealSectionHeader icon={<Handshake className="h-4 w-4" />} title="Details" />
+              <form
+                className="mt-4"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (detailsDirty && detailsValid) void patch("details", changes);
+                }}
               >
-                Archive
-              </Button>
-            </>
-          ) : (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="text-[var(--color-danger)] hover:text-[var(--color-danger)]"
-              onClick={() => setConfirmArchive(true)}
-            >
-              Archive UGC deal
-            </Button>
-          )}
-        </div>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-[minmax(0,1fr)_auto]">
+                  <div className="min-w-0 space-y-3">
+                    <div>
+                      <label htmlFor={`${idPrefix}-name`} className={FIELD_LABEL}>
+                        Name
+                      </label>
+                      <input
+                        id={`${idPrefix}-name`}
+                        value={details.name}
+                        maxLength={DEAL_NAME_MAX}
+                        onChange={(e) => setDetails((d) => ({ ...d, name: e.target.value }))}
+                        className="glass-input h-10 w-full px-3 text-body-sm"
+                        aria-invalid={name.length === 0 || undefined}
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor={`${idPrefix}-description`} className={FIELD_LABEL}>
+                        Description
+                      </label>
+                      <textarea
+                        id={`${idPrefix}-description`}
+                        value={details.description}
+                        maxLength={DESCRIPTION_MAX}
+                        rows={3}
+                        onChange={(e) => setDetails((d) => ({ ...d, description: e.target.value }))}
+                        className="glass-input block w-full resize-y px-3 py-2 text-body-sm"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <span className={FIELD_LABEL}>Color</span>
+                    <ColorPickerPanel
+                      value={details.color}
+                      onChange={(color) => setDetails((d) => ({ ...d, color }))}
+                      disabled={saving === "details"}
+                      idPrefix={`${idPrefix}-color`}
+                    />
+                  </div>
+                </div>
+                {detailsDirty && (
+                  <div className="mt-4 flex justify-end gap-2">
+                    <button
+                      type="button"
+                      className={CANCEL_CLS}
+                      disabled={saving === "details"}
+                      onClick={() => setDetails(detailsOf(current))}
+                    >
+                      Cancel
+                    </button>
+                    <button type="submit" className={SAVE_CLS} disabled={!detailsValid || saving === "details"}>
+                      {saving === "details" ? "Saving…" : "Save"}
+                    </button>
+                  </div>
+                )}
+              </form>
+            </Card>
+
+            <div className={HIDE_EARNINGS}>
+              <DealSettingsCard
+                revenue={{
+                  campaignId: current.id,
+                  brandControlled: false,
+                  brandLabel: "",
+                  editingRevenue: editing === "revenue",
+                  onStartEditing: () => setEditing("revenue"),
+                  onCancelEditing: () => setEditing(null),
+                  savingRevenue: saving === "revenue",
+                  onSubmit: (body) => void patch("revenue", body),
+                  payFormKey: `${editing === "revenue" ? "edit" : "view"}:${current.updatedAt}`,
+                  payFormInitial: payInitial(current),
+                  videoCount: 0,
+                  tierSummary: NO_EARNINGS,
+                  payPerVideo: current.paymentPerVideo ?? 0,
+                  cpmRateVal: current.cpmRate,
+                  cpmViewUnitVal: current.cpmViewUnit,
+                  grandTotal: 0,
+                  retainerPerCycle: 0,
+                }}
+                hashtags={{
+                  value: current.defaultHashtags,
+                  readOnly: false,
+                  editing: editing === "hashtags",
+                  saving: saving === "hashtags",
+                  draft: hashtagsDraft,
+                  onDraftChange: setHashtagsDraft,
+                  onStartEditing: () => {
+                    setHashtagsDraft(current.defaultHashtags ?? "");
+                    setEditing("hashtags");
+                  },
+                  onCancel: () => setEditing(null),
+                  onSave: () => void patch("hashtags", { defaultHashtags: hashtagsDraft.trim() || null }),
+                }}
+                postingTarget={{
+                  dailyVideos: current.dailyVideos,
+                  readOnly: false,
+                  editing: editing === "target",
+                  saving: saving === "target",
+                  draft: targetDraft,
+                  onDraftChange: setTargetDraft,
+                  onStartEditing: () => {
+                    setTargetDraft(current.dailyVideos);
+                    setEditing("target");
+                  },
+                  onCancel: () => setEditing(null),
+                  onSave: () =>
+                    void patch("target", {
+                      dailyVideos: Math.min(DAILY_MAX, Math.max(DAILY_MIN, Math.round(Number(targetDraft) || 1))),
+                    }),
+                }}
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2 border-t border-themed pt-4">
+              {confirmArchive ? (
+                <>
+                  <p className="mr-auto min-w-0 text-body-sm text-themed-muted">
+                    Archive this UGC deal? Its posts, views and pay stay. You can restore it from Archived.
+                  </p>
+                  <Button type="button" variant="ghost" size="sm" onClick={() => setConfirmArchive(false)}>
+                    Cancel
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="danger"
+                    size="sm"
+                    isLoading={saving === "archive"}
+                    onClick={() => void archive()}
+                  >
+                    Archive
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="text-[var(--color-danger)] hover:text-[var(--color-danger)]"
+                  onClick={() => setConfirmArchive(true)}
+                >
+                  Archive UGC deal
+                </Button>
+              )}
+            </div>
+          </>
+        )}
       </div>
     </SlideoutPanel>
   );

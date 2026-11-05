@@ -15,14 +15,12 @@ import { requireSession } from "@/lib/session";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { prisma } from "@/lib/prisma";
 import { triggerMatchIfCampaignCrossPlatform } from "@/lib/matching/trigger";
-import {
-  reconcileBrandInspiration,
-  reconcileGroupInspiration,
-  syncBrandInspirationForCreator,
-  syncGroupInspirationForCreator,
-} from "@/lib/brand-inspiration";
 import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
-import { campaignPlatformTakenMessage } from "@/lib/accounts/campaign-slot-conflict";
+import {
+  campaignPlatformHolderWhere,
+  campaignPlatformTakenMessage,
+} from "@/lib/accounts/campaign-slot-conflict";
+import { syncInspirationAfterAccountMove } from "@/lib/accounts/account-move-inspiration";
 import {
   refuseAdminControlledCampaignWrite,
   adminControlledCampaignWriteResponse,
@@ -70,131 +68,161 @@ type SwitchOutcome =
  * The locks also serialize two switches, so the later pick simply wins.
  * ponytail: a FAILED target re-queued to SCHEDULED by an UPDATE takes no account
  * lock and is not covered; lock in that path too if it ever races a switch.
+ *
+ * LOCK ORDER: the Drive import's (lib/swello/drive-settings.ts
+ * lockDriveFolderInTx then lockDriveImportSettingsInTx): Campaign, then
+ * DriveWatchFolder, then ConnectedAccount, the codebase's one convention
+ * (lib/org/member-account-edit.ts moveStudentAccount writes it out). The switch
+ * locked the Pages first and UPDATEd the folder after them, while the import
+ * holds the deal and the folder and then wants the Pages: a deadlock.
+ *   1. the deal: FOR SHARE. It conflicts with the import's FOR UPDATE, so the
+ *      two serialize on their first common lock and never interleave; two
+ *      switches (or a coach bind, also FOR SHARE) still proceed together;
+ *   2. the deal's Drive folders of this creator, the rows the repoint below
+ *      may UPDATE: FOR UPDATE, ORDER BY id (lockDriveFolderInTx takes one
+ *      folder by a snapshot, so it does not fit; this is the same lock on the
+ *      whole set);
+ *   3. the Pages: FOR UPDATE, ORDER BY id (as before).
+ * A deadlock or serialization abort is replayed once, then answered "Try
+ * again" (409), as a coach bind does.
  */
 async function switchAccountSlot(
   userId: string,
   campaignId: string,
   accountId: string,
 ): Promise<SwitchOutcome> {
-  try {
-    return await prisma.$transaction(
-      async (tx): Promise<SwitchOutcome> => {
-        await tx.$queryRaw`
-          SELECT id FROM "ConnectedAccount"
-          WHERE platform = 'FACEBOOK' AND ("userId" = ${userId} OR "campaignId" = ${campaignId})
-          ORDER BY id
-          FOR UPDATE`;
-        const acc = await tx.connectedAccount.findFirst({
-          where: { id: accountId, userId },
-          select: {
-            id: true,
-            platform: true,
-            username: true,
-            provider: true,
-            accessToken: true,
-            campaignId: true,
-            disconnectedAt: true,
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await switchAccountSlotOnce(userId, campaignId, accountId);
+    } catch (err) {
+      if (!isRetryableTxConflict(err)) throw err;
+      if (attempt >= 1) return { kind: "refused", body: { error: "Try again", code: "conflict" } };
+    }
+  }
+}
+
+async function switchAccountSlotOnce(
+  userId: string,
+  campaignId: string,
+  accountId: string,
+): Promise<SwitchOutcome> {
+  return await prisma.$transaction(
+    async (tx): Promise<SwitchOutcome> => {
+      await tx.$queryRaw`SELECT id FROM "Campaign" WHERE id = ${campaignId} FOR SHARE`;
+      await tx.$queryRaw`
+        SELECT id FROM "DriveWatchFolder"
+        WHERE "campaignId" = ${campaignId} AND "userId" = ${userId}
+        ORDER BY id
+        FOR UPDATE`;
+      await tx.$queryRaw`
+        SELECT id FROM "ConnectedAccount"
+        WHERE platform = 'FACEBOOK' AND ("userId" = ${userId} OR "campaignId" = ${campaignId})
+        ORDER BY id
+        FOR UPDATE`;
+      const acc = await tx.connectedAccount.findFirst({
+        where: { id: accountId, userId },
+        select: {
+          id: true,
+          platform: true,
+          username: true,
+          provider: true,
+          accessToken: true,
+          campaignId: true,
+          disconnectedAt: true,
+        },
+      });
+      if (!acc || acc.disconnectedAt) {
+        return { kind: "refused", body: { error: "Reconnect this account first" } };
+      }
+      const view = (campaign: string | null) => ({
+        id: acc.id,
+        platform: acc.platform,
+        username: acc.username,
+        campaignId: campaign,
+      });
+      const decision = decideCampaignAttach(acc, campaignId);
+      if (decision.action === "noop") {
+        return { kind: "noop", account: view(campaignId), detachedId: null };
+      }
+      if (decision.action === "bound_elsewhere") {
+        const other = await tx.campaign.findFirst({
+          where: { id: decision.currentCampaignId, userId },
+          select: { name: true },
+        });
+        const name = other?.name ?? null;
+        return {
+          kind: "refused",
+          body: {
+            error: `This Page is on ${name ?? "another UGC deal"}`,
+            code: "bound_elsewhere",
+            campaignName: name,
           },
-        });
-        if (!acc || acc.disconnectedAt) {
-          return { kind: "refused", body: { error: "Reconnect this account first" } };
-        }
-        const view = (campaign: string | null) => ({
-          id: acc.id,
+        };
+      }
+
+      const holder = await tx.connectedAccount.findFirst({
+        where: campaignPlatformHolderWhere({
+          campaignId,
           platform: acc.platform,
-          username: acc.username,
-          campaignId: campaign,
-        });
-        const decision = decideCampaignAttach(acc, campaignId);
-        if (decision.action === "noop") {
-          return { kind: "noop", account: view(campaignId), detachedId: null };
-        }
-        if (decision.action === "bound_elsewhere") {
-          const other = await tx.campaign.findFirst({
-            where: { id: decision.currentCampaignId, userId },
-            select: { name: true },
-          });
-          const name = other?.name ?? null;
+          accountId: acc.id,
+          rail: sameRailAsWhere(acc),
+        }),
+        select: { id: true },
+      });
+      if (holder) {
+        // A switch never re-routes posts that have not gone out, so it is
+        // refused while any wait on the Page being unbound.
+        const pendingCount = await countPendingDealTargets(tx, holder.id, campaignId);
+        if (pendingCount > 0) {
           return {
             kind: "refused",
             body: {
-              error: `This Page is on ${name ?? "another UGC deal"}`,
-              code: "bound_elsewhere",
-              campaignName: name,
+              error:
+                pendingCount === 1
+                  ? "1 scheduled post uses this Page"
+                  : `${pendingCount} scheduled posts use this Page`,
+              code: "pending_posts",
+              pendingCount,
             },
           };
         }
-
-        const holder = await tx.connectedAccount.findFirst({
-          where: {
-            campaignId,
-            platform: acc.platform,
-            disconnectedAt: null,
-            id: { not: acc.id },
-            ...sameRailAsWhere(acc),
-          },
-          select: { id: true },
-        });
-        if (holder) {
-          // A switch never re-routes posts that have not gone out, so it is
-          // refused while any wait on the Page being unbound.
-          const pendingCount = await countPendingDealTargets(tx, holder.id, campaignId);
-          if (pendingCount > 0) {
-            return {
-              kind: "refused",
-              body: {
-                error:
-                  pendingCount === 1
-                    ? "1 scheduled post uses this Page"
-                    : `${pendingCount} scheduled posts use this Page`,
-                code: "pending_posts",
-                pendingCount,
-              },
-            };
-          }
-          // The holder is being DETACHED — the other end of the move.
-          const refusal = await refuseAdminControlledCampaignWrite(
-            [campaignId],
-            holder.id,
-          );
-          if (refusal) {
-            return {
-              kind: "refused",
-              body: { error: refusal.message, reason: "ADMIN_CONTROLLED" },
-            };
-          }
-          await tx.connectedAccount.update({
-            where: { id: holder.id },
-            data: { campaignId: null },
-          });
-          // The deal's Drive folder posts to the deal's Page, not the old one:
-          // the worker resolves `postToAccountIds` with no deal filter, so a
-          // stale id kept auto-posting this deal to the unbound Page.
-          await tx.$executeRaw`
-            UPDATE "DriveWatchFolder"
-            SET "postToAccountIds" = CASE
-                  WHEN ${acc.id} = ANY("postToAccountIds")
-                    THEN array_remove("postToAccountIds", ${holder.id})
-                  ELSE array_replace("postToAccountIds", ${holder.id}, ${acc.id})
-                END,
-                "updatedAt" = now()
-            WHERE "campaignId" = ${campaignId}
-              AND "userId" = ${userId}
-              AND ${holder.id} = ANY("postToAccountIds")`;
+        // The holder is being DETACHED — the other end of the move.
+        const refusal = await refuseAdminControlledCampaignWrite(
+          [campaignId],
+          holder.id,
+        );
+        if (refusal) {
+          return {
+            kind: "refused",
+            body: { error: refusal.message, reason: "ADMIN_CONTROLLED" },
+          };
         }
         await tx.connectedAccount.update({
-          where: { id: acc.id },
-          data: { campaignId },
+          where: { id: holder.id },
+          data: { campaignId: null },
         });
-        return { kind: "switched", account: view(campaignId), detachedId: holder?.id ?? null };
-      },
-    );
-  } catch (err) {
-    if (isRetryableTxConflict(err)) {
-      return { kind: "refused", body: { error: "Try again", code: "conflict" } };
-    }
-    throw err;
-  }
+        // The deal's Drive folder posts to the deal's Page, not the old one:
+        // the worker resolves `postToAccountIds` with no deal filter, so a
+        // stale id kept auto-posting this deal to the unbound Page.
+        await tx.$executeRaw`
+          UPDATE "DriveWatchFolder"
+          SET "postToAccountIds" = CASE
+                WHEN ${acc.id} = ANY("postToAccountIds")
+                  THEN array_remove("postToAccountIds", ${holder.id})
+                ELSE array_replace("postToAccountIds", ${holder.id}, ${acc.id})
+              END,
+              "updatedAt" = now()
+          WHERE "campaignId" = ${campaignId}
+            AND "userId" = ${userId}
+            AND ${holder.id} = ANY("postToAccountIds")`;
+      }
+      await tx.connectedAccount.update({
+        where: { id: acc.id },
+        data: { campaignId },
+      });
+      return { kind: "switched", account: view(campaignId), detachedId: holder?.id ?? null };
+    },
+  );
 }
 
 type Params = { params: Promise<{ id: string }> };
@@ -315,13 +343,12 @@ async function postHandler(req: NextRequest, { params }: Params) {
       // `sameRailWhere`. On a normal deal there are no partner handles, so this
       // reads exactly as the old one-per-platform rule.
       const existingSamePlatform = await prisma.connectedAccount.findFirst({
-        where: {
+        where: campaignPlatformHolderWhere({
           campaignId,
           platform: account.platform,
-          disconnectedAt: null,
-          id: { not: accountId },
-          ...sameRailAsWhere(account),
-        },
+          accountId,
+          rail: sameRailAsWhere(account),
+        }),
         select: { username: true },
       });
       if (existingSamePlatform) {
@@ -349,60 +376,19 @@ async function postHandler(req: NextRequest, { params }: Params) {
   // cross-platform matching so the same video on both platforms groups.
   await triggerMatchIfCampaignCrossPlatform(userId!, campaignId);
 
-  // The account is now campaign-scoped — surface it in campaign-mates'
-  // "Same-Campaign Creators" sections right away (both helpers swallow their
-  // own errors; awaited because fire-and-forget is dropped on serverless).
-  if (campaign.brandId) {
-    await syncBrandInspirationForCreator(campaign.brandId, userId!);
-  } else if (campaign.masterCampaignId) {
-    await syncGroupInspirationForCreator(campaign.masterCampaignId, userId!);
-  }
-
-  // Moving the account here from ANOTHER campaign un-scopes it there — drop
-  // it from the OLD campaign's peers' sync-managed rows right away, exactly
-  // like the detach route does (the sync above is add-only, so this is needed
-  // even when both campaigns share a brand). An account that still has posts
-  // targeting the old campaign keeps qualifying via PostTarget.
-  const warnings: string[] = [];
-  // A switch also UNBOUND the Page that held this slot — drop it from this
-  // deal's peers' rows the way the detach route does.
-  if (detachedId) {
-    const result = campaign.brandId
-      ? await reconcileBrandInspiration(campaign.brandId)
-      : campaign.masterCampaignId
-        ? await reconcileGroupInspiration(campaign.masterCampaignId)
-        : { ok: true };
-    if (!result.ok) {
-      warnings.push(
-        "Inspiration cleanup failed. Stale Same-Campaign Creators may remain until the daily reconcile.",
-      );
-    }
-  }
+  // The account is now campaign-scoped: surface it in campaign-mates'
+  // "Same-Campaign Creators" right away; a switch also unbound the Page that
+  // held this slot; and moving it here from ANOTHER campaign un-scopes it
+  // there. One helper, shared with a coach's assign
+  // (lib/accounts/account-move-inspiration.ts). A failed cleanup is a
+  // non-fatal warning, never a route failure.
   const previousCampaignId = account.campaignId;
-  if (previousCampaignId && previousCampaignId !== campaignId) {
-    const previousCampaign = await prisma.campaign.findUnique({
-      where: { id: previousCampaignId },
-      select: { brandId: true, masterCampaignId: true },
-    });
-    // The reconcile helpers swallow their own errors but report ok — the move
-    // itself succeeded, so a failed cleanup is a non-fatal warning, never a
-    // route failure (the daily reconcile converges the stale links later).
-    if (previousCampaign?.brandId) {
-      const result = await reconcileBrandInspiration(previousCampaign.brandId);
-      if (!result.ok) {
-        warnings.push(
-          "Inspiration cleanup for the previous UGC deal failed — stale Same-Campaign Creators may remain until the daily reconcile.",
-        );
-      }
-    } else if (previousCampaign?.masterCampaignId) {
-      const result = await reconcileGroupInspiration(previousCampaign.masterCampaignId);
-      if (!result.ok) {
-        warnings.push(
-          "Inspiration cleanup for the previous UGC deal group failed — stale Same-Campaign Creators may remain until the daily reconcile.",
-        );
-      }
-    }
-  }
+  const warnings = await syncInspirationAfterAccountMove({
+    creatorId: userId!,
+    target: campaign,
+    targetLostAccount: detachedId !== null,
+    previousCampaignId: previousCampaignId && previousCampaignId !== campaignId ? previousCampaignId : null,
+  });
 
   return NextResponse.json(warnings.length > 0 ? { ...updated, warnings } : updated);
 }
