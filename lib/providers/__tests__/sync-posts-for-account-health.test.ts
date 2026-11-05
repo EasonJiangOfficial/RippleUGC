@@ -3,9 +3,9 @@
  * (syncPostsForAccount, lib/providers/index.ts) and the manual refresh that
  * re-enters it (lib/sync/manual-account-refresh.ts).
  *
- * The prisma fake applies `updateMany` the way Postgres does for these two
- * shapes (a `where` on syncFailingSince: null, and an atomic increment), and
- * yields before each write so concurrent calls interleave.
+ * The prisma fake applies the ok `updateMany` and the one-statement failure
+ * `$executeRaw` the way Postgres does (each atomic), and yields before each
+ * write so concurrent calls interleave.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ConnectedAccount } from "@prisma/client";
@@ -46,12 +46,30 @@ const updateMany = vi.fn(
     return { count: 1 };
   },
 );
-vi.mock("@/lib/prisma", () => ({ prisma: { connectedAccount: { updateMany: (a: never) => updateMany(a) } } }));
+/** The failure statement's bound values, in order: errorAt, kind, failingSince, id. */
+const executeRaw = vi.fn(async (sql: { sql: string; values: unknown[] }) => {
+  await Promise.resolve();
+  if (mocks.failWrites) throw new Error("connection reset");
+  const [errorAt, kind, since, id] = sql.values as [string, string, string, string];
+  if (id !== "ca_1") return 0;
+  mocks.row.syncErrorAt = new Date(errorAt);
+  mocks.row.syncErrorKind = kind;
+  mocks.row.syncFailCount = (mocks.row.syncFailCount as number) + 1;
+  mocks.row.syncFailingSince ??= new Date(since);
+  return 1;
+});
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    connectedAccount: { updateMany: (a: never) => updateMany(a) },
+    $executeRaw: (a: never) => executeRaw(a),
+  },
+}));
 
 import { syncPostsForAccount } from "@/lib/providers";
 import { PfmFeedRetryDeferred } from "@/lib/providers/pfm-feed-retry";
 import { SyncCancelledBeforeMetrics } from "@/lib/providers/sync-cancellation";
-import { classifySyncError } from "@/lib/sync/sync-health";
+import { classifySyncError, recordSyncFailure, recordSyncOk, toAccountSyncHealth } from "@/lib/sync/sync-health";
+import { SyncRecoveryPaused } from "@/lib/refresh/account-recovery";
 import { createManualRefreshContext, refreshManualAccount } from "@/lib/sync/manual-account-refresh";
 
 const account = (over: Partial<ConnectedAccount> = {}) =>
@@ -107,14 +125,23 @@ describe("syncPostsForAccount records each sync's outcome", () => {
     });
   });
 
-  it("two concurrent failures count 2 (atomic increment)", async () => {
+  it("two concurrent failures count 2 (one atomic statement each)", async () => {
     mocks.syncPosts.mockRejectedValue(new Error("boom"));
     await Promise.allSettled([syncPostsForAccount(account()), syncPostsForAccount(account())]);
     expect(health().syncFailCount).toBe(2);
     expect(health().syncErrorKind).toBe("provider");
-    for (const [arg] of updateMany.mock.calls) {
-      if ("syncFailCount" in arg.data) expect(arg.data.syncFailCount).toEqual({ increment: 1 });
-    }
+    expect(executeRaw).toHaveBeenCalledTimes(2);
+    const { sql } = executeRaw.mock.calls[0][0];
+    expect(sql).toMatch(/"syncFailCount" = "syncFailCount" \+ 1/);
+    expect(sql).toMatch(/"syncFailingSince" = COALESCE\("syncFailingSince", /);
+  });
+
+  it("an ok landing mid-failure never leaves failingSince on a healthy row", async () => {
+    const t1 = new Date("2026-11-05T01:00:00Z");
+    const t2 = new Date("2026-11-05T01:00:01Z");
+    await Promise.all([recordSyncFailure("ca_1", "provider", t1), recordSyncOk("ca_1", t2)]);
+    // Either order is fine; a half-failed row is not.
+    expect(health().syncFailingSince === null).toBe(health().syncFailCount === 0);
   });
 
   it("a failed health write never fails or changes the sync", async () => {
@@ -133,15 +160,32 @@ describe("syncPostsForAccount records each sync's outcome", () => {
     expect(updateMany).not.toHaveBeenCalled();
   });
 
-  it("a shutdown cancel is not a failure", async () => {
-    mocks.syncPosts.mockRejectedValue(new SyncCancelledBeforeMetrics());
-    await expect(syncPostsForAccount(account())).rejects.toBeInstanceOf(SyncCancelledBeforeMetrics);
+  it.each([
+    ["a shutdown cancel", () => new SyncCancelledBeforeMetrics()],
+    ["a recovery pause", () => new SyncRecoveryPaused()],
+    ["the row changing under a retry", () => new Error("Account changed during refresh preparation")],
+    ["the row changing under recovery", () => new Error("Account changed during recovery")],
+  ])("%s is not a failure: nothing recorded", async (_label, make) => {
+    const err = make();
+    mocks.syncPosts.mockRejectedValue(err);
+    await expect(syncPostsForAccount(account())).rejects.toBe(err);
     expect(updateMany).not.toHaveBeenCalled();
+    expect(executeRaw).not.toHaveBeenCalled();
   });
 
   it("the health write never carries a token", async () => {
     await syncPostsForAccount(account());
     expect(JSON.stringify(updateMany.mock.calls)).not.toContain("enc:token");
+  });
+});
+
+describe("toAccountSyncHealth", () => {
+  it("lastSyncedAt is the newer of syncOkAt and the newest post refresh", () => {
+    const older = new Date("2026-11-01T00:00:00Z");
+    const newer = new Date("2026-11-04T00:00:00Z");
+    expect(toAccountSyncHealth({ syncOkAt: older }, newer).lastSyncedAt).toBe(newer.toISOString());
+    expect(toAccountSyncHealth({ syncOkAt: newer }, older).lastSyncedAt).toBe(newer.toISOString());
+    expect(toAccountSyncHealth({ syncOkAt: null }, null).lastSyncedAt).toBeNull();
   });
 });
 

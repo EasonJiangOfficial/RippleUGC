@@ -10,8 +10,7 @@ import { assertRealPublishAllowed } from "@/lib/publish-kill-switch";
 import { assertApiRail, hasApiRail } from "@/lib/connected-account/rails";
 import { getProvider } from "./registry";
 import { assertProviderSupportsPlatform } from "./platform-support";
-import { SyncCancelledBeforeMetrics } from "./sync-cancellation";
-import { classifySyncError, recordSyncFailure, recordSyncOk } from "@/lib/sync/sync-health";
+import { withSyncHealth } from "@/lib/sync/sync-health";
 import {
   isProviderName,
   isRetiredProvider,
@@ -158,17 +157,10 @@ export async function syncPostsForAccount(
   // function without `manualContext` (directly, or via the PFM bridge), so it
   // is recorded by that inner call; the two early returns are not a sync.
   // Best-effort: the helpers swallow their own write errors, so the sync's
-  // result or error is returned unchanged. A shutdown cancel is not a failure.
-  let result: SyncResult;
-  try {
+  // result or error is returned unchanged. A shutdown cancel, a recovery pause
+  // or a row changed under a retry is not a failure (isNotASyncFailure).
+  return withSyncHealth(account.id, async () => {
     const provider = await getProviderForAccount(account);
-    result = await provider.syncPosts(account, options);
-  } catch (err) {
-    if (!(err instanceof SyncCancelledBeforeMetrics)) {
-      await recordSyncFailure(account.id, classifySyncError(err));
-    }
-    throw err;
-  }
-  await recordSyncOk(account.id);
-  return result;
+    return provider.syncPosts(account, options);
+  });
 }

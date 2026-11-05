@@ -27,6 +27,7 @@ import { postForMeProvider } from "@/lib/providers/post-for-me";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { claimFirstFeedDrain, releaseFirstFeedDrain } from "@/lib/sync/first-feed-drain";
 import { syncFollowerCount } from "@/lib/sync/follower-sync";
+import { withSyncHealth } from "@/lib/sync/sync-health";
 import {
   consumePfmPendingAttach,
   peekPfmPendingAttach,
@@ -490,7 +491,9 @@ async function handleAccountEvent(
       if (drain) {
         let synced = 0;
         try {
-          synced = (await postForMeProvider.syncPosts(account, {})).synced;
+          // A real feed sync outside syncPostsForAccount: record its outcome
+          // here (once), so a reconnected account stops reading as failing.
+          synced = (await withSyncHealth(account.id, () => postForMeProvider.syncPosts(account, {}))).synced;
         } finally {
           if (!hasHistory && synced === 0) await releaseFirstFeedDrain(account.id);
         }

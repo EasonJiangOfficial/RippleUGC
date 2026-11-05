@@ -218,6 +218,34 @@ describe("PFM webhook — Facebook account created", () => {
   });
 });
 
+describe("PFM webhook — sync health", () => {
+  // 2026-11-05: this feed sync calls the provider directly (not through
+  // syncPostsForAccount), so it records its own outcome, once.
+  it("a reconnect's feed sync records the account's sync outcome", async () => {
+    await POST(
+      makeRequest({
+        event_type: "social.account.created",
+        data: {
+          id: "sa_fb_123",
+          platform: "facebook",
+          username: "My Page",
+          user_id: "fbpage_999",
+          external_id: "user-1",
+          status: "connected",
+        },
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 0));
+    expect(mockSyncPosts).toHaveBeenCalledTimes(1);
+    const healthWrites = mockAccountUpdateMany.mock.calls.filter(
+      ([arg]) => (arg as { data?: { syncOkAt?: unknown } }).data?.syncOkAt instanceof Date,
+    );
+    expect(healthWrites).toEqual([
+      [expect.objectContaining({ where: { id: "acc-fb-1" }, data: expect.objectContaining({ syncFailCount: 0 }) })],
+    ]);
+  });
+});
+
 describe("PFM webhook — initial-sync throttle bypass", () => {
   const createdEvent = {
     event_type: "social.account.created",

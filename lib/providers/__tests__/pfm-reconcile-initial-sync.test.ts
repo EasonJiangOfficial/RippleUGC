@@ -139,6 +139,22 @@ beforeEach(() => {
   mockReleaseDrain.mockResolvedValue(undefined);
 });
 
+describe("reconcilePfmAccounts — sync health", () => {
+  // 2026-11-05: the reconcile's feed sync calls the provider directly (not
+  // through syncPostsForAccount), so it records its own outcome, once.
+  it("a reconnect's feed sync records the account's sync outcome", async () => {
+    mockAxiosGet.mockResolvedValue({ data: { data: [pfmYouTube] } });
+    await runReconcileAndFlushAfter();
+    expect(mockSyncPosts).toHaveBeenCalledTimes(1);
+    const healthWrites = mockUpdateMany.mock.calls.filter(
+      ([arg]) => (arg as { data?: { syncOkAt?: unknown } }).data?.syncOkAt instanceof Date,
+    );
+    expect(healthWrites).toEqual([
+      [expect.objectContaining({ where: { id: "row-YOUTUBE" }, data: expect.objectContaining({ syncFailCount: 0 }) })],
+    ]);
+  });
+});
+
 describe("reconcilePfmAccounts — zero-history initial sync", () => {
   it("syncs a zero-history account even when the throttle is exhausted", async () => {
     mockAxiosGet.mockResolvedValue({ data: { data: [pfmYouTube] } });
