@@ -895,6 +895,20 @@ describe("closure edges with an honest fake", () => {
     expect(mockPrisma.platformPost.findMany.mock.calls.some((c) => JSON.stringify(c[0].where).includes(far.id))).toBe(false);
   });
 
+  it("a second published post sharing a held post's pair is still found (Oct + Nov once)", async () => {
+    // P1 holds x's pair; P2 carries the same pair AND y's: x and y are one video, best y (Oct 20).
+    const x = hRow({ connectedAccountId: "A", platformPostId: "X", postedAt: new Date("2026-11-10T16:00:00Z"), viewCount: 10 });
+    const y = hRow({ connectedAccountId: "B", platform: "INSTAGRAM", platformPostId: "Y", postedAt: new Date("2026-10-20T16:00:00Z"), viewCount: 100 });
+    hrows = [x, y];
+    hposts = [
+      hPost({ scheduledAt: new Date("2026-11-10T16:00:00Z"), targets: [pairTarget("A", "X")] }),
+      hPost({ scheduledAt: new Date("2026-10-20T16:00:00Z"), targets: [pairTarget("A", "X"), pairTarget("B", "Y")] }),
+    ];
+    const cells = await cellsOver(["2026-10", "2026-11"], new Date("2026-11-20T16:00:00Z"));
+    expect(cells.reduce((a, d) => a + d.posted, 0)).toBe(1);
+    expect(cells.find((d) => d.date === "2026-10-20")!.posted).toBe(1);
+  });
+
   it("a post whose pair target is on a non-lens account does not join", async () => {
     const t = new Date("2026-10-10T16:00:00Z");
     hrows = [

@@ -417,21 +417,17 @@ export async function readDaysDone(
   // (a FACEBOOK row can sit on an INSTAGRAM partner account), read once and
   // only when a row has a clip key.
   let railAccounts: Map<string, string[]> | null = null;
-  // Every (account, platform id) a held post's targets carry: a row with one
-  // of these is already joined to its post, so its own post search is moot.
-  const targetPairs = new Set<string>();
   const holdPost = (p: Post) => {
     posts.set(p.id, p);
     asked.post.add(p.id);
-    for (const t of p.targets) if (t.platformPostId) targetPairs.add(`${t.connectedAccountId}|${t.platformPostId}`);
   };
   ripple.forEach(holdPost);
   const addRow = (r: Row) => {
     rows.set(r.id, r);
     asked.row.add(r.id);
-    const pair = `${r.connectedAccountId}|${r.platformPostId}`;
-    asked.pair.add(pair);
-    if (targetPairs.has(pair)) asked.postPair.add(pair);
+    // Its own (account, platform id) still goes through the row-side post
+    // search, even when a held post carries it: a second post may share it.
+    asked.pair.add(`${r.connectedAccountId}|${r.platformPostId}`);
   };
   synced.forEach(addRow);
   /** The keys in `keys` not asked before, now marked asked. */
@@ -539,7 +535,7 @@ export async function readDaysDone(
           })
         : Promise.resolve([] as Post[]),
     ]);
-    // Posts first, so a row joined to a post it just brought skips its own search.
+    // Posts first, then rows; every new row asks for its posts next round.
     for (const p of morePosts) {
       const joined =
         asked.post.has(p.id) ||
