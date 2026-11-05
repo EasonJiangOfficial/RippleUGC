@@ -1,9 +1,11 @@
 /**
  * The coach's daily video target calendar (lib/org/daily-target-calendar.ts,
  * contract C): day math in the creator's zone across DST and month
- * boundaries, deal start/end/pause, one count per video, per-deal hits,
- * future and zero-target days, the summary, and the loader's reads (the
- * published-only Ripple read, the org lens, community-owned deals counted).
+ * boundaries, deal start/end/pause, one count per video, pooled hits over
+ * every deal and every lens account (owner 2026-11-04), future and
+ * zero-target days, the summary, and the loader's reads (the published-only
+ * Ripple read, the org lens, community-owned program deals excluded, no
+ * bound account required).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -190,10 +192,10 @@ describe("what counts as posted", () => {
     ]);
   });
 
-  it("over-delivery on one deal never covers another's miss", () => {
+  it("is pooled: two videos on deal A meet a 1 + 1 target (owner 2026-11-04, supposed vs did)", () => {
     const deals = [deal(), deal({ id: "deal-b" })];
     const day = on(build({ deals, synced: [row({}), row({})] }).days, "2026-10-20");
-    expect(day).toMatchObject({ posted: 2, target: 2, status: "partial" });
+    expect(day).toMatchObject({ posted: 2, target: 2, status: "hit" });
     const both = on(build({ deals, synced: [row({}), row({ deal: "deal-b" })] }).days, "2026-10-20");
     expect(both).toMatchObject({ posted: 2, target: 2, status: "hit" });
   });
@@ -203,9 +205,16 @@ describe("what counts as posted", () => {
     expect(day).toMatchObject({ posted: 1, status: "hit", videos: [] });
   });
 
-  it("a video on an account outside the deal set never counts", () => {
-    const day = on(build({ synced: [row({ deal: "someone-elses-deal" })] }).days, "2026-10-20");
-    expect(day).toMatchObject({ posted: 0, status: "missed" });
+  it("a video on an unbound account counts (Meer: every account has campaignId NULL)", () => {
+    const unbound = row({ connectedAccount: { campaignId: null } });
+    const day = on(build({ synced: [unbound] }).days, "2026-10-20");
+    expect(day).toMatchObject({ posted: 1, target: 1, status: "hit" });
+    expect(day.videos.map((v) => v.postId)).toEqual([unbound.id]);
+  });
+
+  it("a video on an account bound to a deal outside the set still counts (the lens read decides)", () => {
+    const day = on(build({ synced: [row({ deal: "a-community-program" })] }).days, "2026-10-20");
+    expect(day).toMatchObject({ posted: 1, status: "hit" });
   });
 
   it("orders a day's videos by when they went live", () => {
@@ -250,10 +259,61 @@ describe("statuses and the summary", () => {
     expect(doneToday.summary).toEqual({ hitDays: 4, targetDays: 7 });
   });
 
-  it("a month with no deal reads 'none' everywhere and an empty summary", () => {
+  it("a month with no deal reads 'none' everywhere and an empty summary, videos still shown", () => {
     const cal = build({ deals: [] , synced: [row({})] });
-    expect(cal.days.filter((d) => d.date <= "2026-10-22").every((d) => d.status === "none" && d.posted === 0)).toBe(true);
+    expect(cal.days.filter((d) => d.date <= "2026-10-22").every((d) => d.status === "none")).toBe(true);
+    expect(on(cal.days, "2026-10-20").posted).toBe(1);
     expect(cal.summary).toEqual({ hitDays: 0, targetDays: 0 });
+  });
+
+  it("pooled hit, partial and missed over two deals (target 4 + 5 = 9)", () => {
+    const deals = [deal({ dailyVideos: 4 }), deal({ id: "deal-b", dailyVideos: 5 })];
+    const at = (d: string, h: number) => new Date(`${d}T${String(h).padStart(2, "0")}:00:00Z`);
+    const nine = Array.from({ length: 9 }, (_, i) => row({ postedAt: at("2026-10-05", 12 + i) }));
+    const three = Array.from({ length: 3 }, (_, i) => row({ postedAt: at("2026-10-06", 12 + i) }));
+    const cal = build({ deals, synced: [...nine, ...three] });
+    expect(on(cal.days, "2026-10-05")).toMatchObject({ target: 9, posted: 9, status: "hit" });
+    expect(on(cal.days, "2026-10-06")).toMatchObject({ target: 9, posted: 3, status: "partial" });
+    expect(on(cal.days, "2026-10-07")).toMatchObject({ target: 9, posted: 0, status: "missed" });
+  });
+});
+
+describe("every deal counts toward the target (owner 2026-11-04)", () => {
+  const TOR = "America/Toronto";
+  const NOV4 = new Date("2026-11-04T17:00:00Z");
+
+  it("Nolan: OPEN ART 4 (bound) + Teamily 5 (no account) = 9 every day", () => {
+    // The builder never sees accounts: a deal with no bound account adds the same.
+    const deals = [deal({ id: "open-art", dailyVideos: 4 }), deal({ id: "teamily", dailyVideos: 5 })];
+    const cal = build({ month: "2026-11", tz: TOR, now: NOV4, deals });
+    expect(on(cal.days, "2026-11-02").target).toBe(9);
+    expect(on(cal.days, "2026-11-03")).toMatchObject({ target: 9, status: "missed" });
+  });
+
+  it("keeps the 25-hour DST day whole in Toronto (falls back 2026-11-01), pooled", () => {
+    const w = zonedDayWindow("2026-11-01", TOR);
+    expect(w.end.getTime() - w.start.getTime()).toBe(25 * 3_600_000);
+    const deals = [deal({ id: "open-art", dailyVideos: 1 }), deal({ id: "teamily", dailyVideos: 1 })];
+    const early = row({ deal: "open-art", postedAt: new Date("2026-11-01T04:30:00Z") }); // 00:30 EDT
+    const late = row({ connectedAccount: { campaignId: null }, postedAt: new Date("2026-11-02T04:30:00Z") }); // 23:30 EST
+    const next = row({ postedAt: new Date("2026-11-02T05:30:00Z") }); // 00:30 EST Nov 2
+    const cal = build({ month: "2026-11", tz: TOR, now: NOV4, deals, synced: [early, late, next] });
+    expect(on(cal.days, "2026-11-01")).toMatchObject({ target: 2, posted: 2, status: "hit" });
+    expect(on(cal.days, "2026-11-02")).toMatchObject({ target: 2, posted: 1, status: "partial" });
+  });
+
+  it("archived, created-after and paused deals drop out on the right days", () => {
+    const deals = [
+      deal({ id: "base", dailyVideos: 1 }),
+      deal({ id: "archived", dailyVideos: 2, archivedAt: new Date("2026-10-10T15:00:00Z") }),
+      deal({ id: "late", dailyVideos: 4, createdAt: new Date("2026-10-15T15:00:00Z") }),
+      deal({ id: "paused", dailyVideos: 0 }),
+    ];
+    const cal = build({ deals });
+    expect(on(cal.days, "2026-10-09").target).toBe(3); // base + archived
+    expect(on(cal.days, "2026-10-10").target).toBe(1); // archived that day
+    expect(on(cal.days, "2026-10-15").target).toBe(1); // late created that day
+    expect(on(cal.days, "2026-10-16").target).toBe(5); // base + late
   });
 });
 
@@ -309,52 +369,58 @@ describe("loadDailyTargetCalendar — the reads", () => {
     expect(cal.month).toBe("2026-10");
   });
 
-  it("deals come from the org's display lens; a community-owned program deal IS counted", async () => {
+  it("community: the deal read needs no bound account and drops community-owned program deals", async () => {
     mockPrisma.campaign.findMany.mockResolvedValue([
-      // The community's own program deal (Campaign.brandId = the community):
-      // the reminders skip it (daily-target-reminders.ts:98); this page counts it.
-      { id: "deal-ugm", userId: "creator-1", brandId: "org-c", dailyVideos: 2, createdAt: JOINED, archivedAt: null },
+      { id: "open-art", userId: "creator-1", brandId: "brand-oa", dailyVideos: 4, createdAt: JOINED, archivedAt: null },
+      { id: "teamily", userId: "creator-1", brandId: null, dailyVideos: 5, createdAt: JOINED, archivedAt: null },
     ]);
-    mockPrisma.platformPost.findMany.mockResolvedValue([row({ deal: "deal-ugm" })]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([row({ deal: "open-art" })]);
     const cal = await loadDailyTargetCalendar(COMMUNITY, "creator-1", "2026-10", NOW);
     const dealWhere = mockPrisma.campaign.findMany.mock.calls[0][0].where;
     expect(dealWhere).toEqual({
       userId: "creator-1",
       isMaster: false,
-      connectedAccounts: { some: { userId: "creator-1", disconnectedAt: null } },
+      // The community's own program row (brandId = the community) is not a deal.
+      OR: [{ brandId: null }, { brand: { orgType: { not: "COMMUNITY" } } }],
     });
-    expect(JSON.stringify(dealWhere)).not.toMatch(/orgType/);
-    // One home for THE DEAL SET: the coach's deal edit narrows this predicate
-    // (lib/org/member-deal-edit.ts), so the calendar must read through it.
+    expect(JSON.stringify(dealWhere)).not.toContain("connectedAccounts");
     expect(dealWhere).toEqual(orgDealSetWhere(COMMUNITY, "creator-1"));
-    expect(on(cal.days, "2026-10-20")).toMatchObject({ target: 2, posted: 1, status: "partial" });
-    expect(mockPrisma.platformPost.findMany.mock.calls[0][0].where.connectedAccount).toEqual({
-      userId: "creator-1",
-      disconnectedAt: null,
-      campaignId: { in: ["deal-ugm"] },
-    });
+    expect(on(cal.days, "2026-10-20")).toMatchObject({ target: 9, posted: 1, status: "partial" });
+    // The post read is every lens account, never `campaignId in ids`.
+    const accountWhere = mockPrisma.platformPost.findMany.mock.calls[0][0].where.connectedAccount;
+    expect(accountWhere).toEqual({ userId: "creator-1", disconnectedAt: null });
+    expect(JSON.stringify(accountWhere)).not.toContain("campaignId");
+    // Ripple posts not synced yet: still the deal set's own.
+    expect(mockPrisma.scheduledPost.findMany.mock.calls[0][0].where.campaignId).toEqual({ in: ["open-art", "teamily"] });
   });
 
-  it("the brand lens pins deals and posts to this brand's and the creator's personal deals", async () => {
+  it("the brand lens pins deals to this brand's and the creator's personal deals, posts to the lens", async () => {
     await loadDailyTargetCalendar(BRAND, "creator-1", "2026-10", NOW);
     const lens = {
       userId: "creator-1",
       disconnectedAt: null,
       OR: [{ campaign: { brandId: "org-b" } }, { campaignId: null }, { campaign: { brandId: null } }],
     };
-    expect(mockPrisma.campaign.findMany.mock.calls[0][0].where.connectedAccounts).toEqual({ some: lens });
-    expect(mockPrisma.platformPost.findMany.mock.calls[0][0].where.connectedAccount).toEqual({
-      ...lens,
-      campaignId: { in: ["deal-a"] },
-    });
+    const dealWhere = mockPrisma.campaign.findMany.mock.calls[0][0].where;
+    expect(dealWhere).toEqual({ userId: "creator-1", isMaster: false, OR: [{ brandId: null }, { brandId: "org-b" }] });
+    expect(JSON.stringify(dealWhere)).not.toContain("connectedAccounts");
+    expect(mockPrisma.platformPost.findMany.mock.calls[0][0].where.connectedAccount).toEqual(lens);
   });
 
-  it("drops the org-root deal row and skips the post reads when no deal is left", async () => {
+  it("Meer: no deal and every account unbound still reads and counts his posts", async () => {
+    mockPrisma.campaign.findMany.mockResolvedValue([]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([row({ connectedAccount: { campaignId: null } })]);
+    const cal = await loadDailyTargetCalendar(COMMUNITY, "creator-1", "2026-10", NOW);
+    expect(on(cal.days, "2026-10-20")).toMatchObject({ target: 0, posted: 1, status: "none" });
+    expect(mockPrisma.scheduledPost.findMany).not.toHaveBeenCalled();
+  });
+
+  it("drops the org-root deal row; with no deal left only the Ripple read is skipped", async () => {
     mockPrisma.campaign.findMany.mockResolvedValue([
       { id: "root", userId: "org-b", brandId: "org-b", dailyVideos: 3, createdAt: JOINED, archivedAt: null },
     ]);
     const cal = await loadDailyTargetCalendar(BRAND, "creator-1", "2026-10", NOW);
-    expect(mockPrisma.platformPost.findMany).not.toHaveBeenCalled();
+    expect(mockPrisma.platformPost.findMany).toHaveBeenCalledTimes(1);
     expect(mockPrisma.scheduledPost.findMany).not.toHaveBeenCalled();
     expect(cal.days.every((d) => d.target === 0)).toBe(true);
   });
@@ -386,15 +452,11 @@ describe("loadPostedInLastDays — the identity block's 7-day count is the cells
     mockPrisma.campaign.findMany.mockResolvedValue([
       { id: "deal-a", userId: "creator-1", brandId: null, dailyVideos: 1, createdAt: JOINED, archivedAt: null },
     ]);
-    // The DB's window and deal filters, applied for real.
+    // The DB's window filter, applied for real. Every row is a lens account
+    // (the fixture models one creator's live accounts), bound or not.
     mockPrisma.platformPost.findMany.mockImplementation(
-      async (args: { where: { postedAt: { gte: Date; lt: Date }; connectedAccount: { campaignId: { in: string[] } } } }) =>
-        rows.filter(
-          (r) =>
-            r.postedAt >= args.where.postedAt.gte &&
-            r.postedAt < args.where.postedAt.lt &&
-            args.where.connectedAccount.campaignId.in.includes(r.connectedAccount.campaignId ?? ""),
-        ),
+      async (args: { where: { postedAt: { gte: Date; lt: Date } } }) =>
+        rows.filter((r) => r.postedAt >= args.where.postedAt.gte && r.postedAt < args.where.postedAt.lt),
     );
     mockPrisma.scheduledPost.findMany.mockResolvedValue([]);
     const link = "https://www.instagram.com/reel/RAIL1/";
@@ -411,8 +473,8 @@ describe("loadPostedInLastDays — the identity block's 7-day count is the cells
       row({ postedAt: new Date("2026-11-01T07:30:00Z") }),
       // Nov 2.
       row({ postedAt: new Date("2026-11-02T20:00:00Z") }),
-      // Nov 3, on a deal outside this creator's set: never counted.
-      row({ deal: "deal-z", postedAt: new Date("2026-11-03T16:00:00Z") }),
+      // Nov 3, on an UNBOUND lens account: counted (owner 2026-11-04).
+      row({ connectedAccount: { campaignId: null }, postedAt: new Date("2026-11-03T16:00:00Z") }),
       // A video whose most-viewed copy went up Oct 27: the October read dates
       // it Oct 27, so it is outside the 7 days even though a copy is inside.
       row({ postedAt: new Date("2026-10-27T18:00:00Z"), viewCount: 1000, unifiedVideoLink: { unifiedVideoId: "uv-2" } }),
@@ -429,8 +491,9 @@ describe("loadPostedInLastDays — the identity block's 7-day count is the cells
     const cells = [...oct.days, ...nov.days].filter((d) => week.includes(d.date));
     expect(cells).toHaveLength(7);
     const sum = cells.reduce((s, d) => s + d.posted, 0);
-    // Oct 29 (one cross-post), Oct 31 (one reel, two rails), Nov 1, Nov 2.
-    expect(sum).toBe(4);
+    // Oct 29 (one cross-post), Oct 31 (one reel, two rails), Nov 1, Nov 2,
+    // Nov 3 (the unbound account).
+    expect(sum).toBe(5);
     expect(n).toBe(sum);
   });
 
@@ -443,20 +506,22 @@ describe("loadPostedInLastDays — the identity block's 7-day count is the cells
     ]);
   });
 
-  it("is 0 with no deal in the lens, without reading posts", async () => {
+  it("counts every lens account with no deal at all (Meer), the cells' way", async () => {
     mockPrisma.campaign.findMany.mockResolvedValue([]);
-    expect(await loadPostedInLastDays(COMMUNITY, "creator-1", NOV3)).toBe(0);
-    expect(mockPrisma.platformPost.findMany).not.toHaveBeenCalled();
+    expect(await loadPostedInLastDays(COMMUNITY, "creator-1", NOV3)).toBe(5);
+    for (const c of mockPrisma.platformPost.findMany.mock.calls) {
+      expect(c[0].where.connectedAccount).toEqual({ userId: "creator-1", disconnectedAt: null });
+    }
   });
 
   it("postedInLastDays sums postedByDay over the given days only", () => {
-    const videos = listDoneVideos(rows.filter((r) => r.connectedAccount.campaignId === "deal-a"), [], NOV3);
-    const byDay = postedByDay(videos, [{ id: "deal-a" }], "America/Los_Angeles");
+    const videos = listDoneVideos(rows, [], NOV3);
+    const byDay = postedByDay(videos, "America/Los_Angeles");
     // uv-1 only: uv-2 is dated by its most-viewed copy, on Oct 27.
     expect(byDay.get("2026-10-29")).toHaveLength(1);
     expect(byDay.get("2026-10-27")).toHaveLength(2); // uv-2 + the 22:00 local post
-    expect(postedInLastDays([{ days: ["2026-10-31", "2026-11-02"], videos }], [{ id: "deal-a" }], "America/Los_Angeles")).toBe(2);
-    // A deal outside the set contributes nothing.
-    expect(postedInLastDays([{ days: ["2026-10-31"], videos }], [{ id: "deal-q" }], "America/Los_Angeles")).toBe(0);
+    expect(postedInLastDays([{ days: ["2026-10-31", "2026-11-02"], videos }], "America/Los_Angeles")).toBe(2);
+    // The unbound account's video counts.
+    expect(postedInLastDays([{ days: ["2026-11-03"], videos }], "America/Los_Angeles")).toBe(1);
   });
 });

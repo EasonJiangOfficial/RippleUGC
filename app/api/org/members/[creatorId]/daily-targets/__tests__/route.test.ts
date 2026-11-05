@@ -158,8 +158,11 @@ describe("GET · allowed", () => {
     expect(Object.keys(body).sort()).toEqual(["days", "month", "summary", "timeZone", "today"]);
     expect(body).toMatchObject({ month: "2026-10", timeZone: "America/New_York" });
     expect(body.days).toHaveLength(31);
-    expect(mockPrisma.campaign.findMany.mock.calls[0][0].where.connectedAccounts).toEqual({
-      some: { userId: "creator-1", disconnectedAt: null },
+    // Since 2026-11-04 the deal read needs no bound account; the lens scopes the posts.
+    expect(mockPrisma.campaign.findMany.mock.calls[0][0].where.connectedAccounts).toBeUndefined();
+    expect(mockPrisma.platformPost.findMany.mock.calls[0][0].where.connectedAccount).toEqual({
+      userId: "creator-1",
+      disconnectedAt: null,
     });
     expect(JSON.stringify(body)).not.toMatch(/email/i);
   });
@@ -175,12 +178,11 @@ describe("GET · allowed", () => {
     signIn("org-b", "BRAND");
     const res = await GET(...req("creator-1", "?orgKind=brand&month=2026-10"));
     expect(res.status).toBe(200);
-    expect(mockPrisma.campaign.findMany.mock.calls[0][0].where.connectedAccounts).toEqual({
-      some: {
-        userId: "creator-1",
-        disconnectedAt: null,
-        OR: [{ campaign: { brandId: "org-b" } }, { campaignId: null }, { campaign: { brandId: null } }],
-      },
+    expect(mockPrisma.campaign.findMany.mock.calls[0][0].where.OR).toEqual([{ brandId: null }, { brandId: "org-b" }]);
+    expect(mockPrisma.platformPost.findMany.mock.calls[0][0].where.connectedAccount).toEqual({
+      userId: "creator-1",
+      disconnectedAt: null,
+      OR: [{ campaign: { brandId: "org-b" } }, { campaignId: null }, { campaign: { brandId: null } }],
     });
   });
 });

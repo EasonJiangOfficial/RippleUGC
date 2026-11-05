@@ -7,44 +7,47 @@
  * and whether they hit their video targets on those days ... out of how many
  * videos they were supposed to post that day, how many they actually did".
  *
- * NOTHING HERE IS A NEW RULE. Each piece is read from where it already lives:
- *  - Done: `listDoneVideos` (lib/targets/daily-target.ts), the list
- *    `tallyDone` counts. Synced VIDEO/REELS/REEL rows, one per UnifiedVideo
- *    group, cross-rail copies dropped, dated and owned by the group's
- *    most-viewed row; plus published Ripple posts that have not synced yet.
- *    ONE difference, on purpose: only PUBLISHED / PARTIALLY_PUBLISHED Ripple
- *    posts are read. The reminders count "scheduled for today" because they
- *    are a nudge; this page shows what went live, so a scheduled-but-
- *    unpublished post never counts on any day.
- *  - Deal active on a day: the earnings calendar's `isDealActiveOnDay`
+ * Owner, 2026-11-04: "the vid target calendar is broken its not counting
+ * target vids for all campaigns it needs to do that". So the target and the
+ * posted count are both taken over ALL the creator's deals and accounts, and
+ * the day is judged pooled: supposed-to vs did.
+ *
+ * TARGET for a local day: the sum of `dailyVideos` over every deal of the
+ * creator active that day, WHETHER OR NOT an account is bound to it.
+ *  - THE DEAL SET (`orgDealSetWhere`): the creator's own deal rows, not a
+ *    master, not the org-root row ({@link isOrgRootBrandCampaign}), and not a
+ *    deal owned by a COMMUNITY org (a community's own program row; owner
+ *    2026-08-20: "the community a creator is in is not a deal they are in";
+ *    its 1/day is only the schema default). Brand lens: this brand's deals
+ *    plus the creator's personal ones; another brand's deal can never match.
+ *  - Active on a day: the earnings calendar's `isDealActiveOnDay`
  *    (lib/finances/earnings-calendar.ts) in the creator's zone, the way the
  *    reminders apply it (`createdAt < start`): `dailyVideos > 0` (0 = paused),
- *    the creator's deal row existed before the day began, and it was not
- *    archived before the day ended. `dailyVideos` and `archivedAt` are current
- *    values; the schema keeps no history of either.
- *  - Per deal, never offset: a day is "hit" only when EVERY active deal met
- *    its own target (tallyDone's and computeMissedEarnings' rule). `posted`
- *    still counts every distinct video that day, so a creator who posts two
- *    videos to deal A and none to deal B reads "2/2" with status "partial".
- *  - Days: the creator's zone, `resolveTimeZone(User.timezone, newest Drive
- *    folder zone)`, exactly as the reminders resolve it. DST days are 23h/25h.
+ *    the row existed before the day began, and it was not archived before the
+ *    day ended. `dailyVideos` and `archivedAt` are current values; the schema
+ *    keeps no history of either.
  *
- * THE DEAL SET: the creator's own deal rows (not a master, not the org-root
- * row) with a live account inside the org's DISPLAY lens
- * (`orgVisibleAccountWhere`), i.e. the deals the per-creator routes serve as
- * `campaignOptions`. Brand: this brand's deals plus the creator's personal
- * ones; another brand's deal can never match. Community: every deal.
+ * POSTED for a local day: every distinct video that went live that day on ANY
+ * of the creator's live accounts inside the org's DISPLAY lens
+ * (`orgVisibleAccountWhere`), bound to a deal or not. `listDoneVideos`
+ * (lib/targets/daily-target.ts) does the counting: synced VIDEO/REELS/REEL
+ * rows, one per UnifiedVideo group, cross-rail copies once, dated by the
+ * group's most-viewed row; plus published Ripple posts on the deal set that
+ * have not synced yet. Only PUBLISHED / PARTIALLY_PUBLISHED Ripple posts are
+ * read: this page shows what went live, so a scheduled-but-unpublished post
+ * never counts on any day.
  *
- * COMMUNITY-OWNED DEALS. lib/targets/daily-target-reminders.ts:98 (and the
- * Discord digest, and the planner's daily rows in lib/posts/ensure-daily-rows.ts)
- * skip a deal whose owning org is a COMMUNITY: those flows nudge the creator to
- * POST, and a community deal was ruled "metrics-only" for posting (2026-06-19).
- * This page is not a nudge; it reads what the deal row says. A community can
- * set `dailyVideos` on its own program deal (PATCH /api/brand/campaign takes
- * it and copies it to every creator's deal row), so a community creator's
- * program deal target IS counted here whenever its row carries one and has a
- * live account. On the brand twin that deal is outside the lens and never
- * counts.
+ * STATUS is pooled: "hit" when target > 0 and posted >= target, "partial"
+ * when 0 < posted < target, "missed" when posted is 0 on a past day with a
+ * target. Days after today are "future", days with no target are "none".
+ * The summary counts the same statuses.
+ *
+ * DAYS: the creator's zone, `resolveTimeZone(User.timezone, newest Drive
+ * folder zone)`, exactly as the reminders resolve it. DST days are 23h/25h.
+ *
+ * NOT THE REMINDERS. lib/targets/daily-target-reminders.ts, the Discord
+ * digest and the planner's daily rows keep their own per-deal rules; this
+ * page is a report, not a nudge.
  *
  * ONE POSTED COUNTER. The identity block's "n videos in 7d" is
  * `loadPostedInLastDays`: the cells' `posted` over the last 7 local days, from
@@ -60,6 +63,7 @@ import { prisma } from "@/lib/prisma";
 import type { OrgKind } from "@/lib/brand-auth";
 import { orgVisibleAccountWhere } from "@/lib/brand/member-visibility";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
+import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 import {
   PUBLISHED_POST_STATUSES,
@@ -87,7 +91,7 @@ export interface TargetDayVideo {
 export interface TargetDay {
   date: string;
   target: number;
-  /** Distinct videos that went live this local day on the deals' accounts. */
+  /** Distinct videos that went live this local day on any of the creator's accounts in the lens. */
   posted: number;
   status: TargetDayStatus;
   platforms: string[];
@@ -137,19 +141,17 @@ export function monthDays(month: string): string[] {
 type CalendarRow = SyncedVideoRow & { mediaUrl: string | null };
 
 /**
- * Pure: the done list bucketed by the creator's local day, deal set applied.
- * THE posted counter: a day cell's `posted` and the identity block's "n videos
- * in 7d" ({@link postedInLastDays}) both read it, so they can never disagree.
+ * Pure: the done list bucketed by the creator's local day. Every video counts,
+ * on a bound account or not. THE posted counter: a day cell's `posted` and the
+ * identity block's "n videos in 7d" ({@link postedInLastDays}) both read it,
+ * so they can never disagree.
  */
 export function postedByDay<S extends SyncedVideoRow>(
   videos: readonly DoneVideo<S>[],
-  deals: readonly { id: string }[],
   timeZone: string,
 ): Map<string, DoneVideo<S>[]> {
-  const dealIds = new Set(deals.map((d) => d.id));
   const byDay = new Map<string, DoneVideo<S>[]>();
   for (const v of videos) {
-    if (!v.dealId || !dealIds.has(v.dealId)) continue;
     const day = zonedClock(v.at, timeZone).day;
     byDay.set(day, [...(byDay.get(day) ?? []), v]);
   }
@@ -174,7 +176,7 @@ export function buildDailyTargetCalendar(args: {
 }): DailyTargetCalendarPayload {
   const { month, timeZone, deals } = args;
   const today = zonedClock(args.now, timeZone).day;
-  const byDay = postedByDay(args.videos, deals, timeZone);
+  const byDay = postedByDay(args.videos, timeZone);
 
   const days = monthDays(month).map((date): TargetDay => {
     const done = (byDay.get(date) ?? []).sort(
@@ -182,18 +184,16 @@ export function buildDailyTargetCalendar(args: {
     );
     const active = deals.filter((d) => dealActiveOn(d, zonedDayWindow(date, timeZone)));
     const target = active.reduce((s, d) => s + d.dailyVideos, 0);
-    const perDeal = new Map<string, number>();
-    for (const v of done) perDeal.set(v.dealId!, (perDeal.get(v.dealId!) ?? 0) + 1);
-    // Per deal: over-delivery on one deal never covers another's miss.
-    const credited = active.reduce((s, d) => s + Math.min(perDeal.get(d.id) ?? 0, d.dailyVideos), 0);
+    // Pooled (owner 2026-11-04): supposed-to vs did, across every deal.
+    const posted = done.length;
     const status: TargetDayStatus =
       date > today
         ? "future"
         : target === 0
           ? "none"
-          : credited >= target
+          : posted >= target
             ? "hit"
-            : credited > 0
+            : posted > 0
               ? "partial"
               : "missed";
     const videos = done.flatMap((v): TargetDayVideo[] =>
@@ -210,7 +210,7 @@ export function buildDailyTargetCalendar(args: {
     return {
       date,
       target,
-      posted: done.length,
+      posted,
       status,
       platforms: [...new Set(videos.flatMap((v) => v.platforms))].sort(),
       videos,
@@ -240,17 +240,23 @@ interface CalendarScope {
 
 /**
  * THE DEAL SET's row predicate (module doc): the creator's own deal rows, not
- * a master, with a live account inside the org's display lens. The org-root
- * row is dropped after the read ({@link isOrgRootBrandCampaign}). Exported so
- * the coach's deal edit (lib/org/member-deal-edit.ts) narrows THIS set and
- * never re-derives it.
+ * a master, no account required. Community lens: every deal not owned by a
+ * COMMUNITY org. Brand lens: this brand's deals plus the creator's personal
+ * ones. The org-root row is dropped after the read
+ * ({@link isOrgRootBrandCampaign}).
  */
 export function orgDealSetWhere(
   gate: { orgId: string; orgKind: OrgKind },
   creatorId: string,
 ): Prisma.CampaignWhereInput {
-  const lens = orgVisibleAccountWhere(creatorId, { id: gate.orgId, orgType: gate.orgKind });
-  return { userId: creatorId, isMaster: false, connectedAccounts: { some: lens } };
+  return {
+    userId: creatorId,
+    isMaster: false,
+    OR:
+      gate.orgKind === "BRAND"
+        ? [{ brandId: null }, { brandId: gate.orgId }]
+        : [{ brandId: null }, { brand: { orgType: { not: COMMUNITY_ORG_TYPE } } }],
+  };
 }
 
 /** The creator's zone and THE DEAL SET (module doc), read once per answer. */
@@ -298,30 +304,32 @@ async function readMonthDone(
   const from = zonedDayWindow(days[0], timeZone).start;
   const to = zonedDayWindow(days[days.length - 1], timeZone).end;
   const ids = deals.map((d) => d.id);
-  if (ids.length === 0) return [];
 
   const [synced, ripple] = await Promise.all([
     prisma.platformPost.findMany({
       where: {
         mediaType: { in: VIDEO_MEDIA_TYPES },
         postedAt: { gte: from, lt: to },
-        connectedAccount: { ...lens, campaignId: { in: ids } } satisfies Prisma.ConnectedAccountWhereInput,
+        // Every lens account, bound to a deal or not (owner 2026-11-04).
+        connectedAccount: lens,
       },
       select: { ...SYNCED_SELECT, mediaUrl: true },
     }),
-    prisma.scheduledPost.findMany({
-      where: {
-        campaignId: { in: ids },
-        videoId: { not: null },
-        status: { in: PUBLISHED_POST_STATUSES },
-        targets: { some: {} },
-        OR: [
-          { scheduledAt: { gte: from, lt: to } },
-          { targets: { some: { publishedAt: { gte: from, lt: to } } } },
-        ],
-      },
-      select: RIPPLE_SELECT,
-    }),
+    ids.length === 0
+      ? []
+      : prisma.scheduledPost.findMany({
+          where: {
+            campaignId: { in: ids },
+            videoId: { not: null },
+            status: { in: PUBLISHED_POST_STATUSES },
+            targets: { some: {} },
+            OR: [
+              { scheduledAt: { gte: from, lt: to } },
+              { targets: { some: { publishedAt: { gte: from, lt: to } } } },
+            ],
+          },
+          select: RIPPLE_SELECT,
+        }),
   ]);
   return listDoneVideos(synced, ripple, now);
 }
@@ -355,12 +363,11 @@ export async function loadDailyTargetCalendar(
  */
 export function postedInLastDays<S extends SyncedVideoRow>(
   months: readonly { days: readonly string[]; videos: readonly DoneVideo<S>[] }[],
-  deals: readonly { id: string }[],
   timeZone: string,
 ): number {
   let n = 0;
   for (const { days, videos } of months) {
-    const byDay = postedByDay(videos, deals, timeZone);
+    const byDay = postedByDay(videos, timeZone);
     for (const day of days) n += byDay.get(day)?.length ?? 0;
   }
   return n;
@@ -371,7 +378,7 @@ export function postedInLastDays<S extends SyncedVideoRow>(
  * calendar's `posted` over the creator's last `count` local days, today
  * included, from the SAME reads the calendar builds those cells from (one per
  * month the days touch). So it always equals the sum of those cells: same
- * deal set, same de-dupe (one per UnifiedVideo, cross-rail copies once), same
+ * lens accounts, same de-dupe (one per UnifiedVideo, cross-rail copies once), same
  * dating, same zone, published Ripple posts not synced yet included.
  */
 export async function loadPostedInLastDays(
@@ -390,5 +397,5 @@ export async function loadPostedInLastDays(
       videos: await readMonthDone(scope, month, now),
     })),
   );
-  return postedInLastDays(months, scope.deals, scope.timeZone);
+  return postedInLastDays(months, scope.timeZone);
 }
