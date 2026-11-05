@@ -434,7 +434,7 @@ describe("CommunityCreatorDetailPage — composition", () => {
     );
     renderPage();
     const line = await screen.findByTestId("identity-freshness");
-    expect(line).toHaveTextContent(/^Data as of 3h ago · next sync \d{1,2}:\d{2} [AP]M$/);
+    expect(line).toHaveTextContent(/^Data as of 3h ago · next sync (tomorrow )?\d{1,2}:\d{2} [AP]M$/);
     expect(screen.getAllByText(/Data as of/)).toHaveLength(1);
   });
 

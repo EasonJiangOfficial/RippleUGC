@@ -160,16 +160,30 @@ export const PROGRAM_DEAL_NAME = "your community's program";
 
 export const TWIN_TITLE = "The student connected this account twice. It is shown once.";
 
-/** One platform account: its rows (`members`), shown as `primary`, the one synced last. */
+/** One platform account: its rows (`members`), shown as `primary` (see {@link twinEntries}). */
 export interface AccountEntry<T> {
   primary: T;
   members: T[];
 }
 
+type TwinRow = AccountSyncFacts & { platform: string; username: string; id?: string };
+
 const syncedMs = (a: AccountSyncFacts) => (a.sync?.lastSyncedAt ? Date.parse(a.sync.lastSyncedAt) : -Infinity);
+const tieKey = (a: TwinRow) => a.id ?? `${a.platform}:${a.username}`;
+
+/**
+ * The row a twin group is shown as: a healthy one over a failing one (a dead
+ * twin's failure stays hidden while the account still syncs), then the one
+ * synced last, then the lowest id, so payload order never decides it.
+ */
+function shownFirst(a: TwinRow, b: TwinRow): boolean {
+  if (isFailing(a) !== isFailing(b)) return !isFailing(a);
+  if (syncedMs(a) !== syncedMs(b)) return syncedMs(a) > syncedMs(b);
+  return tieKey(a) < tieKey(b);
+}
 
 /** Rows sharing a twinGroup fold into one entry, at the first one's place. A row with none is its own. */
-export function twinEntries<T extends AccountSyncFacts>(rows: readonly T[]): AccountEntry<T>[] {
+export function twinEntries<T extends TwinRow>(rows: readonly T[]): AccountEntry<T>[] {
   const out: AccountEntry<T>[] = [];
   const byGroup = new Map<string, AccountEntry<T>>();
   for (const r of rows) {
@@ -181,9 +195,22 @@ export function twinEntries<T extends AccountSyncFacts>(rows: readonly T[]): Acc
       continue;
     }
     group.members.push(r);
-    if (syncedMs(r) > syncedMs(group.primary)) group.primary = r;
+    if (shownFirst(r, group.primary)) group.primary = r;
   }
   return out;
+}
+
+/**
+ * How many rows one entry stands for. The server folds a same-handle pair into
+ * one chip, so a lone entry with a twinGroup is still connected twice.
+ */
+export const connectionsOf = (e: AccountEntry<TwinRow>) =>
+  e.members.length > 1 ? e.members.length : e.primary.twinGroup ? 2 : 1;
+
+/** Every row id of the picked entries (keyed by their shown row): a twin pair binds as one account. */
+export function withTwins(ids: readonly string[], rows: readonly StudentAccount[]): string[] {
+  const picked = new Set(ids);
+  return twinEntries(rows).flatMap((e) => (picked.has(e.primary.id) ? e.members.map((m) => m.id) : []));
 }
 
 /** Where an account stands against one UGC deal it could be linked to. */
@@ -229,6 +256,29 @@ export const notOnDealNote = (state: { wasOn?: string }) =>
 
 const lockedNote = (dealName: string | null) => (dealName ? `On ${dealName}. Only the student can move it.` : LOCKED_REASON);
 
+/** Linkable first, then the ones that move here, then the ones that can't. */
+export const STATE_ORDER = { free: 0, moves: 1, "tracking-blocked": 2, locked: 3 } as const;
+
+/**
+ * A twin group's state, from EVERY row: Link moves them all, so one row that
+ * can't go blocks it (locked > tracking-blocked), and one on another deal
+ * moves from it. An entry on no deal says so; a row left on an archived deal
+ * says which.
+ */
+export function entryState(
+  entry: AccountEntry<StudentAccount>,
+  sponsored: boolean,
+  movable: ReadonlySet<string>,
+  dealNames: ReadonlyMap<string, string> = new Map(),
+  archived: ReadonlySet<string> = new Set(),
+): AccountState {
+  return entry.members
+    .map((m) => accountState(m, sponsored, movable, dealNames, archived))
+    .reduce((a, b) =>
+      STATE_ORDER[b.kind] > STATE_ORDER[a.kind] || (a.kind === "free" && b.kind === "free" && b.wasOn && !a.wasOn) ? b : a,
+    );
+}
+
 export interface DealAccountsProps {
   creatorId: string;
   deal: { id: string; name: string; brandSponsored: boolean };
@@ -253,10 +303,10 @@ export const PARTNER_NOTE = "Boosted · no longer synced";
 /**
  * The "Accounts" and "Link an account" cards. The ref is the Link card, for "link an account" flows that open on it.
  *
- * Twins (one twinGroup) are ONE entry, shown as the row synced last. It is on
- * this deal when any of its rows is; Remove takes every row off this deal, and
- * Link moves the shown row only (two rows reading one feed on one deal would
- * read each post twice).
+ * Twins (one twinGroup) are ONE entry (twinEntries picks the row shown). It is
+ * on this deal when any of its rows is; its state elsewhere comes from every
+ * row (entryState). Remove takes every row off this deal, Link moves every row
+ * onto it, Delete removes every tracking-only row (never a login).
  */
 export const DealAccounts = forwardRef<HTMLDivElement, DealAccountsProps>(function DealAccounts(
   { creatorId, deal, accounts, movableDealIds, archivedDealIds, dealNames, partnerAccounts = NO_PARTNERS, onChanged },
@@ -286,20 +336,20 @@ export const DealAccounts = forwardRef<HTMLDivElement, DealAccountsProps>(functi
   const entries = twinEntries(rows);
   const isOn = (e: AccountEntry<StudentAccount>) => e.members.some((m) => m.campaignId === deal.id);
   const onDeal = entries.filter(isOn);
-  // Linkable first, then the ones that move here, then the ones that can't.
-  const order = { free: 0, moves: 1, "tracking-blocked": 2, locked: 3 } as const;
   const others = entries
     .filter((e) => !isOn(e))
     .map((e) => ({
       entry: e,
       row: e.primary,
-      state: accountState(e.primary, deal.brandSponsored, movableDealIds, dealNames, archivedDealIds),
+      state: entryState(e, deal.brandSponsored, movableDealIds, dealNames, archivedDealIds),
     }))
-    .sort((a, b) => order[a.state.kind] - order[b.state.kind]);
+    .sort((a, b) => STATE_ORDER[a.state.kind] - STATE_ORDER[b.state.kind]);
 
+  // Every row of the entry that is not where it is going: Remove takes each
+  // one off this deal, Link brings each one here (one account on one deal).
   const move = async (entry: AccountEntry<StudentAccount>, campaignId: string | null) => {
     const row = entry.primary;
-    const targets = campaignId === null ? entry.members.filter((m) => m.campaignId === deal.id) : [row];
+    const targets = entry.members.filter((m) => (campaignId === null ? m.campaignId === deal.id : m.campaignId !== campaignId));
     const ids = new Set(targets.map((t) => t.id));
     setBusy(row.id);
     setNote(null);
@@ -324,18 +374,29 @@ export const DealAccounts = forwardRef<HTMLDivElement, DealAccountsProps>(functi
     onChanged();
   };
 
-  const remove = async (row: StudentAccount) => {
+  // Every tracking-only row of the entry; a login row is the student's to disconnect.
+  const remove = async (entry: AccountEntry<StudentAccount>) => {
+    const row = entry.primary;
+    const targets = entry.members.filter((m) => m.kind === "TRACKING");
     setBusy(row.id);
     setNote(null);
-    const res = await coachRequest(coachUrls.account(creatorId, row.id), "DELETE", undefined, "Could not delete this account.");
+    const gone = new Set<string>();
+    for (const t of targets) {
+      const res = await coachRequest(coachUrls.account(creatorId, t.id), "DELETE", undefined, "Could not delete this account.");
+      if (!res.ok) {
+        setBusy(null);
+        setConfirmDelete(null);
+        setRows((rs) => rs.filter((r) => !gone.has(r.id)));
+        setNote({ id: row.id, tone: "danger", text: res.error });
+        if (gone.size > 0) onChanged();
+        return;
+      }
+      gone.add(t.id);
+    }
     setBusy(null);
     setConfirmDelete(null);
-    if (res.ok) {
-      setRows((rs) => rs.filter((r) => r.id !== row.id));
-      onChanged();
-      return;
-    }
-    setNote({ id: row.id, tone: "danger", text: res.error });
+    setRows((rs) => rs.filter((r) => !gone.has(r.id)));
+    onChanged();
   };
 
   const noteFor = (id: string) => (note?.id === id ? note : null);
@@ -360,7 +421,7 @@ export const DealAccounts = forwardRef<HTMLDivElement, DealAccountsProps>(functi
                   row={row}
                   label={labelOf(row)}
                   sync={syncNote(row, labelOf(row))}
-                  connections={entry.members.length}
+                  connections={connectionsOf(entry)}
                   note={noteFor(row.id)}
                   testId="deal-account-row"
                 >
@@ -415,7 +476,7 @@ export const DealAccounts = forwardRef<HTMLDivElement, DealAccountsProps>(functi
                   label={label}
                   where={confirming ? `Delete ${label}? Its posts and views stay.` : where}
                   sync={confirming ? null : syncNote(row, label)}
-                  connections={entry.members.length}
+                  connections={connectionsOf(entry)}
                   dim={disabled}
                   note={noteFor(row.id)}
                   testId="link-account-row"
@@ -426,7 +487,7 @@ export const DealAccounts = forwardRef<HTMLDivElement, DealAccountsProps>(functi
                       <Button type="button" variant="ghost" size="sm" onClick={() => setConfirmDelete(null)}>
                         Cancel
                       </Button>
-                      <Button type="button" variant="danger" size="sm" isLoading={busy === row.id} onClick={() => void remove(row)}>
+                      <Button type="button" variant="danger" size="sm" isLoading={busy === row.id} onClick={() => void remove(entry)}>
                         Delete
                       </Button>
                     </span>
@@ -534,6 +595,8 @@ function AccountRow({
 }) {
   const href = accountProfileHref(row);
   const synced = sync && !sync.failing ? sync.text : null;
+  // The separator travels with the sync half, so a wrap never leaves "·" at a line's end.
+  const syncUnit = synced && <span className="whitespace-nowrap">{where ? `· ${synced}` : synced}</span>;
   return (
     <li className="py-2.5" data-testid={testId} data-kind={row.kind} data-state={state} data-account-id={row.id}>
       <div className="flex min-h-9 items-center gap-3">
@@ -577,9 +640,8 @@ function AccountRow({
             {(where || synced) && (
               <p className="nums mt-0.5 break-words text-caption text-themed-muted">
                 {where}
-                {where && synced && " · "}
-                {/* "Synced 1d ago" never breaks across lines. */}
-                {synced && <span className="whitespace-nowrap">{synced}</span>}
+                {where && synced && " "}
+                {syncUnit}
               </p>
             )}
             {sync?.failing && (

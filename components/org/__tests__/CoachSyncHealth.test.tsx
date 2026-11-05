@@ -16,6 +16,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, within, fireEvent, waitFor } from "@testing-library/react";
 import type { AccountSyncHealth, StudentAccount } from "@/components/org/coach-api";
 import { syncNote, twinEntries } from "@/components/org/CreatorAccountsPanel";
+import { nextSyncLabel } from "@/components/org/CreatorIdentityBlock";
 import { activeDeal, coachDeal } from "./coach-fixtures";
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }));
@@ -130,18 +131,55 @@ describe("syncNote", () => {
 });
 
 describe("twinEntries", () => {
+  const r = (id: string, twinGroup: string | null, sync: AccountSyncHealth) => ({ id, platform: "TIKTOK", username: id, twinGroup, sync });
+
   it("folds a twin group into its newest-synced row, at the first one's place", () => {
-    const rows = [
-      { id: "a", twinGroup: "a", sync: ok(30) },
-      { id: "b", twinGroup: null, sync: ok(1) },
-      { id: "c", twinGroup: "a", sync: ok(2) },
-      { id: "d", sync: ok(5) },
-    ];
+    const rows = [r("a", "a", ok(30)), r("b", null, ok(1)), r("c", "a", ok(2)), { ...r("d", null, ok(5)), twinGroup: undefined }];
     expect(twinEntries(rows).map((e) => [e.primary.id, e.members.map((m) => m.id)])).toEqual([
       ["c", ["a", "c"]],
       ["b", ["b"]],
       ["d", ["d"]],
     ]);
+  });
+
+  // Round 2: a healthy pair hides a dead twin's failure, and payload order never decides.
+  it("shows a healthy row over a failing one, then the newest, then the lowest id, in any order", () => {
+    const dead = r("t1", "g", failing("auth", NOV_2, 1)); // newer, but failing
+    const live = r("t2", "g", ok(20));
+    expect(twinEntries([dead, live])[0].primary.id).toBe("t2");
+    expect(twinEntries([live, dead])[0].primary.id).toBe("t2");
+    const x = r("x", "h", ok(null));
+    const y = r("y", "h", ok(null));
+    expect(twinEntries([y, x])[0].primary.id).toBe("x");
+    expect(twinEntries([x, y])[0].primary.id).toBe("x");
+  });
+});
+
+describe("nextSyncLabel", () => {
+  const local = (d: Date) => d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+
+  it("today's hour while it is still ahead, in the viewer's time", () => {
+    const now = new Date("2026-11-05T08:00:00.000Z");
+    const next = new Date("2026-11-05T09:00:00.000Z");
+    const sameDay = next.toDateString() === now.toDateString();
+    expect(nextSyncLabel(9, now)).toBe(sameDay ? local(next) : `tomorrow ${local(next)}`);
+  });
+
+  it("tomorrow's once today's has passed, and says so", () => {
+    const now = new Date("2026-11-05T09:30:00.000Z");
+    const next = new Date("2026-11-06T09:00:00.000Z");
+    const sameDay = next.toDateString() === now.toDateString();
+    expect(nextSyncLabel(9, now)).toBe(sameDay ? local(next) : `tomorrow ${local(next)}`);
+    // This box's zone (America/Chicago in CI and here): 3:30 AM now, 3:00 AM tomorrow.
+    if (now.getTimezoneOffset() === 360) expect(nextSyncLabel(9, now)).toBe("tomorrow 3:00 AM");
+  });
+
+  it("is built from the real instant, so a DST change moves the local hour", () => {
+    // US DST ends 2026-11-01 07:00 UTC: 09:00 UTC is 4 AM Chicago before it, 3 AM after.
+    const before = nextSyncLabel(9, new Date("2026-10-31T10:00:00.000Z"));
+    const after = nextSyncLabel(9, new Date("2026-11-01T10:00:00.000Z"));
+    expect(before).toBe(`tomorrow ${local(new Date("2026-11-01T09:00:00.000Z"))}`);
+    expect(after).toBe(`tomorrow ${local(new Date("2026-11-02T09:00:00.000Z"))}`);
   });
 });
 
@@ -149,9 +187,10 @@ describe("the freshness line (one home)", () => {
   it("says how fresh the numbers are and the next daily sync in the viewer's time", () => {
     installFetch();
     render(<CreatorIdentityBlock {...props({ dataAsOf: ago(3), dailySyncHourUtc: 9 })} />);
-    const next = new Date(new Date().setUTCHours(9, 0, 0, 0)).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
     const line = screen.getByTestId("identity-freshness");
-    expect(line).toHaveTextContent(`Data as of 3h ago · next sync ${next}`);
+    expect(line).toHaveTextContent(`Data as of 3h ago · next sync ${nextSyncLabel(9)}`);
+    // The next-sync half wraps whole (375px left a lone "AM" on its own line).
+    expect(line.querySelector(".whitespace-nowrap")?.textContent).toBe(`· next sync ${nextSyncLabel(9)}`);
     expect(screen.getAllByText(/Data as of/)).toHaveLength(1);
   });
 
@@ -160,7 +199,7 @@ describe("the freshness line (one home)", () => {
     const { rerender } = render(<CreatorIdentityBlock {...props({ dataAsOf: ago(3), dailySyncHourUtc: null })} />);
     expect(screen.getByTestId("identity-freshness").textContent).toBe("Data as of 3h ago");
     rerender(<CreatorIdentityBlock {...props({ dataAsOf: null, dailySyncHourUtc: 9 })} />);
-    expect(screen.getByTestId("identity-freshness")).toHaveTextContent(/^Next sync \d/);
+    expect(screen.getByTestId("identity-freshness")).toHaveTextContent(`Next sync ${nextSyncLabel(9)}`);
     rerender(<CreatorIdentityBlock {...props({ orgKind: "brand" })} />);
     expect(screen.queryByTestId("identity-freshness")).toBeNull();
   });
@@ -190,6 +229,9 @@ describe("the deal panel's account rows", () => {
     expect(rows[1]).not.toHaveTextContent("Synced");
     const link = within(within(panel).getByTestId("deal-link")).getByTestId("link-account-row");
     expect(link).toHaveTextContent("Not on a UGC deal · Not synced yet");
+    // Round 2: the separator wraps WITH the sync half, never alone at a line's end.
+    const unit = link.querySelector("p .whitespace-nowrap");
+    expect(unit?.textContent).toBe("· Not synced yet");
   });
 
   it("the deal chip and the unlinked line carry the warning mark when an account on them fails", () => {
@@ -290,7 +332,7 @@ describe("twins: one platform account connected twice", () => {
     expect(screen.queryByTestId("unlinked-accounts")).toBeNull();
   });
 
-  it("Remove takes every row of it off this deal; Link moves the shown row only", async () => {
+  it("Remove takes every row of it off this deal; Link brings every row onto it", async () => {
     const calls = installFetch((c) => (c.method === "PATCH" ? new Response(JSON.stringify({ account: {} })) : undefined));
     const onStale = vi.fn();
     const { unmount } = render(<CreatorIdentityBlock {...props({ studentAccounts: [stale, fresh], onStale })} />);
@@ -309,8 +351,93 @@ describe("twins: one platform account connected twice", () => {
     fireEvent.click(within(panel).getByRole("button", { name: "Link @maya.daily" }));
     await waitFor(() => expect(onStale).toHaveBeenCalledTimes(2));
     expect(calls.filter((c) => c.method === "PATCH").map((c) => [c.url, c.body])).toEqual([
+      ["/api/org/members/maya-1/accounts/t2?orgKind=community", { campaignId: "d1" }],
       ["/api/org/members/maya-1/accounts/t1?orgKind=community", { campaignId: "d1" }],
     ]);
+  });
+
+  // Round 2, verifier probe: t1 on d2 + t2 free read "Not on a UGC deal" and
+  // Link moved t2 only, leaving one account on d1 AND d2.
+  it("its state comes from every row: a row on another deal makes it move from there, and Link moves both", async () => {
+    const calls = installFetch((c) => (c.method === "PATCH" ? new Response(JSON.stringify({ account: {} })) : undefined));
+    const onStudy = { ...stale, sync: ok(40), campaignId: "d2" };
+    const free = { ...fresh, campaignId: null };
+    render(<CreatorIdentityBlock {...props({ studentAccounts: [onStudy, free], onStale: vi.fn() })} />);
+    const panel = await openDeal(/^Spring Push/);
+    const entry = within(within(panel).getByTestId("deal-link")).getByTestId("link-account-row");
+    expect(entry).toHaveAttribute("data-state", "moves");
+    expect(entry).toHaveTextContent("Moves from Study Content");
+    fireEvent.click(within(entry).getByRole("button", { name: "Link @maya.daily" }));
+    await waitFor(() => expect(calls.filter((c) => c.method === "PATCH")).toHaveLength(2));
+    expect(calls.filter((c) => c.method === "PATCH").map((c) => [c.url, c.body])).toEqual([
+      ["/api/org/members/maya-1/accounts/t2?orgKind=community", { campaignId: "d1" }],
+      ["/api/org/members/maya-1/accounts/t1?orgKind=community", { campaignId: "d1" }],
+    ]);
+  });
+
+  it("a locked row (the program row) locks the whole entry, with the locked reason", async () => {
+    installFetch();
+    const onProgram = { ...stale, sync: ok(40), campaignId: "d-ugm", onProgramRow: true };
+    render(<CreatorIdentityBlock {...props({ studentAccounts: [onProgram, { ...fresh, campaignId: null }] })} />);
+    const panel = await openDeal(/^Spring Push/);
+    const entry = within(within(panel).getByTestId("deal-link")).getByTestId("link-account-row");
+    expect(entry).toHaveAttribute("data-state", "locked");
+    expect(entry).toHaveTextContent("On your community's program. Only the student can move it.");
+    expect(within(entry).queryByRole("button")).toBeNull();
+  });
+
+  it("the add-deal panel lists it once, judges it on every row, and binds every row", async () => {
+    const calls = installFetch((c) =>
+      c.method === "POST" && c.url.includes("/deals?")
+        ? new Response(JSON.stringify({ deal: { ...coachDeal({ id: "d-new", name: "Back to School" }) } }), { status: 201 })
+        : undefined,
+    );
+    const onStudy = { ...stale, sync: ok(40), campaignId: "d2" };
+    const onProgram = row({ id: "p1", platform: "INSTAGRAM", username: "maya.p", twinGroup: "p1", campaignId: "d-ugm", onProgramRow: true });
+    const programTwin = row({ id: "p2", platform: "INSTAGRAM", username: "maya.p2", twinGroup: "p1", campaignId: null, sync: ok(1) });
+    render(<CreatorIdentityBlock {...props({ studentAccounts: [onStudy, { ...fresh, campaignId: null }, onProgram, programTwin] })} />);
+    fireEvent.click(screen.getByRole("button", { name: "Add UGC deal" }));
+    const dialog = await screen.findByRole("dialog", { name: /^Add a UGC deal for/ });
+    fireEvent.click(within(dialog).getByRole("tab", { name: "Create your own" }));
+    const tab = within(dialog).getByRole("tabpanel", { name: "Create your own" });
+    const rows = within(tab).getAllByTestId("pick-account-row");
+    expect(rows.map((r) => r.getAttribute("data-state"))).toEqual(["moves", "locked"]);
+    expect(within(tab).getByRole("checkbox", { name: /@maya\.p2/ })).toBeDisabled();
+    fireEvent.change(within(tab).getByLabelText("Name"), { target: { value: "Back to School" } });
+    fireEvent.click(within(tab).getByRole("checkbox", { name: /@maya\.daily/ }));
+    fireEvent.click(within(tab).getByRole("button", { name: "Add UGC deal" }));
+    await waitFor(() => expect(calls.filter((c) => c.method === "POST")).toHaveLength(1));
+    expect((calls.find((c) => c.method === "POST")!.body as { accountIds: string[] }).accountIds).toEqual(["t2", "t1"]);
+  });
+
+  it("Delete removes every tracking-only row of it, never a login row", async () => {
+    const calls = installFetch((c) => (c.method === "DELETE" ? new Response(JSON.stringify({ ok: true })) : undefined));
+    const a = row({ id: "k1", platform: "TIKTOK", username: "maya.k", kind: "TRACKING", twinGroup: "k", campaignId: null, sync: ok(1) });
+    const b = row({ id: "k2", platform: "TIKTOK", username: "maya.k2", kind: "TRACKING", twinGroup: "k", campaignId: null, sync: ok(5) });
+    const login = row({ id: "k3", platform: "TIKTOK", username: "maya.k3", kind: "LOGIN", twinGroup: "k", campaignId: null, sync: ok(9) });
+    render(<CreatorIdentityBlock {...props({ studentAccounts: [a, b, login], onStale: vi.fn() })} />);
+    const panel = await openDeal(/^Spring Push/);
+    const entry = within(within(panel).getByTestId("deal-link")).getByTestId("link-account-row");
+    expect(within(entry).getByTestId("twin-hint")).toHaveTextContent("Connected 3 times");
+    fireEvent.click(within(entry).getByRole("button", { name: "Delete @maya.k" }));
+    fireEvent.click(within(entry).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(calls.filter((c) => c.method === "DELETE")).toHaveLength(2));
+    expect(calls.filter((c) => c.method === "DELETE").map((c) => c.url)).toEqual([
+      "/api/org/members/maya-1/accounts/k1?orgKind=community",
+      "/api/org/members/maya-1/accounts/k2?orgKind=community",
+    ]);
+  });
+
+  it("a healthy row hides a dead twin's failure: no warning mark, no failing line", async () => {
+    installFetch();
+    const dead = { ...stale, sync: failing("auth", NOV_2, 1) }; // synced more recently, now failing
+    render(<CreatorIdentityBlock {...props({ studentAccounts: [dead, { ...fresh, sync: ok(20) }] })} />);
+    expect(screen.getByRole("button", { name: "Spring Push, 1 account" })).toBeInTheDocument();
+    const panel = await openDeal(/^Spring Push/);
+    const entry = within(within(panel).getByTestId("deal-accounts")).getByTestId("deal-account-row");
+    expect(entry).toHaveTextContent("@maya.daily");
+    expect(entry).toHaveTextContent("Synced 20h ago");
+    expect(within(entry).queryByTestId("account-sync-failing")).toBeNull();
   });
 
   it("View-as: one chip", () => {
@@ -327,7 +454,19 @@ describe("twins: one platform account connected twice", () => {
       />,
     );
     const chips = screen.getByRole("list", { name: "Accounts and UGC deals" });
-    expect(within(chips).getAllByRole("link").map((a) => a.textContent)).toEqual(["@maya.daily"]);
+    expect(within(chips).getAllByRole("link").map((a) => a.textContent)).toEqual(["@maya.daily· Connected twice"]);
+  });
+
+  // Round 2: the server folds a same-handle pair into ONE creator.accounts entry.
+  it("View-as: a lone entry with a twinGroup still says it is connected twice", () => {
+    installFetch();
+    render(
+      <CreatorIdentityBlock
+        {...props({ readOnly: true, accounts: [{ platform: "TIKTOK", username: "maya.daily", twinGroup: "t1", sync: fresh.sync }] })}
+      />,
+    );
+    const chip = within(screen.getByRole("list", { name: "Accounts and UGC deals" })).getByRole("link");
+    expect(chip).toHaveTextContent("@maya.daily· Connected twice");
   });
 });
 
@@ -363,6 +502,24 @@ describe("boosted (partner) accounts", () => {
     const links = within(screen.getByRole("list", { name: "Accounts and UGC deals" })).getAllByRole("link");
     expect(links.map((a) => a.textContent)).toEqual(["@maya.chen", "@maya.boosted· Boosted · no longer synced"]);
     expect(links[0]).toHaveAttribute("title", "Synced 3h ago");
+  });
+
+  // Round 2: a live failing @x and a legacy partner @x must read as the live row.
+  it("View-as: a handle a live row also holds is never marked boosted", () => {
+    installFetch();
+    render(
+      <CreatorIdentityBlock
+        {...props({
+          readOnly: true,
+          partnerAccounts: [{ id: "p1", platform: "INSTAGRAM", username: "maya.studio", lastSyncedAt: null }],
+          studentAccounts: [row({ id: "a1", username: "maya.studio", sync: failing("provider", NOV_2) })],
+          accounts: [{ platform: "INSTAGRAM", username: "maya.studio", sync: failing("provider", NOV_2) }],
+        })}
+      />,
+    );
+    const chip = screen.getByRole("link", { name: /@maya\.studio on Instagram, sync failing/ });
+    expect(chip).toHaveTextContent("@maya.studio· Sync failing");
+    expect(chip).not.toHaveTextContent("Boosted");
   });
 
   it("View-as: a failing account's chip is amber and says so", () => {

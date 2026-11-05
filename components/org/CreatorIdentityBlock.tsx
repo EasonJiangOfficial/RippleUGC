@@ -108,6 +108,7 @@ import { AddDealPanel } from "@/components/org/AddDealPanel";
 import {
   accountLabel,
   accountProfileHref,
+  connectionsOf,
   isFailing,
   PARTNER_NOTE,
   PROGRAM_DEAL_NAME,
@@ -349,8 +350,6 @@ export function CreatorIdentityBlock({
   const unlinked = coach ? entries.filter((e) => !e.members.some(onUgcDeal)) : EMPTY;
   const unlinkedLabel = `${accountsLabel(unlinked.length)} not on a UGC deal`;
   const unlinkedFailing = unlinked.some((e) => isFailing(e.primary));
-  // The deal panel and the add panel list each account once (its twins fold in).
-  const shownAccounts = hasTwins ? entries.map((e) => e.primary) : studentAccounts;
 
   // Every handle chip. A tracking-only account is marked, and added when the
   // creator's account list does not carry it. Twins are one chip, a boosted
@@ -358,16 +357,21 @@ export function CreatorIdentityBlock({
   const trackingKeys = new Set(
     studentRows.filter((a) => a.kind === "TRACKING").map((a) => accountKey(a.platform, a.username)),
   );
-  const partnerKeys = new Set(partnerAccounts.map((p) => accountKey(p.platform, p.username)));
+  // A boosted handle is marked only when no live row holds it: the live row's health is the chip's.
+  const liveKeys = new Set(studentRows.map((a) => accountKey(a.platform, a.username)));
+  const partnerKeys = new Set(
+    partnerAccounts.map((p) => accountKey(p.platform, p.username)).filter((k) => !liveKeys.has(k)),
+  );
   const accountKeys = new Set(accounts.map((a) => accountKey(a.platform, a.username)));
   const handleChips: CreatorIdentityAccount[] = [
-    ...twinEntries(accounts).map(({ primary: a, members }): CreatorIdentityAccount => {
+    ...twinEntries(accounts).map((entry): CreatorIdentityAccount => {
+      const a = entry.primary;
       const key = accountKey(a.platform, a.username);
       return {
         ...a,
         trackingOnly: a.trackingOnly || trackingKeys.has(key) || undefined,
         partner: a.partner || partnerKeys.has(key) || undefined,
-        connections: members.length,
+        connections: connectionsOf(entry),
       };
     }),
     ...studentRows
@@ -657,8 +661,8 @@ export function CreatorIdentityBlock({
           firstName={firstName}
           open={adder.open}
           onClose={closeAdder}
-          // One per account: a picked twin pair binds the row synced last.
-          accounts={shownAccounts}
+          // Every row: the panel lists each account once and binds every row of it.
+          accounts={studentAccounts}
           movableDealIds={movableDealIds}
           archivedDealIds={archivedIds}
           dealNames={dealNames}
@@ -806,16 +810,23 @@ function SyncAlert({ className = "" }: { className?: string }) {
   return <TriangleAlert className={`h-3.5 w-3.5 shrink-0 text-[var(--color-warning)] ${className}`} aria-hidden />;
 }
 
-/** "Data as of 3h ago · next sync 4:00 AM": the daily sync's UTC hour in the viewer's time. */
+/**
+ * The next daily sync: the next instant at `hourUtc`:00 UTC after `now` (today's
+ * if it is still ahead, else tomorrow's), in the viewer's time, "tomorrow" when
+ * that is not the viewer's today. Built from the real instant, so DST is right.
+ */
+export function nextSyncLabel(hourUtc: number, now: Date = new Date()): string {
+  const next = new Date(now);
+  next.setUTCHours(hourUtc, 0, 0, 0);
+  if (next.getTime() <= now.getTime()) next.setUTCDate(next.getUTCDate() + 1);
+  const time = next.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  return next.toDateString() === now.toDateString() ? time : `tomorrow ${time}`;
+}
+
+/** "Data as of 3h ago · next sync 4:00 AM": the oldest account sync, then the next daily sync. */
 function Freshness({ dataAsOf, hourUtc }: { dataAsOf: string | null; hourUtc: number | null }) {
-  const next =
-    hourUtc === null
-      ? null
-      : new Date(new Date().setUTCHours(hourUtc, 0, 0, 0)).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  const next = hourUtc === null ? null : nextSyncLabel(hourUtc);
   if (!dataAsOf && !next) return null;
-  const text = dataAsOf
-    ? `Data as of ${syncAgo(dataAsOf)}${next ? ` · next sync ${next}` : ""}`
-    : `Next sync ${next}`;
   return (
     <p
       className="nums inline-flex min-w-0 items-center gap-1.5 text-label text-themed-muted"
@@ -823,7 +834,20 @@ function Freshness({ dataAsOf, hourUtc }: { dataAsOf: string | null; hourUtc: nu
       data-testid="identity-freshness"
     >
       <History className="h-3.5 w-3.5 shrink-0 text-themed-dim" aria-hidden />
-      <span>{text}</span>
+      {dataAsOf ? (
+        <span>
+          {`Data as of ${syncAgo(dataAsOf)}`}
+          {/* The next-sync half wraps whole, separator first: never a lone "AM". */}
+          {next && (
+            <>
+              {" "}
+              <span className="whitespace-nowrap">{`· next sync ${next}`}</span>
+            </>
+          )}
+        </span>
+      ) : (
+        <span>{`Next sync ${next}`}</span>
+      )}
     </p>
   );
 }
@@ -841,6 +865,7 @@ function HandleChip({ account: a, label: handle }: { account: CreatorIdentityAcc
       {failing && !a.needsReauth && <span className="shrink-0">· Sync failing</span>}
       {a.trackingOnly && <span className="shrink-0 font-normal text-themed-muted">· Tracking only</span>}
       {a.partner && <span className="shrink-0 font-normal text-themed-muted">· {PARTNER_NOTE}</span>}
+      {twice && <span className="shrink-0 font-normal text-themed-muted">· Connected twice</span>}
     </>
   );
   const cls = a.needsReauth || failing ? WARN_CHIP : CHIP;
