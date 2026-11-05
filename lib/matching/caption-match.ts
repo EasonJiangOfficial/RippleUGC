@@ -17,7 +17,10 @@ import {
   isConcurrentLinkConflict,
   MATCH_THRESHOLD,
 } from "./utils";
-import { findBrandLockGroupConflict } from "@/lib/override-source";
+import {
+  findBrandLockGroupConflict,
+  type GroupMemberOverrideFlags,
+} from "@/lib/override-source";
 import { splitMixedBucketGroups } from "./split-mixed-groups";
 import { oneBucket, type Bucket } from "./deal-rule";
 
@@ -393,7 +396,10 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
    * lands back in the same UnifiedVideo. Honor exclusions transitively so a
    * manual unmatch is permanent.
    */
-  function postExcludedFromGroup(postId: string, group: Group): boolean {
+  function postExcludedFromGroup(
+    postId: string,
+    group: { postIds: ReadonlySet<string> },
+  ): boolean {
     for (const memberId of group.postIds) {
       const key =
         postId < memberId
@@ -655,26 +661,48 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
     const assignedPosts = new Set<string>();
     const filledSlots = new Set<string>(); // `${groupId}:${platform}`
 
-    // Exact buckets (deal-rule.ts), held for EVERY member — including the
-    // posts this pass has already assigned. Each group's bucket set starts as
-    // its members' buckets and grows with every assignment, so a post joins
-    // only when it shares the one bucket of everything already in the group.
-    // A legacy group that already holds two buckets (deal + no deal from
-    // before this rule) takes nothing. Without the running set, two posts
-    // could each pass a check against the snapshot and land together.
-    const groupBuckets = new Map<string, Set<Bucket>>(
-      existingGroups.map((g) => [
-        g.id,
-        new Set(g.links.map((l) => l.platformPost.connectedAccount.campaignId)),
-      ]),
+    // Every veto that holds newcomer-vs-member must ALSO hold newcomer-vs-
+    // newcomer: two posts assigned to one group in this pass end up members
+    // together. The candidate checks above only saw the snapshot's members,
+    // so each group keeps a RUNNING state — seeded with its members and grown
+    // with every assignment — and every assignment is re-checked against it:
+    //   - exact buckets (deal-rule.ts): a legacy group already holding two
+    //     buckets takes nothing; two newcomers can never mix;
+    //   - manual unmatch (MatchExclusion): a pair the user split never
+    //     reunites through one pass;
+    //   - brand lock (money-safety F3): two different brand decisions, or a
+    //     brand-locked post and a dirty one, never combine.
+    const running = new Map(
+      existingGroups.map((g) => {
+        const members = g.links.map((l) => l.platformPost);
+        return [
+          g.id,
+          {
+            buckets: new Set<Bucket>(
+              members.map((m) => m.connectedAccount.campaignId),
+            ),
+            postIds: new Set(members.map((m) => m.id)),
+            payFlags: [...members] as GroupMemberOverrideFlags[],
+          },
+        ] as const;
+      }),
     );
 
     for (const cand of backfillCandidates) {
       if (assignedPosts.has(cand.post.id)) continue;
       const slotKey = `${cand.groupId}:${cand.platform}`;
       if (filledSlots.has(slotKey)) continue;
-      const buckets = groupBuckets.get(cand.groupId) ?? new Set<Bucket>();
-      if (!oneBucket([...buckets, cand.post.connectedAccount.campaignId])) {
+      const state = running.get(cand.groupId);
+      if (!state) continue;
+      if (!oneBucket([...state.buckets, cand.post.connectedAccount.campaignId])) {
+        continue;
+      }
+      if (postExcludedFromGroup(cand.post.id, state)) continue;
+      if (findBrandLockGroupConflict([...state.payFlags, cand.post])) {
+        console.log(
+          `[Matching] Skipped brand-lock-unsafe backfill of ${cand.post.id} ` +
+            `into group ${cand.groupId} (conflicts with a post added this pass)`,
+        );
         continue;
       }
 
@@ -692,8 +720,9 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
       }
       assignedPosts.add(cand.post.id);
       filledSlots.add(slotKey);
-      buckets.add(cand.post.connectedAccount.campaignId);
-      groupBuckets.set(cand.groupId, buckets);
+      state.buckets.add(cand.post.connectedAccount.campaignId);
+      state.postIds.add(cand.post.id);
+      state.payFlags.push(cand.post);
       linksCreated++;
       console.log(
         `[Matching] Backfilled ${cand.platform} post ${cand.post.id} ` +

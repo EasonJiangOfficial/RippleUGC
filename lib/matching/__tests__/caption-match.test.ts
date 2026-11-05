@@ -987,6 +987,68 @@ describe("matchByCaption — phase-3 backfill constraints", () => {
   });
 });
 
+describe("matchByCaption — phase 3: newcomer vs newcomer in ONE pass", () => {
+  // Two posts backfilled into the same group in one pass become members
+  // together, so every veto that holds newcomer-vs-member must hold between
+  // the two newcomers too. The newcomers never match EACH OTHER (phase 1
+  // would pair them first): yt matches ig on caption, fb matches tt on hash.
+  const t = new Date("2026-01-01T12:00:00Z");
+  const group = () => [
+    {
+      id: "uv-1",
+      members: [
+        { id: "ig", platform: "INSTAGRAM" as const, accountId: "a-ig", caption: "alpha bravo charlie delta", postedAt: t, hashValue: HASH_A, hashFailed: false },
+        { id: "tt", platform: "TIKTOK" as const, accountId: "a-tt", caption: "kilo lima mike november", postedAt: t, hashValue: HASH_B, hashFailed: false },
+      ],
+    },
+  ];
+  const yt = (extra: Partial<PostSeed> = {}): PostSeed => ({
+    id: "yt", platform: "YOUTUBE", accountId: "a-yt", caption: "alpha bravo charlie delta", postedAt: new Date("2026-02-01T12:00:00Z"), ...extra,
+  });
+  const fb = (extra: Partial<PostSeed> = {}): PostSeed => ({
+    id: "fb", platform: "FACEBOOK", accountId: "a-fb", caption: "oscar papa quebec romeo", postedAt: new Date("2026-03-01T12:00:00Z"), hashValue: HASH_B, hashFailed: false, ...extra,
+  });
+  const joined = () => store.backfilled.filter((b) => b.groupId === "uv-1").map((b) => b.platformPostId).sort();
+
+  it("CONTROL: two clean newcomers both join the group in one pass", async () => {
+    store.existingGroups = group();
+    store.posts = [yt(), fb()];
+    await matchByCaption(store.userId);
+    expect(store.groups).toHaveLength(0); // the newcomers never paired with each other
+    expect(joined()).toEqual(["fb", "yt"]);
+  });
+
+  it("two newcomers with a MatchExclusion between them never land in one group in one pass", async () => {
+    store.existingGroups = group();
+    store.posts = [yt(), fb()];
+    store.exclusions = [{ platformPostIdA: "fb", platformPostIdB: "yt" }];
+    await matchByCaption(store.userId);
+    expect(joined()).toHaveLength(1);
+  });
+
+  it("two newcomers with CONFLICTING brand-locked overrides never land in one group", async () => {
+    // Two distinct brand decisions (different amounts) — group pay would
+    // shadow one of them.
+    store.existingGroups = group();
+    store.posts = [
+      yt({ manualEarningsOverride: 40, overrideSource: "BRAND" }),
+      fb({ manualEarningsOverride: 55, overrideSource: "BRAND" }),
+    ];
+    await matchByCaption(store.userId);
+    expect(joined()).toHaveLength(1);
+  });
+
+  it("a brand-locked newcomer and a marked-irrelevant newcomer never land in one group", async () => {
+    store.existingGroups = group();
+    store.posts = [
+      yt({ manualEarningsOverride: 40, overrideSource: "BRAND" }),
+      fb({ markedIrrelevantAt: new Date("2026-06-01T00:00:00Z") }),
+    ];
+    await matchByCaption(store.userId);
+    expect(joined()).toHaveLength(1);
+  });
+});
+
 describe("matchByCaption — brand-lock money-safety (F3)", () => {
   // A brand-locked video pays the brand's amount via the group's `.some()`
   // rule. If the fuzzy matcher folds a creator-dirtied sibling (irrelevant /
