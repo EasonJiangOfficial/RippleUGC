@@ -272,6 +272,7 @@ async function evaluateOrg(
         dismissedAt: true,
         createdAt: true,
       },
+      orderBy: { id: "asc" },
     });
   const plan = planWrites(existing, candidates, now, recoveryEvidence, representativeByPostId);
   const { upserted, autoDismissed, fired } = await executeTrendWritePlan(

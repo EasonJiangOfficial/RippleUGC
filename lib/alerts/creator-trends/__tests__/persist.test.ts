@@ -389,12 +389,51 @@ describe("per-video alert identity", () => {
   it("dismisses the extra open row when two copies' rows merge into one video (cooldown untouched)", () => {
     const rows = [
       row({ id: "tt-row", alertType: "BREAKOUT_POST", period: "7d#tt" }),
-      row({ id: "ig-row", alertType: "BREAKOUT_POST", period: "7d#ig", cooldownUntil: new Date(NOW.getTime() + DAY_MS) }),
+      row({ id: "ig-row", alertType: "BREAKOUT_POST", period: "7d#ig" }),
     ];
     const plan = planWrites(rows, [breakout()], NOW);
     expect(plan.upserts).toHaveLength(1);
     expect(plan.upserts[0].targetPeriod).toBeUndefined(); // the exact row
     expect(plan.autoDismissIds).toEqual(["ig-row"]);
+  });
+
+  it("skips the whole video when ANY matching row is in cooldown, in either read order", () => {
+    const now = new Date("2026-11-20T05:30:00Z");
+    const viral = (rep: string) => cand({
+      alertType: "VIRAL_VELOCITY", severity: "WIN", period: `14d#${rep}`,
+      context: { multiplier: 5 }, videoPostIds: ["ig", "tt", "fb"],
+    });
+    const rows = [
+      // User-dismissed, cooldown expired: must NOT be re-fired...
+      row({ id: "ig-dismissed", alertType: "VIRAL_VELOCITY", period: "14d#ig",
+        cooldownUntil: new Date(now.getTime() - DAY_MS), dismissedAt: new Date(now.getTime() - 8 * DAY_MS),
+        createdAt: new Date(now.getTime() - 8 * DAY_MS) }),
+      // ...while its open sibling is still in cooldown, and stays open.
+      row({ id: "tt-open", alertType: "VIRAL_VELOCITY", period: "14d#tt",
+        cooldownUntil: new Date(now.getTime() + 4 * DAY_MS), createdAt: new Date(now.getTime() - 3 * DAY_MS) }),
+    ];
+    const shape = (p: ReturnType<typeof planWrites>) => ({
+      up: p.upserts.map((u) => u.targetPeriod ?? u.candidate.period), dis: p.autoDismissIds, skip: p.skippedInCooldown,
+    });
+    const quiet = { up: [], dis: [], skip: 1 };
+    expect(shape(planWrites(rows, [viral("ig")], now))).toEqual(quiet); // exact key matches the dismissed row
+    expect(shape(planWrites(rows, [viral("fb")], now))).toEqual(quiet);
+    expect(shape(planWrites([rows[1], rows[0]], [viral("fb")], now))).toEqual(quiet);
+  });
+
+  it("out of cooldown, re-fires an open row over a dismissed one and dismisses the other open duplicates", () => {
+    const viral = cand({ alertType: "VIRAL_VELOCITY", severity: "WIN", period: "14d#fb", context: {}, videoPostIds: ["ig", "tt", "fb", "tt2"] });
+    const rows = [
+      row({ id: "ig-dismissed", alertType: "VIRAL_VELOCITY", period: "14d#ig", dismissedAt: NOW, createdAt: new Date(NOW.getTime() - DAY_MS) }),
+      row({ id: "tt-open", alertType: "VIRAL_VELOCITY", period: "14d#tt", createdAt: new Date(NOW.getTime() - 3 * DAY_MS) }),
+      row({ id: "tt2-open", alertType: "VIRAL_VELOCITY", period: "14d#tt2", createdAt: new Date(NOW.getTime() - 2 * DAY_MS) }),
+    ];
+    for (const order of [rows, [...rows].reverse()]) {
+      const plan = planWrites(order, [viral], NOW);
+      // Both open rows tie on cooldown; the newer one (tt2-open) is the alert.
+      expect(plan.upserts.map((u) => u.targetPeriod)).toEqual(["14d#tt2"]);
+      expect(plan.autoDismissIds).toEqual(["tt-open"]);
+    }
   });
 
   it("dedupes VIRAL_VELOCITY per video on a best-copy flip (evaluator carries the ids)", () => {

@@ -145,8 +145,9 @@ export function planWrites(
     byKey.set(rowKey(r.creatorId, r.alertType, r.period), r);
   }
   // Per-video alerts: every row keyed `<base>#<id>` on ANY copy of the
-  // video, the exact key first. After copies merge into one video, several
-  // rows can match: the first is the alert, open others are duplicates.
+  // video. After copies merge into one video, several rows can match. Order
+  // is deterministic whatever the read order: the exact key, then open rows,
+  // then the latest cooldown, the newest row, the id.
   const findExisting = (c: CandidateAlert): ExistingTrendAlertRow[] => {
     const exact = byKey.get(rowKey(c.creatorId, c.alertType, c.period));
     if (!c.videoPostIds) return exact ? [exact] : [];
@@ -155,6 +156,11 @@ export function planWrites(
     const others = existingRows.filter((r) => r !== exact &&
       r.creatorId === c.creatorId && r.alertType === c.alertType &&
       r.period.split("#")[0] === base && ids.has(periodPostId(r.period) ?? ""),
+    ).sort((a, b) =>
+      Number(a.dismissedAt !== null) - Number(b.dismissedAt !== null) ||
+      b.cooldownUntil.getTime() - a.cooldownUntil.getTime() ||
+      (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0) ||
+      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
     );
     return exact ? [exact, ...others] : others;
   };
@@ -177,15 +183,20 @@ export function planWrites(
       }
     }
 
-    const [existing, ...duplicates] = findExisting(c);
-    if (existing) matchedIds.add(existing.id);
-    for (const dup of duplicates) {
-      matchedIds.add(dup.id);
-      if (dup.dismissedAt === null) autoDismissIds.push(dup.id); // cooldown untouched
-    }
-    if (existing && now < existing.cooldownUntil) {
+    const matches = findExisting(c);
+    for (const m of matches) matchedIds.add(m.id);
+    // The video is in cooldown when ANY of its rows is: zero writes.
+    if (matches.some((m) => now < m.cooldownUntil)) {
       skippedInCooldown += 1;
       continue; // zero writes inside the cooldown / snooze window
+    }
+    // The alert row: exact key, else an open row, else the newest. The other
+    // open rows are duplicates (cooldown untouched).
+    const existing = matches.find((m) => m.period === c.period) ??
+      matches.find((m) => m.dismissedAt === null) ??
+      [...matches].sort((a, b) => (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0))[0];
+    for (const m of matches) {
+      if (m !== existing && m.dismissedAt === null) autoDismissIds.push(m.id);
     }
 
     upserts.push({
