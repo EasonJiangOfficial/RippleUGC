@@ -250,6 +250,8 @@ beforeEach(() => {
         if (accIn && !accIn.includes(p.connectedAccountId)) return false;
         return true;
       }).map((p) => ({
+        // The real select always carries the row id; groupSameVideo keys on it.
+        id: p.platformPostId,
         platformPostId: p.platformPostId,
         platform: p.platform,
         mediaUrl: p.mediaUrl,

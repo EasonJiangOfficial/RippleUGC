@@ -156,17 +156,12 @@ const TOP_VIDEOS_ORDER_BY: Prisma.PlatformPostOrderByWithRelationInput[] = [
   { id: "asc" },
 ];
 
-/**
- * The per-creator Videos card's read: {@link TOP_VIDEOS_SELECT} plus the edges
- * {@link groupSameVideo} joins copies on (the scheduled post, directly or
- * through a Facebook crosspost leg) and the posting account's UGC deal.
- */
+import { SAME_VIDEO_SELECT, toSameVideoRow } from "@/lib/org/same-video-rows";
+
+/** The Videos card and creator totals select and map the same grouping edges. */
 const CREATOR_VIDEOS_SELECT = {
   ...TOP_VIDEOS_SELECT,
-  connectedAccountId: true,
-  connectedAccount: { select: { userId: true, username: true, campaignId: true } },
-  scheduledPostTarget: { select: { scheduledPostId: true } },
-  facebookCrosspostTarget: { select: { scheduledPostId: true } },
+  ...SAME_VIDEO_SELECT,
 } satisfies Prisma.PlatformPostSelect;
 
 type RawCreatorVideoRow = Prisma.PlatformPostGetPayload<{
@@ -179,12 +174,8 @@ type CreatorVideoRow = ContentPostRow & SameVideoInputRow;
 function toCreatorVideoRow(p: RawCreatorVideoRow): CreatorVideoRow {
   return {
     ...toContentPostRow(p),
-    connectedAccountId: p.connectedAccountId ?? null,
-    campaignId: p.connectedAccount.campaignId ?? null,
-    scheduledPostId:
-      p.scheduledPostTarget?.scheduledPostId ??
-      p.facebookCrosspostTarget?.scheduledPostId ??
-      null,
+    ...toSameVideoRow(p),
+    platform: p.platform as DashboardPlatform,
   };
 }
 
