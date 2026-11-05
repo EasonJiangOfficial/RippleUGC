@@ -414,6 +414,69 @@ describe("PATCH /api/finances/post-payment", () => {
     expect(under.log).toEqual(["uv-lock", "members", "post-locks"]);
   });
 
+  it("group path: retries ONCE on a deadlock (P2034), then writes", async () => {
+    authed();
+    preRead(["pp-a"]);
+    lockedGroup([{ id: "pp-a", campaignId: "camp-a" }]);
+    let calls = 0;
+    mocks.prisma.$transaction.mockImplementation(async (fn: (tx: typeof mocks.prisma) => unknown) => {
+      calls++;
+      if (calls === 1) throw Object.assign(new Error("deadlock"), { code: "P2034" });
+      return fn(mocks.prisma);
+    });
+    const res = await PATCH(patchRequest({ earningId: "uv-1", paymentOverride: 5 }));
+    expect(res.status).toBe(200);
+    expect(calls).toBe(2);
+  });
+
+  it("group path: a conflict that persists (P2010 wrapping 40P01, twice) is a retryable 409", async () => {
+    authed();
+    preRead(["pp-a"]);
+    lockedGroup([{ id: "pp-a", campaignId: "camp-a" }]);
+    let calls = 0;
+    mocks.prisma.$transaction.mockImplementation(async () => {
+      calls++;
+      throw Object.assign(new Error("raw deadlock"), { code: "P2010", meta: { code: "40P01" } });
+    });
+    const res = await PATCH(patchRequest({ earningId: "uv-1", paymentOverride: 5 }));
+    expect(res.status).toBe(409);
+    expect((await res.json()).retryable).toBe(true);
+    expect(calls).toBe(2);
+  });
+
+  it("standalone path, GROUPED post: the UnifiedVideo lock FIRST, then the post's row", async () => {
+    authed();
+    mocks.prisma.platformPost.findUnique.mockResolvedValue({
+      id: "pp-1",
+      manualEarningsOverride: null,
+      overrideSource: null,
+      unifiedVideoLink: { unifiedVideoId: "uv-7" },
+      connectedAccount: { userId: USER_ID },
+    });
+    mocks.prisma.unifiedVideoLink.findUnique.mockResolvedValue({ unifiedVideoId: "uv-7" });
+    const log: string[] = [];
+    mocks.prisma.$queryRaw.mockImplementation(async (strings: TemplateStringsArray) => {
+      const text = strings.join("?");
+      log.push(text.includes('"UnifiedVideo"') ? "uv" : text.includes('"PlatformPost"') ? "pp" : "?");
+      return [];
+    });
+    const res = await PATCH(patchRequest({ earningId: "pp-1", paymentOverride: 5 }));
+    expect(res.status).toBe(200);
+    expect(log).toEqual(["uv", "pp"]);
+  });
+
+  it("standalone path, UNGROUPED post: the post's row only (no group lock)", async () => {
+    authed();
+    const log: string[] = [];
+    mocks.prisma.$queryRaw.mockImplementation(async (strings: TemplateStringsArray) => {
+      const text = strings.join("?");
+      log.push(text.includes('"UnifiedVideo"') ? "uv" : text.includes('"PlatformPost"') ? "pp" : "?");
+      return [];
+    });
+    await PATCH(patchRequest({ earningId: "pp-1", paymentOverride: 5 }));
+    expect(log).toEqual(["pp"]);
+  });
+
   it("RACE: the repair split B1 off between the pre-read and the lock — B1 is untouched", async () => {
     authed();
     // Pre-read: A1, A2, B1. While this request waited on the lock, the repair

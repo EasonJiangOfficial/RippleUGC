@@ -35,6 +35,7 @@ vi.mock("@/lib/community", () => ({
 }));
 vi.mock("@/lib/community/session-scope", () => ({ sessionControlsCampaign: async () => true }));
 import { PATCH as postPayment } from "@/app/api/finances/post-payment/route";
+import { updateGroupUnderLock } from "@/app/api/brand/posts/_group-lock";
 import { GET as campaignEarnings } from "@/app/api/campaigns/[id]/videos/earnings/route";
 
 const db = makeTestPrisma();
@@ -138,6 +139,8 @@ beforeEach(async () => {
 });
 
 afterAll(async () => {
+  await db.campaign.updateMany({ where: { id: { in: [DEAL_A, DEAL_B] } }, data: { brandId: null } });
+  await db.user.deleteMany({ where: { id: `${prefix}-brand` } });
   await db.unifiedVideo.deleteMany({ where: { userId: U } });
   await db.matchExclusion.deleteMany({ where: { userId: U } });
   await db.connectedAccount.deleteMany({ where: { userId: U } });
@@ -425,5 +428,70 @@ describe("the creator override writer (post-payment) on a mixed group", () => {
     expect(res.status).toBe(200);
     expect(await overrideOf(ig)).toBe(50);
     expect(await overrideOf(tt)).toBeNull();
+  });
+});
+
+describe("ONE lock order: a brand override and a creator group write on one group", () => {
+  it("queue behind each other — no deadlock, no retry — even when they arrive interleaved", async () => {
+    const BRAND = `${prefix}-brand`;
+    await db.user.create({ data: { id: BRAND, email: `${prefix}-brand@ripple.test`, role: "BRAND" } });
+    await db.campaign.update({ where: { id: DEAL_A }, data: { brandId: BRAND } });
+    await bind("INSTAGRAM", DEAL_A);
+    await bind("TIKTOK", DEAL_A);
+    const [ig, tt] = await Promise.all((["INSTAGRAM", "TIKTOK"] as const).map((p) => post(p, 0)));
+    const g = await seedGroup([ig, tt]);
+    const txSpy = vi.spyOn(appPrisma, "$transaction");
+
+    // A third writer holds the group so the two arrive while it is locked:
+    // the creator write first, then the brand override. Under the OLD brand
+    // order (post row, then group) the brand would grab IG's row while queued
+    // for the group, and the creator — first to get the group — would then
+    // need IG's row: a deadlock, an abort and a retry.
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let locked!: () => void;
+    const lockTaken = new Promise<void>((r) => (locked = r));
+    const holder = db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "UnifiedVideo" WHERE "id" = ${g} FOR UPDATE`;
+      locked();
+      await held;
+    });
+    await lockTaken;
+
+    const creator = postPayment(
+      new NextRequest("http://test/api/finances/post-payment", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ earningId: g, paymentOverride: 30 }),
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 300));
+    const brand = updateGroupUnderLock(
+      ig,
+      BRAND,
+      (tx, memberIds) =>
+        tx.platformPost.updateMany({
+          where: { id: { in: memberIds } },
+          data: { manualEarningsOverride: 70, overrideSource: "BRAND" },
+        }),
+      { campaignId: DEAL_A },
+    );
+    await new Promise((r) => setTimeout(r, 300));
+    release();
+    await holder;
+
+    const [creatorRes, brandRes] = await Promise.all([creator, brand]);
+    expect(creatorRes.status).toBe(200);
+    expect(brandRes.count).toBe(2);
+    // Exactly one transaction each: nobody deadlocked, nobody retried.
+    expect(txSpy).toHaveBeenCalledTimes(2);
+    txSpy.mockRestore();
+    // They ran one after the other: the creator's SELF write, then the brand's.
+    const rows = await db.platformPost.findMany({ where: { id: { in: [ig, tt] } } });
+    for (const r of rows) {
+      expect(r.manualEarningsOverride?.toNumber()).toBe(70);
+      expect(r.overrideSource).toBe("BRAND");
+    }
+    await db.campaign.update({ where: { id: DEAL_A }, data: { brandId: null } });
   });
 });

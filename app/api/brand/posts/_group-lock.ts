@@ -1,18 +1,30 @@
 /**
  * Shared locked group-membership re-resolution for the brand per-post
  * mutation routes that propagate a flag/value to EVERY PlatformPost in a
- * cross-platform UnifiedVideo group (/irrelevant, /override).
+ * cross-platform UnifiedVideo group (/irrelevant, /override, /exclude, /match).
+ *
+ * ── THE LOCK ORDER (every group writer, 2026-11-05) ────────────────────────
+ *   1. the UnifiedVideo row, FOR UPDATE (when the post is grouped);
+ *   2. then the PlatformPost rows, FOR UPDATE, ordered by id;
+ *   3. then re-read and write.
+ * Followed by: this helper, the creator twin (app/api/posts/_group-lock.ts),
+ * the creator post-payment route (group and standalone paths), the creator
+ * and brand add-link routes, the creator unlink route, the hash merge and the
+ * multi-deal repair (lib/matching). A writer that took PlatformPost first and
+ * UnifiedVideo second could deadlock against one that takes them the other
+ * way; with ONE order they queue instead. A writer that finds, under the
+ * locks, that its post moved to another group asks for one retry
+ * (RetryTxSignal) rather than lock a second group out of order. A deadlock or
+ * serialization abort is retried once; after that the caller answers 409.
  *
  * Race safety (Bugbot, PR #297): a guard's groupPostIds are a PRE-read — a
  * concurrent add-link can commit a new member between that read and the
  * updateMany, leaving a mixed group (the new member missing the write while
- * its siblings carry it). So inside the transaction we (1) lock the post row
- * (serializes with the create route's candidate-row locks), (2) re-read the
- * post's UnifiedVideo link and, when grouped, take the SAME UnifiedVideo
- * FOR UPDATE lock the add-link route holds while inserting, then (3) re-read
- * the member list under that lock. Whichever side commits first, the other
- * sees it: a link landing first is included in the sweep; a flag landing
- * first trips the link/create routes' in-tx flag re-checks (400).
+ * its siblings carry it). So the member list is re-read UNDER the
+ * UnifiedVideo lock the add-link routes hold while inserting. Whichever side
+ * commits first, the other sees it: a link landing first is included in the
+ * sweep; a flag landing first trips the link/create routes' in-tx flag
+ * re-checks (400).
  *
  * The member sweep is scoped to THIS brand's campaigns: a (corrupt/legacy)
  * cross-brand group must never let one brand write another brand's posts
@@ -24,7 +36,24 @@
  * groups that carry an override), and pay reads each copy under its own deal,
  * so an override written to both deals' copies was paid once per deal.
  */
+import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import {
+  retryOnceOnTxConflict,
+  RetryTxSignal,
+  TX_CONFLICT_RETRY_MESSAGE,
+  TxConflictAfterRetry,
+} from "@/lib/db/tx-conflict";
+
+/** The retryable 409 a caller returns when the group write still conflicted. */
+export function groupBusyResponse(err: unknown): NextResponse | null {
+  return err instanceof TxConflictAfterRetry
+    ? NextResponse.json(
+        { error: TX_CONFLICT_RETRY_MESSAGE, retryable: true },
+        { status: 409 },
+      )
+    : null;
+}
 
 export async function updateGroupUnderLock(
   postId: string,
@@ -35,33 +64,51 @@ export async function updateGroupUnderLock(
   ) => Promise<{ count: number }>,
   scope: { campaignId?: string } = {},
 ): Promise<{ count: number }> {
-  return prisma.$transaction(async (tx) => {
-    await tx.$queryRaw`
-      SELECT "id" FROM "PlatformPost" WHERE "id" = ${postId} FOR UPDATE
-    `;
-    const link = await tx.unifiedVideoLink.findUnique({
-      where: { platformPostId: postId },
-      select: { unifiedVideoId: true },
-    });
-    let memberIds = [postId];
-    if (link) {
-      await tx.$queryRaw`
-        SELECT "id" FROM "UnifiedVideo" WHERE "id" = ${link.unifiedVideoId} FOR UPDATE
-      `;
-      const members = await tx.unifiedVideoLink.findMany({
-        where: {
-          unifiedVideoId: link.unifiedVideoId,
-          platformPost: {
-            connectedAccount: {
-              campaign: { brandId },
-              ...(scope.campaignId ? { campaignId: scope.campaignId } : {}),
+  return retryOnceOnTxConflict(() =>
+    prisma.$transaction(async (tx) => {
+      // 1. UnifiedVideo FIRST: resolve the post's group, then lock it.
+      const before = await tx.unifiedVideoLink.findUnique({
+        where: { platformPostId: postId },
+        select: { unifiedVideoId: true },
+      });
+      if (before) {
+        await tx.$queryRaw`
+          SELECT "id" FROM "UnifiedVideo" WHERE "id" = ${before.unifiedVideoId} FOR UPDATE
+        `;
+      }
+      // Re-resolve under the lock: the post may have joined or left a group
+      // since the read above. Never lock a second group out of order — retry.
+      const link = await tx.unifiedVideoLink.findUnique({
+        where: { platformPostId: postId },
+        select: { unifiedVideoId: true },
+      });
+      if ((link?.unifiedVideoId ?? null) !== (before?.unifiedVideoId ?? null)) {
+        throw new RetryTxSignal();
+      }
+      let memberIds = [postId];
+      if (link) {
+        const members = await tx.unifiedVideoLink.findMany({
+          where: {
+            unifiedVideoId: link.unifiedVideoId,
+            platformPost: {
+              connectedAccount: {
+                campaign: { brandId },
+                ...(scope.campaignId ? { campaignId: scope.campaignId } : {}),
+              },
             },
           },
-        },
-        select: { platformPostId: true },
-      });
-      memberIds = members.map((m) => m.platformPostId);
-    }
-    return apply(tx, memberIds);
-  });
+          select: { platformPostId: true },
+        });
+        memberIds = members.map((m) => m.platformPostId);
+      }
+      // 2. THEN the PlatformPost rows, ordered by id (the post itself too —
+      // it serializes with the create routes' candidate-row locks).
+      const lockIds = [...new Set([postId, ...memberIds])].sort();
+      await tx.$queryRaw`
+        SELECT "id" FROM "PlatformPost" WHERE "id" = ANY(${lockIds}) ORDER BY "id" FOR UPDATE
+      `;
+      // 3. Re-read and write (the caller's apply).
+      return apply(tx, memberIds);
+    }),
+  );
 }

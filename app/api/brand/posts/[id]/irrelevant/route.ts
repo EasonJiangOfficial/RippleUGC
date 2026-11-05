@@ -41,7 +41,7 @@ import { prisma } from "@/lib/prisma";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { IRRELEVANT_BY_BRAND } from "@/lib/marked-irrelevant";
 import { guardBrandPost } from "../../_guard";
-import { updateGroupUnderLock } from "../../_group-lock";
+import { groupBusyResponse, updateGroupUnderLock } from "../../_group-lock";
 import { routeHandler } from "@/lib/api/json-boundary";
 
 type Params = { params: Promise<{ id: string }> };
@@ -118,18 +118,25 @@ async function postHandler(_req: NextRequest, { params }: Params) {
   // ORIGINAL markedIrrelevantAt/By (idempotent re-POST, stable audit trail).
   // Membership is re-resolved UNDER LOCKS (see updateGroupUnderLock) so a
   // link committed after the guard's pre-read still gets flagged.
-  const result = await updateGroupUnderLock(
-    postId,
-    resolved.brandId,
-    (tx, memberIds) =>
-      tx.platformPost.updateMany({
-        where: { id: { in: memberIds }, markedIrrelevantAt: null },
-        data: {
-          markedIrrelevantAt: new Date(),
-          markedIrrelevantBy: IRRELEVANT_BY_BRAND,
-        },
-      }),
-  );
+  let result: { count: number };
+  try {
+    result = await updateGroupUnderLock(
+      postId,
+      resolved.brandId,
+      (tx, memberIds) =>
+        tx.platformPost.updateMany({
+          where: { id: { in: memberIds }, markedIrrelevantAt: null },
+          data: {
+            markedIrrelevantAt: new Date(),
+            markedIrrelevantBy: IRRELEVANT_BY_BRAND,
+          },
+        }),
+    );
+  } catch (err) {
+    const busy = groupBusyResponse(err);
+    if (busy) return busy;
+    throw err;
+  }
 
   return NextResponse.json({
     success: true,
@@ -147,15 +154,22 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
 
   // Clearing an already-clear group is a no-op (idempotent undo). Same
   // locked membership re-resolution as POST, for the mirror-image race.
-  const result = await updateGroupUnderLock(
-    postId,
-    resolved.brandId,
-    (tx, memberIds) =>
-      tx.platformPost.updateMany({
-        where: { id: { in: memberIds } },
-        data: { markedIrrelevantAt: null, markedIrrelevantBy: null },
-      }),
-  );
+  let result: { count: number };
+  try {
+    result = await updateGroupUnderLock(
+      postId,
+      resolved.brandId,
+      (tx, memberIds) =>
+        tx.platformPost.updateMany({
+          where: { id: { in: memberIds } },
+          data: { markedIrrelevantAt: null, markedIrrelevantBy: null },
+        }),
+    );
+  } catch (err) {
+    const busy = groupBusyResponse(err);
+    if (busy) return busy;
+    throw err;
+  }
 
   return NextResponse.json({
     success: true,

@@ -47,7 +47,7 @@ import {
   type VideoEarningsCampaign,
 } from "@/lib/video-earnings";
 import { guardBrandPost } from "../../_guard";
-import { updateGroupUnderLock } from "../../_group-lock";
+import { groupBusyResponse, updateGroupUnderLock } from "../../_group-lock";
 
 /**
  * Thrown inside the override transaction when the brand tries to set a NONZERO
@@ -257,6 +257,8 @@ export async function PATCH(req: NextRequest, { params }: Params) {
         { status: 409 },
       );
     }
+    const busy = groupBusyResponse(err);
+    if (busy) return busy;
     throw err;
   }
 

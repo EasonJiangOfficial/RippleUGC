@@ -388,6 +388,84 @@ describe("PATCH /api/brand/posts/[id]/override — set / clear", () => {
     expect(txWhere.platformPost.connectedAccount.campaignId).toBe(CAMPAIGN_ID);
   });
 
+  /** A grouped pp-1 (uv-1 = pp-1 + pp-2), with every raw lock logged in order. */
+  function groupedWithLockLog(): string[] {
+    const log: string[] = [];
+    mocks.prisma.platformPost.findUnique.mockResolvedValue({
+      id: "pp-1",
+      connectedAccount: {
+        userId: CREATOR_ID,
+        campaignId: CAMPAIGN_ID,
+        campaign: { brandId: BRAND_ID },
+      },
+      unifiedVideoLink: { unifiedVideoId: "uv-1" },
+    });
+    mocks.prisma.unifiedVideoLink.findUnique.mockResolvedValue({ unifiedVideoId: "uv-1" });
+    mocks.prisma.unifiedVideoLink.findMany.mockResolvedValue([
+      { platformPostId: "pp-2" },
+      { platformPostId: "pp-1" },
+    ]);
+    mocks.prisma.$queryRaw.mockImplementation(
+      async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        const text = strings.join("?");
+        if (text.includes('"UnifiedVideo"')) log.push(`uv:${String(values[0])}`);
+        else if (text.includes('"PlatformPost"')) log.push(`pp:${JSON.stringify(values[0])}`);
+        return [{ id: "x" }];
+      },
+    );
+    return log;
+  }
+
+  it("LOCK ORDER: the UnifiedVideo row FIRST, then the PlatformPost rows ordered by id", async () => {
+    const log = groupedWithLockLog();
+    const res = await PATCH(req({ override: 10 }), params());
+    expect(res.status).toBe(200);
+    expect(log).toEqual(["uv:uv-1", 'pp:["pp-1","pp-2"]']);
+  });
+
+  it("retries ONCE on a deadlock (P2034) and then succeeds", async () => {
+    groupedWithLockLog();
+    let calls = 0;
+    mocks.prisma.$transaction.mockImplementation(async (fn: (tx: unknown) => unknown) => {
+      calls++;
+      if (calls === 1) throw Object.assign(new Error("deadlock"), { code: "P2034" });
+      return fn(mocks.prisma);
+    });
+    const res = await PATCH(req({ override: 10 }), params());
+    expect(res.status).toBe(200);
+    expect(calls).toBe(2);
+  });
+
+  it("answers a retryable 409 when the conflict persists (raw 40P01 via P2010, twice)", async () => {
+    groupedWithLockLog();
+    let calls = 0;
+    mocks.prisma.$transaction.mockImplementation(async () => {
+      calls++;
+      throw Object.assign(new Error("raw deadlock"), { code: "P2010", meta: { code: "40P01" } });
+    });
+    const res = await PATCH(req({ override: 10 }), params());
+    expect(res.status).toBe(409);
+    expect((await res.json()).retryable).toBe(true);
+    expect(calls).toBe(2);
+    expect(mocks.prisma.platformPost.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("retries once when the post moved to another group between the resolve and the lock", async () => {
+    groupedWithLockLog();
+    // 1st attempt: resolve says uv-1, the re-read under the lock says uv-9.
+    mocks.prisma.unifiedVideoLink.findUnique
+      .mockResolvedValueOnce({ unifiedVideoId: "uv-1" })
+      .mockResolvedValueOnce({ unifiedVideoId: "uv-9" });
+    let calls = 0;
+    mocks.prisma.$transaction.mockImplementation(async (fn: (tx: unknown) => unknown) => {
+      calls++;
+      return fn(mocks.prisma);
+    });
+    const res = await PATCH(req({ override: 10 }), params());
+    expect(res.status).toBe(200);
+    expect(calls).toBe(2);
+  });
+
   it("runs the write inside the locked transaction (race guard)", async () => {
     await PATCH(req({ override: 10 }), params());
     expect(mocks.prisma.$transaction).toHaveBeenCalledTimes(1);

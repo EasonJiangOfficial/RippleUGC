@@ -167,20 +167,13 @@ export async function POST(
   let link;
   try {
     link = await prisma.$transaction(async (tx) => {
-      // F3c money-safety: lock the INCOMING post row FIRST (canonical PP→UV
-      // order, matching updateGroupUnderLock / post-payment). This serializes
-      // this add against a concurrent creator exclude / override / mark on the
-      // SAME post (post-payment, /irrelevant), which also takes that row's
-      // FOR UPDATE lock. Without it, the member re-read below could observe the
-      // incoming post CLEAN while that exclude commits in the gap, leaving a
-      // BRAND member beside a now-excluded one → the group pays $0.
-      await tx.$queryRaw`
-        SELECT "id" FROM "PlatformPost" WHERE "id" = ${body.platformPostId} FOR UPDATE
-      `;
-      // Serialize against concurrent adds AND the brand mark-irrelevant
-      // route (which takes this same lock before its flag sweep): without
-      // it, a mark could read the member list, then this link commits,
-      // leaving the new post unflagged inside a flagged group. Same
+      // THE LOCK ORDER (app/api/brand/posts/_group-lock.ts): the
+      // UnifiedVideo row FIRST, then the PlatformPost row.
+      //
+      // The group lock serializes against concurrent adds AND the brand
+      // mark-irrelevant route (which takes this same lock before its flag
+      // sweep): without it, a mark could read the member list, then this link
+      // commits, leaving the new post unflagged inside a flagged group. Same
       // SELECT ... FOR UPDATE the brand add-link route holds.
       const lockedGroup = await tx.$queryRaw<{ id: string }[]>`
         SELECT "id" FROM "UnifiedVideo" WHERE "id" = ${id} FOR UPDATE
@@ -189,6 +182,15 @@ export async function POST(
       if (lockedGroup.length === 0) {
         throw new GroupGone("Not found");
       }
+      // F3c money-safety: then lock the INCOMING post row. This serializes
+      // this add against a concurrent creator exclude / override / mark on the
+      // SAME post (post-payment, /irrelevant), which also takes that row's
+      // FOR UPDATE lock. Without it, the member re-read below could observe the
+      // incoming post CLEAN while that exclude commits in the gap, leaving a
+      // BRAND member beside a now-excluded one → the group pays $0.
+      await tx.$queryRaw`
+        SELECT "id" FROM "PlatformPost" WHERE "id" = ${body.platformPostId} FOR UPDATE
+      `;
       const currentLinks = await tx.unifiedVideoLink.findMany({
         where: { unifiedVideoId: id },
         select: {

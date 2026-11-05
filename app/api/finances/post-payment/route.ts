@@ -59,6 +59,12 @@ import {
   BRAND_LOCKED_OVERRIDE_MESSAGE,
 } from "@/lib/override-source";
 import { dealsOf } from "@/lib/matching/deal-rule";
+import {
+  retryOnceOnTxConflict,
+  RetryTxSignal,
+  TX_CONFLICT_RETRY_MESSAGE,
+  TxConflictAfterRetry,
+} from "@/lib/db/tx-conflict";
 
 const NO_DEAL_MESSAGE =
   "This video isn't on a UGC deal, so it has no payment to change.";
@@ -211,63 +217,76 @@ export async function PATCH(req: NextRequest) {
     //     can join or leave, so the ids read next are the ones written;
     //  2. re-read the members and their deals UNDER it, and resolve the deal
     //     being paid (refuse — never guess — when it is not unambiguous);
-    //  3. the existing brand-decision lock: every member's PlatformPost row
-    //     FOR UPDATE, re-read, 403 if any is brand-locked (a brand override
+    //  3. THEN every member's PlatformPost row FOR UPDATE, ordered by id (THE
+    //     LOCK ORDER, app/api/brand/posts/_group-lock.ts), and the existing
+    //     brand-decision re-read: 403 if any is brand-locked (a brand override
     //     that committed after the pre-read is seen here);
     //  4. write ONLY the members on that deal.
-    const outcome = await prisma.$transaction(async (tx) => {
-      const lockedGroup = await tx.$queryRaw<{ id: string }[]>`
-        SELECT "id" FROM "UnifiedVideo" WHERE "id" = ${earningId} FOR UPDATE
-      `;
-      if (lockedGroup.length === 0) return { kind: "gone" as const };
-      const members = await tx.unifiedVideoLink.findMany({
-        where: { unifiedVideoId: earningId },
-        select: {
-          platformPostId: true,
-          platformPost: {
-            select: { connectedAccount: { select: { campaignId: true } } },
+    // A deadlock / serialization abort is retried once, then answered 409.
+    let outcome;
+    try {
+      outcome = await retryOnceOnTxConflict(() => prisma.$transaction(async (tx) => {
+        const lockedGroup = await tx.$queryRaw<{ id: string }[]>`
+          SELECT "id" FROM "UnifiedVideo" WHERE "id" = ${earningId} FOR UPDATE
+        `;
+        if (lockedGroup.length === 0) return { kind: "gone" as const };
+        const members = await tx.unifiedVideoLink.findMany({
+          where: { unifiedVideoId: earningId },
+          select: {
+            platformPostId: true,
+            platformPost: {
+              select: { connectedAccount: { select: { campaignId: true } } },
+            },
           },
-        },
-      });
-      if (members.length === 0) return { kind: "written" as const, count: 0 };
-      const deals = dealsOf(
-        members.map((m) => m.platformPost.connectedAccount.campaignId),
-      );
-      let deal: string;
-      if (campaignId !== undefined) {
-        if (!deals.has(campaignId)) return { kind: "not-a-deal" as const };
-        deal = campaignId;
-      } else if (deals.size === 1) {
-        deal = [...deals][0];
-      } else {
-        return { kind: deals.size === 0 ? ("no-deal" as const) : ("ambiguous" as const) };
-      }
-      const memberIds = members.map((m) => m.platformPostId);
-      if (touchesBrandDecision) {
+        });
+        if (members.length === 0) return { kind: "written" as const, count: 0 };
+        const deals = dealsOf(
+          members.map((m) => m.platformPost.connectedAccount.campaignId),
+        );
+        let deal: string;
+        if (campaignId !== undefined) {
+          if (!deals.has(campaignId)) return { kind: "not-a-deal" as const };
+          deal = campaignId;
+        } else if (deals.size === 1) {
+          deal = [...deals][0];
+        } else {
+          return { kind: deals.size === 0 ? ("no-deal" as const) : ("ambiguous" as const) };
+        }
+        const memberIds = members.map((m) => m.platformPostId);
         await tx.$queryRaw`
           SELECT "id" FROM "PlatformPost"
           WHERE "id" = ANY(${[...memberIds].sort()}) ORDER BY "id" FOR UPDATE
         `;
-        const locked = await tx.platformPost.findMany({
-          where: { id: { in: memberIds } },
-          select: { manualEarningsOverride: true, overrideSource: true },
-        });
-        if (locked.some((r) => isBrandLockedOverride(r))) {
-          return { kind: "brand-locked" as const };
+        if (touchesBrandDecision) {
+          const locked = await tx.platformPost.findMany({
+            where: { id: { in: memberIds } },
+            select: { manualEarningsOverride: true, overrideSource: true },
+          });
+          if (locked.some((r) => isBrandLockedOverride(r))) {
+            return { kind: "brand-locked" as const };
+          }
         }
-      }
-      const result = await tx.platformPost.updateMany({
-        where: {
-          id: {
-            in: members
-              .filter((m) => m.platformPost.connectedAccount.campaignId === deal)
-              .map((m) => m.platformPostId),
+        const result = await tx.platformPost.updateMany({
+          where: {
+            id: {
+              in: members
+                .filter((m) => m.platformPost.connectedAccount.campaignId === deal)
+                .map((m) => m.platformPostId),
+            },
           },
-        },
-        data: updateData,
-      });
-      return { kind: "written" as const, count: result.count };
-    });
+          data: updateData,
+        });
+        return { kind: "written" as const, count: result.count };
+      }));
+    } catch (err) {
+      if (err instanceof TxConflictAfterRetry) {
+        return NextResponse.json(
+          { error: TX_CONFLICT_RETRY_MESSAGE, retryable: true },
+          { status: 409 },
+        );
+      }
+      throw err;
+    }
     switch (outcome.kind) {
       case "gone":
         return NextResponse.json({ error: "Not found" }, { status: 404 });
@@ -347,51 +366,77 @@ export async function PATCH(req: NextRequest) {
   // zero that group. Re-resolving membership + re-reading the group's CURRENT
   // sources under lock catches both. The write stays single-row (this post id),
   // but the lock + re-check spans the whole group when the post is grouped.
-  const outcome = await prisma.$transaction(async (tx) => {
-    if (touchesBrandDecision) {
-      await tx.$queryRaw`
-        SELECT "id" FROM "PlatformPost" WHERE "id" = ${post.id} FOR UPDATE
-      `;
-      // Do NOT trust post.unifiedVideoLink from the pre-tx read — a link can
-      // have landed since. Re-resolve the CURRENT group membership now.
-      const freshLink = await tx.unifiedVideoLink.findUnique({
-        where: { platformPostId: post.id },
-        select: { unifiedVideoId: true },
-      });
-      let lockRows: {
-        manualEarningsOverride: unknown;
-        overrideSource: string | null;
-      }[];
-      if (freshLink) {
+  //
+  // THE LOCK ORDER (app/api/brand/posts/_group-lock.ts): when the post is
+  // grouped, its UnifiedVideo row FIRST, then the PlatformPost row; when it is
+  // standalone, the PlatformPost row only. A post that joined or left a group
+  // between the resolve and the locks retries once (never locks a group after
+  // its post row); a deadlock / serialization abort retries once; then 409.
+  let outcome;
+  try {
+    outcome = await retryOnceOnTxConflict(() => prisma.$transaction(async (tx) => {
+      if (touchesBrandDecision) {
+        // Do NOT trust post.unifiedVideoLink from the pre-tx read — a link can
+        // have landed since. Resolve the CURRENT group now, lock it first.
+        const before = await tx.unifiedVideoLink.findUnique({
+          where: { platformPostId: post.id },
+          select: { unifiedVideoId: true },
+        });
+        if (before) {
+          await tx.$queryRaw`
+            SELECT "id" FROM "UnifiedVideo" WHERE "id" = ${before.unifiedVideoId} FOR UPDATE
+          `;
+        }
         await tx.$queryRaw`
-          SELECT "id" FROM "UnifiedVideo" WHERE "id" = ${freshLink.unifiedVideoId} FOR UPDATE
+          SELECT "id" FROM "PlatformPost" WHERE "id" = ${post.id} FOR UPDATE
         `;
-        const members = await tx.unifiedVideoLink.findMany({
-          where: { unifiedVideoId: freshLink.unifiedVideoId },
-          select: {
-            platformPost: {
-              select: { manualEarningsOverride: true, overrideSource: true },
+        const freshLink = await tx.unifiedVideoLink.findUnique({
+          where: { platformPostId: post.id },
+          select: { unifiedVideoId: true },
+        });
+        if ((freshLink?.unifiedVideoId ?? null) !== (before?.unifiedVideoId ?? null)) {
+          throw new RetryTxSignal();
+        }
+        let lockRows: {
+          manualEarningsOverride: unknown;
+          overrideSource: string | null;
+        }[];
+        if (freshLink) {
+          const members = await tx.unifiedVideoLink.findMany({
+            where: { unifiedVideoId: freshLink.unifiedVideoId },
+            select: {
+              platformPost: {
+                select: { manualEarningsOverride: true, overrideSource: true },
+              },
             },
-          },
-        });
-        lockRows = members.map((m) => m.platformPost);
-      } else {
-        const self = await tx.platformPost.findUnique({
-          where: { id: post.id },
-          select: { manualEarningsOverride: true, overrideSource: true },
-        });
-        lockRows = self ? [self] : [];
+          });
+          lockRows = members.map((m) => m.platformPost);
+        } else {
+          const self = await tx.platformPost.findUnique({
+            where: { id: post.id },
+            select: { manualEarningsOverride: true, overrideSource: true },
+          });
+          lockRows = self ? [self] : [];
+        }
+        if (lockRows.some((r) => isBrandLockedOverride(r))) {
+          return { brandLocked: true as const };
+        }
       }
-      if (lockRows.some((r) => isBrandLockedOverride(r))) {
-        return { brandLocked: true as const };
-      }
+      await tx.platformPost.update({
+        where: { id: post.id },
+        data: updateData,
+      });
+      return { brandLocked: false as const };
+    }));
+  } catch (err) {
+    if (err instanceof TxConflictAfterRetry) {
+      return NextResponse.json(
+        { error: TX_CONFLICT_RETRY_MESSAGE, retryable: true },
+        { status: 409 },
+      );
     }
-    await tx.platformPost.update({
-      where: { id: post.id },
-      data: updateData,
-    });
-    return { brandLocked: false as const };
-  });
+    throw err;
+  }
   if (outcome.brandLocked) {
     return NextResponse.json(
       { error: BRAND_LOCKED_OVERRIDE_MESSAGE },

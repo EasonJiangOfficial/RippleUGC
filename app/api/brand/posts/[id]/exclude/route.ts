@@ -19,7 +19,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { guardBrandPost } from "../../_guard";
-import { updateGroupUnderLock } from "../../_group-lock";
+import { groupBusyResponse, updateGroupUnderLock } from "../../_group-lock";
 
 const schema = z.object({ exclude: z.boolean() });
 
@@ -55,15 +55,22 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   // _group-lock.ts): a mixed group must never let the brand flip the
   // member's read-only personal post, and the guard's pre-read can't race
   // a concurrent add-link.
-  const result = await updateGroupUnderLock(
-    guard.postId,
-    guard.brandId,
-    (tx, memberIds) =>
-      tx.platformPost.updateMany({
-        where: { id: { in: memberIds } },
-        data: { excludeFromEarnings: parsed.data.exclude },
-      }),
-  );
+  let result: { count: number };
+  try {
+    result = await updateGroupUnderLock(
+      guard.postId,
+      guard.brandId,
+      (tx, memberIds) =>
+        tx.platformPost.updateMany({
+          where: { id: { in: memberIds } },
+          data: { excludeFromEarnings: parsed.data.exclude },
+        }),
+    );
+  } catch (err) {
+    const busy = groupBusyResponse(err);
+    if (busy) return busy;
+    throw err;
+  }
 
   return NextResponse.json({
     success: true,

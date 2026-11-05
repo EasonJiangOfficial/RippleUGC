@@ -115,18 +115,21 @@ export async function splitMixedBucketGroups(
 
 async function splitOneGroup(userId: string, groupId: string): Promise<Outcome> {
   return prisma.$transaction(async (tx) => {
-    // The UnifiedVideo row lock. Taken by: the hash merge, the creator link
-    // and unlink routes, the brand add-link route, and every override and
-    // flag writer (the creator post-payment route, the brand override /
-    // exclude / irrelevant / match routes via _group-lock.ts, the creator
-    // irrelevant route). While we hold it none of those can land an override
-    // or a flag on this group, so the override veto below is reliable.
-    // NOT taken by the auto-matchers' plain link inserts (caption / hash add /
-    // scheduled linker) or by the brand unmatch / unlink routes, which delete
-    // one link by id in their own transaction. Neither can make us wrong: our
-    // delete targets explicit link ids (a link added meanwhile is never
-    // removed; one already removed is a no-op), and the next pass re-reads
-    // the group.
+    // The UnifiedVideo row lock. THE LOCK ORDER for every group writer
+    // (written down in app/api/brand/posts/_group-lock.ts): this row FIRST,
+    // then PlatformPost rows ordered by id, then re-read and write. Taken by:
+    // the hash merge, the creator link/unlink routes, the brand add-link
+    // route, and every override and flag writer (the creator post-payment
+    // route, the brand override / exclude / irrelevant / match routes and the
+    // creator irrelevant route, via the two _group-lock.ts helpers). This
+    // repair takes no PlatformPost lock at all. While we hold it none of those
+    // can land an override or a flag on this group, so the override veto
+    // below is reliable. NOT taken by the auto-matchers' plain link inserts
+    // (caption / hash add / scheduled linker) or by the brand unmatch /
+    // unlink routes, which delete one link by id in their own transaction.
+    // Neither can make us wrong: our delete targets explicit link ids (a link
+    // added meanwhile is never removed; one already removed is a no-op), and
+    // the next pass re-reads the group.
     const locked = await tx.$queryRaw<{ userId: string }[]>`
       SELECT "userId" FROM "UnifiedVideo" WHERE "id" = ${groupId} FOR UPDATE
     `;
