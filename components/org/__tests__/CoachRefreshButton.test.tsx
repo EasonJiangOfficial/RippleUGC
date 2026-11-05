@@ -85,6 +85,25 @@ describe("Refresh — only on the community coach view", () => {
   });
 });
 
+// 2026-11-05 review: the phone button was 32x24. Its ::before is a 44x44 hit
+// area that does not change how it looks (measured in the browser: all four
+// corners of a 44px box land on it, and none reaches View portfolio).
+describe("Refresh — the phone hit areas", () => {
+  it("Refresh and View portfolio carry an invisible hit area inside a 44px row", () => {
+    installFetch(() => json(OK));
+    render(<CreatorIdentityBlock {...props()} />);
+    const refresh = screen.getByTestId("refresh-student").className.split(/\s+/);
+    for (const k of ["relative", "max-sm:before:absolute", "max-sm:before:-inset-y-[11px]", "max-sm:before:-inset-x-[7px]"]) {
+      expect(refresh).toContain(k);
+    }
+    const portfolio = screen.getByRole("link", { name: /View portfolio/ });
+    expect(portfolio.className.split(/\s+/)).toEqual(
+      expect.arrayContaining(["relative", "max-sm:before:absolute", "max-sm:before:-inset-y-[11px]", "max-sm:before:inset-x-0"]),
+    );
+    expect(portfolio.parentElement!.className.split(/\s+/)).toContain("max-sm:min-h-11");
+  });
+});
+
 describe("Refresh — the request and its states", () => {
   it("the title gives the last refresh time and the day's budget from the GET", async () => {
     installFetch(

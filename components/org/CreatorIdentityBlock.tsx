@@ -405,7 +405,9 @@ export function CreatorIdentityBlock({
             Day <span className="nums">{now.dayN}</span>
           </p>
         )}
-        <div className="ml-auto flex shrink-0 items-center gap-3">
+        {/* On a phone the row is 44px tall, so both buttons' invisible hit
+            areas (HIT_AREA) fit inside it and never reach the rows around it. */}
+        <div className="ml-auto flex shrink-0 items-center gap-3 max-sm:min-h-11">
           <p className="inline-flex items-center gap-1.5 text-body-sm text-themed-muted">
             <Eye className="h-3.5 w-3.5 text-themed-dim" aria-hidden />
             <span className="nums font-semibold text-themed">{formatCompactCount(totalViews)}</span>
@@ -414,7 +416,7 @@ export function CreatorIdentityBlock({
           {coach && <RefreshButton creatorId={creatorId} onRefreshed={onRefreshed} />}
           <ViewProfileButton
             href={publicProfileUrl}
-            className="border-themed text-themed-muted hover:border-[var(--input-border)] hover:text-themed max-sm:py-1"
+            className={`border-themed text-themed-muted hover:border-[var(--input-border)] hover:text-themed max-sm:py-1 ${HIT_AREA} max-sm:before:inset-x-0`}
           />
         </div>
       </div>
@@ -627,6 +629,15 @@ export function CreatorIdentityBlock({
 const HEADER_BUTTON =
   "inline-flex items-center gap-1 rounded-lg border border-themed px-3 py-1.5 text-xs font-medium text-themed-muted transition hover:border-[var(--input-border)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:py-1";
 
+/**
+ * A phone hit area of at least 44x44 that does not change how the button
+ * looks: an invisible ::before, 10px beyond the border above and below
+ * (24-27px tall buttons). Its insets count from the padding box, hence 11px
+ * for 10 past the 1px border. The row's 12px gap leaves room for Refresh's
+ * 6px each side, so it never reaches View portfolio.
+ */
+const HIT_AREA = "relative max-sm:before:absolute max-sm:before:-inset-y-[11px]";
+
 function refreshesLeft(n: number): string {
   return n <= 0 ? "No refreshes left today" : `${n} ${n === 1 ? "refresh" : "refreshes"} left today`;
 }
@@ -689,7 +700,7 @@ function RefreshButton({ creatorId, onRefreshed }: { creatorId: string; onRefres
       disabled={busy}
       aria-busy={busy || undefined}
       title={title}
-      className={`${HEADER_BUTTON} disabled:cursor-progress max-sm:px-2`}
+      className={`${HEADER_BUTTON} ${HIT_AREA} max-sm:before:-inset-x-[7px] disabled:cursor-progress max-sm:px-2`}
       data-testid="refresh-student"
     >
       {busy ? (
