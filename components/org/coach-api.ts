@@ -109,9 +109,12 @@ export interface CoachRefreshStatus {
 
 export type CoachRefreshResult =
   | { kind: "ok"; body: CoachRefreshOk }
-  /** 429: the server's sentence and when the next refresh is allowed. */
-  | { kind: "limited"; error: string; retryAfterSec: number }
-  /** 403, 404, 5xx, a network failure or a malformed body. */
+  /**
+   * 429, on either limit: the day's (remainingToday 0) or the spacing between
+   * two refreshes (remainingToday > 0, the real count left today).
+   */
+  | { kind: "limited"; error: string; retryAfterSec: number; remainingToday: number }
+  /** 403 (not a coach, View-as, or not on the roster), 404, 5xx, a network failure or a malformed body. */
   | { kind: "error" };
 
 /** Refresh every video across every account of the student, as they would themselves. */
@@ -134,6 +137,8 @@ export async function refreshStudent(creatorId: string): Promise<CoachRefreshRes
         kind: "limited",
         error: typeof json?.error === "string" && json.error.trim() ? json.error.trim() : "No refreshes left today.",
         retryAfterSec: Number.isFinite(sec) && sec > 0 ? sec : 0,
+        remainingToday:
+          typeof json?.remainingToday === "number" && json.remainingToday > 0 ? json.remainingToday : 0,
       };
     }
   } catch {

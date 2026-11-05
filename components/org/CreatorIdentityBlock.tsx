@@ -679,7 +679,8 @@ function RefreshButton({ creatorId, onRefreshed }: { creatorId: string; onRefres
       );
       onRefreshed?.();
     } else if (r.kind === "limited") {
-      setStatus((s) => ({ remainingToday: 0, lastRefreshedAt: s?.lastRefreshedAt ?? null }));
+      // The server's own count: 0 on the daily limit, the real count on the spacing one.
+      setStatus((s) => ({ remainingToday: r.remainingToday, lastRefreshedAt: s?.lastRefreshedAt ?? null }));
       const sentence = /[.!?]$/.test(r.error) ? r.error : `${r.error}.`;
       toast.warning(r.retryAfterSec > 0 ? `${sentence} Try again in ${retryAfterLabel(r.retryAfterSec)}.` : sentence);
     } else {

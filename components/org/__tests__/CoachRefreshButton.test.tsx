@@ -167,9 +167,28 @@ describe("Refresh — the request and its states", () => {
     expect(onRefreshed).not.toHaveBeenCalled();
   });
 
+  // Backend #1889: a 429 also comes from the spacing between two refreshes,
+  // with the real count left today.
+  it("429 on the spacing limit: the server's sentence, and the title keeps the real count left", async () => {
+    installFetch(() => json({ error: "Wait a few minutes between refreshes", retryAfterSec: 420, remainingToday: 3 }, 429));
+    const onRefreshed = vi.fn();
+    render(<CreatorIdentityBlock {...props({ onRefreshed })} />);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() =>
+      expect(toast.warning).toHaveBeenCalledWith("Wait a few minutes between refreshes. Try again in 7 minutes."),
+    );
+    const button = screen.getByRole("button", { name: "Refresh" });
+    expect(button).toBeEnabled();
+    expect(button.title).toContain("3 refreshes left today");
+    expect(button.title).not.toContain("No refreshes left today");
+    expect(onRefreshed).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["a 500", () => json({ error: "boom" }, 500)],
-    ["a 403", () => json({ error: "Not a coach" }, 403)],
+    // A student not on the roster gets 403 from the shared member gate; 404 is the race.
+    ["a 403 (not a coach, or not on the roster)", () => json({ error: "Forbidden" }, 403)],
+    ["a 404 (left the roster mid-request)", () => json({ error: "Not found" }, 404)],
     ["a network failure", () => Promise.reject(new TypeError("offline"))],
     ["a malformed 200", () => json({ ok: true })],
   ])("%s: the plain error toast, no refetch", async (_label, post) => {
