@@ -34,11 +34,16 @@ interface MinimalUser {
     platform: string;
     username: string;
     campaignId?: string | null;
+    provider?: string;
+    accessToken?: string;
+    refreshToken?: string | null;
+    tokenExpiresAt?: Date | null;
   }[];
 }
 
 const {
   cronLockMock,
+  tokenRefreshMock,
   heartbeatMock,
   prismaMock,
   queueMock,
@@ -47,7 +52,10 @@ const {
   providersMock,
   matchingMock,
 } = vi.hoisted(() => ({
+  tokenRefreshMock: vi.fn(async (account: MinimalUser["connectedAccounts"][number]) => account),
   cronLockMock: {
+    readDailyProgress: vi.fn(async (_name: string, _day: string) => new Set<string>()),
+    addDailyProgress: vi.fn(async (_name: string, _day: string, _id: string) => undefined),
     withCronLock: vi.fn(
       async (_name: string, _ttl: number, fn: () => Promise<unknown>) => ({
         ran: true,
@@ -95,7 +103,10 @@ const {
   },
 }));
 
+vi.mock("@/lib/token-refresh", () => ({ ensureFreshAccountToken: tokenRefreshMock }));
 vi.mock("@/lib/cron-lock", () => ({
+  readDailyProgress: cronLockMock.readDailyProgress,
+  addDailyProgress: cronLockMock.addDailyProgress,
   withCronLock: (...a: Parameters<typeof cronLockMock.withCronLock>) =>
     cronLockMock.withCronLock(...a),
 }));
@@ -219,6 +230,9 @@ beforeEach(() => {
       result: await fn(),
     }),
   );
+  cronLockMock.readDailyProgress.mockResolvedValue(new Set());
+  cronLockMock.addDailyProgress.mockResolvedValue(undefined);
+  tokenRefreshMock.mockReset().mockImplementation(async account => account);
   heartbeatMock.writeHeartbeat.mockResolvedValue(undefined);
   heartbeatMock.readHeartbeat.mockResolvedValue(null);
   prismaMock.publicCreator.findMany.mockResolvedValue([]);
@@ -444,20 +458,9 @@ describe("view-sync lane — the tick cannot exceed its bound", () => {
     expect(hb[0].message).not.toContain("TRUNCATED");
   });
 
-  it("the lock TTL is strictly GREATER than the LARGEST budget it can guard", () => {
-    // A TTL shorter than its own critical section lets a second replica in
-    // mid-run; the deleted `safeWithCronLock(\"inspiration-refresh\", 5 min)`
-    // wrapper guarded a 49-minute body and was exactly that shape. The budget
-    // is fleet-sized now, so the TTL must clear its CEILING, not one sample.
-    expect(AUTO_REFRESH_VIEWS_LOCK_TTL_MS).toBeGreaterThan(
-      AUTO_REFRESH_VIEWS_DEADLINE_CEILING_MS,
-    );
-    for (const n of [0, 1, 55, 57, 500, 100_000]) {
-      expect(AUTO_REFRESH_VIEWS_LOCK_TTL_MS).toBeGreaterThan(
-        computeAutoRefreshViewsDeadlineMs(n),
-      );
-    }
-    // ...and the rotation's TTL dwarfs its enqueue-only body.
+  it("bounds dead-holder blocking to 30 minutes while live holders renew every 10", () => {
+    expect(AUTO_REFRESH_VIEWS_LOCK_TTL_MS).toBe(30 * 60_000);
+    expect(AUTO_REFRESH_VIEWS_LOCK_TTL_MS / 3).toBe(10 * 60_000);
     expect(INSPIRATION_ROTATION_LOCK_TTL_MS).toBeGreaterThan(60_000);
   });
 
@@ -832,10 +835,11 @@ describe("view-sync lane — selects live login accounts, not deal-bound ones", 
       expect(where.accessToken).toEqual({ not: "" });
       // A disconnected row is excluded.
       expect(where.disconnectedAt).toBeNull();
-      // An expired token is excluded: only future expiry or no expiry pass.
+      // Expired tokens require a non-empty refresh token.
       expect(where.OR).toEqual([
         { tokenExpiresAt: { gt: new Date("2026-07-26T09:00:00.000Z") } },
         { tokenExpiresAt: null },
+        { AND: [{ refreshToken: { not: null } }, { refreshToken: { not: "" } }] },
       ]);
     }
     expect(included).toEqual(some);
@@ -859,5 +863,117 @@ describe("view-sync lane — selects live login accounts, not deal-bound ones", 
       (c) => ((c as unknown[])[0] as { id: string }).id,
     );
     expect(ids).toEqual(["acc-a", "acc-b"]);
+  });
+});
+
+
+describe("view-sync recovery", () => {
+  it("runs only one pass for concurrent ticks, then allows a later tick", async () => {
+    prismaMock.user.findMany.mockResolvedValue([user("a")]);
+    await Promise.all([
+      runAutoRefreshViewsTick({ sleep: noopSleep }),
+      runAutoRefreshViewsTick({ sleep: noopSleep }),
+    ]);
+    expect(providersMock.syncPostsForAccount).toHaveBeenCalledTimes(1);
+    // The guard lives inside the lock callback (cron-registry invariant), so
+    // both ticks reach withCronLock; only one runs the sync pass.
+    expect(cronLockMock.withCronLock).toHaveBeenCalledTimes(2);
+    await runAutoRefreshViewsTick({ sleep: noopSleep });
+    expect(providersMock.syncPostsForAccount).toHaveBeenCalledTimes(2);
+  });
+
+  it("clears the in-flight guard even when the locked body throws", async () => {
+    prismaMock.user.findMany.mockResolvedValue([user("a")]);
+    // Both heartbeat writes fail, so the error escapes the callback's catch.
+    heartbeatMock.writeHeartbeat
+      .mockRejectedValueOnce(new Error("hb down"))
+      .mockRejectedValueOnce(new Error("hb down"));
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await expect(runAutoRefreshViewsTick({ sleep: noopSleep })).rejects.toThrow("hb down");
+    } finally { log.mockRestore(); }
+    expect(providersMock.syncPostsForAccount).toHaveBeenCalledTimes(1);
+    await runAutoRefreshViewsTick({ sleep: noopSleep });
+    expect(providersMock.syncPostsForAccount).toHaveBeenCalledTimes(2);
+  });
+
+  it("skips completed users on the same UTC day and reports only newly processed users", async () => {
+    prismaMock.user.findMany.mockResolvedValue([user("a"), user("b"), user("c")]);
+    cronLockMock.readDailyProgress.mockResolvedValue(new Set(["a", "b", "deleted-user"]));
+    await runAutoRefreshViewsTick({ sleep: noopSleep });
+    expect(cronLockMock.readDailyProgress).toHaveBeenCalledWith(AUTO_REFRESH_VIEWS_LOCK_NAME, "2026-07-26");
+    expect(providersMock.syncPostsForAccount).toHaveBeenCalledExactlyOnceWith(user("c").connectedAccounts[0], { viewFreezeDays: 30 });
+    expect(matchingMock.generateHashes).toHaveBeenCalledExactlyOnceWith("c");
+    expect(matchingMock.matchByCaption).toHaveBeenCalledExactlyOnceWith("c");
+    expect(matchingMock.linkFromScheduledPosts).toHaveBeenCalledExactlyOnceWith("c");
+    expect(cronLockMock.addDailyProgress).toHaveBeenCalledExactlyOnceWith(AUTO_REFRESH_VIEWS_LOCK_NAME, "2026-07-26", "c");
+    expect(cronLockMock.addDailyProgress.mock.invocationCallOrder[0]).toBeGreaterThan(matchingMock.linkFromScheduledPosts.mock.invocationCallOrder[0]);
+    expect(writesFor("auto-refresh-views")[0].message).toContain("1 users, 1 posts synced");
+    expect(writesFor("auto-refresh-views")[0].message).toContain("2 users already done today");
+  });
+
+  it("does not mark a user done before matching finishes, and pins progress to the run's UTC day", async () => {
+    vi.setSystemTime(new Date("2026-07-26T23:59:59Z"));
+    prismaMock.user.findMany.mockResolvedValue([user("a")]);
+    let finish!: () => void;
+    matchingMock.linkFromScheduledPosts.mockImplementationOnce(() => new Promise<undefined>(resolve => { finish = () => resolve(undefined); }));
+    const run = runAutoRefreshViewsTick({ sleep: noopSleep });
+    await flushMicrotasks();
+    expect(cronLockMock.addDailyProgress).not.toHaveBeenCalled();
+    vi.setSystemTime(new Date("2026-07-27T00:00:01Z"));
+    finish();
+    await run;
+    expect(cronLockMock.addDailyProgress).toHaveBeenCalledWith(AUTO_REFRESH_VIEWS_LOCK_NAME, "2026-07-26", "a");
+  });
+
+  it("passes the fresh direct-provider row to sync when its access token expired", async () => {
+    const account = { id: "yt", platform: "YOUTUBE", provider: "YOUTUBE_DIRECT", username: "channel", accessToken: "old", refreshToken: "refresh", tokenExpiresAt: new Date("2026-07-26T03:00:00Z") };
+    const fresh = { ...account, accessToken: "fresh", tokenExpiresAt: new Date("2026-07-26T10:00:00Z") };
+    tokenRefreshMock.mockResolvedValueOnce(fresh);
+    prismaMock.user.findMany.mockResolvedValue([{ id: "a", connectedAccounts: [account] }]);
+    await runAutoRefreshViewsTick({ sleep: noopSleep });
+    expect(tokenRefreshMock).toHaveBeenCalledExactlyOnceWith(account);
+    expect(providersMock.syncPostsForAccount).toHaveBeenCalledExactlyOnceWith(fresh, { viewFreezeDays: 30 });
+  });
+
+  it("counts a refresh failure once, logs only its message and syncs the next account", async () => {
+    prismaMock.user.findMany.mockResolvedValue([user("a", 2)]);
+    const err = Object.assign(new Error("refresh failed"), { config: { params: { refresh_token: "secret" } } });
+    tokenRefreshMock.mockRejectedValueOnce(err);
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await runAutoRefreshViewsTick({ sleep: noopSleep });
+      expect(providersMock.syncPostsForAccount).toHaveBeenCalledExactlyOnceWith(user("a", 2).connectedAccounts[1], { viewFreezeDays: 30 });
+      expect(writesFor("auto-refresh-views")[0].message).toContain("1 errors");
+      expect(log).toHaveBeenCalledExactlyOnceWith("[auto-refresh-views] Error syncing INSTAGRAM @a-user-0:", "refresh failed");
+    } finally { log.mockRestore(); }
+  });
+
+  it("excludes expired accounts without a refresh token from the query", async () => {
+    await runAutoRefreshViewsTick({ sleep: noopSleep });
+    type Clause = {
+      tokenExpiresAt?: { gt: Date } | null;
+      AND?: { refreshToken: { not: string | null } }[];
+    };
+    const args = prismaMock.user.findMany.mock.calls[0][0] as {
+      include: { connectedAccounts: { where: { OR: Clause[] } } };
+    };
+    const clauses = args.include.connectedAccounts.where.OR;
+    // Postgres semantics: `col <> x` is NULL (not true) for a NULL column, and
+    // the explicit `not: null` excludes NULL on its own.
+    const notMatches = (value: string | null, not: string | null) =>
+      not === null ? value !== null : value !== null && value !== not;
+    const expiredAt = new Date("2026-07-26T03:00:00Z");
+    const matches = (refreshToken: string | null) => clauses.some(clause => {
+      if (clause.tokenExpiresAt === null) return false;
+      if (clause.tokenExpiresAt) return expiredAt > clause.tokenExpiresAt.gt;
+      return !!clause.AND?.length && clause.AND.every(c => notMatches(refreshToken, c.refreshToken.not));
+    });
+    expect(clauses).toContainEqual({
+      AND: [{ refreshToken: { not: null } }, { refreshToken: { not: "" } }],
+    });
+    expect(matches(null)).toBe(false);
+    expect(matches("")).toBe(false);
+    expect(matches("refresh")).toBe(true);
   });
 });

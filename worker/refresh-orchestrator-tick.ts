@@ -72,7 +72,8 @@ import { generateHashes } from "@/lib/matching/hash";
 import { matchByCaption } from "@/lib/matching/caption-match";
 import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
 import { sameRailWhere } from "@/lib/connected-account/rails";
-import { withCronLock } from "@/lib/cron-lock";
+import { withCronLock, addDailyProgress, readDailyProgress } from "@/lib/cron-lock";
+import { ensureFreshAccountToken } from "@/lib/token-refresh";
 import {
   getSiteSettings,
   SITE_SETTINGS_JOB_RETRIES,
@@ -207,27 +208,14 @@ export function computeAutoRefreshViewsDeadlineMs(userCount: number): number {
 export const AUTO_REFRESH_VIEWS_LOCK_SLACK_MS = 15 * 60 * 1000;
 
 /**
- * Lock TTL for the view-sync lane, DERIVED so it cannot drift away from the
- * bound it is supposed to cover: ceiling + one-user slack, i.e. strictly
- * greater than the worst-case runtime `computeAutoRefreshViewsDeadlineMs`
- * can ever return.
- *
- * Both directions are real failure modes and this is the trade-off:
- *   - TTL shorter than the critical section → the lock expires mid-run and a
- *     second replica enters, double-spending metered provider calls.
- *   - TTL much longer than the tick cadence → a replica that dies mid-run
- *     blocks re-entry for the remainder of the TTL.
- * Neither can deadlock forever: `withCronLock` always sets a finite `PX` TTL,
- * so a lock held by a dead process is always reclaimable. A LIVE holder keeps
- * the lock via cron-lock's token-checked renewal heartbeat (every TTL/3), so
- * this TTL's practical job is bounding how long a DEAD holder blocks the lane.
- * At 4 h 15 min a replica that dies right after the 06:00 target hour frees
- * the lane by ~10:15 the SAME UTC day, and `shouldRunAutoRefresh`'s catch-up
- * branch picks the day up on the next hourly tick — so the widened TTL costs
- * lateness, never a lost day.
+ * A dead holder blocks the lane for at most 30 minutes. Live holders renew
+ * every 10 minutes through cron-lock's token-checked heartbeat, so the TTL
+ * need not cover the whole deadline budget. Graceful shutdown releases early;
+ * daily progress lets a catch-up run resume after an abrupt process death.
  */
-export const AUTO_REFRESH_VIEWS_LOCK_TTL_MS =
-  AUTO_REFRESH_VIEWS_DEADLINE_CEILING_MS + AUTO_REFRESH_VIEWS_LOCK_SLACK_MS;
+export const AUTO_REFRESH_VIEWS_LOCK_TTL_MS = 30 * 60 * 1000;
+
+let autoRefreshViewsInFlight = false;
 
 /**
  * Coverage guarantee for a truncated pass, in UTC days.
@@ -261,6 +249,7 @@ export function worstCaseCoverageDays(covered: number, total: number): number {
 
 export interface AutoRefreshJobResult {
   totalUsers: number;
+  usersAlreadyDone: number;
   totalSynced: number;
   totalErrors: number;
   /** True when the deadline stopped the loop before every user was processed. */
@@ -340,7 +329,7 @@ function isSameUtcDay(a: Date, b: Date): boolean {
  * settings — so the deal join was never a real input, only a filter that
  * went wrong.
  *
- * "Live" = not disconnected, token not expired, and on the API rail
+ * "Live" = not disconnected, token unexpired or refreshable, and on the API rail
  * (`sameRailWhere(true)`: a real access token). Token-less rows — PARTNER
  * handles and public-handle tracking rows — are not this lane's job (the
  * tracking rows have their own sync); here they were a silent no-op that
@@ -357,7 +346,13 @@ async function runAutoRefreshViewsJob(
 
   const liveAccountWhere: Prisma.ConnectedAccountWhereInput = {
     disconnectedAt: null,
-    OR: [{ tokenExpiresAt: { gt: new Date() } }, { tokenExpiresAt: null }],
+    OR: [
+      { tokenExpiresAt: { gt: new Date() } },
+      { tokenExpiresAt: null },
+      // Expired but refreshable: ensureFreshAccountToken renews it below.
+      // Explicit `not: null` so NULL can never slip through the `<> ''` test.
+      { AND: [{ refreshToken: { not: null } }, { refreshToken: { not: "" } }] },
+    ],
     ...sameRailWhere(true),
   };
 
@@ -380,7 +375,10 @@ async function runAutoRefreshViewsJob(
     options.deadlineMs ?? computeAutoRefreshViewsDeadlineMs(users.length);
   const deadlineAt = startedAt + deadlineMs;
 
-  const ordered = rotateForDay(users, now);
+  const day = now.toISOString().slice(0, 10);
+  const done = await readDailyProgress(AUTO_REFRESH_VIEWS_LOCK_NAME, day);
+  const ordered = rotateForDay(users, now).filter((user) => !done.has(user.id));
+  const usersAlreadyDone = users.length - ordered.length;
 
   for (let i = 0; i < ordered.length; i++) {
     // DEADLINE — checked before STARTING a user, never mid-user: a half-synced
@@ -402,6 +400,7 @@ async function runAutoRefreshViewsJob(
       );
       return {
         totalUsers,
+        usersAlreadyDone,
         totalSynced,
         totalErrors,
         truncated: true,
@@ -422,7 +421,8 @@ async function runAutoRefreshViewsJob(
 
       const label = `${account.platform} @${account.username}`;
       try {
-        const result = await syncPostsForAccount(account, {
+        const fresh = await ensureFreshAccountToken(account);
+        const result = await syncPostsForAccount(fresh, {
           viewFreezeDays: settings.viewFreezeDays,
         });
         totalSynced += result.synced;
@@ -437,7 +437,7 @@ async function runAutoRefreshViewsJob(
             console.error("[auto-refresh-views] Failed to persist account retry:", enqueueError);
           }
         }
-        console.error(`[auto-refresh-views] Error syncing ${label}:`, err);
+        console.error(`[auto-refresh-views] Error syncing ${label}:`, err instanceof Error ? err.message : "Unknown error");
       }
     }
 
@@ -457,11 +457,13 @@ async function runAutoRefreshViewsJob(
       console.error("[auto-refresh-views] Scheduled post linking error:", e);
     }
 
+    await addDailyProgress(AUTO_REFRESH_VIEWS_LOCK_NAME, day, user.id);
     await sleep(3000);
   }
 
   return {
     totalUsers,
+    usersAlreadyDone,
     totalSynced,
     totalErrors,
     truncated: false,
@@ -921,6 +923,14 @@ export async function runAutoRefreshViewsTick(options?: {
     AUTO_REFRESH_VIEWS_LOCK_NAME,
     AUTO_REFRESH_VIEWS_LOCK_TTL_MS,
     async () => {
+      // Same-process re-entry guard. It sits INSIDE the lock callback because
+      // cron-registry requires withCronLock to be this tick's first statement.
+      if (autoRefreshViewsInFlight) {
+        console.log("[auto-refresh-views] Already running in this process — skipping.");
+        return;
+      }
+      autoRefreshViewsInFlight = true;
+      try {
       const start = Date.now();
       let result: AutoRefreshJobResult | null = null;
       let settingsLoaded = false;
@@ -982,7 +992,8 @@ export async function runAutoRefreshViewsTick(options?: {
           sleep: options?.sleep,
         });
 
-        const base = `${result.totalUsers} users, ${result.totalSynced} posts synced, ${result.totalErrors} errors`;
+        const base = `${result.totalUsers} users, ${result.totalSynced} posts synced, ${result.totalErrors} errors` +
+          (result.usersAlreadyDone > 0 ? `; ${result.usersAlreadyDone} users already done today` : "");
         // Completion proves the pass finished, not that every account synced.
         // Keep the daily completion timestamp even for partial failures.
         const syncFailed = result.totalErrors > 0;
@@ -1036,6 +1047,9 @@ export async function runAutoRefreshViewsTick(options?: {
           message: `Auto view-refresh tick failed: ${detail}`,
           error: err,
         });
+      }
+      } finally {
+        autoRefreshViewsInFlight = false;
       }
     },
   );
