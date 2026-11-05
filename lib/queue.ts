@@ -799,13 +799,13 @@ export interface VideoMirrorJobData {
    */
   readonly warm?: boolean;
   /**
-   * Set only by the member-video warm cron: the UTC day (`YYYY-MM-DD`) whose
-   * cap slot this job holds. The warm worker uses it to give the slot (and the
-   * post's claim) back when the job spends nothing, and to mark the claim
-   * "failed" when it does (lib/inspiration/member-video-warm.ts
-   * #runWarmVideoMirrorJobSettled).
+   * Set only by the member-video warm cron: the token (`p:<uuid>`) this job's
+   * claim holds. When the job fails, the warm worker turns that claim into
+   * "failed", atomically and only while the claim still holds this token
+   * (lib/inspiration/member-video-warm.ts#runWarmVideoMirrorJobSettled), so a
+   * sibling copy is tried next. Nothing is ever refunded.
    */
-  readonly memberWarmDay?: string;
+  readonly memberWarmToken?: string;
   /**
    * Direct CDN URL (Instagram). Present iff strategy is "direct-fetch".
    *
