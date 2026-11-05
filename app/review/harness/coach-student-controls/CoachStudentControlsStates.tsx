@@ -90,13 +90,16 @@ function seed() {
     // A second provider-id TikTok: the two read "TikTok account · 3fRx" / "· uIoP".
     // Its server link was built from the id (tiktok.com/@spc_…): never linked.
     { id: "a-tt-id2", platform: "TIKTOK", username: "spc_9QwErTy7uIoP", kind: "LOGIN", campaignId: "d-acme", profileUrl: "https://www.tiktok.com/@spc_9QwErTy7uIoP" },
-    // Not on a UGC deal: one on none, one left on an archived deal.
+    // Not on a UGC deal: one on none, one left on an archived BRAND deal.
     { id: "a-tt", platform: "TIKTOK", username: "maya.clips", kind: "TRACKING", campaignId: null },
-    { id: "a-fb", platform: "FACEBOOK", username: "Maya Chen Studio", kind: "LOGIN", campaignId: "d-summer" },
+    { id: "a-fb", platform: "FACEBOOK", username: "Maya Chen Studio", kind: "LOGIN", campaignId: "d-fall" },
     // On the community's own program row: only the student moves it.
     { id: "a-ugm", platform: "TIKTOK", username: "maya.ugm", kind: "LOGIN", campaignId: "d-ugm" },
   ];
-  return { deals, brandDeals, archived, accounts, cap: false, conflict: false, bindFail: false, noJoinable: false, n: 0 };
+  // A brand deal they joined, since archived: never in Archived (n) (restore is
+  // personal deals only), but an account left on it may be moved off.
+  const archivedBrand = [{ id: "d-fall", name: "Fall Brand Push" }];
+  return { deals, brandDeals, archived, archivedBrand, accounts, cap: false, conflict: false, bindFail: false, noJoinable: false, n: 0 };
 }
 
 /** The open deals the student can join (GET .../joinable). Logos are null: no network. */
@@ -232,6 +235,7 @@ function payload() {
     dealTerms: store.deals,
     activeDeals: activeDeals(),
     archivedDeals: store.archived,
+    archivedBrandDeals: store.archivedBrand,
     studentAccounts: store.accounts,
   };
 }
@@ -643,6 +647,7 @@ export function CoachStudentControlsStates({ state }: { state: HarnessState }) {
             readOnly={state === "readonly"}
             dealTerms={data.dealTerms}
             activeDeals={data.activeDeals}
+            archivedBrandDeals={data.archivedBrandDeals}
             archivedDeals={data.archivedDeals}
             studentAccounts={data.studentAccounts}
             onDealsChanged={() => void load()}

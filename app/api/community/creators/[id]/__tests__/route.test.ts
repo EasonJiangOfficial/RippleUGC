@@ -53,9 +53,11 @@ vi.mock("@/lib/org/member-deal-edit", () => ({
 // read, tested in lib/org/__tests__/member-account-edit.test.ts; here it rides
 // the payload. `toStudentAccounts` stays real.
 const mockCoachActiveDeals = vi.hoisted(() => vi.fn(async (..._a: unknown[]): Promise<unknown[]> => []));
+const mockCoachArchivedBrandDeals = vi.hoisted(() => vi.fn(async (..._a: unknown[]): Promise<unknown[]> => []));
 vi.mock("@/lib/org/member-account-edit", async (orig) => ({
   ...(await orig<typeof import("@/lib/org/member-account-edit")>()),
   coachActiveDeals: (...a: unknown[]) => mockCoachActiveDeals(...a),
+  coachArchivedBrandDeals: (...a: unknown[]) => mockCoachArchivedBrandDeals(...a),
 }));
 
 const mockRoadmap = vi.hoisted(() => vi.fn());
@@ -546,6 +548,15 @@ describe("GET /api/community/creators/[id] · now facts + needsReauth", () => {
     ]);
     const body = await (await GET(req(), params("creator-a"))).json();
     expect(body.campaignOptions).toEqual([{ id: "d-live", name: "Live" }]);
+  });
+
+  it("archivedBrandDeals: this member's archived brand deals (id + name), apart from the restorable list", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
+    mockCoachArchivedBrandDeals.mockResolvedValueOnce([{ id: "d-fall", name: "Fall Brand Push" }]);
+    const body = await (await GET(req(), params("creator-a"))).json();
+    expect(mockCoachArchivedBrandDeals).toHaveBeenCalledWith({ orgId: "community-1", orgKind: "COMMUNITY" }, "creator-a");
+    expect(body.archivedBrandDeals).toEqual([{ id: "d-fall", name: "Fall Brand Push" }]);
+    expect(body.archivedDeals).toEqual([]);
   });
 
   it("archivedDeals: this member's archived coach-editable deals, for restore", async () => {

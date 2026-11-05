@@ -12,7 +12,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 vi.mock("@/lib/prisma", async () => ({ prisma: (await import("@/lib/org/__tests__/coach-world")).mockPrisma }));
 
-import { coachActiveDeals } from "@/lib/org/member-account-edit";
+import { coachActiveDeals, coachArchivedBrandDeals } from "@/lib/org/member-account-edit";
 import { COACH_DEAL_SELECT } from "@/lib/org/member-deal-edit";
 import { fakeDeal, mockPrisma, resetWorld, world } from "@/lib/org/__tests__/coach-world";
 
@@ -113,6 +113,28 @@ describe("coachActiveDeals", () => {
 
   it("only a COMMUNITY gate reads anything", async () => {
     expect(await coachActiveDeals({ orgId: "org-b", orgKind: "BRAND" }, "creator-1", [])).toEqual([]);
+    expect(mockPrisma.campaign.findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("coachArchivedBrandDeals", () => {
+  it("only this student's ARCHIVED brand deals: never a personal one, a community's program row, a master or an active deal", async () => {
+    const archived = new Date("2026-10-30T00:00:00Z");
+    world.deals.push(
+      fakeDeal({ id: "d-brand-old", name: "Fall Brand Push", brandId: "org-b", archivedAt: archived }),
+      fakeDeal({ id: "d-program-old", name: "Old Program", brandId: "org-c", archivedAt: archived }),
+      fakeDeal({ id: "d-master-old", name: "Old Master", brandId: "org-b", isMaster: true, archivedAt: archived }),
+      fakeDeal({ id: "d-brand-other", userId: "creator-2", name: "Theirs", brandId: "org-b", archivedAt: archived }),
+    );
+    // d-archived (personal, archived) and d-brand (active) are in the world already.
+    const rows = await coachArchivedBrandDeals(GATE, "creator-1");
+    expect(rows).toEqual([{ id: "d-brand-old", name: "Fall Brand Push" }]);
+    const { select } = mockPrisma.campaign.findMany.mock.calls[0][0] as { select: Record<string, unknown> };
+    expect(select).toEqual({ id: true, name: true });
+  });
+
+  it("only a COMMUNITY gate reads anything", async () => {
+    expect(await coachArchivedBrandDeals({ orgId: "org-b", orgKind: "BRAND" }, "creator-1")).toEqual([]);
     expect(mockPrisma.campaign.findMany).not.toHaveBeenCalled();
   });
 });

@@ -440,6 +440,32 @@ describe("CreatorIdentityBlock — the coach's deal chips and deal panel", () =>
     expect(page).not.toHaveTextContent("Moves from");
   });
 
+  // Coordinator, 2026-11-04: the server lets a coach move an account off an
+  // archived BRAND deal; the panel must not call it locked.
+  it("an account left on an archived BRAND deal is on no UGC deal and linkable; that deal is never in Archived (n)", async () => {
+    installFetch();
+    const onFall = { id: "a6", platform: "INSTAGRAM", username: "francis.fall", kind: "LOGIN" as const, campaignId: "d-fall" };
+    render(
+      <CreatorIdentityBlock
+        {...coachProps({
+          studentAccounts: [...ACCOUNTS, onFall],
+          archivedBrandDeals: [{ id: "d-fall", name: "Fall Brand Push" }],
+        })}
+      />,
+    );
+    // The line counts it with the account on no deal.
+    expect(screen.getByRole("button", { name: "2 accounts not on a UGC deal" })).toBeInTheDocument();
+    // Restore stays personal-only: the brand deal is not in the Archived count.
+    expect(screen.getByRole("button", { name: "Archived (2)" })).toBeInTheDocument();
+    const panel = await openDeal(/^Mohammed Studies/);
+    const row = within(panel).getByText("@francis.fall").closest("li")!;
+    expect(row).toHaveAttribute("data-state", "free");
+    expect(row).toHaveTextContent("Not on a UGC deal (was on Fall Brand Push, archived)");
+    expect(within(row).getByRole("button", { name: "Link @francis.fall" })).toBeEnabled();
+    // The community's program row stays locked.
+    expect(within(panel).getByText("@francis.ugm").closest("li")).toHaveAttribute("data-state", "locked");
+  });
+
   it("the line tells a screen reader whether its sheet is open", async () => {
     installFetch();
     render(<CreatorIdentityBlock {...coachProps()} />);

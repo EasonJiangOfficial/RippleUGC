@@ -115,6 +115,12 @@ export interface CreatorIdentityBlockProps {
   dealTerms?: readonly CoachDeal[];
   /** Community only: every active UGC deal of the student (the coach's deal chips). */
   activeDeals?: readonly ActiveDeal[];
+  /**
+   * Community only: the student's archived brand deals. An account left on one
+   * is on no UGC deal and may be moved off; they are never in Archived (n),
+   * whose Restore is for personal deals only.
+   */
+  archivedBrandDeals?: readonly { id: string; name: string }[];
   /** Community only: the student's archived deals, for Restore. */
   archivedDeals?: readonly ArchivedDeal[];
   /** Community only: the student's live accounts, login and tracking-only. */
@@ -233,6 +239,7 @@ export function CreatorIdentityBlock({
   readOnly,
   dealTerms = EMPTY,
   activeDeals = EMPTY,
+  archivedBrandDeals = EMPTY,
   archivedDeals = EMPTY,
   studentAccounts = EMPTY,
   onDealsChanged,
@@ -251,7 +258,9 @@ export function CreatorIdentityBlock({
   // The coach view: one chip per active deal. A deal the coach just added stays selected.
   const coachDeals = coach ? activeDeals : EMPTY;
   const [selectedDeal, setSelectedDeal] = useState<{ id: string; name: string } | null>(null);
-  const archivedIds = new Set(archivedDeals.map((d) => d.id));
+  // Every archived deal an account may be left on: personal ones (restorable,
+  // in Archived (n)) and brand ones (not restorable here, never listed there).
+  const archivedIds = new Set([...archivedDeals, ...archivedBrandDeals].map((d) => d.id));
   // The server's rule (lib/org/member-account-edit.ts isCoachOwnedOrigin): an
   // account may move off any active deal and off an archived personal one.
   const movableDealIds = new Set([...coachDeals.map((d) => d.id), ...archivedIds]);
@@ -310,7 +319,9 @@ export function CreatorIdentityBlock({
   const firstName = name?.trim().split(/\s+/)[0] || (username ? formatHandle(username) : "them");
   // Every deal name the page knows, a community's program row included (the
   // lens's `deals`), to say where an account is.
-  const dealNames = new Map([...deals, ...archivedDeals, ...activeDeals].map((d) => [d.id, d.name] as const));
+  const dealNames = new Map(
+    [...deals, ...archivedDeals, ...archivedBrandDeals, ...activeDeals].map((d) => [d.id, d.name] as const),
+  );
   const tracker = now?.tracker;
   const phase = tracker?.phase?.label ?? null;
   const light = tracker?.light ?? null;

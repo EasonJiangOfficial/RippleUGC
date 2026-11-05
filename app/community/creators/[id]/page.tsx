@@ -69,6 +69,8 @@ interface CreatorResponse {
   archivedDeals?: ArchivedDeal[];
   /** Every active UGC deal of the student: the coach's deal chips. */
   activeDeals?: ActiveDeal[];
+  /** Their archived brand deals: an account left on one is on no UGC deal (never restorable here). */
+  archivedBrandDeals?: { id: string; name: string }[];
   /** The student's live accounts; never token fields. */
   studentAccounts?: StudentAccount[];
 }
@@ -139,6 +141,7 @@ export default function CommunityCreatorDetailPage({
         readOnly={readOnly}
         dealTerms={data.dealTerms}
         activeDeals={data.activeDeals}
+        archivedBrandDeals={data.archivedBrandDeals}
         archivedDeals={data.archivedDeals}
         studentAccounts={data.studentAccounts}
         onDealsChanged={() => {

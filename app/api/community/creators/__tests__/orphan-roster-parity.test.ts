@@ -67,6 +67,7 @@ vi.mock("@/lib/org/member-deal-edit", () => ({
 vi.mock("@/lib/org/member-account-edit", async (orig) => ({
   ...(await orig<typeof import("@/lib/org/member-account-edit")>()),
   coachActiveDeals: async () => [],
+  coachArchivedBrandDeals: async () => [],
 }));
 
 // Detail "now" facts read the roadmap; not under test here.

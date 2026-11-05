@@ -220,6 +220,22 @@ async function findCoachLinkableDeal(gate: DealGate, creatorId: string, campaign
   });
 }
 
+/**
+ * The student's ARCHIVED brand-sponsored deals (replicas of a brand's deal),
+ * by name: an account left on one may be moved off ({@link coachMovableOffWhere})
+ * and is on no UGC deal. Listed so the coach's panel can say so, never for
+ * restore (restore is personal deals only: lib/org/member-deal-edit.ts
+ * coachArchivedDeals). Never a community's program row, never a master.
+ */
+export async function coachArchivedBrandDeals(gate: DealGate, creatorId: string): Promise<{ id: string; name: string }[]> {
+  if (gate.orgKind !== "COMMUNITY") return [];
+  return prisma.campaign.findMany({
+    where: { ...coachMovableOffWhere(gate, creatorId), archivedAt: { not: null }, brandId: { not: null } },
+    select: { id: true, name: true },
+    orderBy: { name: "asc" },
+  });
+}
+
 /** The deal an account may be moved OFF (or removed from) by a coach ({@link coachMovableOffWhere}). */
 async function isCoachOwnedOrigin(gate: DealGate, creatorId: string, campaignId: string): Promise<boolean> {
   const deal = await prisma.campaign.findFirst({

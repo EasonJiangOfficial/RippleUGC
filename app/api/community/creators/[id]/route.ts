@@ -57,7 +57,7 @@ import { routeHandler } from "@/lib/api/json-boundary";
 import { loadCreatorNowFacts } from "@/lib/org/creator-now";
 import { TRACKER_MEMBERSHIP_SELECT } from "@/lib/org/tracker";
 import { coachArchivedDeals, coachEditableDeals } from "@/lib/org/member-deal-edit";
-import { coachActiveDeals, toStudentAccounts } from "@/lib/org/member-account-edit";
+import { coachActiveDeals, coachArchivedBrandDeals, toStudentAccounts } from "@/lib/org/member-account-edit";
 
 interface ViewsOverTimeEntry {
   date: string; // YYYY-MM-DD (UTC)
@@ -310,7 +310,7 @@ export async function GET(
   }));
 
   const dealGate = { orgId: communityId, orgKind: "COMMUNITY" as const };
-  const [nowFacts, dealTerms, archivedDeals, activeDeals] = await Promise.all([
+  const [nowFacts, dealTerms, archivedDeals, activeDeals, archivedBrandDeals] = await Promise.all([
     loadCreatorNowFacts({
       orgId: communityId,
       creatorId,
@@ -321,6 +321,7 @@ export async function GET(
     coachEditableDeals(dealGate, creatorId),
     coachArchivedDeals(dealGate, creatorId),
     coachActiveDeals(dealGate, creatorId, studentAccounts),
+    coachArchivedBrandDeals(dealGate, creatorId),
   ]);
 
   // The deal chips and the Top Videos / Latest Posts filter: every deal this
@@ -391,6 +392,9 @@ export async function GET(
     dealTerms,
     archivedDeals,
     activeDeals,
+    // Archived brand deals (id + name only): an account left on one is on no
+    // UGC deal and may be moved off. Never offered for restore.
+    archivedBrandDeals,
     // Every live account of the student (legacy partner rows aside), for the
     // coach's link / remove controls. No token or lifecycle column.
     studentAccounts,
