@@ -343,14 +343,13 @@ export async function GET(
       lastSyncedAt: accountFacts.get(a.id)!.sync.lastSyncedAt,
     }));
   // How fresh the page's numbers are: the OLDEST last sync over the live
-  // (non-partner) accounts that have posts. Null when none has a sync time.
+  // (non-partner) accounts that have posts. Null (unknown) when there are none,
+  // or when any of them has no sync time: a date would overstate freshness.
   const postAccountIds = new Set(platformPosts.map((p) => p.connectedAccountId));
-  const dataAsOf =
-    connectedAccounts
-      .filter((a) => a.provider !== PARTNER_PROVIDER && postAccountIds.has(a.id))
-      .map((a) => accountFacts.get(a.id)!.sync.lastSyncedAt)
-      .filter((t): t is string => t !== null)
-      .sort()[0] ?? null;
+  const postSyncTimes = connectedAccounts
+    .filter((a) => a.provider !== PARTNER_PROVIDER && postAccountIds.has(a.id))
+    .map((a) => accountFacts.get(a.id)!.sync.lastSyncedAt);
+  const dataAsOf = postSyncTimes.includes(null) ? null : ((postSyncTimes as string[]).sort()[0] ?? null);
 
   const dealGate = { orgId: communityId, orgKind: "COMMUNITY" as const };
   const [nowFacts, dealTerms, archivedDeals, activeDeals, archivedBrandDeals] = await Promise.all([
@@ -413,25 +412,29 @@ export async function GET(
       campaignCount: row.campaignCount,
       publicProfileUrl: profileUrls.get(creatorId) ?? null,
       // Per-account handles (platform + username) for clickable profile links,
-      // deduped on platform:username. A handle held by two rows (twins) shows
-      // the most recently synced row's health; ties keep the last row, as before.
+      // deduped on platform:username. profileUrl is the LAST row's, as before.
+      // The health facts come from the handle's live non-partner rows only, and
+      // a failing row wins over a healthy twin (chipFacts).
       accounts: Array.from(
-        connectedAccounts
-          .filter((a) => a.username)
-          .reduce((byHandle, a) => {
-            const key = `${a.platform}:${a.username}`;
-            const prev = byHandle.get(key);
-            if (!prev || syncedMs(accountFacts.get(a.id)!) >= syncedMs(accountFacts.get(prev.id)!)) byHandle.set(key, a);
-            return byHandle;
-          }, new Map<string, (typeof connectedAccounts)[number]>())
-          .values(),
-        (a) => ({
-          platform: a.platform,
-          username: a.username as string,
-          profileUrl: accountProfileUrls.get(a.id) ?? null,
-          needsReauth: reauthHandles.has(`${a.platform}:${a.username}`),
-          ...accountFacts.get(a.id)!,
-        }),
+        new Map(
+          connectedAccounts
+            .filter((a) => a.username)
+            .map((a) => [
+              `${a.platform}:${a.username}`,
+              {
+                platform: a.platform,
+                username: a.username as string,
+                profileUrl: accountProfileUrls.get(a.id) ?? null,
+                needsReauth: reauthHandles.has(`${a.platform}:${a.username}`),
+                ...chipFacts(
+                  connectedAccounts.filter(
+                    (r) => r.platform === a.platform && r.username === a.username && r.provider !== PARTNER_PROVIDER,
+                  ),
+                  accountFacts,
+                ),
+              },
+            ]),
+        ).values(),
       ),
     },
     viewsOverTime,
@@ -456,7 +459,25 @@ export async function GET(
 
 type AccountSyncFacts = { sync: AccountSyncHealth; onProgramRow: boolean; twinGroup: string | null };
 
+const NO_FACTS: AccountSyncFacts = {
+  sync: { lastSyncedAt: null, failingSince: null, errorKind: null, failCount: 0 },
+  onProgramRow: false,
+  twinGroup: null,
+};
 const syncedMs = (f: AccountSyncFacts) => (f.sync.lastSyncedAt ? Date.parse(f.sync.lastSyncedAt) : -Infinity);
+
+/**
+ * One handle chip's facts from its live non-partner rows: a failing row wins
+ * (the one failing longest), else the most recently synced. A handle held only
+ * by a partner row reports no sync (that rail is no longer synced).
+ */
+function chipFacts(rows: readonly { id: string }[], facts: Map<string, AccountSyncFacts>): AccountSyncFacts {
+  const all = rows.map((r) => facts.get(r.id)!);
+  const failing = all.filter((f) => f.sync.failCount > 0);
+  if (failing.length > 0)
+    return failing.reduce((a, b) => ((a.sync.failingSince ?? "") <= (b.sync.failingSince ?? "") ? a : b));
+  return all.reduce<AccountSyncFacts | null>((a, b) => (!a || syncedMs(b) > syncedMs(a) ? b : a), null) ?? NO_FACTS;
+}
 
 /**
  * Per account: its sync health, whether it sits on the community's program row
@@ -471,12 +492,14 @@ const syncedMs = (f: AccountSyncFacts) => (f.sync.lastSyncedAt ? Date.parse(f.sy
 function syncFactsByAccount(
   accounts: readonly ({
     id: string;
+    platform: string;
     provider: string;
     campaign: { brand: { orgType: string } | null } | null;
   } & Parameters<typeof toAccountSyncHealth>[0])[],
   posts: readonly { connectedAccountId: string; platform: string; platformPostId: string; viewsSyncedAt: Date | null }[],
 ): Map<string, AccountSyncFacts> {
-  const twinCandidates = new Set(accounts.filter((a) => a.provider !== PARTNER_PROVIDER).map((a) => a.id));
+  // Account id -> its platform, for live non-partner rows only (twin candidates).
+  const twinPlatform = new Map(accounts.filter((a) => a.provider !== PARTNER_PROVIDER).map((a) => [a.id, a.platform]));
   const newestViewSync = new Map<string, number>();
   const firstOwner = new Map<string, string>();
   const parent = new Map<string, string>();
@@ -489,8 +512,11 @@ function syncFactsByAccount(
     const t = p.viewsSyncedAt?.getTime();
     if (t !== undefined && t > (newestViewSync.get(p.connectedAccountId) ?? -Infinity))
       newestViewSync.set(p.connectedAccountId, t);
-    if (!twinCandidates.has(p.connectedAccountId)) continue;
-    const key = `${p.platform}:${p.platformPostId}`;
+    const platform = twinPlatform.get(p.connectedAccountId);
+    if (!platform) continue;
+    // Keyed on the ACCOUNT's platform: a TikTok and an Instagram row that happen
+    // to share a platformPostId string are never twins.
+    const key = `${platform}:${p.platformPostId}`;
     const other = firstOwner.get(key);
     if (!other) {
       firstOwner.set(key, p.connectedAccountId);

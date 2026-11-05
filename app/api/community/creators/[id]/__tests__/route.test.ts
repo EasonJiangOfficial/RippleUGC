@@ -753,6 +753,61 @@ describe("GET /api/community/creators/[id] · sync health, program row, twins", 
     for (const field of CONNECTED_ACCOUNT_FORBIDDEN_RESPONSE_FIELDS) expect(serialized).not.toContain(field);
   });
 
+  it("cross-platform rows sharing a platformPostId string never twin; a three-row chain gets one id", async () => {
+    mockPrisma.connectedAccount.findMany.mockResolvedValueOnce([
+      acct("acc-c"),
+      acct("acc-a"),
+      acct("acc-b"),
+      acct("acc-ig", { platform: "INSTAGRAM" }),
+    ]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      // a-b share v-1, b-c share v-2: one chain, one group, id = smallest.
+      pp("q1", "TIKTOK", 1, { accountId: "acc-a", platformPostId: "v-1" }),
+      pp("q2", "TIKTOK", 1, { accountId: "acc-b", platformPostId: "v-1" }),
+      pp("q3", "TIKTOK", 1, { accountId: "acc-b", platformPostId: "v-2" }),
+      pp("q4", "TIKTOK", 1, { accountId: "acc-c", platformPostId: "v-2" }),
+      // Same id string on an Instagram row: never a twin of the TikTok rows.
+      pp("q5", "INSTAGRAM", 1, { accountId: "acc-ig", platformPostId: "v-1" }),
+    ]);
+    const body = await (await GET(req(), params("creator-a"))).json();
+    const twin = Object.fromEntries(body.studentAccounts.map((a: { id: string; twinGroup: string | null }) => [a.id, a.twinGroup]));
+    expect(twin).toEqual({ "acc-a": "acc-a", "acc-b": "acc-a", "acc-c": "acc-a", "acc-ig": null });
+  });
+
+  it("creator.accounts chip: a failing twin wins, a partner row never lends health, profileUrl is the last row's", async () => {
+    mockPrisma.connectedAccount.findMany.mockResolvedValueOnce([
+      acct("acc-1", { username: "quadri", syncOkAt: T("2026-11-05T06:00:00Z") }),
+      acct("acc-2", { username: "quadri", syncErrorKind: "auth", syncFailingSince: T("2026-11-03T06:00:00Z"), syncFailCount: 4 }),
+      acct("acc-p", { platform: "INSTAGRAM", username: "boosted", provider: "PARTNER", syncOkAt: T("2026-11-05T06:00:00Z") }),
+    ]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      pp("t1", "TIKTOK", 1, { accountId: "acc-1", platformPostId: "v-1" }),
+      pp("t2", "TIKTOK", 1, { accountId: "acc-2", platformPostId: "v-1" }),
+    ]);
+    const body = await (await GET(req(), params("creator-a"))).json();
+    const chips = Object.fromEntries(body.creator.accounts.map((a: { username: string }) => [a.username, a]));
+    expect(chips.quadri).toMatchObject({
+      profileUrl: "https://www.tiktok.com/@quadri",
+      sync: { failingSince: "2026-11-03T06:00:00.000Z", errorKind: "auth", failCount: 4 },
+      twinGroup: "acc-1",
+    });
+    expect(chips.boosted.sync).toEqual({ lastSyncedAt: null, failingSince: null, errorKind: null, failCount: 0 });
+    expect(chips.boosted.profileUrl).toBe("https://www.instagram.com/boosted/");
+  });
+
+  it("dataAsOf is null when any live account with posts has no sync time", async () => {
+    mockPrisma.connectedAccount.findMany.mockResolvedValueOnce([
+      acct("acc-ok", { syncOkAt: T("2026-11-05T06:00:00Z") }),
+      acct("acc-never"),
+    ]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      pp("n1", "TIKTOK", 1, { accountId: "acc-ok" }),
+      pp("n2", "TIKTOK", 1, { accountId: "acc-never" }),
+    ]);
+    const body = await (await GET(req(), params("creator-a"))).json();
+    expect(body.dataAsOf).toBeNull();
+  });
+
   it("dataAsOf is null when no account with posts has a sync time", async () => {
     mockPrisma.connectedAccount.findMany.mockResolvedValueOnce([acct("acc-a")]);
     mockPrisma.platformPost.findMany.mockResolvedValue([]);

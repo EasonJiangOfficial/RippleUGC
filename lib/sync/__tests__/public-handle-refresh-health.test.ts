@@ -10,12 +10,14 @@ const mocks = vi.hoisted(() => ({
   findMany: vi.fn(),
   findFirst: vi.fn(),
   updateMany: vi.fn(),
+  executeRaw: vi.fn(),
   gate: vi.fn(),
   refresh: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     connectedAccount: { findMany: mocks.findMany, findFirst: mocks.findFirst, updateMany: mocks.updateMany },
+    $executeRaw: mocks.executeRaw,
     $transaction: vi.fn(),
   },
 }));
@@ -61,6 +63,8 @@ const engineThatResolves = () =>
     }
   });
 const writes = () => mocks.updateMany.mock.calls.map((c) => c[0]);
+/** The failure statement's bound values: errorAt, kind, failingSince, id. */
+const failures = () => mocks.executeRaw.mock.calls.map((c) => c[0].values);
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -70,6 +74,7 @@ beforeEach(() => {
   );
   mocks.gate.mockResolvedValue({ allowed: true, remaining: 0, retryAfterSec: 0 });
   mocks.updateMany.mockResolvedValue({ count: 1 });
+  mocks.executeRaw.mockResolvedValue(1);
   engineThatResolves();
   vi.spyOn(console, "info").mockImplementation(() => undefined);
 });
@@ -79,13 +84,8 @@ describe("the tick records each attempt", () => {
     scraper.resolve.mockRejectedValue(new BoostedFeedScraperError("payload"));
     mocks.roster = [row("quadhustles")];
     await tick();
-    expect(writes()).toEqual([
-      {
-        where: { id: "quadhustles" },
-        data: { syncErrorAt: NOW, syncErrorKind: "payload", syncFailCount: { increment: 1 } },
-      },
-      { where: { id: "quadhustles", syncFailingSince: null }, data: { syncFailingSince: NOW } },
-    ]);
+    expect(failures()).toEqual([[NOW.toISOString(), "payload", NOW.toISOString(), "quadhustles"]]);
+    expect(writes()).toEqual([]);
   });
 
   it("a scan that read a page records ok", async () => {
@@ -104,18 +104,21 @@ describe("the tick records each attempt", () => {
     scraper.resolve.mockRejectedValueOnce(new BoostedFeedScraperError("transient"));
     mocks.roster = [row("t")];
     await tick();
-    expect(writes()[0].data.syncErrorKind).toBe("provider");
+    expect(failures()[0][1]).toBe("provider");
 
     for (const kind of ["budget", "rate-limit", "config"] as const) {
       mocks.updateMany.mockClear();
+      mocks.executeRaw.mockClear();
       scraper.resolve.mockRejectedValueOnce(new BoostedFeedScraperError(kind));
       await tick();
       expect(writes()).toEqual([]);
+      expect(failures()).toEqual([]);
     }
   });
 
   it("a failed health write never stops the tick", async () => {
     mocks.updateMany.mockRejectedValue(new Error("db down"));
+    mocks.executeRaw.mockRejectedValue(new Error("db down"));
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     scraper.resolve.mockRejectedValue(new BoostedFeedScraperError("payload"));
     mocks.roster = [row("a"), row("b")];

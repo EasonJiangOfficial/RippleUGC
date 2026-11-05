@@ -13,12 +13,17 @@
  *
  * BEST-EFFORT, ALWAYS. A health write can never fail or change a sync: each
  * write is an `updateMany` by id inside its own try/catch, and a failure is one
- * short log line. The count is an atomic `{ increment: 1 }`, so two failures of
- * one account at once count 2. `syncFailingSince` is set only while it is null
- * (`where: { id, syncFailingSince: null }`), so it keeps the start of the run.
+ * short log line. A failure is ONE statement (count + 1, failingSince kept by
+ * COALESCE), so two failures at once count 2 and an ok landing in between can
+ * never leave failingSince on a healthy row.
+ *
+ * `syncFailCount` counts consecutive failed ATTEMPTS, not days: the retry
+ * worker's re-tries of one deferred sync each count. Any success resets it.
  */
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { PfmFeedRetryDeferred } from "@/lib/providers/pfm-feed-retry";
+import { SyncCancelledBeforeMetrics } from "@/lib/providers/sync-cancellation";
 
 export const SYNC_ERROR_KINDS = ["deferred", "auth", "provider", "payload", "not-found", "unknown"] as const;
 export type SyncErrorKind = (typeof SYNC_ERROR_KINDS)[number];
@@ -30,6 +35,7 @@ export interface AccountSyncHealth {
   /** Set while failing: the first failure of the current run. */
   failingSince: string | null;
   errorKind: SyncErrorKind | null;
+  /** Consecutive failed attempts (retries included); 0 after any success. */
   failCount: number;
 }
 
@@ -42,8 +48,13 @@ export type SyncHealthColumns = {
 
 export function toAccountSyncHealth(row: SyncHealthColumns, newestViewSyncAt: Date | null): AccountSyncHealth {
   const kind = row.syncErrorKind ?? null;
+  // The NEWER of the two: a post refresh (bridge, older writer) can be later
+  // than the last recorded sync, and either alone can be missing.
+  const okMs = row.syncOkAt?.getTime() ?? -Infinity;
+  const viewMs = newestViewSyncAt?.getTime() ?? -Infinity;
+  const last = Math.max(okMs, viewMs);
   return {
-    lastSyncedAt: (row.syncOkAt ?? newestViewSyncAt)?.toISOString() ?? null,
+    lastSyncedAt: Number.isFinite(last) ? new Date(last).toISOString() : null,
     failingSince: row.syncFailingSince?.toISOString() ?? null,
     errorKind: kind === null ? null : (SYNC_ERROR_KINDS as readonly string[]).includes(kind) ? (kind as SyncErrorKind) : "unknown",
     failCount: row.syncFailCount ?? 0,
@@ -65,6 +76,35 @@ export function classifySyncError(err: unknown): SyncErrorKind {
   const status = e.response?.status ?? e.status;
   if (status === 401 || status === 403 || AUTH_MESSAGE.test(e.message)) return "auth";
   return "provider";
+}
+
+/**
+ * Not the account's failure: our own shutdown or recovery pause, or the row
+ * changing under a retry. Recorded as nothing, like a skipped sync.
+ */
+const NOT_A_FAILURE_MESSAGES = new Set([
+  "Account recovery paused at an item boundary", // SyncRecoveryPaused (lib/refresh/account-recovery.ts)
+  "Account changed during refresh preparation", // worker/account-refresh-retry.ts
+  "Account changed during recovery", // lib/refresh/account-recovery.ts
+]);
+export function isNotASyncFailure(err: unknown): boolean {
+  return err instanceof SyncCancelledBeforeMetrics || (err instanceof Error && NOT_A_FAILURE_MESSAGES.has(err.message));
+}
+
+/**
+ * Run one real feed sync and record its outcome exactly once. The result or
+ * error passes through unchanged; the write never throws.
+ */
+export async function withSyncHealth<T>(accountId: string, run: () => Promise<T>): Promise<T> {
+  let result: T;
+  try {
+    result = await run();
+  } catch (err) {
+    if (!isNotASyncFailure(err)) await recordSyncFailure(accountId, classifySyncError(err));
+    throw err;
+  }
+  await recordSyncOk(accountId);
+  return result;
 }
 
 /** The tracking-only tick skips the row: 3+ failures in a row, the last under 24 h ago. */
@@ -99,15 +139,22 @@ export async function recordSyncFailure(
   at: Date = new Date(),
 ): Promise<void> {
   try {
-    await prisma.connectedAccount.updateMany({
-      where: { id: accountId },
-      data: { syncErrorAt: at, syncErrorKind: kind, syncFailCount: { increment: 1 } },
-    });
-    await prisma.connectedAccount.updateMany({
-      where: { id: accountId, syncFailingSince: null },
-      data: { syncFailingSince: at },
-    });
+    await prisma.$executeRaw(syncFailureStatement(accountId, kind, at));
   } catch (err) {
     logWriteFailure(accountId, `failure kind=${kind}`, err);
   }
+}
+
+/**
+ * The failure write as one statement. `at` is cast through timestamptz to the
+ * column's UTC timestamp(3), whatever type the driver binds a Date as.
+ */
+export function syncFailureStatement(accountId: string, kind: SyncErrorKind, at: Date): Prisma.Sql {
+  const ts = Prisma.sql`(${at.toISOString()}::timestamptz AT TIME ZONE 'UTC')`;
+  return Prisma.sql`UPDATE "ConnectedAccount" SET
+    "syncErrorAt" = ${ts},
+    "syncErrorKind" = ${kind},
+    "syncFailCount" = "syncFailCount" + 1,
+    "syncFailingSince" = COALESCE("syncFailingSince", ${ts})
+    WHERE "id" = ${accountId}`;
 }
