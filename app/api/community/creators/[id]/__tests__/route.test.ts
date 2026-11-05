@@ -65,6 +65,11 @@ vi.mock("@/lib/community/roadmap", () => ({
   getMemberRoadmapProgressForLeader: (...a: unknown[]) => mockRoadmap(...a),
 }));
 
+// The daily sync hour rides the payload (getEffectiveAutoRefreshHour).
+vi.mock("@/lib/site-settings", () => ({
+  getSiteSettings: async () => ({ refreshOrchestratorHour: null, autoRefreshHour: 7 }),
+}));
+
 vi.mock("@/lib/resolve-image", () => ({
   resolveDisplayImage: (v: string | null) => Promise.resolve(v),
 }));
@@ -115,10 +120,14 @@ function pp(
     platformPostId?: string;
     permalinkUrl?: string | null;
     mediaType?: string | null;
+    accountId?: string;
+    viewsSyncedAt?: Date | null;
   } = {},
 ) {
   return {
     id,
+    connectedAccountId: opts.accountId ?? "acc-a",
+    viewsSyncedAt: opts.viewsSyncedAt ?? null,
     platformPostId: opts.platformPostId ?? id,
     platform,
     mediaType: opts.mediaType === undefined ? "VIDEO" : opts.mediaType,
@@ -575,6 +584,7 @@ describe("GET /api/community/creators/[id] · now facts + needsReauth", () => {
       { id: "acc-p", platform: "INSTAGRAM", username: "partner", platformUserId: "partner:partner", provider: "PARTNER", campaignId: null, needsReauthAt: null, campaign: null },
     ]);
     const body = await (await GET(req(), params("creator-a"))).json();
+    const healthy = { lastSyncedAt: null, failingSince: null, errorKind: null, failCount: 0 };
     expect(body.studentAccounts).toEqual([
       {
         id: "acc-a",
@@ -584,6 +594,9 @@ describe("GET /api/community/creators/[id] · now facts + needsReauth", () => {
         campaignId: "d1",
         profileUrl: "https://www.instagram.com/alice/",
         needsReauth: true,
+        sync: healthy,
+        onProgramRow: false,
+        twinGroup: null,
       },
       {
         id: "acc-t",
@@ -593,6 +606,9 @@ describe("GET /api/community/creators/[id] · now facts + needsReauth", () => {
         campaignId: null,
         profileUrl: "https://www.tiktok.com/@alice.tt",
         needsReauth: false,
+        sync: healthy,
+        onProgramRow: false,
+        twinGroup: null,
       },
     ]);
     const serialized = JSON.stringify(body.studentAccounts);
@@ -620,5 +636,127 @@ describe("GET /api/community/creators/[id] · now facts + needsReauth", () => {
       expect.objectContaining({ id: "acc-a", campaignId: "d1" }),
     ]);
     expect(body.activeDeals).toEqual(rows);
+  });
+});
+
+// 2026-11-05 (owner: "Please make sure all the information on there is
+// accurate, including: how things sync up; when things sync up"): each account's
+// last sync and failure state, the community program row, twin rows, partner
+// rows, how fresh the page is, and the daily sync hour.
+describe("GET /api/community/creators/[id] · sync health, program row, twins", () => {
+  const T = (iso: string) => new Date(iso);
+  beforeEach(() => {
+    stubLeader();
+    mockPrisma.brandMembership.findMany.mockResolvedValue([{ creatorId: "creator-a" }]);
+    mockPrisma.user.findMany.mockResolvedValue([{ id: "creator-a", name: "Alice", image: null }]);
+  });
+  const programRow = { id: "prog", name: "User Generated Motion UGC Program", archivedAt: null, brand: { orgType: "COMMUNITY" } };
+  const higgs = { id: "higgs", name: "Higgsfield", archivedAt: null, brand: { orgType: "BRAND" } };
+  const acct = (id: string, over: Record<string, unknown> = {}) => ({
+    id,
+    platform: "TIKTOK",
+    username: id,
+    platformUserId: null,
+    provider: "POST_FOR_ME",
+    campaignId: null,
+    campaign: null,
+    needsReauthAt: null,
+    syncOkAt: null,
+    syncErrorAt: null,
+    syncErrorKind: null,
+    syncFailingSince: null,
+    syncFailCount: 0,
+    ...over,
+  });
+
+  it("an account on the community program row: no chip, and onProgramRow (acceptance example 3)", async () => {
+    mockPrisma.connectedAccount.findMany.mockResolvedValueOnce([
+      acct("acc-p", { campaignId: "prog", campaign: programRow }),
+      acct("acc-h", { campaignId: "higgs", campaign: higgs }),
+    ]);
+    const body = await (await GET(req(), params("creator-a"))).json();
+    expect(body.campaignOptions).toEqual([{ id: "higgs", name: "Higgsfield" }]);
+    const byId = Object.fromEntries(body.studentAccounts.map((a: { id: string }) => [a.id, a]));
+    expect(byId["acc-p"].onProgramRow).toBe(true);
+    expect(byId["acc-h"].onProgramRow).toBe(false);
+    const select = mockPrisma.connectedAccount.findMany.mock.calls[0][0].select;
+    expect(select.campaign.select.brand).toEqual({ select: { orgType: true } });
+  });
+
+  it("two live rows sharing a platformPostId carry one twinGroup, the smallest id (acceptance example 4)", async () => {
+    mockPrisma.connectedAccount.findMany.mockResolvedValueOnce([
+      acct("acc-2", { username: "quadri", campaignId: "higgs", campaign: higgs }),
+      acct("acc-1", { username: "quadri" }),
+      acct("acc-3", { username: "other" }),
+    ]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      pp("x1", "TIKTOK", 10, { accountId: "acc-1", platformPostId: "v-1" }),
+      pp("x2", "TIKTOK", 10, { accountId: "acc-2", platformPostId: "v-1" }),
+      pp("x3", "TIKTOK", 10, { accountId: "acc-3", platformPostId: "v-9" }),
+    ]);
+    const body = await (await GET(req(), params("creator-a"))).json();
+    const twin = Object.fromEntries(body.studentAccounts.map((a: { id: string; twinGroup: string | null }) => [a.id, a.twinGroup]));
+    expect(twin).toEqual({ "acc-1": "acc-1", "acc-2": "acc-1", "acc-3": null });
+  });
+
+  it("sync health per account: syncOkAt, else the newest viewsSyncedAt; failing state passes through", async () => {
+    mockPrisma.connectedAccount.findMany.mockResolvedValueOnce([
+      acct("acc-ok", { syncOkAt: T("2026-11-05T06:00:00Z") }),
+      acct("acc-old", {}),
+      acct("acc-bad", {
+        syncErrorAt: T("2026-11-04T06:00:00Z"),
+        syncErrorKind: "deferred",
+        syncFailingSince: T("2026-11-03T06:00:00Z"),
+        syncFailCount: 2,
+      }),
+    ]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      pp("a1", "TIKTOK", 1, { accountId: "acc-old", viewsSyncedAt: T("2026-11-01T06:00:00Z") }),
+      pp("a2", "TIKTOK", 1, { accountId: "acc-old", viewsSyncedAt: T("2026-11-02T06:00:00Z") }),
+      pp("a3", "TIKTOK", 1, { accountId: "acc-ok", viewsSyncedAt: T("2026-10-01T06:00:00Z") }),
+    ]);
+    const body = await (await GET(req(), params("creator-a"))).json();
+    const sync = Object.fromEntries(body.studentAccounts.map((a: { id: string; sync: unknown }) => [a.id, a.sync]));
+    expect(sync).toEqual({
+      "acc-ok": { lastSyncedAt: "2026-11-05T06:00:00.000Z", failingSince: null, errorKind: null, failCount: 0 },
+      "acc-old": { lastSyncedAt: "2026-11-02T06:00:00.000Z", failingSince: null, errorKind: null, failCount: 0 },
+      "acc-bad": { lastSyncedAt: null, failingSince: "2026-11-03T06:00:00.000Z", errorKind: "deferred", failCount: 2 },
+    });
+    // dataAsOf: the oldest last sync over the live accounts that have posts.
+    expect(body.dataAsOf).toBe("2026-11-02T06:00:00.000Z");
+    expect(body.dailySyncHourUtc).toBe(7);
+    // creator.accounts carries the same facts.
+    expect(body.creator.accounts.find((a: { username: string }) => a.username === "acc-bad").sync.failCount).toBe(2);
+    // The five health columns are selected; never a token column.
+    const select = mockPrisma.connectedAccount.findMany.mock.calls[0][0].select;
+    for (const col of ["syncOkAt", "syncErrorAt", "syncErrorKind", "syncFailingSince", "syncFailCount"]) expect(select[col]).toBe(true);
+    for (const secret of CONNECTED_ACCOUNT_FORBIDDEN_SELECT_FIELDS) expect(select[secret]).toBeUndefined();
+  });
+
+  it("partner rows: out of studentAccounts and dataAsOf, listed in partnerAccounts, never twins", async () => {
+    mockPrisma.connectedAccount.findMany.mockResolvedValueOnce([
+      acct("acc-l", { platform: "INSTAGRAM", username: "alice", syncOkAt: T("2026-11-05T06:00:00Z") }),
+      acct("acc-p", { platform: "INSTAGRAM", username: "alice.boosted", provider: "PARTNER" }),
+    ]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      pp("b1", "INSTAGRAM", 1, { accountId: "acc-l", platformPostId: "ig-1" }),
+      pp("b2", "INSTAGRAM", 1, { accountId: "acc-p", platformPostId: "ig-1", viewsSyncedAt: T("2026-10-20T00:00:00Z") }),
+    ]);
+    const body = await (await GET(req(), params("creator-a"))).json();
+    expect(body.studentAccounts.map((a: { id: string }) => a.id)).toEqual(["acc-l"]);
+    expect(body.studentAccounts[0].twinGroup).toBeNull();
+    expect(body.partnerAccounts).toEqual([
+      { id: "acc-p", platform: "INSTAGRAM", username: "alice.boosted", lastSyncedAt: "2026-10-20T00:00:00.000Z" },
+    ]);
+    expect(body.dataAsOf).toBe("2026-11-05T06:00:00.000Z");
+    const serialized = JSON.stringify(body.partnerAccounts);
+    for (const field of CONNECTED_ACCOUNT_FORBIDDEN_RESPONSE_FIELDS) expect(serialized).not.toContain(field);
+  });
+
+  it("dataAsOf is null when no account with posts has a sync time", async () => {
+    mockPrisma.connectedAccount.findMany.mockResolvedValueOnce([acct("acc-a")]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
+    const body = await (await GET(req(), params("creator-a"))).json();
+    expect(body.dataAsOf).toBeNull();
   });
 });
