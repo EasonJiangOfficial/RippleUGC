@@ -17,10 +17,9 @@
  * declare, so the ban list widens automatically.
  *
  * REUSES the existing VIEW/metrics infra — it does NOT rebuild it:
- *  - de-duped video count + total reach come from the shared
- *    `aggregateMemberViewStats` (cross-platform UnifiedVideo dedup), the same
- *    helper the leader dashboard and brand dashboard read, so the numbers
- *    reconcile.
+ *  - video count + total views come from the shared counting rule
+ *    (`countMemberViewStats`, the same rule the leader and brand dashboards
+ *    use) run over the SAME rows as the drill-down tiles.
  *  - engagement / platforms / cadence / per-video rows come from ONE
  *    `platformPost.findMany` scan over the members' connected accounts
  *    (`disconnectedAt: null`), mirroring `lib/community/dashboard/creators-health.ts`.
@@ -35,7 +34,7 @@
 import { prisma } from "@/lib/prisma";
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 import { resolveDisplayImage } from "@/lib/resolve-image";
-import { aggregateMemberViewStats } from "@/lib/brand-view-stats";
+import { countMemberViewStats } from "@/lib/brand-view-stats";
 import { dedupePlatformPosts } from "@/lib/platform-post-identity";
 import { SAME_VIDEO_SELECT, groupSameVideoRows } from "@/lib/org/same-video-rows";
 import type {
@@ -117,16 +116,14 @@ export async function aggregateMemberLeaderboard(
 
   const ids = [...memberIds];
 
-  // Three independent reads in parallel: identities, the de-duped view stats
-  // (shared helper — reconciles with the leader dashboard), and one PlatformPost
-  // scan for engagement / platforms / cadence / per-video rows. Followers come
-  // from the connected accounts.
-  const [members, viewStats, posts, accounts] = await Promise.all([
+  // Three independent reads in parallel: identities, one PlatformPost scan for
+  // the view stats, engagement, platforms, cadence and per-video rows, and the
+  // connected accounts (followers).
+  const [members, posts, accounts] = await Promise.all([
     prisma.user.findMany({
       where: { id: { in: ids } },
       select: { id: true, name: true, image: true },
     }),
-    aggregateMemberViewStats(ids),
     prisma.platformPost.findMany({
       where: {
         // Deliberately NO markedIrrelevantAt filter: "Mark Irrelevant" is a
@@ -205,6 +202,10 @@ export async function aggregateMemberLeaderboard(
       }),
     );
   }
+
+  // Header stats from the SAME rows as the tiles (one read), so a sync landing
+  // between two reads can never make the tiles disagree with totalViews.
+  const viewStats = countMemberViewStats(posts, { orgWide: false });
 
   // Followers per member (sum across their currently-connected accounts).
   const followersByMember = new Map<string, number>();

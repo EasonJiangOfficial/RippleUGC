@@ -234,8 +234,10 @@ export async function GET(
     cursor.setUTCDate(cursor.getUTCDate() + 1);
   }
 
-  // Views per platform — ALL-TIME (consistent with the hero Total Views),
-  // exhaustive over the Platform enum. The old IG/TikTok-only accumulator
+  // Views per platform — ALL-TIME, every platform copy (by design: a
+  // cross-post's views land on each of its platforms, so this chart sums to
+  // MORE than the hero Total Views, which counts each video once at its best
+  // copy). Exhaustive over the Platform enum. The old IG/TikTok-only accumulator
   // silently dropped YouTube and Facebook views from the per-platform chart
   // even though the posts were fetched.
   const viewsPerPlatform = { instagram: 0, tiktok: 0, youtube: 0, facebook: 0 };

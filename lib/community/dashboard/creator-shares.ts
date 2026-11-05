@@ -15,19 +15,18 @@
  *  - `videos` / `totalViews`: same-video groups and their best copies, using
  *    the shared creator counting rule (identical to the Videos card).
  *  - `viewsByPlatform`: per-platform sums — a platform donut counts that
- *    platform's posts, cross-posts included. Provider twins (same platform +
- *    platformPostId, e.g. one account connected twice) count once, at their
- *    best views (`dedupePlatformPosts`): per creator for `viewsByPlatform`
- *    and `engagement`, brand-wide for `postsByPlatform`.
- *  - `engagement`: likes + comments over every twin-collapsed row (each
- *    platform's interactions are distinct events).
+ *    platform's posts, cross-posts included. One `groupSameVideo` clip (the
+ *    same identity the totals use: provider twins, same-permalink rail pairs)
+ *    counts once, at its best copy: per creator for `viewsByPlatform` and
+ *    `engagement`, brand-wide for `postsByPlatform`.
+ *  - `engagement`: likes + comments over every clip (each platform's
+ *    interactions are distinct events).
  *
  * Output order is TOTAL and deterministic (totalViews desc, videos desc,
  * creatorId asc) so the client's color assignment is stable between fetches.
  */
 import { countMemberViewStats, type CountablePlatformPost } from "@/lib/brand-view-stats";
-import { SAME_VIDEO_SELECT } from "@/lib/org/same-video-rows";
-import { dedupePlatformPosts } from "@/lib/platform-post-identity";
+import { SAME_VIDEO_SELECT, groupSameVideoRows } from "@/lib/org/same-video-rows";
 import { prisma } from "@/lib/prisma";
 import type {
   CreatorSharePlatform,
@@ -73,9 +72,14 @@ export function rollupCreatorShares(
     byCreator.set(creatorId, { creatorId, engagement: 0, viewsByPlatform: zeroByPlatform() });
   }
 
-  // Brand-wide post counts: a twin (or a collab two creators share) is one post.
-  for (const r of dedupePlatformPosts(supportedRows)) {
-    postsByPlatform[r.platform as CreatorSharePlatform] += 1;
+  // The breakdown uses the totals' identity: one groupSameVideo CLIP is one
+  // platform post (provider twins and same-permalink rail pairs collapse to
+  // their most-viewed copy). Brand-wide, a collab two creators share is one post.
+  // ponytail: this brand-wide grouping is a second pass over every row (the
+  // org-wide cost countMemberViewStats skips: ~1.35 s / +170 MB at 100k rows);
+  // fine at one brand's row count. Upgrade: count distinct clip keys instead.
+  for (const g of groupSameVideoRows(supportedRows)) {
+    for (const c of g.clips) postsByPlatform[c.platform as CreatorSharePlatform] += 1;
   }
 
   const rowsByCreator = new Map<string, CreatorSharePostRow[]>();
@@ -86,10 +90,12 @@ export function rollupCreatorShares(
   }
   for (const [creatorId, list] of rowsByCreator) {
     const agg = byCreator.get(creatorId)!;
-    // Per-platform views + engagement: every post once, twins at their best copy.
-    for (const r of dedupePlatformPosts(list)) {
-      agg.viewsByPlatform[r.platform as CreatorSharePlatform] += r.viewCount ?? 0;
-      agg.engagement += (r.likeCount ?? 0) + (r.commentCount ?? 0);
+    // Per-platform views + engagement: each clip once, at its best copy.
+    for (const g of groupSameVideoRows(list)) {
+      for (const c of g.clips) {
+        agg.viewsByPlatform[c.platform as CreatorSharePlatform] += c.viewCount;
+        agg.engagement += c.likeCount + c.commentCount;
+      }
     }
   }
 

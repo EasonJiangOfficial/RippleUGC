@@ -8,10 +8,9 @@
  * drill-down — all scoped to THIS campaign only.
  *
  * REUSES the existing VIEW/metrics infra — it does NOT rebuild it:
- *  - the de-duped video count + total reach come from the shared
- *    `aggregateMemberViewStats` (cross-platform UnifiedVideo dedup), the same
- *    helper the community + brand dashboards read, here passed `scopeCampaignId`
- *    so the numbers are THIS campaign's slice and still reconcile.
+ *  - the video count + total views come from the shared counting rule
+ *    (`countMemberViewStats`, the same rule the community + brand dashboards
+ *    use) run over the SAME campaign-scoped rows as the drill-down tiles.
  *  - engagement / platforms / per-video rows come from ONE `platformPost.findMany`
  *    scan over the campaign's connected accounts (`disconnectedAt: null`,
  *    `campaignId === campaignId`), mirroring `lib/community/member-view/aggregate.ts`.
@@ -24,7 +23,7 @@
  */
 import { prisma } from "@/lib/prisma";
 import { resolveDisplayImage } from "@/lib/resolve-image";
-import { aggregateMemberViewStats } from "@/lib/brand-view-stats";
+import { countMemberViewStats } from "@/lib/brand-view-stats";
 import { SAME_VIDEO_SELECT, groupSameVideoRows } from "@/lib/org/same-video-rows";
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 import type {
@@ -90,16 +89,14 @@ export async function aggregateCampaignCreatorLeaderboard(
 
   const ids = [...creatorIds];
 
-  // Three independent reads in parallel: identities, the de-duped view stats
-  // (shared helper — scoped to THIS campaign via scopeCampaignId so totals
-  // reconcile and never leak the brand's other campaigns), and one PlatformPost
-  // scan (also campaign-scoped) for engagement / platforms / per-video rows.
-  const [creators, viewStats, posts] = await Promise.all([
+  // Two independent reads in parallel: identities, and one PlatformPost scan
+  // (campaign-scoped, so totals never leak the brand's other campaigns) for
+  // the view stats, engagement, platforms and per-video rows.
+  const [creators, posts] = await Promise.all([
     prisma.user.findMany({
       where: { id: { in: ids } },
       select: { id: true, name: true, image: true },
     }),
-    aggregateMemberViewStats(ids, undefined, undefined, campaignId),
     prisma.platformPost.findMany({
       where: {
         // Deliberately NO markedIrrelevantAt filter: "Mark Irrelevant" is a
@@ -167,6 +164,10 @@ export async function aggregateCampaignCreatorLeaderboard(
       }),
     );
   }
+
+  // Header stats from the SAME rows as the tiles (one read), so a sync landing
+  // between two reads can never make the tiles disagree with totalViews.
+  const viewStats = countMemberViewStats(posts, { orgWide: false });
 
   // Resolve display images (signed URLs / pass-through) in parallel.
   const resolvedImages = await Promise.all(

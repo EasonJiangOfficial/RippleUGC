@@ -69,11 +69,8 @@ export async function aggregateMemberViewStats(
    * null-postedAt rows included.
    */
   until?: Date,
-): Promise<MemberViewAggregate> {
-  const byCreator = new Map<string, MemberViewStats>();
-  if (creatorIds.length === 0) {
-    return { byCreator, totalViews: 0, totalVideos: 0, allCopiesViews: 0 };
-  }
+): Promise<Pick<MemberViewAggregate, "byCreator">> {
+  if (creatorIds.length === 0) return { byCreator: new Map() };
 
   const posts = await prisma.platformPost.findMany({
     where: {
@@ -100,7 +97,8 @@ export async function aggregateMemberViewStats(
     select: SAME_VIDEO_SELECT,
   });
 
-  return countMemberViewStats(posts);
+  // Every caller reads only per-creator stats: skip the org-wide pass.
+  return countMemberViewStats(posts, { orgWide: false });
 }
 
 /** The minimum a PlatformPost row needs for {@link countMemberViewStats}. */

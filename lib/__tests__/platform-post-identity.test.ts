@@ -135,8 +135,6 @@ describe("aggregateMemberViewStats with a cross-provider duplicate", () => {
       totalViews: 4300,
       allCopiesViews: 4300,
     });
-    expect(out.totalVideos).toBe(2);
-    expect(out.totalViews).toBe(4300);
   });
 
   it("does not deflate average views per video", async () => {

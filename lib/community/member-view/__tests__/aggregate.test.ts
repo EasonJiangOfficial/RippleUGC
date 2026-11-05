@@ -12,12 +12,10 @@
  *   - ranking by views with the viewer flagged.
  *   - NO money field on any row.
  *
- * NOTE on the two `platformPost.findMany` reads: the aggregation issues its OWN
- * engagement scan AND (via the shared `aggregateMemberViewStats`) a de-dup scan,
- * both inside one `Promise.all`. Rather than depend on call ORDER (fragile under
- * Promise.all), the mock below dispatches on the `select` shape — the de-dup
- * scan selects scheduling edges that the engagement scan omits. This keeps
- * the tests robust regardless of which promise the runtime starts first.
+ * NOTE: `setPosts` takes a second (`dedup`) row set that only a separate stats
+ * read (selecting no `caption`) would receive. The aggregation now derives the
+ * stats from its ONE drill-down read; the one-read test feeds divergent rows
+ * there to prove it.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -141,6 +139,18 @@ describe("getCommunityMemberIds", () => {
 });
 
 describe("aggregateMemberLeaderboard — metric correctness", () => {
+  it("header stats and tiles come from ONE read, so a sync between reads cannot split them", async () => {
+    mockPrisma.user.findMany.mockResolvedValue([{ id: A, name: "Alice", image: null }]);
+    mockPrisma.connectedAccount.findMany.mockResolvedValue([]);
+    const a1 = post("a1", A, 100);
+    // A second read (the old separate stats query) would see a later sync.
+    setPosts([a1], [{ ...toDedup(a1), viewCount: 999 }]);
+    const [r] = await aggregateMemberLeaderboard([A], VIEWER);
+    expect(r.totalViews).toBe(100);
+    expect(r.videos.reduce((sum, v) => sum + v.views, 0)).toBe(r.totalViews);
+    expect(r.videoCount).toBe(r.videos.length);
+  });
+
   it.each([false, true])("twin rows: drill-down tiles count the video once and sum to totalViews (reverse=%s)", async (reverse) => {
     mockPrisma.user.findMany.mockResolvedValue([{ id: A, name: "Alice", image: null }]);
     mockPrisma.connectedAccount.findMany.mockResolvedValue([]);
