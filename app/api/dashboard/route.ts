@@ -17,10 +17,13 @@
  *     keeps publishedThisWeek's historical trailing-7d semantic, which is
  *     what its "(7d)" label means; publishedToday intersects "today" with
  *     the window, so a window excluding today honestly yields 0.)
- *   - totalPosted / platformPostCount (unique videos; a UnifiedVideo group
- *     counts when ANY of its platform copies was posted in the window)
- *   - totalViews / totalLikes / totalComments (engagement aggregate)
- *   - instagramViews / tiktokViews / youtubeViews (per-platform views)
+ *   - totalPosted / platformPostCount (same-video groups, the coach page's
+ *     count: a video counts when ANY of its platform copies was posted in
+ *     the window)
+ *   - totalViews / totalLikes / totalComments (each video once, at its best
+ *     platform copy: countMemberViewStats / groupSameVideo totals)
+ *   - instagramViews / tiktokViews / youtubeViews (per-platform views; each
+ *     clip once, at its most-viewed copy, even when synced on two rails)
  *   - totalEarnings (windowed by the earning event's own timestamp — the
  *     PlatformPost.postedAt the pay path attributes the dollars to; rows
  *     with NO postedAt cannot be attributed to a window and drop out of
@@ -39,7 +42,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import { platformPostKey } from "@/lib/platform-post-identity";
+import { countMemberViewStats } from "@/lib/brand-view-stats";
+import { groupSameVideo } from "@/lib/org/video-group";
+import { SAME_VIDEO_SELECT, toSameVideoRow } from "@/lib/org/same-video-rows";
 import {
   effectivePlan,
   EFFECTIVE_PLAN_SELECT,
@@ -273,28 +278,6 @@ export async function GET(_req: NextRequest) {
   const scopedCampaignIdWhere = scopedCampaignIdSet
     ? { id: { in: [...scopedCampaignIdSet] } }
     : {};
-  // Unique-video grouped lane: a UnifiedVideo counts for the bound org iff it has
-  // at least one link on an account whose CURRENT campaign is in scope (relation
-  // predicate — atomic). The analytics window rides the SAME link predicate — a
-  // group counts for the window iff any of its platform copies was posted in it.
-  // `{}` for a normal self-session with no window (byte-identical all-time).
-  const unifiedLinkPostWhere: Prisma.PlatformPostWhereInput = {
-    ...(accountCampaignWhere
-      ? { connectedAccount: accountCampaignWhere }
-      : {}),
-    ...postedAtWindow,
-  };
-  const scopedUnifiedLinksWhere =
-    Object.keys(unifiedLinkPostWhere).length > 0
-      ? {
-          links: {
-            some: {
-              platformPost: unifiedLinkPostWhere,
-            },
-          },
-        }
-      : {};
-
   const [
     user,
     scheduledCount,
@@ -304,9 +287,7 @@ export async function GET(_req: NextRequest) {
     totalPosted,
     recentPosts,
     campaigns,
-    platformPostStats,
-    uniqueVideoCounts,
-    viewsByPlatform,
+    statsPosts,
     revenueData,
     siteSettings,
   ] = await Promise.all([
@@ -452,15 +433,19 @@ export async function GET(_req: NextRequest) {
       },
     }),
 
-    prisma.platformPost.aggregate({
+    // ONE read feeds Views, Likes, Comments, Videos and the per-platform
+    // views: the same rows and the same rule as the coach's page of this
+    // creator (countMemberViewStats over SAME_VIDEO_SELECT). Bounded like the
+    // earnings lane below: one creator's live posts, windowed; the largest
+    // creator measured ~1.3k rows.
+    prisma.platformPost.findMany({
       where: {
         // Ignore posts whose ConnectedAccount has been disconnected.
         // Disconnect is a soft delete (sets disconnectedAt) and the
         // child PlatformPost rows persist for re-connect resync, but
         // they shouldn't leak into the dashboard's "your posts" totals.
         //
-        // Deliberately NO markedIrrelevantAt filter here (or on the other
-        // view/video-count lanes below): "Mark Irrelevant" is a BRAND-side
+        // Deliberately NO markedIrrelevantAt filter here: "Mark Irrelevant" is a BRAND-side
         // lens — the creator's OWN dashboard keeps the post's views/counts.
         // Only the earnings query further down drops it (the brand will
         // never pay it, so it can't show as creator money).
@@ -470,57 +455,10 @@ export async function GET(_req: NextRequest) {
           disconnectedAt: null,
           ...scopedAccountFilter,
         },
-        // Analytics window (engagement lane) — `{}` all-time.
+        // Analytics window (stats lane) — `{}` all-time.
         ...postedAtWindow,
       },
-      _sum: {
-        viewCount: true,
-        likeCount: true,
-        commentCount: true,
-      },
-      _count: true,
-    }),
-
-    // Count unique videos (UnifiedVideo groups count as 1, ungrouped posts count as 1 each)
-    Promise.all([
-      prisma.unifiedVideo.count({
-        // Impersonation scope: only groups touching an in-scope account (no-op self).
-        where: { userId: userId!, ...scopedUnifiedLinksWhere },
-      }),
-      // NOT a `count()`. The same social account connected through both
-      // Outstand and Post for Me syncs the SAME media twice (production: 247
-      // Instagram pairs) and nothing here filters on
-      // `ConnectedAccount.provider`, so a row count reads one video as two.
-      // Selecting the identity column and counting DISTINCT posts is the only
-      // honest count. Ungrouped rows only, so this stays a narrow read.
-      // See lib/platform-post-identity.ts.
-      prisma.platformPost.findMany({
-        where: {
-          connectedAccount: {
-            userId: userId!,
-            disconnectedAt: null,
-            ...scopedAccountFilter,
-          },
-          unifiedVideoLink: null, // posts NOT grouped into a UnifiedVideo
-          // Analytics window (ungrouped unique-video lane) — `{}` all-time.
-          ...postedAtWindow,
-        },
-        select: { platform: true, platformPostId: true },
-      }),
-    ]),
-
-    prisma.platformPost.groupBy({
-      by: ["platform"],
-      where: {
-        connectedAccount: {
-          userId: userId!,
-          disconnectedAt: null,
-          ...scopedAccountFilter,
-        },
-        // Analytics window (per-platform views lane) — `{}` all-time.
-        ...postedAtWindow,
-      },
-      _sum: { viewCount: true },
+      select: SAME_VIDEO_SELECT,
     }),
 
     // Revenue: ALL of the user's campaigns + their connected account IDs —
@@ -718,18 +656,30 @@ export async function GET(_req: NextRequest) {
     totalEarnings = calcSnapshotDashboardEarnings(platformPosts, accountScopes);
   }
 
-  // Views by platform
-  const viewsMap: Record<string, number> = {};
-  for (const row of viewsByPlatform) {
-    viewsMap[row.platform] = row._sum.viewCount ?? 0;
+  // Views + Videos: each video once, at its best platform copy; videos are
+  // same-video groups (the coach page's rule, countMemberViewStats). Likes
+  // and comments follow the same rule: each group's best copy.
+  // Every row is this one creator's: the byCreator pass is the total, so the
+  // org-wide regroup is skipped.
+  const viewStats = { videos: 0, views: 0 };
+  for (const c of countMemberViewStats(statsPosts, { orgWide: false }).byCreator.values()) {
+    viewStats.videos += c.videosPosted;
+    viewStats.views += c.totalViews;
   }
-
-  // Unique video count: grouped videos (UnifiedVideo) + ungrouped platform
-  // posts, the ungrouped side counted by DISTINCT platform post id so a post
-  // synced under two providers is one video, not two.
-  const [groupedVideoCount, ungroupedPosts] = uniqueVideoCounts;
-  const ungroupedPostCount = new Set(ungroupedPosts.map(platformPostKey)).size;
-  const uniqueVideoCount = groupedVideoCount + ungroupedPostCount;
+  const uniqueVideoCount = viewStats.videos;
+  // Views by platform: every platform's own clip, once. A clip is the same
+  // grouping the Views tile uses (post id OR permalink across rails/providers),
+  // read at its most-viewed copy.
+  let totalLikes = 0;
+  let totalComments = 0;
+  const viewsMap: Record<string, number> = {};
+  for (const group of groupSameVideo(statsPosts.map(toSameVideoRow))) {
+    totalLikes += group.totals.likes;
+    totalComments += group.totals.comments;
+    for (const clip of group.clips) {
+      viewsMap[clip.platform] = (viewsMap[clip.platform] ?? 0) + clip.viewCount;
+    }
+  }
 
   // Build thumbnail URLs for recent posts (same as campaign route).
   // (The former inline `topPosts` payload — raw mediaUrl thumbnails, expiring
@@ -772,9 +722,9 @@ export async function GET(_req: NextRequest) {
     publishedThisWeek,
     failedTotal,
     totalPosted: uniqueVideoCount, // unique videos across all synced accounts (deduplicated)
-    totalViews: platformPostStats._sum.viewCount ?? 0,
-    totalLikes: platformPostStats._sum.likeCount ?? 0,
-    totalComments: platformPostStats._sum.commentCount ?? 0,
+    totalViews: viewStats.views,
+    totalLikes,
+    totalComments,
     platformPostCount: uniqueVideoCount, // unique videos, not per-platform duplicates
     totalEarnings,
     // Number of the creator's campaigns withheld from every figure above

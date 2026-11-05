@@ -38,6 +38,7 @@ import {
 } from "@/lib/dashboard-earnings";
 import {
   fetchMoneyFreePosts,
+  fetchMoneyFreeSeriesPosts,
   buildViewsByPlatform,
   buildCadence,
   makeDelta,
@@ -241,7 +242,7 @@ export async function buildCampaignAnalytics(
       // Trailing 60d powers both the current and prior 30d hero deltas.
       fetchMoneyFreePosts(ids, start60, campaignId),
       // Windowed posts for the trend series (30d/90d).
-      fetchMoneyFreePosts(ids, trendStart, campaignId),
+      fetchMoneyFreeSeriesPosts(ids, trendStart, campaignId),
       // The single money read — VIEWER-scoped, THIS campaign only.
       aggregateViewerCampaignEarnings(campaignId, viewerId),
       aggregateCreatorsHealth(ids, identities, 30, undefined, campaignId),

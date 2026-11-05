@@ -58,6 +58,12 @@ vi.mock("@/lib/storage", () => ({ getPublicUrl: (k: string) => `https://public/$
 vi.mock("@/lib/refresh-cap", () => ({ claimDailyRefresh: vi.fn() }));
 
 import { GET } from "@/app/api/dashboard/route";
+import { isStatsCall, statsRow } from "./stats-row";
+
+/** The stats-lane findMany calls (SAME_VIDEO_SELECT), told apart by select. */
+function statsCalls() {
+  return mocks.prisma.platformPost.findMany.mock.calls.filter(([a]) => isStatsCall(a));
+}
 
 const LEADER = "leader-L";
 const MEMBER = "member-M";
@@ -241,33 +247,6 @@ beforeEach(() => {
     },
   );
 
-  mocks.prisma.platformPost.aggregate.mockImplementation((args: { where?: unknown }) => {
-    const ids = targetedAccountIds(args?.where);
-    let v = 0, l = 0, c = 0, n = 0;
-    for (const id of ids) {
-      const m = ACCT_METRICS[id];
-      if (!m) continue;
-      v += m.v; l += m.l; c += m.c; n += 1;
-    }
-    return Promise.resolve({ _sum: { viewCount: v, likeCount: l, commentCount: c }, _count: n });
-  });
-
-  // Unique videos: the ungrouped lane is a findMany over the identity columns
-  // (a row count would read one post synced under two providers as two videos
-  // — lib/platform-post-identity.ts), so it yields ONE distinct post per
-  // in-scope account. Grouped unifiedVideo.count = 0. Off-scope: all 3.
-  mocks.prisma.platformPost.count.mockResolvedValue(0);
-  mocks.prisma.unifiedVideo.count.mockResolvedValue(0);
-
-  mocks.prisma.platformPost.groupBy.mockImplementation((args: { where?: unknown }) => {
-    const ids = targetedAccountIds(args?.where);
-    return Promise.resolve(
-      ids
-        .filter((id) => ACCT_METRICS[id])
-        .map((id) => ({ platform: ACCT_METRICS[id].platform, _sum: { viewCount: ACCT_METRICS[id].v } })),
-    );
-  });
-
   // campaign.findMany — shapes distinguished by select FIRST, then where.id.in:
   //   select.paymentPerVideo   → revenueData (now ALSO scoped where.id.in, F3)
   //   select.connectedAccounts → display chips (now ALSO scoped where.id.in, F3)
@@ -323,19 +302,26 @@ beforeEach(() => {
   );
 
   // Earnings posts: acc-A → $30 (allowed); acc-B → $999; acc-P → $7 (excluded).
-  // The SAME mock also serves the ungrouped unique-video lane, told apart by
-  // its select shape.
+  // The SAME mock also serves the stats lane (views/likes/comments/videos),
+  // told apart by its select shape: one video per in-scope account.
   mocks.prisma.platformPost.findMany.mockImplementation(
     (args: {
       select?: Record<string, unknown>;
       where?: { connectedAccountId?: { in?: string[] } };
     }) => {
-      if (!args?.select?.excludeFromEarnings) {
+      if (isStatsCall(args)) {
         return Promise.resolve(
-          targetedAccountIds(args?.where).map((id) => ({
-            platform: "INSTAGRAM",
-            platformPostId: `pp-${id}`,
-          })),
+          targetedAccountIds(args?.where).map((id) => {
+            const m = ACCT_METRICS[id];
+            return statsRow({
+              platform: m.platform,
+              views: m.v,
+              likes: m.l,
+              comments: m.c,
+              platformPostId: `pp-${id}`,
+              userId: MEMBER,
+            });
+          }),
         );
       }
       const ids = args?.where?.connectedAccountId?.in ?? [];
@@ -414,11 +400,8 @@ describe("GET /api/dashboard — impersonation tenant scope (F1)", () => {
     // r4: the engagement aggregates now scope via a `connectedAccount.campaign`
     // RELATION predicate (read atomically), not a materialized `connectedAccount.id`
     // set. Prove it resolves to exactly the bound org's account (acc-A).
-    for (const [args] of mocks.prisma.platformPost.aggregate.mock.calls) {
-      expect(args.where.connectedAccount.campaign).toBeTruthy();
-      expect(targetedAccountIds(args.where)).toEqual(["acc-A"]);
-    }
-    for (const [args] of mocks.prisma.platformPost.groupBy.mock.calls) {
+    expect(statsCalls()).toHaveLength(1);
+    for (const [args] of statsCalls()) {
       expect(args.where.connectedAccount.campaign).toBeTruthy();
       expect(targetedAccountIds(args.where)).toEqual(["acc-A"]);
     }
@@ -478,7 +461,7 @@ describe("GET /api/dashboard — impersonation tenant scope (F1)", () => {
     for (const [args] of mocks.prisma.scheduledPost.count.mock.calls) {
       expect(args.where.campaignId).toBeUndefined();
     }
-    for (const [args] of mocks.prisma.platformPost.aggregate.mock.calls) {
+    for (const [args] of statsCalls()) {
       // No account scope predicate off-impersonation (byte-identical self-session).
       expect(args.where.connectedAccount.campaign).toBeUndefined();
     }
@@ -517,7 +500,7 @@ describe("GET /api/dashboard — impersonation tenant scope (F1)", () => {
     // for scope resolution), so the account→campaign JOIN is atomic. Prove the
     // predicate resolves to exactly the bound org's account.
     expect(mocks.prisma.connectedAccount.findMany).not.toHaveBeenCalled();
-    const aggArgs = mocks.prisma.platformPost.aggregate.mock.calls[0][0] as {
+    const aggArgs = statsCalls()[0][0] as {
       where: { connectedAccount: { userId: string; campaign?: unknown } };
     };
     expect(aggArgs.where.connectedAccount.userId).toBe(MEMBER);
