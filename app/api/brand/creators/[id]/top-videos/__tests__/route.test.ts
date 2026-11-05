@@ -89,3 +89,11 @@ it("passes the creator's resolved zone for local-day ranges", async () => {
     range: "week", perCreator: true, timeZone: "America/Toronto",
   });
 });
+
+it("400s an impossible custom day instead of rolling it into March", async () => {
+  const res = await GET(req("?range=custom&start=2026-02-30&end=2026-03-05"), params());
+  expect(res.status).toBe(400);
+  expect(mockAggregateTopVideos).not.toHaveBeenCalled();
+  const ok = await GET(req("?range=custom&start=2026-02-28&end=2026-03-05"), params());
+  expect(ok.status).toBe(200);
+});

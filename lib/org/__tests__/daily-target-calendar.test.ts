@@ -61,6 +61,19 @@ function row(over: Partial<Row> & { deal?: string } = {}): Row {
     ...rest,
   };
 }
+/**
+ * The DB's filters, applied for real: the padded date window, and the
+ * whole-group read by UnifiedVideo id that follows it.
+ */
+function serveRows(get: () => Row[]) {
+  return async ({ where }: { where: { postedAt?: { gte: Date; lt: Date }; unifiedVideoLink?: { unifiedVideoId: { in: string[] } } } }) =>
+    get().filter((r) => {
+      if (where.postedAt && !(r.postedAt >= where.postedAt.gte && r.postedAt < where.postedAt.lt)) return false;
+      const uv = where.unifiedVideoLink?.unifiedVideoId.in;
+      if (uv && !(r.unifiedVideoLink && uv.includes(r.unifiedVideoLink.unifiedVideoId))) return false;
+      return true;
+    });
+}
 function ripple(over: Partial<RipplePostRow> = {}): RipplePostRow {
   return {
     campaignId: "deal-a",
@@ -569,10 +582,7 @@ describe("loadPostedInLastDays — the identity block's 7-day count is the cells
     ]);
     // The DB's window filter, applied for real. Every row is a lens account
     // (the fixture models one creator's live accounts), bound or not.
-    mockPrisma.platformPost.findMany.mockImplementation(
-      async (args: { where: { postedAt: { gte: Date; lt: Date } } }) =>
-        rows.filter((r) => r.postedAt >= args.where.postedAt.gte && r.postedAt < args.where.postedAt.lt),
-    );
+    mockPrisma.platformPost.findMany.mockImplementation(serveRows(() => rows));
     mockPrisma.scheduledPost.findMany.mockResolvedValue([]);
     const link = "https://www.instagram.com/reel/RAIL1/";
     rows = [
@@ -590,8 +600,8 @@ describe("loadPostedInLastDays — the identity block's 7-day count is the cells
       row({ postedAt: new Date("2026-11-02T20:00:00Z") }),
       // Nov 3, on an UNBOUND lens account: counted (owner 2026-11-04).
       row({ connectedAccount: { campaignId: null }, postedAt: new Date("2026-11-03T16:00:00Z") }),
-      // A video whose most-viewed copy went up Oct 27: the October read dates
-      // it Oct 27, so it is outside the 7 days even though a copy is inside.
+      // A video whose most-viewed copy went up Oct 27: every read dates it
+      // Oct 27, so it is outside the 7 days even though a copy is inside.
       row({ postedAt: new Date("2026-10-27T18:00:00Z"), viewCount: 1000, unifiedVideoLink: { unifiedVideoId: "uv-2" } }),
       row({ platform: "INSTAGRAM", postedAt: new Date("2026-10-29T18:00:00Z"), viewCount: 5, unifiedVideoLink: { unifiedVideoId: "uv-2" } }),
     ];
@@ -614,10 +624,14 @@ describe("loadPostedInLastDays — the identity block's 7-day count is the cells
 
   it("reads the requested days once, padded across the month and DST boundary", async () => {
     await loadPostedInLastDays(COMMUNITY, "creator-1", NOV3);
-    const windows = mockPrisma.platformPost.findMany.mock.calls.map((c) => c[0].where.postedAt);
-    expect(windows).toEqual([
-      { gte: new Date("2026-10-25T07:00:00Z"), lt: new Date("2026-11-07T08:00:00Z") },
-    ]);
+    const [dated, group, ...rest] = mockPrisma.platformPost.findMany.mock.calls.map((c) => c[0].where);
+    expect(dated.postedAt).toEqual({ gte: new Date("2026-10-25T07:00:00Z"), lt: new Date("2026-11-07T08:00:00Z") });
+    // Then the rest of every UnifiedVideo the window touched, undated.
+    expect(group.postedAt).toBeUndefined();
+    expect(group.unifiedVideoLink.unifiedVideoId.in.sort()).toEqual(["uv-1", "uv-2"]);
+    expect(group.mediaType).toEqual(dated.mediaType);
+    expect(group.connectedAccount).toEqual(dated.connectedAccount);
+    expect(rest).toEqual([]);
   });
 
   it("counts every lens account with no deal at all (Meer), the cells' way", async () => {
@@ -652,10 +666,7 @@ describe("padded calendar grouping across requested boundaries", () => {
     mockPrisma.campaign.findMany.mockResolvedValue([]);
     mockPrisma.scheduledPost.findMany.mockResolvedValue([]);
     rows = [];
-    mockPrisma.platformPost.findMany.mockImplementation(
-      async ({ where: { postedAt: { gte, lt } } }: { where: { postedAt: { gte: Date; lt: Date } } }) =>
-        rows.filter((r) => r.postedAt >= gte && r.postedAt < lt),
-    );
+    mockPrisma.platformPost.findMany.mockImplementation(serveRows(() => rows));
   });
 
   it.each([true, false])("counts an Aug 30 / Sep 2 UnifiedVideo once over both months (IG wins: %s)", async (igWins) => {

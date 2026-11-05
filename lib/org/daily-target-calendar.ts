@@ -300,11 +300,16 @@ async function readCalendarScope(
 }
 
 /**
- * One read over the requested local days, padded by three days on each side.
- * Group once before restricting dates, so nearby copies across a month boundary
- * use the same representative. Padding contributes identity, never extra days.
+ * The done list for the requested local days. One read over those days padded
+ * by three days on each side, then EVERY lens row of each UnifiedVideo that
+ * read touched, so a video's best copy (and so its date) is taken over its
+ * whole group, never over the rows one window happened to return. Any two
+ * reads (the 7d count, each month's cells) therefore date a video the same
+ * way: no month double count and no header/cells drift, however far apart its
+ * copies sit. A video is kept only when that date is a requested day.
+ * Exported for tests.
  */
-async function readDaysDone(
+export async function readDaysDone(
   scope: CalendarScope,
   days: readonly string[],
   now: Date,
@@ -343,8 +348,26 @@ async function readDaysDone(
       select: { ...RIPPLE_SELECT, targets: { where: lensTarget, select: RIPPLE_SELECT.targets.select } },
     }),
   ]);
+  // The rest of each touched group, same lens and media types: its copies
+  // outside the padded window still decide which copy is best.
+  const groupIds = [
+    ...new Set(synced.flatMap((r) => (r.unifiedVideoLink ? [r.unifiedVideoLink.unifiedVideoId] : []))),
+  ];
+  const members =
+    groupIds.length === 0
+      ? []
+      : await prisma.platformPost.findMany({
+          where: {
+            mediaType: { in: VIDEO_MEDIA_TYPES },
+            connectedAccount: lens,
+            unifiedVideoLink: { unifiedVideoId: { in: groupIds } },
+          },
+          select: { ...SYNCED_SELECT, mediaUrl: true },
+        });
+  const rows = new Map(synced.map((r) => [r.id, r]));
+  for (const r of members) rows.set(r.id, r);
   const requested = new Set(days);
-  return listDoneVideos(synced, ripple, now).filter((video) =>
+  return listDoneVideos([...rows.values()], ripple, now).filter((video) =>
     requested.has(zonedClock(video.at, timeZone).day),
   );
 }

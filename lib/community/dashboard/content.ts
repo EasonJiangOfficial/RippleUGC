@@ -730,6 +730,24 @@ import { zonedClock, zonedDayWindow } from "@/lib/targets/daily-target";
 import { lastLocalDays } from "@/lib/org/daily-target-calendar";
 
 /**
+ * A custom-range bound (`YYYY-MM-DD` or a full ISO datetime) as a Date, or
+ * null when it is missing, unparseable, or names a day the calendar does not
+ * have. `Date.parse("2026-02-30")` silently rolls into March 2; this refuses it.
+ */
+export function parseRangeBound(value: string | null | undefined): Date | null {
+  if (!value) return null;
+  const ms = Date.parse(value);
+  if (Number.isNaN(ms)) return null;
+  const ymd = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
+  if (ymd) {
+    const [y, m, d] = ymd.slice(1).map(Number);
+    const real = new Date(Date.UTC(y, m - 1, d));
+    if (real.getUTCMonth() !== m - 1 || real.getUTCDate() !== d) return null;
+  }
+  return new Date(ms);
+}
+
+/**
  * Resolve a {@link TopVideosRange} to an inclusive-start `postedAt` window.
  *
  * - With `timeZone`, ranges use whole local days, today included (1 / 7 / 30).
@@ -737,7 +755,8 @@ import { lastLocalDays } from "@/lib/org/daily-target-calendar";
  * - `all` returns `null` (no `postedAt` filter — every post in scope).
  * - `custom` uses the explicit `start`/`end` (end is treated as end-of-its-day so a
  *   single-day custom pick `2026-01-05 → 2026-01-05` includes all of Jan 5). Invalid
- *   or missing custom bounds fall back to `all` (no window) rather than throwing.
+ *   or missing custom bounds (an impossible day like `2026-02-30` included, see
+ *   {@link parseRangeBound}) leave that side open rather than throwing.
  *
  * Boundaries are inclusive `[gte, lte]` against `postedAt`; the caller passes the
  * resolved `gte`/`lte` straight into the prisma `where`.
@@ -754,10 +773,9 @@ export function resolveRangeWindow(
     if (range === "all") return {};
     if (range === "custom") {
       const localDay = (value?: string | null): string | undefined => {
-        if (!value || Number.isNaN(Date.parse(value))) return undefined;
-        return /^\d{4}-\d{2}-\d{2}$/.test(value)
-          ? value
-          : zonedClock(new Date(value), timeZone).day;
+        const at = parseRangeBound(value);
+        if (!at) return undefined;
+        return /^\d{4}-\d{2}-\d{2}$/.test(value!) ? value! : zonedClock(at, timeZone).day;
       };
       const start = localDay(opts.start);
       const end = localDay(opts.end);
@@ -784,15 +802,11 @@ export function resolveRangeWindow(
     case "all":
       return {};
     case "custom": {
-      const start = opts.start ? new Date(opts.start) : null;
-      const end = opts.end ? new Date(opts.end) : null;
-      const gte =
-        start && !Number.isNaN(start.getTime()) ? start : undefined;
+      const start = parseRangeBound(opts.start);
+      const end = parseRangeBound(opts.end);
+      const gte = start ?? undefined;
       // Extend an end-of-day so a custom pick is inclusive of its last day.
-      const lte =
-        end && !Number.isNaN(end.getTime())
-          ? new Date(end.getTime() + DAY_MS - 1)
-          : undefined;
+      const lte = end ? new Date(end.getTime() + DAY_MS - 1) : undefined;
       return { gte, lte };
     }
     default:
@@ -938,6 +952,14 @@ export async function aggregateTopVideos(
     // scheduled post may sit on the lower-viewed copy).
     const rows = raw.map(toCreatorVideoRow);
     const dealMemberIds = new Set(rows.filter((r) => r.campaignId === deal).map((r) => r.id));
+    // Known gaps against the identity block's "N videos in 7d" and the
+    // calendar cells, by design (do not close them here):
+    //  - this card lists every media type; the calendar counts video rows only;
+    //  - the calendar also counts published Ripple posts not synced yet;
+    //  - `groupSameVideo` and the calendar's `listDoneVideos` group copies by
+    //    different twin rules (clip keys, rail copies, Ripple-post unions), so a
+    //    pair can be one video here and two there, or the reverse;
+    //  - the brand lens hides marked-irrelevant posts here; the calendar does not.
     const groups = groupSameVideo(rows).filter((g) => {
       if (deal && !g.memberIds.some((id) => dealMemberIds.has(id))) return false;
       if (!query.timeZone) return postedInWindow(g, creatorWindow);

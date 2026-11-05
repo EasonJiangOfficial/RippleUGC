@@ -16,6 +16,7 @@ import { getCommunityMemberIds } from "@/app/api/community/dashboard/aggregate";
 import {
   aggregateTopVideos,
   TOP_VIDEOS_DEFAULT_LIMIT,
+  parseRangeBound,
   TOP_VIDEOS_MAX_LIMIT,
 } from "@/lib/community/dashboard/content";
 import { resolveCreatorTimeZone } from "@/lib/org/daily-target-calendar";
@@ -51,8 +52,8 @@ export async function GET(req: NextRequest, { params }: Params) {
   const campaignId = readCampaignIdParam(searchParams);
 
   if (range === "custom") {
-    const startMs = start ? Date.parse(start) : NaN;
-    const endMs = end ? Date.parse(end) : NaN;
+    const startMs = parseRangeBound(start)?.getTime() ?? NaN;
+    const endMs = parseRangeBound(end)?.getTime() ?? NaN;
     if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || startMs > endMs) {
       return NextResponse.json(
         {
