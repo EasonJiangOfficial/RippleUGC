@@ -67,10 +67,17 @@ interface PostStub {
   unifiedVideoId?: string | null;
 }
 
+let postSeq = 0;
+
 /** Build a PlatformPost row shaped like the trends select (current-rate model). */
 function post(stub: PostStub) {
   const userId = stub.userId ?? "creator-a";
+  postSeq += 1;
   return {
+    // Same-video identity (the hero's best-copy count groups on these).
+    id: `pp-${postSeq}`,
+    platformPostId: `media-${postSeq}`,
+    permalinkUrl: null,
     viewCount: stub.viewCount ?? null,
     platform: stub.platform ?? "INSTAGRAM",
     postedAt: stub.postedAt ?? null,
@@ -532,9 +539,9 @@ describe("aggregateHeroKpis · creator on multiple platforms (dedup videos)", ()
 
     // 3 platform rows, ONE de-duped video.
     expect(hero.totalVideos).toBe(1);
-    // views are TOTAL REACH — every platform's views sum (100+700+300=1100) —
-    // matching the views-by-platform charts and the members table.
-    expect(hero.totalViews).toBe(1100);
+    // Views count the video once at its best copy (700), never the sum of
+    // copies (1,100): the members table's rule (countMemberViewStats).
+    expect(hero.totalViews).toBe(700);
     expect(hero.deltas.videos.current).toBe(1);
   });
 });

@@ -31,6 +31,8 @@ import { prisma } from "@/lib/prisma";
 import { toNum, toNumOrNull, type MaybeDecimal } from "@/lib/money";
 import { computeCpmPay, type CpmTier } from "@/lib/pay-cpm";
 import type { CampaignConfig } from "@/lib/dashboard-earnings";
+import { countMemberViewStats } from "@/lib/brand-view-stats";
+import { SAME_VIDEO_SELECT, type SameVideoPostRow } from "@/lib/org/same-video-rows";
 import type {
   DashboardWindow,
   DashboardPlatform,
@@ -613,7 +615,7 @@ function resolvePostLanes(
  * for REPLACE deals whose winning lane is stable; a REPLACE deal whose lane
  * flips between days can read slightly above the whole-period canonical
  * composition (the series is a visualization; the reconciled totals come from
- * `periodTotals`, which composes globally).
+ * `periodEarnings`, which composes globally).
  */
 function buildEarnings(
   posts: readonly PlatformPostRow[],
@@ -829,36 +831,18 @@ export function utcDaysAgo(days: number): Date {
   return d;
 }
 
-interface PeriodTotals {
-  videos: number; // de-duped video count
-  views: number;
-  earnings: number;
-}
-
 /**
- * Roll up de-duped videos, total-reach views and accrued earnings for posts
- * whose `postedAt` falls in [start, end).
- *
- * - `views` is TOTAL REACH: the raw sum of every in-window post's views (a video
- *   cross-posted to 3 platforms contributes all 3 platforms' views). This
- *   matches the views-by-platform charts, the content donut, and the shared
- *   `aggregateMemberViewStats` helper so the hero KPI reconciles with the rest
- *   of the dashboard and the members table.
- * - `videos` and `earnings` are de-duped by UnifiedVideo: one cross-posted video
- *   counts once and pays once (on the best-performing platform), mirroring
- *   aggregateMemberEarnings. Standalone posts count individually.
+ * Accrued earnings for posts whose `postedAt` falls in [start, end). MONEY
+ * ONLY: the hero's views/videos come from {@link heroViewTotals}. A cross-posted
+ * UnifiedVideo pays once (on the best-performing platform), mirroring
+ * aggregateMemberEarnings; excluded and brand-irrelevant posts earn $0.
  */
-function periodTotals(
+function periodEarnings(
   posts: readonly PlatformPostRow[],
   start: Date,
   end: Date,
   accountToCampaign: Map<string, CampaignConfig>,
-): PeriodTotals {
-  // Video count + views span EVERY in-window post (an excluded-from-earnings
-  // video is still a real video with reach). Earnings, however, skip excluded
-  // posts so the hero/trend total reconciles with the members table.
-  const videoGroups = new Set<string>(); // `${userId}::${uvId}` — dedup videos (all posts)
-  let standaloneVideoCount = 0;
+): number {
   const configIds = new Map<CampaignConfig, number>();
   const bestByGroup = new Map<
     string,
@@ -868,17 +852,12 @@ function periodTotals(
   // Standalone videos' lanes accumulate per deal directly; overrides ride in
   // the deal's overrideSum (canonical computeAggregatePay shape).
   const deals = new Map<string, DealLanes>();
-  let totalViews = 0; // TOTAL REACH — every in-window post counts.
 
   for (const p of posts) {
     if (!p.postedAt) continue;
     if (p.postedAt < start || p.postedAt >= end) continue;
     const views = p.viewCount ?? 0;
-    totalViews += views;
     const uvId = p.unifiedVideoLink?.unifiedVideoId ?? null;
-    // Count the video (every post, deduped per unified group).
-    if (uvId) videoGroups.add(`${p.connectedAccount.userId}::${uvId}`);
-    else standaloneVideoCount += 1;
     // Earnings skip pay-excluded posts — excludeFromEarnings OR a brand-side
     // "Mark Irrelevant" flag (match the members table).
     if (isPayExcluded(p)) continue;
@@ -912,10 +891,65 @@ function periodTotals(
     const override = overrideByGroup.get(key);
     addToDeal(deals, best.dealKey, best.cpmMode, best.lanes, override ?? null);
   }
-  const videos = standaloneVideoCount + videoGroups.size;
   let earnings = 0;
   for (const deal of deals.values()) earnings += composeDeal(deal);
-  return { videos, views: totalViews, earnings };
+  return earnings;
+}
+
+/**
+ * A hero's Videos + Views: per creator, the same-video group count and the sum
+ * of each group's best copy (countMemberViewStats), summed over creators so the
+ * hero equals the sum of the leaderboard rows. `start`/`end` window to
+ * [start, end) on `postedAt`; omit both for all-time (null-dated rows count,
+ * as the leaderboard counts them).
+ */
+function heroViewTotals(
+  posts: readonly SameVideoPostRow[],
+  start?: Date,
+  end?: Date,
+): { videos: number; views: number } {
+  const rows =
+    start && end
+      ? posts.filter((p) => p.postedAt && p.postedAt >= start && p.postedAt < end)
+      : posts;
+  let videos = 0;
+  let views = 0;
+  for (const s of countMemberViewStats(rows).byCreator.values()) {
+    videos += s.videosPosted;
+    views += s.totalViews;
+  }
+  return { videos, views };
+}
+
+/** The leader hero's read: the same-video edges plus the pay columns. */
+const HERO_POST_SELECT = {
+  ...SAME_VIDEO_SELECT,
+  manualEarningsOverride: true,
+  excludeFromEarnings: true,
+  markedIrrelevantAt: true,
+} satisfies Prisma.PlatformPostSelect;
+
+type HeroPostRow = SameVideoPostRow & {
+  manualEarningsOverride: MaybeDecimal;
+  excludeFromEarnings: boolean;
+  markedIrrelevantAt: Date | null;
+};
+
+/** Leader hero rows over `postScopeWhere`, optionally from `since` on. */
+async function fetchHeroPosts(
+  memberIds: readonly string[],
+  scopeBrandId?: string,
+  since?: Date,
+): Promise<HeroPostRow[]> {
+  if (memberIds.length === 0) return [];
+  const posts = await prisma.platformPost.findMany({
+    where: {
+      ...postScopeWhere(memberIds, scopeBrandId),
+      ...(since ? { postedAt: { gte: since } } : {}),
+    },
+    select: HERO_POST_SELECT,
+  });
+  return posts as unknown as HeroPostRow[];
 }
 
 /**
@@ -945,38 +979,14 @@ export async function aggregateHeroKpis(
   const start30 = utcDaysAgo(30);
   const start60 = utcDaysAgo(60);
 
-  const [rawAllPosts, recentPosts, accountToCampaign, memberships] =
+  const [rawAllPosts, rawRecentPosts, accountToCampaign, memberships] =
     await Promise.all([
-      // All-time PlatformPost set for the totals.
-      memberIds.length === 0
-        ? Promise.resolve<RawPlatformPostRow[]>([])
-        : (prisma.platformPost.findMany({
-            where: {
-              connectedAccount: {
-                userId: { in: [...memberIds] },
-                disconnectedAt: null,
-                // BRAND scope: only accounts on this brand's own campaigns.
-                ...(scopeBrandId ? { campaign: { brandId: scopeBrandId } } : {}),
-              },
-              // BRAND lens only: marked-irrelevant posts drop out of the
-              // brand hero KPIs entirely. Community keeps them for reach;
-              // periodTotals skips their pay via markedIrrelevantAt.
-              ...(scopeBrandId ? { markedIrrelevantAt: null } : {}),
-            },
-            select: {
-              viewCount: true,
-              platform: true,
-              postedAt: true,
-              connectedAccountId: true,
-              manualEarningsOverride: true,
-              excludeFromEarnings: true,
-              markedIrrelevantAt: true,
-              connectedAccount: { select: { userId: true } },
-              unifiedVideoLink: { select: { unifiedVideoId: true } },
-            },
-          }) as unknown as Promise<RawPlatformPostRow[]>),
+      // All-time PlatformPost set for the totals. postScopeWhere: the BRAND
+      // lens drops marked-irrelevant posts entirely; community keeps them for
+      // reach and periodEarnings skips their pay via markedIrrelevantAt.
+      fetchHeroPosts(memberIds, scopeBrandId),
       // Trailing 60d window powers both the current and prior period deltas.
-      fetchWindowPosts(memberIds, start60, scopeBrandId),
+      fetchHeroPosts(memberIds, scopeBrandId, start60),
       buildAccountToCampaign(memberIds, scopeBrandId),
       prisma.brandMembership.findMany({
         where: { brandId: communityId },
@@ -984,15 +994,19 @@ export async function aggregateHeroKpis(
       }),
     ]);
 
-  const allPosts = rawAllPosts.map(normalizeRow);
+  const toPayRow = (r: HeroPostRow) => normalizeRow(r as unknown as RawPlatformPostRow);
+  const allPosts = rawAllPosts.map(toPayRow);
+  const recentPosts = rawRecentPosts.map(toPayRow);
 
-  // All-time totals (de-duped across the entire set).
-  const allTime = periodTotals(
+  // All-time earnings (null-dated rows cannot be dated, so they earn nothing
+  // here, as before). Views/videos: best copy per video, per creator.
+  const allTimeEarnings = periodEarnings(
     allPosts,
     new Date(0),
     new Date(8.64e15),
     accountToCampaign,
   );
+  const allTime = heroViewTotals(rawAllPosts);
 
   // Members.
   const totalMembers = memberships.length;
@@ -1005,19 +1019,22 @@ export async function aggregateHeroKpis(
   }
 
   // Videos / views / earnings deltas over current vs prior 30d.
-  const current = periodTotals(recentPosts, start30, now, accountToCampaign);
-  const previous = periodTotals(recentPosts, start60, start30, accountToCampaign);
+  const current = heroViewTotals(rawRecentPosts, start30, now);
+  const previous = heroViewTotals(rawRecentPosts, start60, start30);
 
   return {
     totalMembers,
     totalVideos: allTime.videos,
     totalViews: allTime.views,
-    totalEarnings: allTime.earnings,
+    totalEarnings: allTimeEarnings,
     deltas: {
       members: makeDelta(membersCurrent, membersPrevious),
       videos: makeDelta(current.videos, previous.videos),
       views: makeDelta(current.views, previous.views),
-      earnings: makeDelta(current.earnings, previous.earnings),
+      earnings: makeDelta(
+        periodEarnings(recentPosts, start30, now, accountToCampaign),
+        periodEarnings(recentPosts, start60, start30, accountToCampaign),
+      ),
     },
   };
 }
@@ -1039,17 +1056,11 @@ export async function aggregateHeroKpis(
 // ════════════════════════════════════════════════════════════════════════════
 
 /**
- * MONEY-FREE PlatformPost row for the member-view trends/hero. Carries ONLY the
- * view/platform/day fields the views + cadence series need (plus the unified
- * link for de-duped video counts). No pay column is ever selected.
+ * MONEY-FREE PlatformPost row for the member-view trends/hero: the same-video
+ * edges (SAME_VIDEO_SELECT) the best-copy video count needs. No pay column is
+ * ever selected.
  */
-export interface MoneyFreePostRow {
-  viewCount: number | null;
-  platform: DashboardPlatform;
-  postedAt: Date | null;
-  connectedAccount: { userId: string };
-  unifiedVideoLink: { unifiedVideoId: string } | null;
-}
+export type MoneyFreePostRow = SameVideoPostRow & { platform: DashboardPlatform };
 
 /**
  * Fetch in-window PlatformPosts across the members' connected accounts WITHOUT
@@ -1086,45 +1097,27 @@ export async function fetchMoneyFreePosts(
       },
       ...(since ? { postedAt: { gte: since } } : {}),
     },
-    select: {
-      viewCount: true,
-      platform: true,
-      postedAt: true,
-      connectedAccount: { select: { userId: true } },
-      unifiedVideoLink: { select: { unifiedVideoId: true } },
-    },
+    select: SAME_VIDEO_SELECT,
   });
   return posts as unknown as MoneyFreePostRow[];
 }
 
 /**
- * MONEY-FREE per-period rollup: total-reach views + de-duped video count for
- * posts whose `postedAt` falls in [start, end). Mirrors the views/video half of
- * the leader `periodTotals` (a cross-posted UnifiedVideo counts once; standalone
- * posts count individually; views are total reach across every post) — but it
- * computes NO pay. Exported for the per-campaign analytics composer.
+ * MONEY-FREE per-period rollup for posts whose `postedAt` falls in
+ * [start, end): the same best-copy views + same-video count as the leader hero
+ * ({@link heroViewTotals}), with NO pay. Exported for the per-campaign
+ * analytics composer.
  */
 export function moneyFreePeriodTotals(
   posts: readonly MoneyFreePostRow[],
   start: Date,
   end: Date,
 ): { videos: number; views: number } {
-  const videoGroups = new Set<string>(); // `${userId}::${uvId}`
-  let standaloneVideoCount = 0;
-  let totalViews = 0;
-  for (const p of posts) {
-    if (!p.postedAt) continue;
-    if (p.postedAt < start || p.postedAt >= end) continue;
-    totalViews += p.viewCount ?? 0;
-    const uvId = p.unifiedVideoLink?.unifiedVideoId ?? null;
-    if (uvId) videoGroups.add(`${p.connectedAccount.userId}::${uvId}`);
-    else standaloneVideoCount += 1;
-  }
-  return { videos: standaloneVideoCount + videoGroups.size, views: totalViews };
+  return heroViewTotals(posts, start, end);
 }
 
 /**
- * MONEY-FREE ALL-TIME rollup: total-reach views + de-duped video count across
+ * MONEY-FREE ALL-TIME rollup: best-copy views + same-video count across
  * EVERY post — including posts with a null `postedAt`. This deliberately does
  * NOT filter on `postedAt`, so it counts the SAME set the leaderboard counts
  * (`aggregateMemberViewStats` + the per-member post scan both include
@@ -1137,16 +1130,7 @@ export function moneyFreePeriodTotals(
 export function moneyFreeAllTimeTotals(
   posts: readonly MoneyFreePostRow[],
 ): { videos: number; views: number } {
-  const videoGroups = new Set<string>(); // `${userId}::${uvId}`
-  let standaloneVideoCount = 0;
-  let totalViews = 0;
-  for (const p of posts) {
-    totalViews += p.viewCount ?? 0;
-    const uvId = p.unifiedVideoLink?.unifiedVideoId ?? null;
-    if (uvId) videoGroups.add(`${p.connectedAccount.userId}::${uvId}`);
-    else standaloneVideoCount += 1;
-  }
-  return { videos: standaloneVideoCount + videoGroups.size, views: totalViews };
+  return heroViewTotals(posts);
 }
 
 /**
@@ -1184,8 +1168,8 @@ export async function aggregateMemberTrends(
  * MONEY-FREE hero KPIs (visual 16) for the member view: all-time Members /
  * Videos / Views totals + a trailing-30d-vs-prior-30d delta on each. The
  * leader's Earnings KPI is OMITTED — no pay column is selected, no pay is ever
- * computed. Reach + video counts reconcile with the leader hero (same de-dup,
- * same total-reach basis).
+ * computed. Reach + video counts reconcile with the leader hero (same rule:
+ * best copy per video, same-video group count, per creator).
  *
  * The all-time Views/Videos headline counts EVERY post — including ones with a
  * null `postedAt` — so it equals the leaderboard sum for the same member

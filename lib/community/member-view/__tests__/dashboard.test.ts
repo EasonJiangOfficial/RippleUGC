@@ -5,8 +5,8 @@
  * `lib/community/dashboard/trends.ts`).
  *
  * What's pinned here:
- *  - METRIC CORRECTNESS: hero totals (members/videos/views, de-duped video count,
- *    total-reach views), the trend series shapes (views-by-platform · cadence ·
+ *  - METRIC CORRECTNESS: hero totals (members/videos/views, same-video count,
+ *    best-copy views), the trend series shapes (views-by-platform · cadence ·
  *    new-members), and that the community-wide content band is wired through.
  *  - PEER PRIVACY (owner, 2026-08-08): the bundle carries NO per-peer band —
  *    no creators-health rows, no top-videos grid, no creator id/name anywhere.
@@ -185,7 +185,7 @@ describe("aggregateMemberHeroKpis — money-free hero", () => {
 
     const hero = await aggregateMemberHeroKpis([A], COMMUNITY);
     expect(hero.totalVideos).toBe(1); // collapsed to one video
-    expect(hero.totalViews).toBe(10000); // but BOTH platforms' reach counts
+    expect(hero.totalViews).toBe(6000); // at its best copy, never the sum
   });
 
   it("NEVER selects a pay column and NEVER queries campaign", async () => {
@@ -212,11 +212,11 @@ describe("aggregateMemberHeroKpis — money-free hero", () => {
  * Regression for the Bugbot finding: the hero Views/Videos headline used a
  * windowed total that SKIPPED null-`postedAt` posts, while the leaderboard
  * (`aggregateMemberViewStats` + the per-member scan) COUNTS them for all-time
- * totals. Both reads must include null-dated rows. The hero remains a raw
- * reach read, while the creator leaderboard now uses best-copy video views.
+ * totals. Both reads must include null-dated rows, and both count each video
+ * once at its best copy, so the hero equals the sum of the leaderboard rows.
  */
 describe("aggregateMemberHeroKpis + leaderboard — null-postedAt inclusion", () => {
-  it("includes null-postedAt posts in raw hero reach and best-copy leaderboard views", async () => {
+  it("hero Views/Videos equal the sum of the leaderboard rows, undated posts included", async () => {
     // A mix of dated AND null-`postedAt` posts. The prisma mock returns the
     // SAME rows for every findMany, so the hero (all-time, no `since`) and the
     // leaderboard (aggregateMemberViewStats all-time + engagement scan) read
@@ -249,14 +249,13 @@ describe("aggregateMemberHeroKpis + leaderboard — null-postedAt inclusion", ()
     const lbViews = leaderboard.reduce((s, r) => s + r.totalViews, 0);
     const lbVideos = leaderboard.reduce((s, r) => s + r.videoCount, 0);
 
-    // Both counts include undated videos; creator views use the best copy.
-    expect(lbViews).toBe(14300);
-    expect(lbVideos).toBe(5);
+    // The hero IS the sum of the leaderboard rows.
+    expect(hero.totalViews).toBe(lbViews);
     expect(hero.totalVideos).toBe(lbVideos);
 
-    // And concretely: every post's reach counts (6000+4000+1000+2500+800+700),
-    // de-duped videos = A: p1 + undated p2 + uv-x(once) = 3; B: 2 → total 5.
-    expect(hero.totalViews).toBe(15000);
+    // And concretely: 6000+4000+1000+2500 + uv-x at its best copy 800 = 14,300;
+    // videos = A: p1 + undated p2 + uv-x(once) = 3; B: 2 → total 5.
+    expect(hero.totalViews).toBe(14300);
     expect(hero.totalVideos).toBe(5);
   });
 });

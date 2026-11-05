@@ -55,6 +55,7 @@ vi.mock("@/lib/storage", () => ({
 vi.mock("@/lib/refresh-cap", () => ({ claimDailyRefresh: vi.fn() }));
 
 import { GET } from "@/app/api/dashboard/route";
+import { isStatsCall, statsRow } from "./stats-row";
 
 const USER_ID = "user-1";
 
@@ -84,42 +85,33 @@ beforeEach(() => {
   mocks.prisma.scheduledPost.count.mockResolvedValue(0);
   mocks.prisma.scheduledPost.findMany.mockResolvedValue([]);
   mocks.prisma.campaign.findMany.mockResolvedValue([]);
-  // Fixture: 2 Ripple-published posts + 1 NATIVE post (synced from the
-  // platform, never touched Ripple) → the aggregate covers all 3.
-  mocks.prisma.platformPost.aggregate.mockResolvedValue({
-    _sum: { viewCount: 1500, likeCount: 120, commentCount: 30 },
-    _count: 3,
-  });
-  // 1 cross-platform group + 1 ungrouped native post = 2 unique videos.
-  mocks.prisma.unifiedVideo.count.mockResolvedValue(1);
-  mocks.prisma.platformPost.count.mockResolvedValue(1);
-  mocks.prisma.platformPost.groupBy.mockResolvedValue([
-    { platform: "YOUTUBE", _sum: { viewCount: 1000 } },
-    { platform: "INSTAGRAM", _sum: { viewCount: 500 } },
-  ]);
-  // The ungrouped unique-video lane is a findMany over the identity columns
-  // (a row count would read one post synced under two providers as two
-  // videos — lib/platform-post-identity.ts). One ungrouped native post; the
-  // earnings lane, selected by shape, stays empty.
+  // Fixture: 2 Ripple-published copies of ONE cross-posted video + 1 NATIVE
+  // post (synced from the platform, never touched Ripple) → the stats lane
+  // covers all 3 rows, 2 videos. The earnings lane, told apart by its select,
+  // stays empty.
+  const rows = [
+    statsRow({ platform: "YOUTUBE", views: 1000, likes: 80, comments: 20, uv: "uv-1" }),
+    statsRow({ platform: "INSTAGRAM", views: 400, likes: 90, comments: 5, uv: "uv-1" }),
+    statsRow({ platform: "INSTAGRAM", views: 100, likes: 10, comments: 5, platformPostId: "ig-native-1" }),
+  ];
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   mocks.prisma.platformPost.findMany.mockImplementation((args: any) =>
-    Promise.resolve(
-      args?.select?.excludeFromEarnings
-        ? []
-        : [{ platform: "INSTAGRAM", platformPostId: "ig-native-1" }],
-    ),
+    Promise.resolve(isStatsCall(args) ? rows : []),
   );
 });
 
 describe("GET /api/dashboard — full-account scope", () => {
-  it("totals include posts NOT published via Ripple (PlatformPost aggregate)", async () => {
+  it("totals include posts NOT published via Ripple (PlatformPost stats lane)", async () => {
     const res = await GET(req());
     const body = await res.json();
 
     expect(res.status).toBe(200);
-    expect(body.totalViews).toBe(1500);
-    expect(body.totalLikes).toBe(120);
-    expect(body.totalComments).toBe(30);
+    // Each video once, at its best copy: the cross-post's YouTube 1,000 (not
+    // + IG 400) + the native 100. Likes/comments: each video's best copy.
+    expect(body.totalViews).toBe(1100);
+    expect(body.totalLikes).toBe(100);
+    expect(body.totalComments).toBe(25);
+    // Per-platform views keep each platform's own copy.
     expect(body.youtubeViews).toBe(1000);
     expect(body.instagramViews).toBe(500);
     // Posted/Videos = unique videos across the WHOLE synced history
@@ -128,12 +120,29 @@ describe("GET /api/dashboard — full-account scope", () => {
     expect(body.platformPostCount).toBe(2);
   });
 
-  it("the aggregate scope is the creator's connected accounts only — no Ripple-publication filter", async () => {
+  it("a Post for Me twin (one TikTok media on two live accounts) counts once, at its higher copy", async () => {
+    const twins = [
+      statsRow({ platform: "TIKTOK", views: 900, likes: 9, platformPostId: "tt-twin" }),
+      statsRow({ platform: "TIKTOK", views: 700, likes: 12, platformPostId: "tt-twin" }),
+    ];
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    mocks.prisma.platformPost.findMany.mockImplementation((args: any) =>
+      Promise.resolve(isStatsCall(args) ? twins : []),
+    );
+    const body = await (await GET(req())).json();
+    expect(body.totalPosted).toBe(1);
+    expect(body.totalViews).toBe(900);
+    expect(body.tiktokViews).toBe(900);
+    // A twin is one clip: its figures are the most-viewed copy's (groupSameVideo).
+    expect(body.totalLikes).toBe(9);
+  });
+
+  it("the stats scope is the creator's connected accounts only — no Ripple-publication filter", async () => {
     await GET(req());
 
-    const [aggArgs] = mocks.prisma.platformPost.aggregate.mock.calls[0] as [
-      { where: Record<string, unknown> },
-    ];
+    const [aggArgs] = mocks.prisma.platformPost.findMany.mock.calls.find(([a]) =>
+      isStatsCall(a),
+    ) as [{ where: Record<string, unknown> }];
     expect(aggArgs.where).toEqual({
       connectedAccount: { userId: USER_ID, disconnectedAt: null },
     });
