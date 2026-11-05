@@ -27,6 +27,11 @@ export default function HarnessIndex() {
         "Analytics — Views by platform and Videos by platform, each with Chart | Calendar, plus View distribution",
     },
     {
+      href: "/review/harness/brand-posting-calendar",
+      label:
+        "Brand dashboard — month posting calendar with all six intensity buckets (day-number ink per bucket, per theme)",
+    },
+    {
       href: "/review/harness/finances-earnings-calendar",
       label:
         "Finances — Earnings card (Calendar | Over time) with paid-day grid, By UGC Deal, trend",

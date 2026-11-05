@@ -58,7 +58,7 @@ const WEEKDAY_HEADERS = ["S", "M", "T", "W", "T", "F", "S"];
  * progressively deeper blue walk across the theme's chart tokens. `color-mix`
  * builds the in-between steps so both light and dark palettes blend natively.
  */
-const BUCKET_COLORS: readonly string[] = [
+export const BUCKET_COLORS: readonly string[] = [
   "var(--surface-secondary)",
   "color-mix(in srgb, var(--chart-members) 35%, var(--surface-secondary))",
   "var(--chart-members)",
@@ -70,6 +70,29 @@ const BUCKET_COLORS: readonly string[] = [
 /** Background color for an intensity bucket (defensive index clamp). */
 function bucketColor(bucket: number): string {
   return BUCKET_COLORS[Math.min(Math.max(bucket, 0), BUCKET_COLORS.length - 1)];
+}
+
+export type CellInkToken = "--glass-text" | "--glass-text-muted" | "--background";
+
+/**
+ * Day-number ink per theme. Every pair clears WCAG AA 4.5:1 on its fill; the
+ * fills are theme tokens and color-mix() of them, so the choice is a table and
+ * __tests__/components/month-posting-calendar-contrast.test.tsx recomputes
+ * every fill from app/globals.css to hold it there.
+ *
+ * Measured 2026-11-04 (the old ink was muted on buckets 0-1 and 95% white on
+ * 2-5: 3.29:1 light / 3.41:1 dark on bucket 1, 3.53:1 dark on bucket 2):
+ * - 0, empty: muted, 5.55:1 light / 5.52:1 dark.
+ * - 1, pale blue: --glass-text, 11.82:1 / 11.07:1.
+ * - 2, --chart-members: canvas ink --background in both, 4.73:1 / 5.32:1.
+ *   White is only 3.74:1 on the dark #317fff.
+ * - 3-5, deep blue: --background light (6.35:1+), --glass-text dark (4.82:1+).
+ */
+export function cellInk(bucket: number): { light: CellInkToken; dark: CellInkToken } {
+  if (bucket <= 0) return { light: "--glass-text-muted", dark: "--glass-text-muted" };
+  if (bucket === 1) return { light: "--glass-text", dark: "--glass-text" };
+  if (bucket === 2) return { light: "--background", dark: "--background" };
+  return { light: "--background", dark: "--glass-text" };
 }
 
 interface TooltipState {
@@ -159,7 +182,7 @@ export function MonthPostingCalendar({
           {WEEKDAY_HEADERS.map((label, i) => (
             <div
               key={i}
-              className="pb-1 text-center text-[9px] font-semibold uppercase text-themed-dim"
+              className="pb-1 text-center text-[9px] font-semibold uppercase text-themed-muted"
             >
               {label}
             </div>
@@ -174,6 +197,7 @@ export function MonthPostingCalendar({
           {days.map((day) => {
             const bucket = monthIntensityBucket(day.count, maxCount);
             const label = `${day.count} ${day.count === 1 ? "post" : "posts"} on ${formatMonthDayFull(day.date)}`;
+            const ink = cellInk(bucket);
             return (
               <div
                 key={day.date}
@@ -182,9 +206,12 @@ export function MonthPostingCalendar({
                 aria-label={label}
                 data-count={day.count}
                 data-date={day.date}
+                data-bucket={bucket}
                 title={label}
-                className="flex aspect-square items-center justify-center rounded-md border outline-none transition-transform hover:scale-105 focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
+                className="flex aspect-square items-center justify-center rounded-md border text-[var(--cell-ink)] outline-none transition-transform hover:scale-105 focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] dark:text-[var(--cell-ink-dark)]"
                 style={{
+                  ["--cell-ink" as string]: `var(${ink.light})`,
+                  ["--cell-ink-dark" as string]: `var(${ink.dark})`,
                   background: bucketColor(bucket),
                   borderColor: "var(--glass-border)",
                 }}
@@ -193,14 +220,7 @@ export function MonthPostingCalendar({
                 onFocus={(e) => showTooltip(e.currentTarget, label)}
                 onBlur={() => setTooltip(null)}
               >
-                <span
-                  className="text-[9px] font-semibold leading-none"
-                  style={{
-                    // Empty/faint cells keep themed text; saturated cells go white.
-                    color:
-                      bucket >= 2 ? "rgba(255,255,255,0.95)" : "var(--glass-text-muted)",
-                  }}
-                >
+                <span className="nums text-[9px] font-semibold leading-none">
                   {Number(day.date.slice(-2))}
                 </span>
               </div>
@@ -210,7 +230,7 @@ export function MonthPostingCalendar({
       </div>
 
       {/* Less → More intensity legend */}
-      <div className="mt-2 flex items-center justify-end gap-1 text-[9px] text-themed-dim">
+      <div className="mt-2 flex items-center justify-end gap-1 text-[9px] text-themed-muted">
         <span className="mr-0.5">Less</span>
         {Array.from({ length: MONTH_INTENSITY_STEPS }).map((_, b) => (
           <span
