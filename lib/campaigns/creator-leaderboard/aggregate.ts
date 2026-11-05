@@ -8,10 +8,9 @@
  * drill-down — all scoped to THIS campaign only.
  *
  * REUSES the existing VIEW/metrics infra — it does NOT rebuild it:
- *  - the de-duped video count + total reach come from the shared
- *    `aggregateMemberViewStats` (cross-platform UnifiedVideo dedup), the same
- *    helper the community + brand dashboards read, here passed `scopeCampaignId`
- *    so the numbers are THIS campaign's slice and still reconcile.
+ *  - the video count + total views come from the shared counting rule
+ *    (`countMemberViewStats`, the same rule the community + brand dashboards
+ *    use) run over the SAME campaign-scoped rows as the drill-down tiles.
  *  - engagement / platforms / per-video rows come from ONE `platformPost.findMany`
  *    scan over the campaign's connected accounts (`disconnectedAt: null`,
  *    `campaignId === campaignId`), mirroring `lib/community/member-view/aggregate.ts`.
@@ -24,7 +23,8 @@
  */
 import { prisma } from "@/lib/prisma";
 import { resolveDisplayImage } from "@/lib/resolve-image";
-import { aggregateMemberViewStats } from "@/lib/brand-view-stats";
+import { countMemberViewStats } from "@/lib/brand-view-stats";
+import { SAME_VIDEO_SELECT, groupSameVideoRows } from "@/lib/org/same-video-rows";
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 import type {
   CampaignCreatorRow,
@@ -53,9 +53,6 @@ interface CreatorAccumulator {
   interactions: number; // likes + comments across this campaign's posts
   views: number; // raw view sum (engagement denominator)
   platforms: Set<string>;
-  // Drill-down videos, de-duped per UnifiedVideo (cross-platform copies collapse
-  // to the best-views row) so the list length equals the displayed videoCount.
-  videoGroups: Map<string, { video: CampaignCreatorVideo; views: number }>;
 }
 
 function emptyAccumulator(): CreatorAccumulator {
@@ -63,7 +60,6 @@ function emptyAccumulator(): CreatorAccumulator {
     interactions: 0,
     views: 0,
     platforms: new Set<string>(),
-    videoGroups: new Map(),
   };
 }
 
@@ -93,16 +89,14 @@ export async function aggregateCampaignCreatorLeaderboard(
 
   const ids = [...creatorIds];
 
-  // Three independent reads in parallel: identities, the de-duped view stats
-  // (shared helper — scoped to THIS campaign via scopeCampaignId so totals
-  // reconcile and never leak the brand's other campaigns), and one PlatformPost
-  // scan (also campaign-scoped) for engagement / platforms / per-video rows.
-  const [creators, viewStats, posts] = await Promise.all([
+  // Two independent reads in parallel: identities, and one PlatformPost scan
+  // (campaign-scoped, so totals never leak the brand's other campaigns) for
+  // the view stats, engagement, platforms and per-video rows.
+  const [creators, posts] = await Promise.all([
     prisma.user.findMany({
       where: { id: { in: ids } },
       select: { id: true, name: true, image: true },
     }),
-    aggregateMemberViewStats(ids, undefined, undefined, campaignId),
     prisma.platformPost.findMany({
       where: {
         // Deliberately NO markedIrrelevantAt filter: "Mark Irrelevant" is a
@@ -115,22 +109,13 @@ export async function aggregateCampaignCreatorLeaderboard(
           campaignId,
         },
       },
-      select: {
-        id: true,
-        platform: true,
-        mediaUrl: true,
-        caption: true,
-        viewCount: true,
-        likeCount: true,
-        commentCount: true,
-        postedAt: true,
-        connectedAccount: { select: { userId: true } },
-        unifiedVideoLink: { select: { unifiedVideoId: true } },
-      },
+      // Every grouping edge, so the drill-down groups exactly like the
+      // shared view stats (and the Videos card).
+      select: { ...SAME_VIDEO_SELECT, mediaUrl: true, caption: true },
     }),
   ]);
 
-  // Single scan → per-creator accumulators (engagement, platforms, per-video rows).
+  // Single scan → per-creator accumulators (engagement, platforms).
   const accByCreator = new Map<string, CreatorAccumulator>();
   for (const id of ids) accByCreator.set(id, emptyAccumulator());
 
@@ -144,25 +129,25 @@ export async function aggregateCampaignCreatorLeaderboard(
     acc.views += views;
     acc.interactions += likes + comments;
     acc.platforms.add(p.platform);
+  }
 
-    // One drill-down row per UnifiedVideo (cross-platform copies collapse to one
-    // row: the best-views copy's identity, each count's max over the copies); a post with no unified link is its own group. This keeps
-    // the drill-down list length equal to the de-duped videoCount.
-    const groupKey = p.unifiedVideoLink?.unifiedVideoId ?? `solo:${p.id}`;
-    const prevGroup = acc.videoGroups.get(groupKey);
-    // One video's figures: each count is its best platform copy's, never the
-    // sum (owner 2026-11-03). Views pick the representative copy; likes and
-    // comments each take their own max over the group.
-    const gLikes = Math.max(likes, prevGroup?.video.likes ?? 0);
-    const gComments = Math.max(comments, prevGroup?.video.comments ?? 0);
-    if (prevGroup && views <= prevGroup.views) {
-      prevGroup.video.likes = gLikes;
-      prevGroup.video.comments = gComments;
-      prevGroup.video.engagementRate = engagementRate(gLikes + gComments, prevGroup.views);
-    } else {
-      acc.videoGroups.set(groupKey, {
-        views,
-        video: {
+  // Drill-down: one tile per same-video group (groupSameVideo over ALL the
+  // creator's rows, so twins and scheduled-post joins collapse), each at its
+  // best copy. Tiles sum to totalViews and their count is videosPosted.
+  const videosByCreator = new Map<string, CampaignCreatorVideo[]>();
+  const rowsByCreator = new Map<string, typeof posts>();
+  for (const p of posts) {
+    const list = rowsByCreator.get(p.connectedAccount.userId) ?? [];
+    list.push(p);
+    rowsByCreator.set(p.connectedAccount.userId, list);
+  }
+  for (const [creatorId, list] of rowsByCreator) {
+    videosByCreator.set(
+      creatorId,
+      groupSameVideoRows(list).map((g): CampaignCreatorVideo => {
+        const p = g.representative.raw;
+        const { views, likes, comments } = g.totals;
+        return {
           id: p.id,
           platform: p.platform,
           // Route through the self-heal proxy: PlatformPost.mediaUrl is an
@@ -171,14 +156,18 @@ export async function aggregateCampaignCreatorLeaderboard(
           thumbnailUrl: selfHealingThumbUrl(p.id, "PLATFORM_POST", p.mediaUrl),
           caption: p.caption ?? null,
           views,
-          likes: gLikes,
-          comments: gComments,
-          engagementRate: engagementRate(gLikes + gComments, views),
+          likes,
+          comments,
+          engagementRate: engagementRate(likes + comments, views),
           postedAt: p.postedAt ? p.postedAt.toISOString() : null,
-        },
-      });
-    }
+        };
+      }),
+    );
   }
+
+  // Header stats from the SAME rows as the tiles (one read), so a sync landing
+  // between two reads can never make the tiles disagree with totalViews.
+  const viewStats = countMemberViewStats(posts, { orgWide: false });
 
   // Resolve display images (signed URLs / pass-through) in parallel.
   const resolvedImages = await Promise.all(
@@ -194,16 +183,15 @@ export async function aggregateCampaignCreatorLeaderboard(
     const acc = accByCreator.get(id) ?? emptyAccumulator();
     const stats = viewStats.byCreator.get(id);
     const totalViews = stats?.totalViews ?? 0;
-    // Newest videos first for the drill-down (de-duped per UnifiedVideo above).
-    const videos = [...acc.videoGroups.values()]
-      .map((g) => g.video)
+    // Newest videos first for the drill-down (same-video groups above).
+    const videos = [...(videosByCreator.get(id) ?? [])]
       .sort((a, b) => {
         const at = a.postedAt ? Date.parse(a.postedAt) : 0;
         const bt = b.postedAt ? Date.parse(b.postedAt) : 0;
         return bt - at;
       });
-    // videoCount IS the de-duped drill-down list length, so the count shown on
-    // the leaderboard always matches the number of videos in the drill-down.
+    // videoCount IS the drill-down tile count (= stats.videosPosted over the
+    // same rows), so the leaderboard count always matches the drill-down.
     const videoCount = videos.length;
     return {
       creatorId: id,

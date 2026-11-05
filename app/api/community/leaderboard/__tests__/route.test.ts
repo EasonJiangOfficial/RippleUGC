@@ -40,9 +40,14 @@ vi.mock("@/lib/resolve-image", () => ({
 
 import { GET } from "@/app/api/community/leaderboard/route";
 
-/** A PlatformPost row as the all-posts view/video source selects it. */
+/** A PlatformPost row as the all-posts view/video source selects it (id keys groupSameVideo). */
+let ppSeq = 0;
 function pp(userId: string, views: number, uvId?: string) {
+  const id = `pp-${++ppSeq}`;
   return {
+    id,
+    platform: "TIKTOK",
+    platformPostId: id,
     viewCount: views,
     connectedAccount: { userId },
     unifiedVideoLink: uvId ? { unifiedVideoId: uvId } : null,
@@ -185,8 +190,8 @@ describe("GET /api/community/leaderboard · ranking", () => {
   });
 
   it("ranks members by total views descending and is money-free", async () => {
-    // creator-b cross-posted one video (5000 + 5 = 5005 total reach, ONE video);
-    // creator-a one 10-view video.
+    // creator-b cross-posted one video (best copy 5000, never 5000 + 5; ONE
+    // video); creator-a one 10-view video.
     mockPrisma.platformPost.findMany.mockResolvedValue([
       pp("creator-a", 10),
       pp("creator-b", 5000, "uv-b"),
@@ -200,7 +205,7 @@ describe("GET /api/community/leaderboard · ranking", () => {
     expect(body[0]).toMatchObject({
       rank: 1,
       creatorId: "creator-b",
-      totalViews: 5005,
+      totalViews: 5000,
       videoCount: 1,
     });
     expect(body[1]).toMatchObject({

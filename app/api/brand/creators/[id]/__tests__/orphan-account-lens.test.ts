@@ -252,7 +252,10 @@ function shapePost(p: LensPost) {
     unifiedVideoLink: p.unifiedVideoId
       ? { unifiedVideoId: p.unifiedVideoId }
       : null,
+    // The real select (SAME_VIDEO_SELECT) also carries userId + campaignId.
     connectedAccount: {
+      userId: acc.userId,
+      campaignId: acc.campaignId,
       username: acc.username,
       campaign: acc.campaign?.brandId === BRAND_ID ? ZERO_RATE_CAMPAIGN : null,
     },

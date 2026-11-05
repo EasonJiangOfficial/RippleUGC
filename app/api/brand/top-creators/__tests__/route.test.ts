@@ -50,13 +50,19 @@ function req(qs = ""): NextRequest {
   return new NextRequest(`http://localhost/api/brand/top-creators${qs}`);
 }
 
+let postSeq = 0;
 function makePost(p: {
   userId: string;
   views: number;
   uv?: string | null;
   postedAt?: Date;
 }) {
+  // The real select carries the row id; groupSameVideo keys videos on it.
+  const id = `pp-${++postSeq}`;
   return {
+    id,
+    platform: "INSTAGRAM",
+    platformPostId: id,
     viewCount: p.views,
     postedAt: p.postedAt ?? new Date("2026-06-01T00:00:00Z"),
     connectedAccount: { userId: p.userId },
