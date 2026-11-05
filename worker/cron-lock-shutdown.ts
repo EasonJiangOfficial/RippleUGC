@@ -1,5 +1,5 @@
 import type { EventEmitter } from "node:events";
-import { releaseHeldCronLocks } from "@/lib/cron-lock";
+import { markCronLockShuttingDown, releaseHeldCronLocks } from "@/lib/cron-lock";
 
 type Host = Pick<EventEmitter, "on" | "removeListener" | "listenerCount"> & {
   pid: number;
@@ -26,6 +26,8 @@ export function installCronLockShutdown(release = releaseHeldCronLocks, host: Ho
     };
     // Best effort only: a hung release must not trap process shutdown.
     const timer = setTimeout(finish, 5_000);
+    // Stop new acquisitions first, so nothing is locked after the release.
+    markCronLockShuttingDown();
     try { void release().then(finish, finish); } catch { finish(); }
   }
   host.on("SIGTERM", terminate);

@@ -1,8 +1,14 @@
 import { EventEmitter } from "node:events";
 import { afterEach, expect, it, vi } from "vitest";
 
-const releaseHeld = vi.hoisted(() => vi.fn(async () => 1));
-vi.mock("@/lib/cron-lock", () => ({ releaseHeldCronLocks: releaseHeld }));
+const { releaseHeld, markShuttingDown } = vi.hoisted(() => ({
+  releaseHeld: vi.fn(async () => 1),
+  markShuttingDown: vi.fn(),
+}));
+vi.mock("@/lib/cron-lock", () => ({
+  releaseHeldCronLocks: releaseHeld,
+  markCronLockShuttingDown: markShuttingDown,
+}));
 import { installCronLockShutdown } from "../cron-lock-shutdown";
 import { installRetryShutdown } from "../retry-shutdown";
 
@@ -16,6 +22,9 @@ it("releases held locks once on SIGTERM and re-raises after completion", async (
   installCronLockShutdown(release, host);
   host.emit("SIGTERM"); host.emit("SIGINT");
   expect(release).toHaveBeenCalledTimes(1);
+  // New acquisitions stop BEFORE the release runs.
+  expect(markShuttingDown).toHaveBeenCalledTimes(1);
+  expect(markShuttingDown.mock.invocationCallOrder[0]).toBeLessThan(release.mock.invocationCallOrder[0]);
   expect(host.kill).not.toHaveBeenCalled();
   finish(2); await Promise.resolve();
   expect(host.kill).toHaveBeenCalledExactlyOnceWith(123, "SIGTERM");

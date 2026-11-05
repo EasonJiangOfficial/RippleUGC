@@ -58,6 +58,8 @@ import {
   addDailyProgress,
   readDailyProgress,
   closeCronLock,
+  markCronLockShuttingDown,
+  __resetCronLockShutdownForTests,
   __resetCronLockSkipLogForTests,
 } from "@/lib/cron-lock";
 
@@ -82,6 +84,7 @@ beforeEach(() => {
   // Fresh skip-log sample state per test — otherwise a prior test's "held by
   // another replica" log would suppress this test's first log too.
   __resetCronLockSkipLogForTests();
+  __resetCronLockShutdownForTests();
 });
 
 afterEach(async () => {
@@ -458,6 +461,29 @@ describe("held locks and daily progress", () => {
     expect(await readDailyProgress("views", "2026-11-05")).toEqual(new Set());
     mockEval.mockRejectedValueOnce(new Error("timeout"));
     await expect(addDailyProgress("views", "2026-11-05", "user-a")).resolves.toBeUndefined();
+  });
+
+  it("after shutdown starts, skips new locks without SET but still releases a lock held before", async () => {
+    setupHappyPath();
+    let finish!: () => void;
+    const held = withCronLock("before", 30_000, () => new Promise<void>(resolve => { finish = resolve; }));
+    await Promise.resolve();
+    const heldToken = mockSet.mock.calls[0][1];
+    markCronLockShuttingDown();
+    mockSet.mockClear();
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const fn = vi.fn(async () => 1);
+      await expect(withCronLock("after", 30_000, fn)).resolves.toEqual({ ran: false });
+      await expect(withCronLock("after-2", 30_000, fn)).resolves.toEqual({ ran: false });
+      expect(fn).not.toHaveBeenCalled();
+      expect(mockSet).not.toHaveBeenCalled();
+      expect(log.mock.calls.filter(c => String(c[0]).includes("shutting down"))).toHaveLength(1);
+    } finally { log.mockRestore(); }
+    mockEval.mockClear();
+    expect(await releaseHeldCronLocks()).toBe(1);
+    expect(mockEval).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('redis.call("DEL", KEYS[1])'), 1, "lock:cron:before", heldToken);
+    finish(); await held;
   });
 
   it("renews a 30 minute lease every ten minutes until the body completes", async () => {

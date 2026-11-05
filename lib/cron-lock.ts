@@ -164,6 +164,22 @@ function getLockClient(): IORedis {
 
 const KEY_PREFIX = "lock:cron:";
 const heldCronLocks = new Map<string, string>();
+let shuttingDown = false;
+let shutdownSkipLogged = false;
+
+/**
+ * Process is exiting: every later withCronLock call skips without acquiring,
+ * so no lock is taken after the shutdown release ran.
+ */
+export function markCronLockShuttingDown(): void {
+  shuttingDown = true;
+}
+
+/** Test-only — clear the shutdown flag between test cases. */
+export function __resetCronLockShutdownForTests(): void {
+  shuttingDown = false;
+  shutdownSkipLogged = false;
+}
 
 /** Best-effort shutdown release; all commands share the client's 5 s timeout. */
 export async function releaseHeldCronLocks(): Promise<number> {
@@ -361,6 +377,15 @@ export async function withCronLock<T>(
     throw new Error(
       `[cron-lock] withCronLock("${name}") called with invalid ttlMs=${ttlMs} — must be a positive finite number of milliseconds`,
     );
+  }
+
+  if (shuttingDown) {
+    if (!shutdownSkipLogged) {
+      shutdownSkipLogged = true;
+      console.log(`[cron-lock] shutting down — skipping "${name}" and every later lock`);
+    }
+    observe("lock-held");
+    return { ran: false };
   }
 
   const key = `${KEY_PREFIX}${name}`;
