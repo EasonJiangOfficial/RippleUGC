@@ -53,6 +53,8 @@ interface EngagementPost {
   postedAt: Date | null;
   connectedAccount: { userId: string };
   unifiedVideoLink: { unifiedVideoId: string } | null;
+  /** Defaults to the row id; set it equal on two rows to make provider twins. */
+  platformPostId?: string;
 }
 
 type DedupPost = import("@/lib/org/same-video-rows").SameVideoPostRow;
@@ -64,8 +66,8 @@ let lastDedupWhere: Record<string, unknown> | undefined;
 function setPosts(engagement: EngagementPost[], dedup: DedupPost[]): void {
   mockPrisma.platformPost.findMany.mockImplementation(
     (args: { select?: Record<string, unknown>; where?: Record<string, unknown> }) => {
-      // Only the shared view-stats read selects the scheduling edges.
-      if (!args?.select?.scheduledPostTarget) {
+      // Only the drill-down scan selects caption; the shared stats read does not.
+      if (args?.select?.caption) {
         lastEngagementWhere = args.where;
         return Promise.resolve(engagement);
       }
@@ -77,7 +79,7 @@ function setPosts(engagement: EngagementPost[], dedup: DedupPost[]): void {
 
 function toDedup(p: EngagementPost, unifiedVideoId?: string): DedupPost {
   return {
-    id: p.id, platformPostId: p.id, platform: p.platform as DedupPost["platform"],
+    id: p.id, platformPostId: p.platformPostId ?? p.id, platform: p.platform as DedupPost["platform"],
     permalinkUrl: null, connectedAccountId: `account-${p.connectedAccount.userId}`,
     postedAt: p.postedAt, likeCount: p.likeCount, commentCount: p.commentCount,
     shareCount: null, savedCount: null, scheduledPostTarget: null, facebookCrosspostTarget: null,
@@ -136,6 +138,26 @@ describe("getCampaignCreatorIds", () => {
 });
 
 describe("aggregateCampaignCreatorLeaderboard — metric correctness", () => {
+  it.each([false, true])("twin rows: drill-down tiles count the video once and sum to totalViews (reverse=%s)", async (reverse) => {
+    mockPrisma.user.findMany.mockResolvedValue([{ id: A, name: "Alice", image: null }]);
+    mockPrisma.connectedAccount.findMany.mockResolvedValue([]);
+    // One TikTok post synced on two live rows; only the LOWER-viewed copy
+    // carries the UnifiedVideo link that also joins the IG copy.
+    const engagement = [
+      post("tt-linked", A, 300, { platform: "TIKTOK", platformPostId: "tt-1", unifiedVideoLink: { unifiedVideoId: "uv-1" } }),
+      post("tt-twin", A, 350, { platform: "TIKTOK", platformPostId: "tt-1" }),
+      post("ig", A, 100, { unifiedVideoLink: { unifiedVideoId: "uv-1" } }),
+    ];
+    if (reverse) engagement.reverse();
+    setPosts(engagement, engagement.map((p) => toDedup(p, p.unifiedVideoLink?.unifiedVideoId)));
+    const [r] = await aggregateCampaignCreatorLeaderboard(CAMPAIGN, [A], VIEWER);
+    expect(r.videoCount).toBe(1);
+    expect(r.totalViews).toBe(350);
+    expect(r.videos.map((v) => v.views)).toEqual([350]);
+    expect(r.videos.reduce((sum, v) => sum + v.views, 0)).toBe(r.totalViews);
+    expect(r.avgViews).toBe(350);
+  });
+
   it("returns [] for no creators without querying posts", async () => {
     const rows = await aggregateCampaignCreatorLeaderboard(CAMPAIGN, [], VIEWER);
     expect(rows).toEqual([]);

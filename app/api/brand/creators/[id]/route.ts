@@ -26,11 +26,11 @@ import { resolveDisplayImage } from "@/lib/resolve-image";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { removeCreatorFromOrg } from "@/lib/remove-creator";
 import { RemoveCreatorConflictError } from "@/lib/remove-creator-errors";
-import { buildPlatformVideos } from "@/lib/community/dashboard/content";
+import { countMemberViewStats } from "@/lib/brand-view-stats";
+import { SAME_VIDEO_SELECT } from "@/lib/org/same-video-rows";
 import { buildProfileUrlMap } from "@/lib/account-profile-url";
 import { getPublicProfileUrls } from "@/lib/marketplace/public-url";
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
-import type { DashboardPlatform } from "@/lib/community/dashboard-types";
 import { routeHandler } from "@/lib/api/json-boundary";
 import { loadCreatorNowFacts } from "@/lib/org/creator-now";
 import { TRACKER_PHASE_INCLUDE } from "@/lib/org/tracker";
@@ -158,17 +158,12 @@ export async function GET(
         // brand's totals / views-over-time / per-platform / top-videos stats.
         markedIrrelevantAt: null,
       },
+      // Every grouping edge (SAME_VIDEO_SELECT) so the hero counts videos
+      // exactly like the brand Videos-card tiles.
       select: {
-        id: true,
-        platformPostId: true,
-        platform: true,
-        viewCount: true,
+        ...SAME_VIDEO_SELECT,
         mediaUrl: true,
-        permalinkUrl: true,
-        postedAt: true,
         mediaType: true,
-        unifiedVideoLink: { select: { unifiedVideoId: true } },
-        connectedAccount: { select: { username: true } },
       },
     }),
     prisma.payment.findMany({
@@ -197,16 +192,13 @@ export async function GET(
   // not collapse duplicates yet.
   const uniquePosts = dedupePlatformPosts(platformPosts);
 
-  // Base stats — total reach (every platform copy counts) + de-duped video
-  // count (a cross-platform UnifiedVideo group counts ONCE), matching the
-  // brand overview conventions (lib/brand/overview.ts rollupPosts).
-  const totalViews = uniquePosts.reduce((sum, p) => sum + p.viewCount, 0);
-  const videoCount = buildPlatformVideos(
-    uniquePosts.map((p) => ({
-      platform: p.platform as DashboardPlatform,
-      unifiedVideoId: p.unifiedVideoLink?.unifiedVideoId ?? null,
-    })),
-  ).totalVideosDeduped;
+  // Hero stats — the shared creator rule over ALL rows (not `uniquePosts`:
+  // a twin's dropped copy can hold the UnifiedVideo / scheduled-post edge):
+  // each same-video group counts once at its best copy, the same as the
+  // Videos-card tiles.
+  const heroStats = countMemberViewStats(platformPosts, { orgWide: false }).byCreator.get(creatorId);
+  const totalViews = heroStats?.totalViews ?? 0;
+  const videoCount = heroStats?.videosPosted ?? 0;
 
   const allPaymentsAgg = await prisma.payment.aggregate({
     where: {

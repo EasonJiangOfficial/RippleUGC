@@ -182,9 +182,10 @@ export async function GET(_req: NextRequest) {
   // population), because Total Paid is only this brand's money. Dividing it by
   // personal/unassigned reach would read a cheaper CPM than the brand pays,
   // and drift from the dashboard hero CPM (lib/brand/cpm.ts).
-  const videoStatsByCreator = countMemberViewStats(displayPosts).byCreator;
+  const videoStatsByCreator = countMemberViewStats(displayPosts, { orgWide: false }).byCreator;
   const payableStatsByCreator = countMemberViewStats(
     displayPosts.filter((p) => p.connectedAccount.campaign?.brandId === brandId),
+    { orgWide: false },
   ).byCreator;
 
   const paidByCreator = new Map<string, number>();

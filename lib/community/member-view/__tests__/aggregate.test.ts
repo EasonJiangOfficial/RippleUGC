@@ -60,6 +60,8 @@ interface EngagementPost {
   postedAt: Date | null;
   connectedAccount: { userId: string };
   unifiedVideoLink: { unifiedVideoId: string } | null;
+  /** Defaults to the row id; set it equal on two rows to make provider twins. */
+  platformPostId?: string;
 }
 
 /** A PlatformPost row as the DE-DUP (view-stats) scan selects it. */
@@ -74,7 +76,8 @@ function setPosts(engagement: EngagementPost[], dedup: DedupPost[]): void {
     select?: Record<string, unknown>;
   }) => {
     // The shared stats read carries the scheduling edges; the engagement read does not.
-    if (!args?.select?.scheduledPostTarget) return Promise.resolve(engagement);
+    // Only the drill-down scan selects caption; the shared stats read does not.
+    if (args?.select?.caption) return Promise.resolve(engagement);
     return Promise.resolve(dedup);
   });
 }
@@ -82,7 +85,7 @@ function setPosts(engagement: EngagementPost[], dedup: DedupPost[]): void {
 /** Shorthand: build a dedup row from an engagement row (+ optional UnifiedVideo). */
 function toDedup(p: EngagementPost, unifiedVideoId?: string): DedupPost {
   return {
-    id: p.id, platformPostId: p.id, platform: p.platform as DedupPost["platform"],
+    id: p.id, platformPostId: p.platformPostId ?? p.id, platform: p.platform as DedupPost["platform"],
     permalinkUrl: null, connectedAccountId: `account-${p.connectedAccount.userId}`,
     postedAt: p.postedAt, likeCount: p.likeCount, commentCount: p.commentCount,
     shareCount: null, savedCount: null, scheduledPostTarget: null, facebookCrosspostTarget: null,
@@ -138,6 +141,26 @@ describe("getCommunityMemberIds", () => {
 });
 
 describe("aggregateMemberLeaderboard — metric correctness", () => {
+  it.each([false, true])("twin rows: drill-down tiles count the video once and sum to totalViews (reverse=%s)", async (reverse) => {
+    mockPrisma.user.findMany.mockResolvedValue([{ id: A, name: "Alice", image: null }]);
+    mockPrisma.connectedAccount.findMany.mockResolvedValue([]);
+    // One TikTok post synced on two live rows; only the LOWER-viewed copy
+    // carries the UnifiedVideo link that also joins the IG copy.
+    const engagement = [
+      post("tt-linked", A, 300, { platform: "TIKTOK", platformPostId: "tt-1", unifiedVideoLink: { unifiedVideoId: "uv-1" } }),
+      post("tt-twin", A, 350, { platform: "TIKTOK", platformPostId: "tt-1" }),
+      post("ig", A, 100, { unifiedVideoLink: { unifiedVideoId: "uv-1" } }),
+    ];
+    if (reverse) engagement.reverse();
+    setPosts(engagement, engagement.map((p) => toDedup(p, p.unifiedVideoLink?.unifiedVideoId)));
+    const [r] = await aggregateMemberLeaderboard([A], VIEWER);
+    expect(r.videoCount).toBe(1);
+    expect(r.totalViews).toBe(350);
+    expect(r.videos.map((v) => v.views)).toEqual([350]);
+    expect(r.videos.reduce((sum, v) => sum + v.views, 0)).toBe(r.totalViews);
+    expect(r.avgViews).toBe(350);
+  });
+
   it("returns [] for no members without querying", async () => {
     const rows = await aggregateMemberLeaderboard([], VIEWER);
     expect(rows).toEqual([]);

@@ -1,6 +1,6 @@
 /** Shared PlatformPost projection for creator totals and the Videos card. */
 import type { Prisma } from "@prisma/client";
-import type { SameVideoInputRow } from "@/lib/org/video-group";
+import { groupSameVideo, type SameVideoGroup, type SameVideoInputRow } from "@/lib/org/video-group";
 
 /** Keep every identity edge: a provider twin can carry a different video link. */
 export const SAME_VIDEO_SELECT = {
@@ -61,4 +61,14 @@ export function toSameVideoRow(p: SameVideoPostRow): SameVideoInputRow {
       p.facebookCrosspostTarget?.scheduledPostId ??
       null,
   };
+}
+
+/**
+ * Group selected rows into videos, keeping each row's raw select on `raw` so
+ * a drill-down can read the representative's mediaUrl / caption.
+ */
+export function groupSameVideoRows<P extends SameVideoPostRow>(
+  rows: readonly P[],
+): SameVideoGroup<SameVideoInputRow & { raw: P }>[] {
+  return groupSameVideo(rows.map((raw) => ({ ...toSameVideoRow(raw), raw })));
 }
