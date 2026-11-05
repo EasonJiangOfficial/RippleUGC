@@ -89,6 +89,33 @@
  *    most 300/day and {@link MAX_LOOTER2_PER_TICK} per tick.
  *  - Clip copies cost no provider call and are not counted.
  *
+ * BACKFILL (owner, 2026-11-05: "raise the cap"). `MEMBER_VIDEO_WARM_BACKFILL_DAYS`
+ * (default 0 = off) adds OLDER seeds: TikTok and Instagram copies only,
+ * posted within that many days ({@link loadMemberVideoSeeds}). Old Facebook
+ * and YouTube copies are never seeds: they have no bytes path, their clips are
+ * long swept, and there are thousands of them. The backlog at launch was
+ * 5,125 distinct TikTok/Instagram member videos (43 already mirrored).
+ *  - The math, with the cap raised to 800: ~800 x 3.2 = ~2,560 tiktok-api23
+ *    calls/day expected (hard ceiling 800 x 5 = 4,000 per enqueue day). That
+ *    sits just under the warm tier's ~2,700/day gate (45% of 6,000, a gate on
+ *    the day's TOTAL spend), so on a busy day the gate defers the rest; a
+ *    deferred job spends nothing and the post is picked again after its
+ *    claim lapses. ~5,125 videos drain in roughly a week. Looter2 stays at
+ *    most 800/day on the bulk tier and 40 per tick; group reads stay at 120
+ *    per tick; Redis still fails closed.
+ *  - Draining: the seed read is newest-first with a {@link MAX_SEEDS} take.
+ *    With the backfill on, it also drops a copy whose UnifiedVideo group
+ *    already holds a mirrored copy that every lens seeing this copy also sees
+ *    ({@link MIRRORED_FOR_EVERY_LENS}), so a mirrored video's other copies do
+ *    not fill the window and the oldest videos are reached. This is only an
+ *    optimization: every remaining seed is still decided from playback's full
+ *    grouping.
+ *  - A failed old seed keeps the 7-day failed mark, so over a ~1-week
+ *    backfill a dead copy is paid for once. Once its video has nothing left
+ *    to try, the failed mark becomes "settled" with the SAME remaining TTL:
+ *    still passed over, but no longer re-read every tick, so failures cannot
+ *    eat the per-tick group-read budget and stall the drain.
+ *
  * RETENTION: a member mirror lives at
  * `inspiration/videos/PLATFORM_POST/<postId><ext>` and is never deleted (the
  * 2026-10-25 exception); the clip retention sweep never touches those keys.
@@ -168,7 +195,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const DAY_KEY_TTL_SEC = 48 * 60 * 60;
 
 /** ponytail: a fixed read ceiling; ~2k seed rows a week fleet-wide today. Page it if it binds. */
-const MAX_SEEDS = 5_000;
+export const MAX_SEEDS = 5_000;
 
 export const memberVideoWarmDayKey = (day: string) => `member-video-warm:day:${day}`;
 export const memberVideoWarmClaimKey = (postId: string) => `member-video-warm:claim:${postId}`;
@@ -199,17 +226,72 @@ export const MEMBER_VIDEO_SEED_SELECT = {
 
 export type MemberVideoSeed = Prisma.PlatformPostGetPayload<{ select: typeof MEMBER_VIDEO_SEED_SELECT }>;
 
-/** The seeds: unmirrored video rows (any platform) of roster members' live accounts, newest first. */
-export function loadMemberVideoSeeds(now: Date): Promise<MemberVideoSeed[]> {
+/** `MEMBER_VIDEO_WARM_BACKFILL_DAYS`: a non-negative integer, else 0 (off). */
+export function memberVideoWarmBackfillDays(raw: string | undefined = process.env.MEMBER_VIDEO_WARM_BACKFILL_DAYS): number {
+  const n = Number(raw?.trim() || NaN);
+  return Number.isInteger(n) && n >= 0 ? n : 0;
+}
+
+/**
+ * A mirrored copy that EVERY lens seeing a same-video copy also sees, so that
+ * copy's decision could only ever be "settle":
+ *  - live (`disconnectedAt` null), and on an account every org lens of the
+ *    creator shows: unattached, or on a deal with no brand (a brand lens
+ *    shows those to every brand; an account on one brand's deal is hidden from
+ *    other brands, lib/brand/member-visibility.ts);
+ *  - not brand-marked-irrelevant (openedVideoGroup drops those for a brand);
+ *  - a video media type (playback drops stills).
+ * A UnifiedVideo only ever links one user's posts (every writer checks it), so
+ * the mirrored copy is the same creator's, and loadSameVideoRows follows the
+ * UnifiedVideo edge to it.
+ */
+export const MIRRORED_FOR_EVERY_LENS = {
+  mirroredVideoKey: { not: null },
+  markedIrrelevantAt: null,
+  mediaType: { in: VIDEO_MEDIA_TYPES },
+  connectedAccount: { disconnectedAt: null, OR: [{ campaignId: null }, { campaign: { brandId: null } }] },
+} satisfies Prisma.PlatformPostWhereInput;
+
+/**
+ * The seeds: unmirrored video rows of roster members' live accounts, newest
+ * first. Always every platform from the last 7 days; with the backfill on,
+ * also TikTok/Instagram copies from the last `backfillDays`, minus copies
+ * whose UnifiedVideo group already has a {@link MIRRORED_FOR_EVERY_LENS} copy.
+ * With the backfill off the query is exactly the pre-backfill one.
+ */
+export function loadMemberVideoSeeds(
+  now: Date,
+  opts: { readonly backfillDays?: number; readonly take?: number } = {},
+): Promise<MemberVideoSeed[]> {
+  const backfillDays = opts.backfillDays ?? memberVideoWarmBackfillDays();
+  const since = (days: number) => new Date(now.getTime() - days * DAY_MS);
+  const base = {
+    mediaType: { in: VIDEO_MEDIA_TYPES },
+    mirroredVideoKey: null,
+    connectedAccount: { disconnectedAt: null, user: { creatorMemberships: { some: {} } } },
+  } satisfies Prisma.PlatformPostWhereInput;
+  const where: Prisma.PlatformPostWhereInput =
+    backfillDays > 0
+      ? {
+          ...base,
+          OR: [
+            { postedAt: { gte: since(MEMBER_VIDEO_WARM_WINDOW_DAYS) } },
+            { postedAt: { gte: since(backfillDays) }, platform: { in: ["TIKTOK", "INSTAGRAM"] } },
+          ],
+          AND: [
+            {
+              OR: [
+                { unifiedVideoLink: null },
+                { unifiedVideoLink: { unifiedVideo: { links: { none: { platformPost: MIRRORED_FOR_EVERY_LENS } } } } },
+              ],
+            },
+          ],
+        }
+      : { postedAt: { gte: since(MEMBER_VIDEO_WARM_WINDOW_DAYS) }, ...base };
   return prisma.platformPost.findMany({
-    where: {
-      postedAt: { gte: new Date(now.getTime() - MEMBER_VIDEO_WARM_WINDOW_DAYS * DAY_MS) },
-      mediaType: { in: VIDEO_MEDIA_TYPES },
-      mirroredVideoKey: null,
-      connectedAccount: { disconnectedAt: null, user: { creatorMemberships: { some: {} } } },
-    },
+    where,
     orderBy: [{ postedAt: "desc" }, { id: "asc" }],
-    take: MAX_SEEDS,
+    take: opts.take ?? MAX_SEEDS,
     select: MEMBER_VIDEO_SEED_SELECT,
   });
 }
@@ -382,6 +464,7 @@ export interface MemberVideoWarmSummary {
 /** The narrow Redis surface used here (the real one is `sharedRedis()`). */
 export interface MemberVideoWarmRedis {
   set(key: string, value: string, ex: "EX", ttl: number, mode?: "NX"): Promise<unknown>;
+  set(key: string, value: string, keep: "KEEPTTL", mode: "XX"): Promise<unknown>;
   mget(...keys: string[]): Promise<(string | null)[]>;
   eval(script: string, numKeys: number, ...args: (string | number)[]): Promise<unknown>;
   multi(): { incr(key: string): unknown; expire(key: string, ttl: number): unknown; exec(): Promise<unknown> };
@@ -635,10 +718,12 @@ export async function runMemberVideoWarmTick(deps: MemberVideoWarmDeps = {}): Pr
 
     /** Hold the seed, but only when EVERY lens that can see it decided it here. False = Redis is down. */
     const settle = async (ttlSec: number) => {
-      // A failed seed keeps its failed mark (and runs again next tick); only an unclaimed seed is settled.
-      if (todo.length < seeing.length || seedClaims.has(seed.id)) return true;
+      if (todo.length < seeing.length) return true;
       try {
-        await timed(redis.set(memberVideoWarmClaimKey(seed.id), "settled", "EX", ttlSec, "NX"), ms);
+        // A failed seed with nothing left to try becomes "settled" with its REMAINING failed TTL: still
+        // passed over exactly as long, but no longer re-read every tick (it would eat the read budget).
+        if (seedClaims.has(seed.id)) await timed(redis.set(memberVideoWarmClaimKey(seed.id), "settled", "KEEPTTL", "XX"), ms);
+        else await timed(redis.set(memberVideoWarmClaimKey(seed.id), "settled", "EX", ttlSec, "NX"), ms);
       } catch {
         s.redisDown = true;
         return false;

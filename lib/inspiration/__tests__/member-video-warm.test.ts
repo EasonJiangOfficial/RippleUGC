@@ -79,15 +79,28 @@ const h = vi.hoisted(() => {
         if (!inList(v, r[k])) return false;
       } else if (k === "OR") {
         if (!(v as Record<string, unknown>[]).some((c) => rowMatches(r, c))) return false;
+      } else if (k === "AND") {
+        if (!(v as Record<string, unknown>[]).every((c) => rowMatches(r, c))) return false;
       } else if (k === "permalinkUrl") {
         if (!r.permalinkUrl?.includes((v as { contains: string }).contains)) return false;
       } else if (k === "postedAt") {
         if (r.postedAt.getTime() < (v as { gte: Date }).gte.getTime()) return false;
       } else if (k === "mirroredVideoKey" || k === "markedIrrelevantAt") {
-        if (v !== null || r[k] !== null) return false;
+        if (v === null ? r[k] !== null : r[k] === null) return false; // null, or { not: null }
       } else if (k === "unifiedVideoLink") {
-        const want = (v as { unifiedVideoId: { in: string[] } }).unifiedVideoId.in;
-        if (!r.unifiedVideoLink || !want.includes(r.unifiedVideoLink.unifiedVideoId)) return false;
+        if (v === null) {
+          if (r.unifiedVideoLink !== null) return false;
+        } else if ("unifiedVideo" in (v as object)) {
+          // { unifiedVideo: { links: { none: { platformPost: cond } } } }: no row of the same UnifiedVideo matches cond.
+          const uv = r.unifiedVideoLink?.unifiedVideoId;
+          if (!uv) return false;
+          const cond = (v as { unifiedVideo: { links: { none: { platformPost: Record<string, unknown> } } } }).unifiedVideo.links.none
+            .platformPost;
+          if (world.rows.some((x) => x.unifiedVideoLink?.unifiedVideoId === uv && rowMatches(x, cond))) return false;
+        } else {
+          const want = (v as { unifiedVideoId: { in: string[] } }).unifiedVideoId.in;
+          if (!r.unifiedVideoLink || !want.includes(r.unifiedVideoLink.unifiedVideoId)) return false;
+        }
       } else if (k === "scheduledPostTarget" || k === "facebookCrosspostTarget") {
         const sp = r[k]?.scheduledPostId;
         if (!sp || !(v as { scheduledPostId: { in: string[] } }).scheduledPostId.in.includes(sp)) return false;
@@ -112,7 +125,10 @@ const h = vi.hoisted(() => {
   const platformPost = {
     findMany: vi.fn(async ({ where, select, orderBy, take }: Args) => {
       let rows = world.rows.filter((r) => rowMatches(r, where));
-      if (orderBy) rows = [...rows].sort((a, b) => b.postedAt.getTime() - a.postedAt.getTime() || (a.id < b.id ? -1 : 1));
+      if (orderBy) {
+        const dir = (orderBy as { postedAt?: string }[])[0]?.postedAt === "asc" ? 1 : -1;
+        rows = [...rows].sort((a, b) => dir * (a.postedAt.getTime() - b.postedAt.getTime()) || (a.id < b.id ? -1 : 1));
+      }
       return rows.slice(0, take ?? rows.length).map((r) => project(r as unknown as Record<string, unknown>, select));
     }),
     findFirst: vi.fn(),
@@ -168,6 +184,7 @@ import {
   MEMBER_VIDEO_WARM_FAILED_TTL_SEC,
   decideVideo,
   loadMemberVideoSeeds,
+  memberVideoWarmBackfillDays,
   memberVideoWarmClaimKey,
   memberVideoWarmDailyMax,
   memberVideoWarmDayKey,
@@ -267,11 +284,16 @@ function fakeRedis(now: () => number = () => NOW) {
     expiresAt.set(key, now() + seconds * 1000);
   };
   const redis: MemberVideoWarmRedis = {
-    async set(key, value, _ex, seconds, nx) {
+    async set(key: string, value: string, a: string, b: number | string, c?: string) {
       await check();
-      if (nx === "NX" && store.has(key)) return null;
+      if (a === "KEEPTTL") {
+        if (b === "XX" && !store.has(key)) return null;
+        store.set(key, value); // TTL untouched
+        return "OK";
+      }
+      if (c === "NX" && store.has(key)) return null;
       store.set(key, value);
-      expire(key, seconds);
+      expire(key, Number(b));
       return "OK";
     },
     async mget(...keys) {
@@ -879,6 +901,132 @@ describe("the budget gates fail closed", () => {
     const t = tick({ scrapeTimeoutMs: 20 });
     t.scrapeInstagram.mockImplementation(() => new Promise<InstagramWarmScrape>(() => {}));
     expect(await t.run()).toMatchObject({ looter2Refused: 1, looter2Calls: 1, enqueuedInstagram: 0, deferredBudget: 1 });
+  });
+});
+
+// ─── The backfill ────────────────────────────────────────────────────────────
+
+describe("MEMBER_VIDEO_WARM_BACKFILL_DAYS (owner 2026-11-05: raise the cap)", () => {
+  const seedIds = async (backfillDays: number, take?: number) =>
+    (await loadMemberVideoSeeds(new Date(NOW), { backfillDays, take })).map((p) => p.id);
+  const uv = (id: string) => ({ unifiedVideoLink: { unifiedVideoId: id } });
+
+  it("parses: unset, invalid or negative -> 0 (off); a non-negative integer as given", () => {
+    expect(memberVideoWarmBackfillDays(undefined)).toBe(0);
+    expect(memberVideoWarmBackfillDays("")).toBe(0);
+    expect(memberVideoWarmBackfillDays("abc")).toBe(0);
+    expect(memberVideoWarmBackfillDays("-5")).toBe(0);
+    expect(memberVideoWarmBackfillDays("1.5")).toBe(0);
+    expect(memberVideoWarmBackfillDays(" 60 ")).toBe(60);
+  });
+
+  it("OFF: the seed query is byte-for-byte the pre-backfill one (no pre-filter, no old rows)", async () => {
+    h.prisma.platformPost.findMany.mockClear();
+    await loadMemberVideoSeeds(new Date(NOW), { backfillDays: 0 });
+    expect(h.prisma.platformPost.findMany.mock.calls[0][0].where).toEqual({
+      postedAt: { gte: new Date(NOW - 7 * DAY) },
+      mediaType: { in: VIDEO_MEDIA_TYPES },
+      mirroredVideoKey: null,
+      connectedAccount: { disconnectedAt: null, user: { creatorMemberships: { some: {} } } },
+    });
+    world.rows.push(row("tt-old", { postedAt: new Date(NOW - 30 * DAY) }), row("tt-new"));
+    expect(await seedIds(0)).toEqual(["tt-new"]);
+  });
+
+  it("ON: old TikTok/Instagram copies inside the backfill window, NEVER old Facebook/YouTube, newest first", async () => {
+    world.rows.push(
+      fb("fb-new", { postedAt: new Date(NOW - DAY) }),
+      row("tt-20", { postedAt: new Date(NOW - 20 * DAY) }),
+      ig("ig-30", { postedAt: new Date(NOW - 30 * DAY) }),
+      fb("fb-30", { postedAt: new Date(NOW - 30 * DAY) }),
+      yt("yt-30", { postedAt: new Date(NOW - 30 * DAY) }),
+      row("tt-90", { postedAt: new Date(NOW - 90 * DAY) }),
+    );
+    expect(await seedIds(60)).toEqual(["fb-new", "tt-20", "ig-30"]);
+  });
+
+  describe("the pre-filter (an optimization only: it drops a copy only when every lens would settle it)", () => {
+    function pair(over: { mirror?: Partial<Row>; seed?: Partial<Row> } = {}) {
+      world.rows.push(
+        row("m-tt", { postedAt: new Date(NOW - 21 * DAY), mirroredVideoKey: "inspiration/videos/PLATFORM_POST/m-tt.mp4", ...uv("uv-1"), ...over.mirror }),
+        ig("s-ig", { postedAt: new Date(NOW - 20 * DAY), ...uv("uv-1"), ...over.seed }),
+      );
+    }
+
+    it("drops a copy whose group has a mirrored copy on an unattached, or brand-less deal, live account", async () => {
+      pair();
+      expect(await seedIds(60)).toEqual([]);
+      world.rows = [];
+      pair({ mirror: { account: acct({ campaign: { brandId: null } }) } });
+      expect(await seedIds(60)).toEqual([]);
+    });
+
+    it("KEEPS the copy when the mirror is not visible to every lens: another brand's deal, disconnected, marked irrelevant", async () => {
+      for (const mirror of [
+        { account: acct({ campaign: { brandId: "org-other" } }) },
+        { account: acct({ disconnectedAt: new Date(NOW - DAY) }) },
+        { markedIrrelevantAt: new Date(NOW - DAY) },
+      ] as Partial<Row>[]) {
+        world.rows = [];
+        pair({ mirror });
+        expect(await seedIds(60)).toEqual(["s-ig"]);
+      }
+    });
+
+    it("...and the full grouping does warm that kept copy for the brand that cannot see the mirror", async () => {
+      brand("creator-1", "org-b");
+      pair({ mirror: { account: acct({ campaign: { brandId: "org-other" } }) } });
+      const t = tick({ loadSeeds: (now) => loadMemberVideoSeeds(now, { backfillDays: 60 }) });
+      await t.run();
+      expect(t.ids()).toEqual(["s-ig"]);
+    });
+
+    it("whatever it drops, the full grouping would only have settled", async () => {
+      community();
+      brand("creator-1", "org-b");
+      pair({ seed: { postedAt: new Date(NOW - 2 * DAY) }, mirror: { postedAt: new Date(NOW - 3 * DAY) } });
+      expect(await seedIds(60)).toEqual([]); // dropped by the pre-filter
+      // The same seed WITHOUT the pre-filter (backfill off, in the 7-day window): every lens settles it.
+      const t = tick({ loadSeeds: (now) => loadMemberVideoSeeds(now, { backfillDays: 0 }) });
+      expect(await t.run()).toMatchObject({ settled: 1, enqueuedTikTok: 0, enqueuedInstagram: 0 });
+    });
+  });
+
+  it("a large backlog DRAINS: with a small seed window, each tick reaches the next-older video until the oldest", async () => {
+    community();
+    for (const age of [10, 20, 30, 40]) {
+      world.rows.push(
+        row(`v${age}-tt`, { postedAt: new Date(NOW - age * DAY), ...uv(`uv-${age}`) }),
+        ig(`v${age}-ig`, { postedAt: new Date(NOW - age * DAY - 60_000), ...uv(`uv-${age}`) }),
+      );
+    }
+    // The warm "succeeds" at once: the TikTok copy is mirrored.
+    const t = tick({ loadSeeds: (now) => loadMemberVideoSeeds(now, { backfillDays: 60, take: 2 }) });
+    t.enqueueWarm.mockImplementation(async (job: Job) => {
+      byId(String(job.videoId)).mirroredVideoKey = `inspiration/videos/PLATFORM_POST/${String(job.videoId)}.mp4`;
+      return true;
+    });
+    for (let i = 0; i < 4; i++) await t.run();
+    expect(t.ids()).toEqual(["v10-tt", "v20-tt", "v30-tt", "v40-tt"]);
+  });
+
+  it("a FAILED seed with nothing left to try is settled with its remaining TTL, and is not re-read every tick", async () => {
+    community();
+    world.rows.push(
+      row("v-tt", { postedAt: new Date(NOW - HOUR + 60_000), scheduledPostTarget: via("sp-1") }),
+      ig("v-ig", { scheduledPostTarget: via("sp-1") }),
+    );
+    const t = tick();
+    t.store.set(memberVideoWarmClaimKey("v-tt"), "failed");
+    t.ttl.set(memberVideoWarmClaimKey("v-tt"), MEMBER_VIDEO_WARM_FAILED_TTL_SEC);
+    t.store.set(memberVideoWarmClaimKey("v-ig"), "failed");
+    t.ttl.set(memberVideoWarmClaimKey("v-ig"), 3 * DAY / 1000);
+    expect(await t.run()).toMatchObject({ settled: 1, enqueuedTikTok: 0, enqueuedInstagram: 0 });
+    expect(t.claim("v-tt")).toBe("settled");
+    expect(t.ttl.get(memberVideoWarmClaimKey("v-tt"))).toBe(MEMBER_VIDEO_WARM_FAILED_TTL_SEC); // the remaining TTL, kept
+    expect(await t.run()).toMatchObject({ settled: 1, groupReads: 1 }); // v-ig, whose read v-tt covered last tick
+    expect(t.ttl.get(memberVideoWarmClaimKey("v-ig"))).toBe(3 * DAY / 1000);
+    expect(await t.run()).toMatchObject({ groupReads: 0, cooldown: 2 }); // neither is re-read again
   });
 });
 
