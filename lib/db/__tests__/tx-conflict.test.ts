@@ -7,7 +7,12 @@
  * false positive would delete a Video that should have stayed a held import.
  */
 import { describe, it, expect } from "vitest";
-import { isRetryableTxConflict } from "@/lib/db/tx-conflict";
+import {
+  isRetryableTxConflict,
+  retryOnceOnTxConflict,
+  RetryTxSignal,
+  TxConflictAfterRetry,
+} from "@/lib/db/tx-conflict";
 
 describe("isRetryableTxConflict — fires for a retryable tx-conflict", () => {
   it("Prisma P2034 (interactive-transaction write conflict / deadlock) → true", () => {
@@ -69,5 +74,44 @@ describe("isRetryableTxConflict — STRICT: never a false positive", () => {
     expect(isRetryableTxConflict("P2034")).toBe(false); // a bare string, not an error object
     expect(isRetryableTxConflict(42)).toBe(false);
     expect(isRetryableTxConflict({ code: 40001 })).toBe(false); // numeric code, not the SQLSTATE string
+  });
+});
+
+describe("retryOnceOnTxConflict", () => {
+  const conflict = (code: string, meta?: object) => Object.assign(new Error(code), { code, meta });
+
+  it("retries ONCE on P2034, on P2010 wrapping a raw 40P01 / 40001, and on RetryTxSignal", async () => {
+    for (const first of [conflict("P2034"), conflict("P2010", { code: "40P01" }), conflict("P2010", { code: "40001" }), new RetryTxSignal()]) {
+      let calls = 0;
+      const out = await retryOnceOnTxConflict(async () => {
+        calls++;
+        if (calls === 1) throw first;
+        return "ok";
+      });
+      expect(out).toBe("ok");
+      expect(calls).toBe(2);
+    }
+  });
+
+  it("a second conflict throws TxConflictAfterRetry (never a third attempt)", async () => {
+    let calls = 0;
+    await expect(
+      retryOnceOnTxConflict(async () => {
+        calls++;
+        throw conflict("P2034");
+      }),
+    ).rejects.toBeInstanceOf(TxConflictAfterRetry);
+    expect(calls).toBe(2);
+  });
+
+  it("any other error propagates at once, never retried", async () => {
+    let calls = 0;
+    await expect(
+      retryOnceOnTxConflict(async () => {
+        calls++;
+        throw conflict("P2002");
+      }),
+    ).rejects.toMatchObject({ code: "P2002" });
+    expect(calls).toBe(1);
   });
 });

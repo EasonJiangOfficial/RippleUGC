@@ -7,6 +7,7 @@
  */
 import { prisma } from "@/lib/prisma";
 import { findBrandLockGroupConflict } from "@/lib/override-source";
+import { oneBucket, type Bucket } from "./deal-rule";
 
 interface LinkResult {
   groupsCreated: number;
@@ -162,149 +163,167 @@ export async function linkFromScheduledPosts(
       },
     });
 
-    // A UnifiedVideo only ever holds posts from the SAME campaign. Drop
-    // posts whose account has a null campaignId, then group by campaignId
-    // and keep the largest single-campaign cohort. Posts published under
-    // different campaigns must never land in the same group.
-    const byCampaign = new Map<string, (typeof allPlatformPosts)[number][]>();
+    // Exact buckets (deal-rule.ts): a UnifiedVideo holds ONE bucket — one
+    // deal, or all no deal. Split the legs by bucket and group EACH bucket's
+    // legs as its own video (when it has 2+ legs on distinct platforms). The
+    // fuzzy matchers skip Ripple-published posts, so this is the only path
+    // that can ever regroup them: keeping just one bucket left the others
+    // (e.g. the legs the multi-deal repair split off) ungrouped forever.
+    // Fixed order (deals by id, then no deal) so a pass is deterministic.
+    const byBucket = new Map<Bucket, (typeof allPlatformPosts)[number][]>();
     for (const p of allPlatformPosts) {
-      const campaignId = p.connectedAccount.campaignId;
-      if (campaignId === null) continue;
-      const bucket = byCampaign.get(campaignId);
-      if (bucket) bucket.push(p);
-      else byCampaign.set(campaignId, [p]);
+      const key = p.connectedAccount.campaignId;
+      const list = byBucket.get(key);
+      if (list) list.push(p);
+      else byBucket.set(key, [p]);
     }
-    let sameCampaignPosts: (typeof allPlatformPosts)[number][] = [];
-    for (const bucket of byCampaign.values()) {
-      if (bucket.length > sameCampaignPosts.length) sameCampaignPosts = bucket;
-    }
+    const cohorts = [...byBucket.entries()]
+      .sort(([a], [b]) => (a === null ? 1 : b === null ? -1 : a < b ? -1 : 1))
+      .map(([, legs]) => legs);
 
-    // Take at most one post per platform — a UnifiedVideo holds one
-    // Instagram + one TikTok + one YouTube + one Facebook post (max 4).
-    // A video the user published to ANY 2+ platforms (IG+TikTok, IG+FB,
-    // TikTok+YouTube, … or all four) should be grouped.
-    const byPlatform = new Map<string, (typeof allPlatformPosts)[number]>();
-    for (const p of sameCampaignPosts) {
-      const platform = p.platform ?? p.connectedAccount.platform;
-      if (!byPlatform.has(platform)) byPlatform.set(platform, p);
-    }
-    const platformPosts = Array.from(byPlatform.values());
-    if (platformPosts.length < 2) continue; // need 2+ distinct platforms
-
-
-    // Check if any are already in a group
-    const existingGroupId = platformPosts.find(
-      (p) => p.unifiedVideoLink
-    )?.unifiedVideoLink?.unifiedVideoId;
-
-    // Filter to only un-linked posts
-    const unlinked = platformPosts.filter((p) => !p.unifiedVideoLink);
-    if (unlinked.length === 0) continue;
-
-    if (existingGroupId) {
-      // Add unlinked posts to the existing group — but skip any post the
-      // user manually unmatched from a current member of that group, OR
-      // from another post being added in this same pass. Without this, an
-      // unmatched scheduled-post pair would re-link on the next
-      // dashboard/refresh-driven pass.
-      let candidates = unlinked;
-      if (excludedPairs.size > 0) {
-        const memberIds = (
-          await prisma.unifiedVideoLink.findMany({
-            where: { unifiedVideoId: existingGroupId },
-            select: { platformPostId: true },
-          })
-        ).map((l) => l.platformPostId);
-        const accepted: typeof unlinked = [];
-        for (const p of unlinked) {
-          // Reject if excluded against an existing member …
-          if (memberIds.some((m) => excludedPairs.has(pairKey(p.id, m)))) {
-            continue;
-          }
-          // … or against a post already accepted into this same batch.
-          if (accepted.some((q) => excludedPairs.has(pairKey(p.id, q.id)))) {
-            continue;
-          }
-          accepted.push(p);
-        }
-        candidates = accepted;
+    for (const oneBucketPosts of cohorts) {
+      // Take at most one post per platform — a UnifiedVideo holds one
+      // Instagram + one TikTok + one YouTube + one Facebook post (max 4).
+      // A video the user published to ANY 2+ platforms (IG+TikTok, IG+FB,
+      // TikTok+YouTube, … or all four) should be grouped.
+      const byPlatform = new Map<string, (typeof allPlatformPosts)[number]>();
+      for (const p of oneBucketPosts) {
+        const platform = p.platform ?? p.connectedAccount.platform;
+        if (!byPlatform.has(platform)) byPlatform.set(platform, p);
       }
-      if (candidates.length === 0) continue;
-      // Money-safety (F3): never add a candidate whose inclusion would pair a
-      // brand-locked member with a dirty one. Check each against the existing
-      // members PLUS the candidates already accepted this pass (so two
-      // conflicting newcomers can't slip in together). Fail closed — the video
-      // stays where it is.
-      const existingMemberFlags = await prisma.platformPost.findMany({
-        where: { unifiedVideoLink: { unifiedVideoId: existingGroupId } },
-        select: BRAND_LOCK_FLAG_SELECT,
-      });
-      const acceptedFlags: {
-        manualEarningsOverride: unknown;
-        overrideSource: string | null;
-        overrideReason?: string | null;
-        markedIrrelevantAt: Date | null;
-        excludeFromEarnings: boolean;
-      }[] = [...existingMemberFlags];
-      const safeCandidates: typeof candidates = [];
-      for (const p of candidates) {
-        if (findBrandLockGroupConflict([...acceptedFlags, p])) {
+      const platformPosts = Array.from(byPlatform.values());
+      if (platformPosts.length < 2) continue; // need 2+ distinct platforms
+
+      // Check if any are already in a group
+      const existingGroupId = platformPosts.find(
+        (p) => p.unifiedVideoLink
+      )?.unifiedVideoLink?.unifiedVideoId;
+
+      // Filter to only un-linked posts
+      const unlinked = platformPosts.filter((p) => !p.unifiedVideoLink);
+      if (unlinked.length === 0) continue;
+
+      if (existingGroupId) {
+        // Add unlinked posts to the existing group — but skip any post the
+        // user manually unmatched from a current member of that group, OR
+        // from another post being added in this same pass. Without this, an
+        // unmatched scheduled-post pair would re-link on the next
+        // dashboard/refresh-driven pass.
+        let candidates = unlinked;
+        if (excludedPairs.size > 0) {
+          const memberIds = (
+            await prisma.unifiedVideoLink.findMany({
+              where: { unifiedVideoId: existingGroupId },
+              select: { platformPostId: true },
+            })
+          ).map((l) => l.platformPostId);
+          const accepted: typeof unlinked = [];
+          for (const p of unlinked) {
+            // Reject if excluded against an existing member …
+            if (memberIds.some((m) => excludedPairs.has(pairKey(p.id, m)))) {
+              continue;
+            }
+            // … or against a post already accepted into this same batch.
+            if (accepted.some((q) => excludedPairs.has(pairKey(p.id, q.id)))) {
+              continue;
+            }
+            accepted.push(p);
+          }
+          candidates = accepted;
+        }
+        if (candidates.length === 0) continue;
+        // Money-safety (F3): never add a candidate whose inclusion would pair a
+        // brand-locked member with a dirty one. Check each against the existing
+        // members PLUS the candidates already accepted this pass (so two
+        // conflicting newcomers can't slip in together). Fail closed — the video
+        // stays where it is.
+        const existingMemberFlags = await prisma.platformPost.findMany({
+          where: { unifiedVideoLink: { unifiedVideoId: existingGroupId } },
+          select: {
+            ...BRAND_LOCK_FLAG_SELECT,
+            // deal-rule.ts: the group may hold a post from another bucket (a
+            // deal rebind after grouping).
+            connectedAccount: { select: { campaignId: true } },
+          },
+        });
+        const memberBuckets = existingMemberFlags.map(
+          (m) => m.connectedAccount.campaignId,
+        );
+        const acceptedFlags: {
+          manualEarningsOverride: unknown;
+          overrideSource: string | null;
+          overrideReason?: string | null;
+          markedIrrelevantAt: Date | null;
+          excludeFromEarnings: boolean;
+        }[] = [...existingMemberFlags];
+        const safeCandidates: typeof candidates = [];
+        for (const p of candidates) {
+          // The leg and EVERY member must share one bucket (deal-rule.ts).
+          if (!oneBucket([...memberBuckets, p.connectedAccount.campaignId])) {
+            console.log(
+              `[Matching] Skipped scheduled add of ${p.id} into group ` +
+                `${existingGroupId}: the group holds another bucket`,
+            );
+            continue;
+          }
+          if (findBrandLockGroupConflict([...acceptedFlags, p])) {
+            console.log(
+              `[Matching] Skipped brand-lock-unsafe scheduled add of ${p.id} ` +
+                `into group ${existingGroupId}`,
+            );
+            continue;
+          }
+          acceptedFlags.push(p);
+          safeCandidates.push(p);
+        }
+        if (safeCandidates.length === 0) continue;
+        await prisma.unifiedVideoLink.createMany({
+          data: safeCandidates.map((p) => ({
+            unifiedVideoId: existingGroupId,
+            platformPostId: p.id,
+          })),
+          skipDuplicates: true,
+        });
+        linksCreated += safeCandidates.length;
+      } else {
+        // Create a new group — but never co-group a pair the user manually
+        // unmatched, even when both posts came from the same ScheduledPost.
+        //
+        // A group holds at most 4 posts (one IG + one TikTok + one YouTube +
+        // one Facebook), so `platformPosts` has 2-4 entries. Pick the LARGEST
+        // subset with no excluded pair — exhaustively, so the result is deterministic and
+        // doesn't depend on DB row order (a plain greedy pass could discard a
+        // valid {A,C} when exclusions are {A,B} and {B,C}).
+        const groupPosts =
+          excludedPairs.size > 0
+            ? largestExclusionFreeSubset(platformPosts, excludedPairs)
+            : platformPosts;
+        if (groupPosts.length < 2) continue; // need 2+ after exclusions
+        // Money-safety (F3): never create a group pairing a brand-locked post
+        // with a dirty one — the group's `.some()` pay would erase the brand's
+        // amount. Even posts from the SAME ScheduledPost must not launder a
+        // creator-set irrelevant/exclude flag onto a brand-locked leg.
+        if (findBrandLockGroupConflict(groupPosts)) {
           console.log(
-            `[Matching] Skipped brand-lock-unsafe scheduled add of ${p.id} ` +
-              `into group ${existingGroupId}`,
+            `[Matching] Skipped brand-lock-unsafe scheduled group: ` +
+              groupPosts.map((p) => p.id).join(", "),
           );
           continue;
         }
-        acceptedFlags.push(p);
-        safeCandidates.push(p);
-      }
-      if (safeCandidates.length === 0) continue;
-      await prisma.unifiedVideoLink.createMany({
-        data: safeCandidates.map((p) => ({
-          unifiedVideoId: existingGroupId,
-          platformPostId: p.id,
-        })),
-        skipDuplicates: true,
-      });
-      linksCreated += safeCandidates.length;
-    } else {
-      // Create a new group — but never co-group a pair the user manually
-      // unmatched, even when both posts came from the same ScheduledPost.
-      //
-      // A group holds at most 4 posts (one IG + one TikTok + one YouTube +
-      // one Facebook), so `platformPosts` has 2-4 entries. Pick the LARGEST
-      // subset with no excluded pair — exhaustively, so the result is deterministic and
-      // doesn't depend on DB row order (a plain greedy pass could discard a
-      // valid {A,C} when exclusions are {A,B} and {B,C}).
-      const groupPosts =
-        excludedPairs.size > 0
-          ? largestExclusionFreeSubset(platformPosts, excludedPairs)
-          : platformPosts;
-      if (groupPosts.length < 2) continue; // need 2+ after exclusions
-      // Money-safety (F3): never create a group pairing a brand-locked post
-      // with a dirty one — the group's `.some()` pay would erase the brand's
-      // amount. Even posts from the SAME ScheduledPost must not launder a
-      // creator-set irrelevant/exclude flag onto a brand-locked leg.
-      if (findBrandLockGroupConflict(groupPosts)) {
-        console.log(
-          `[Matching] Skipped brand-lock-unsafe scheduled group: ` +
-            groupPosts.map((p) => p.id).join(", "),
-        );
-        continue;
-      }
-      await prisma.unifiedVideo.create({
-        data: {
-          userId,
-          videoId: post.videoId,
-          links: {
-            create: groupPosts.map((p) => ({
-              platformPostId: p.id,
-            })),
+        await prisma.unifiedVideo.create({
+          data: {
+            userId,
+            videoId: post.videoId,
+            links: {
+              create: groupPosts.map((p) => ({
+                platformPostId: p.id,
+              })),
+            },
           },
-        },
-      });
-      groupsCreated++;
-      linksCreated += groupPosts.length;
+        });
+        groupsCreated++;
+        linksCreated += groupPosts.length;
+      }
     }
   }
 

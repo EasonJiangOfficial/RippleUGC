@@ -12,6 +12,7 @@ import {
   isMatchablePlatform,
   unsupportedMatchPlatformMessage,
 } from "@/lib/matching/platforms";
+import { oneBucket } from "@/lib/matching/deal-rule";
 import {
   findBrandLockGroupConflict,
   BRAND_LOCKED_OVERRIDE_MESSAGE,
@@ -133,29 +134,16 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  // Same-campaign rule. A UnifiedVideo only ever holds posts from ONE
-  // campaign — finances/route.ts resolves the whole group's campaign from
-  // posts[0] and applies one campaign's pay rate to every member. Without
-  // this check the manual-create path could co-group cross-campaign posts
-  // (the auto-matchers in match.ts / caption-match.ts / link-scheduled.ts
-  // all enforce it). A null campaignId never groups.
-  const campaignIds = new Set(
-    posts.map((p) => p.connectedAccount.campaignId),
-  );
-  if (campaignIds.has(null)) {
+  // Exact-bucket rule (lib/matching/deal-rule.ts, the same rule every
+  // auto-matcher uses): all posts on ONE UGC deal, or all on no deal. Two
+  // deals in one group pay as one video, so a deal loses it; a no-deal copy
+  // in a deal's group can carry an override that pays twice once its account
+  // joins another deal.
+  if (!oneBucket(posts.map((p) => p.connectedAccount.campaignId))) {
     return NextResponse.json(
       {
         error:
-          "Posts without a UGC deal can't be grouped. Assign the account to a UGC deal first.",
-      },
-      { status: 409 }
-    );
-  }
-  if (campaignIds.size !== 1) {
-    return NextResponse.json(
-      {
-        error:
-          "All posts must belong to the same UGC deal: a unified video can only hold posts from one UGC deal.",
+          "All posts must be on the same UGC deal, or all without a deal: a unified video can only hold posts from one UGC deal.",
       },
       { status: 409 }
     );

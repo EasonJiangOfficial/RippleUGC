@@ -63,6 +63,8 @@ const store = vi.hoisted(() => ({
   groups: [] as CreatedGroup[],
   /** Phase-3 backfill links: { groupId, platformPostId }. */
   backfilled: [] as { groupId: string; platformPostId: string }[],
+  /** Post ids a concurrent pass already linked (unique-constraint double). */
+  taken: new Set<string>(),
   seq: 0,
 }));
 
@@ -81,6 +83,7 @@ vi.mock("@/lib/prisma", () => {
   const prisma = {
     platformPost: {
       findMany: async () => {
+        calls.push("load-posts");
         // Mirror matchByCaption's query: video posts of a user with no link.
         return store.posts.map((p) => ({
           id: p.id,
@@ -111,10 +114,15 @@ vi.mock("@/lib/prisma", () => {
     },
     unifiedVideo: {
       create: async ({ data }: any) => {
-        const id = `uv-${++store.seq}`;
         const postIds = data.links.create.map(
           (l: any) => l.platformPostId as string,
         );
+        // UnifiedVideoLink.platformPostId is unique: a post already in a
+        // group (e.g. grouped by a concurrent pass) fails the whole create.
+        if (postIds.some((id: string) => store.taken.has(id))) {
+          throw Object.assign(new Error("Unique constraint failed"), { code: "P2002" });
+        }
+        const id = `uv-${++store.seq}`;
         store.groups.push({ id, userId: data.userId, postIds });
         return { id };
       },
@@ -156,7 +164,19 @@ vi.mock("@/lib/prisma", () => {
   return { prisma };
 });
 
+// The multi-deal repair has its own suite (split-mixed-groups.test.ts).
+// Here it is a spy, so these tests stay about grouping — and the ordering
+// test below can prove the repair runs BEFORE the posts are read.
+const calls = vi.hoisted(() => [] as string[]);
+vi.mock("@/lib/matching/split-mixed-groups", () => ({
+  splitMixedBucketGroups: vi.fn(async () => {
+    calls.push("repair");
+    return { groupsSplit: 0, groupsDissolved: 0, linksRemoved: 0, groupsSkipped: 0 };
+  }),
+}));
+
 import { matchByCaption } from "@/lib/matching/caption-match";
+import { splitMixedBucketGroups } from "@/lib/matching/split-mixed-groups";
 
 // dHash hex helpers — two identical hashes have distance 0 (a hash hit).
 const HASH_A = "ffffffffffffffff";
@@ -168,7 +188,9 @@ function resetStore() {
   store.existingGroups = [];
   store.groups = [];
   store.backfilled = [];
+  store.taken = new Set();
   store.seq = 0;
+  calls.length = 0;
 }
 
 /** Find the group containing a given post id, if any. */
@@ -576,7 +598,7 @@ describe("matchByCaption — same-campaign constraint", () => {
     expect(result.groupsCreated).toBe(0);
   });
 
-  it("NEVER groups posts when EITHER campaignId is null", async () => {
+  it("NEVER groups a no-deal post with a deal post (EITHER campaignId null)", async () => {
     const t = new Date("2026-01-01T12:00:00Z");
     store.posts = [
       { id: "ig", platform: "INSTAGRAM", accountId: "a-ig", caption: "null campaign caption text", postedAt: t, campaignId: null },
@@ -587,15 +609,291 @@ describe("matchByCaption — same-campaign constraint", () => {
     expect(result.groupsCreated).toBe(0);
   });
 
-  it("NEVER groups posts when BOTH campaignIds are null", async () => {
+  it("NEVER groups a no-deal post with a deal post even on an identical hash", async () => {
     const t = new Date("2026-01-01T12:00:00Z");
     store.posts = [
-      { id: "ig", platform: "INSTAGRAM", accountId: "a-ig", caption: "both null campaign caption", postedAt: t, campaignId: null },
-      { id: "tt", platform: "TIKTOK", accountId: "a-tt", caption: "both null campaign caption", postedAt: t, campaignId: null },
+      { id: "ig", platform: "INSTAGRAM", accountId: "a-ig", caption: "one", postedAt: t, hashValue: HASH_A, hashFailed: false, campaignId: "camp-x" },
+      { id: "tt", platform: "TIKTOK", accountId: "a-tt", caption: "two", postedAt: new Date("2026-03-01T12:00:00Z"), hashValue: HASH_A, hashFailed: false, campaignId: null },
     ];
 
     const result = await matchByCaption(store.userId);
     expect(result.groupsCreated).toBe(0);
+  });
+
+  it("(a) a no-deal post NEVER bridges two DIFFERENT deal-A videos into one group", async () => {
+    // Verification finding (a) against the v2 rule: YT (no deal) matched X on
+    // caption and Y on hash, so X and Y — two different deal-A videos — landed
+    // in one group and deal A paid one video instead of two.
+    store.posts = [
+      { id: "x", platform: "INSTAGRAM", accountId: "a-ig", caption: "alpha bravo charlie delta echo", postedAt: new Date("2026-01-01T12:00:00Z"), hashValue: HASH_B, hashFailed: false, campaignId: "camp-a" },
+      { id: "y", platform: "TIKTOK", accountId: "a-tt", caption: "zulu yankee xray whiskey", postedAt: new Date("2026-02-01T12:00:00Z"), hashValue: HASH_A, hashFailed: false, campaignId: "camp-a" },
+      { id: "z", platform: "YOUTUBE", accountId: "a-yt", caption: "alpha bravo charlie delta echo", postedAt: new Date("2026-03-01T12:00:00Z"), hashValue: HASH_A, hashFailed: false, campaignId: null },
+    ];
+
+    const result = await matchByCaption(store.userId);
+    expect(result.groupsCreated).toBe(0);
+    expect(store.groups.some((g) => g.postIds.includes("x") && g.postIds.includes("y"))).toBe(false);
+  });
+
+  it("phase 2: a no-deal post NEVER joins a deal pair (IG deal + TT deal + YT no deal)", async () => {
+    const t = new Date("2026-01-01T12:00:00Z");
+    const caption = "deal pair plus a no deal copy";
+    store.posts = [
+      { id: "ig", platform: "INSTAGRAM", accountId: "a-ig", caption, postedAt: t, hashValue: HASH_A, hashFailed: false, campaignId: "camp-a" },
+      { id: "tt", platform: "TIKTOK", accountId: "a-tt", caption, postedAt: t, hashValue: HASH_A, hashFailed: false, campaignId: "camp-a" },
+      { id: "yt", platform: "YOUTUBE", accountId: "a-yt", caption, postedAt: t, campaignId: null },
+    ];
+
+    await matchByCaption(store.userId);
+    expect(store.groups.map((g) => g.postIds.sort())).toEqual([["ig", "tt"]]);
+  });
+
+  it("phase 2: a deal pair and a no-deal pair NEVER merge into one group", async () => {
+    const t = new Date("2026-01-01T12:00:00Z");
+    store.posts = [
+      { id: "ig", platform: "INSTAGRAM", accountId: "a-ig", caption: "first pair caption words here", postedAt: t, hashValue: HASH_A, hashFailed: false, campaignId: "camp-a" },
+      { id: "tt", platform: "TIKTOK", accountId: "a-tt", caption: "first pair caption words here", postedAt: t, hashValue: HASH_A, hashFailed: false, campaignId: "camp-a" },
+      { id: "yt", platform: "YOUTUBE", accountId: "a-yt", caption: "second pair other words entirely", postedAt: new Date(t.getTime() + 5 * 60_000), hashValue: HASH_B, hashFailed: false, campaignId: null },
+      { id: "fb", platform: "FACEBOOK", accountId: "a-fb", caption: "second pair other words entirely", postedAt: new Date(t.getTime() + 5 * 60_000), hashValue: HASH_B, hashFailed: false, campaignId: null },
+    ];
+
+    await matchByCaption(store.userId);
+    expect(store.groups.map((g) => g.postIds.sort())).toEqual([["ig", "tt"], ["fb", "yt"]]);
+  });
+
+  it("NEVER lets a no-deal post BRIDGE two deals in phase 2 (IG deal A + TT no deal + YT deal B)", async () => {
+    const t = new Date("2026-01-01T12:00:00Z");
+    const caption = "bridge two deals through a no deal post";
+    store.posts = [
+      { id: "ig", platform: "INSTAGRAM", accountId: "a-ig", caption, postedAt: t, campaignId: "camp-a" },
+      { id: "tt", platform: "TIKTOK", accountId: "a-tt", caption, postedAt: t, campaignId: null },
+      { id: "yt", platform: "YOUTUBE", accountId: "a-yt", caption, postedAt: t, campaignId: "camp-b" },
+    ];
+
+    const result = await matchByCaption(store.userId);
+    expect(result.groupsCreated).toBe(0);
+  });
+});
+
+describe("matchByCaption — the no-deal bucket (deal-rule.ts, exact buckets)", () => {
+  // Meer Niazi, 2026-11-04: 4 live accounts, all detached on 10-24, 29 posts
+  // from 11-01 to 11-04 and ZERO grouped — his calendar counted each video
+  // once per platform. Two no-deal posts of ONE user group on the same
+  // signals and thresholds; a no-deal post and a deal post never do.
+  const t = new Date("2026-11-02T15:00:00Z");
+
+  it("groups one no-deal video on IG + TikTok + Facebook + YouTube into ONE group", async () => {
+    const caption = "day 3 of posting my morning routine";
+    store.posts = [
+      { id: "ig", platform: "INSTAGRAM", accountId: "a-ig", caption, postedAt: t, campaignId: null },
+      { id: "tt", platform: "TIKTOK", accountId: "a-tt", caption, postedAt: t, campaignId: null },
+      { id: "fb", platform: "FACEBOOK", accountId: "a-fb", caption, postedAt: t, campaignId: null },
+      { id: "yt", platform: "YOUTUBE", accountId: "a-yt", caption, postedAt: t, campaignId: null },
+    ];
+
+    const result = await matchByCaption(store.userId);
+    expect(result.groupsCreated).toBe(1);
+    expect(store.groups[0].postIds.sort()).toEqual(["fb", "ig", "tt", "yt"]);
+  });
+
+  it("groups two no-deal posts on a thumbnail hash alone (captions differ, hours apart)", async () => {
+    store.posts = [
+      { id: "ig", platform: "INSTAGRAM", accountId: "a-ig", caption: "alpha", postedAt: t, hashValue: HASH_A, hashFailed: false, campaignId: null },
+      { id: "tt", platform: "TIKTOK", accountId: "a-tt", caption: "omega", postedAt: new Date(t.getTime() + 5 * 3600_000), hashValue: HASH_A, hashFailed: false, campaignId: null },
+    ];
+
+    const result = await matchByCaption(store.userId);
+    expect(result.groupsCreated).toBe(1);
+  });
+
+  it("uses the SAME thresholds: two no-deal posts with no signal stay apart", async () => {
+    store.posts = [
+      { id: "ig", platform: "INSTAGRAM", accountId: "a-ig", caption: "alpha bravo charlie", postedAt: t, hashValue: HASH_A, hashFailed: false, campaignId: null },
+      { id: "tt", platform: "TIKTOK", accountId: "a-tt", caption: "delta echo foxtrot", postedAt: new Date(t.getTime() + 3600_000), hashValue: HASH_B, hashFailed: false, campaignId: null },
+    ];
+
+    const result = await matchByCaption(store.userId);
+    expect(result.groupsCreated).toBe(0);
+  });
+
+  it("a manual unmatch between two no-deal posts still holds", async () => {
+    const caption = "no deal but the user said these differ";
+    store.posts = [
+      { id: "ig", platform: "INSTAGRAM", accountId: "a-ig", caption, postedAt: t, campaignId: null },
+      { id: "tt", platform: "TIKTOK", accountId: "a-tt", caption, postedAt: t, campaignId: null },
+    ];
+    store.exclusions = [{ platformPostIdA: "ig", platformPostIdB: "tt" }];
+
+    const result = await matchByCaption(store.userId);
+    expect(result.groupsCreated).toBe(0);
+  });
+
+  it("the brand-lock veto still holds between two no-deal posts", async () => {
+    const caption = "no deal brand lock caption shared";
+    store.posts = [
+      { id: "ig", platform: "INSTAGRAM", accountId: "a-ig", caption, postedAt: t, campaignId: null, manualEarningsOverride: 42.5, overrideSource: "BRAND" },
+      { id: "tt", platform: "TIKTOK", accountId: "a-tt", caption, postedAt: t, campaignId: null, markedIrrelevantAt: new Date("2026-11-03T00:00:00Z") },
+    ];
+
+    const result = await matchByCaption(store.userId);
+    expect(result.groupsCreated).toBe(0);
+  });
+
+  it("phase-3 backfills a no-deal post into an all-no-deal group", async () => {
+    const caption = "no deal backfill caption shared";
+    store.existingGroups = [
+      {
+        id: "uv-null",
+        members: [
+          { id: "ig", platform: "INSTAGRAM", accountId: "a-ig", caption, postedAt: t, campaignId: null },
+          { id: "tt", platform: "TIKTOK", accountId: "a-tt", caption, postedAt: t, campaignId: null },
+        ],
+      },
+    ];
+    store.posts = [
+      { id: "yt", platform: "YOUTUBE", accountId: "a-yt", caption, postedAt: t, campaignId: null },
+    ];
+
+    await matchByCaption(store.userId);
+    expect(store.backfilled).toEqual([{ groupId: "uv-null", platformPostId: "yt" }]);
+  });
+
+  it("phase-3 NEVER backfills a no-deal post into a deal group", async () => {
+    const caption = "no deal into deal backfill caption";
+    store.existingGroups = [
+      {
+        id: "uv-deal",
+        members: [
+          { id: "ig", platform: "INSTAGRAM", accountId: "a-ig", caption, postedAt: t, campaignId: "camp-x" },
+          { id: "tt", platform: "TIKTOK", accountId: "a-tt", caption, postedAt: t, campaignId: "camp-x" },
+        ],
+      },
+    ];
+    store.posts = [
+      { id: "yt", platform: "YOUTUBE", accountId: "a-yt", caption, postedAt: t, campaignId: null },
+    ];
+
+    await matchByCaption(store.userId);
+    expect(store.backfilled).toHaveLength(0);
+  });
+
+  it("phase-3 NEVER backfills a deal post into an all-no-deal group", async () => {
+    const caption = "deal into no deal backfill caption";
+    store.existingGroups = [
+      {
+        id: "uv-null",
+        members: [
+          { id: "ig", platform: "INSTAGRAM", accountId: "a-ig", caption, postedAt: t, campaignId: null },
+          { id: "tt", platform: "TIKTOK", accountId: "a-tt", caption, postedAt: t, campaignId: null },
+        ],
+      },
+    ];
+    store.posts = [
+      { id: "fb", platform: "FACEBOOK", accountId: "a-fb", caption, postedAt: t, campaignId: "camp-x" },
+    ];
+
+    await matchByCaption(store.userId);
+    expect(store.backfilled).toHaveLength(0);
+  });
+
+  it("(c) phase 3 NEVER puts a deal-A AND a deal-B post into one no-deal group in a single pass", async () => {
+    // Verification finding (c) against the v2 rule, reproduced there. Each
+    // post is checked against the group's running bucket set, which includes
+    // the posts this pass has already assigned.
+    const caption = "one no deal group two deal posts";
+    store.existingGroups = [
+      {
+        id: "uv-null",
+        members: [
+          { id: "ig", platform: "INSTAGRAM", accountId: "a-ig", caption, postedAt: t, campaignId: null },
+          { id: "tt", platform: "TIKTOK", accountId: "a-tt", caption, postedAt: t, campaignId: null },
+        ],
+      },
+    ];
+    store.posts = [
+      { id: "yt", platform: "YOUTUBE", accountId: "a-yt", caption, postedAt: t, campaignId: "camp-a" },
+      { id: "fb", platform: "FACEBOOK", accountId: "a-fb", caption, postedAt: t, campaignId: "camp-b" },
+    ];
+    const deals: Record<string, string | null> = { ig: null, tt: null, yt: "camp-a", fb: "camp-b" };
+
+    await matchByCaption(store.userId);
+    const joined = store.backfilled.filter((b) => b.groupId === "uv-null").map((b) => b.platformPostId);
+    const groupDeals = new Set(["ig", "tt", ...joined].map((id) => deals[id]).filter((d) => d !== null));
+    expect(groupDeals.size).toBeLessThanOrEqual(1);
+  });
+
+  it("phase-3 NEVER grows a legacy deal + no-deal group (from before this rule)", async () => {
+    const caption = "legacy mixed group caption";
+    store.existingGroups = [
+      {
+        id: "uv-mixed",
+        members: [
+          { id: "ig", platform: "INSTAGRAM", accountId: "a-ig", caption, postedAt: t, campaignId: "camp-a" },
+          { id: "tt", platform: "TIKTOK", accountId: "a-tt", caption, postedAt: t, campaignId: null },
+        ],
+      },
+    ];
+    store.posts = [
+      { id: "yt", platform: "YOUTUBE", accountId: "a-yt", caption, postedAt: t, campaignId: "camp-a" },
+      { id: "fb", platform: "FACEBOOK", accountId: "a-fb", caption, postedAt: t, campaignId: null },
+    ];
+
+    await matchByCaption(store.userId);
+    expect(store.backfilled).toHaveLength(0);
+  });
+
+  it("phase-3 NEVER backfills even a no-deal post into a group that already spans two deals", async () => {
+    const caption = "legacy two deal group caption";
+    store.existingGroups = [
+      {
+        id: "uv-ab",
+        members: [
+          { id: "ig", platform: "INSTAGRAM", accountId: "a-ig", caption, postedAt: t, campaignId: "camp-a" },
+          { id: "tt", platform: "TIKTOK", accountId: "a-tt", caption, postedAt: t, campaignId: "camp-b" },
+        ],
+      },
+    ];
+    store.posts = [
+      { id: "yt", platform: "YOUTUBE", accountId: "a-yt", caption, postedAt: t, campaignId: null },
+    ];
+
+    await matchByCaption(store.userId);
+    expect(store.backfilled).toHaveLength(0);
+  });
+});
+
+describe("matchByCaption — multi-deal repair and concurrent passes", () => {
+  it("runs the multi-deal repair FIRST, before any post is read", async () => {
+    await matchByCaption(store.userId);
+    expect(splitMixedBucketGroups).toHaveBeenCalledWith(store.userId);
+    expect(calls.slice(0, 2)).toEqual(["repair", "load-posts"]);
+  });
+
+  it("a failing repair never stops matching", async () => {
+    vi.mocked(splitMixedBucketGroups).mockRejectedValueOnce(new Error("db down"));
+    const caption = "repair failed but matching goes on";
+    const t = new Date("2026-01-01T12:00:00Z");
+    store.posts = [
+      { id: "ig", platform: "INSTAGRAM", accountId: "a-ig", caption, postedAt: t },
+      { id: "tt", platform: "TIKTOK", accountId: "a-tt", caption, postedAt: t },
+    ];
+    const result = await matchByCaption(store.userId);
+    expect(result.groupsCreated).toBe(1);
+  });
+
+  it("a group a concurrent pass already linked is skipped, and the pass goes on", async () => {
+    const t = new Date("2026-01-01T12:00:00Z");
+    store.posts = [
+      { id: "ig", platform: "INSTAGRAM", accountId: "a-ig", caption: "first video caption here", postedAt: t },
+      { id: "tt", platform: "TIKTOK", accountId: "a-tt", caption: "first video caption here", postedAt: t },
+      { id: "ig2", platform: "INSTAGRAM", accountId: "a-ig", caption: "second clip totally different words", postedAt: new Date("2026-02-01T12:00:00Z") },
+      { id: "tt2", platform: "TIKTOK", accountId: "a-tt", caption: "second clip totally different words", postedAt: new Date("2026-02-01T12:00:00Z") },
+    ];
+    store.taken = new Set(["tt"]); // the other pass grouped tt first
+
+    const result = await matchByCaption(store.userId);
+    expect(result.groupsCreated).toBe(1);
+    expect(store.groups.map((g) => g.postIds.sort())).toEqual([["ig2", "tt2"]]);
   });
 });
 
@@ -686,6 +984,68 @@ describe("matchByCaption — phase-3 backfill constraints", () => {
     await matchByCaption(store.userId);
     expect(store.backfilled).toHaveLength(1);
     expect(store.backfilled[0].platformPostId).toBe("yt");
+  });
+});
+
+describe("matchByCaption — phase 3: newcomer vs newcomer in ONE pass", () => {
+  // Two posts backfilled into the same group in one pass become members
+  // together, so every veto that holds newcomer-vs-member must hold between
+  // the two newcomers too. The newcomers never match EACH OTHER (phase 1
+  // would pair them first): yt matches ig on caption, fb matches tt on hash.
+  const t = new Date("2026-01-01T12:00:00Z");
+  const group = () => [
+    {
+      id: "uv-1",
+      members: [
+        { id: "ig", platform: "INSTAGRAM" as const, accountId: "a-ig", caption: "alpha bravo charlie delta", postedAt: t, hashValue: HASH_A, hashFailed: false },
+        { id: "tt", platform: "TIKTOK" as const, accountId: "a-tt", caption: "kilo lima mike november", postedAt: t, hashValue: HASH_B, hashFailed: false },
+      ],
+    },
+  ];
+  const yt = (extra: Partial<PostSeed> = {}): PostSeed => ({
+    id: "yt", platform: "YOUTUBE", accountId: "a-yt", caption: "alpha bravo charlie delta", postedAt: new Date("2026-02-01T12:00:00Z"), ...extra,
+  });
+  const fb = (extra: Partial<PostSeed> = {}): PostSeed => ({
+    id: "fb", platform: "FACEBOOK", accountId: "a-fb", caption: "oscar papa quebec romeo", postedAt: new Date("2026-03-01T12:00:00Z"), hashValue: HASH_B, hashFailed: false, ...extra,
+  });
+  const joined = () => store.backfilled.filter((b) => b.groupId === "uv-1").map((b) => b.platformPostId).sort();
+
+  it("CONTROL: two clean newcomers both join the group in one pass", async () => {
+    store.existingGroups = group();
+    store.posts = [yt(), fb()];
+    await matchByCaption(store.userId);
+    expect(store.groups).toHaveLength(0); // the newcomers never paired with each other
+    expect(joined()).toEqual(["fb", "yt"]);
+  });
+
+  it("two newcomers with a MatchExclusion between them never land in one group in one pass", async () => {
+    store.existingGroups = group();
+    store.posts = [yt(), fb()];
+    store.exclusions = [{ platformPostIdA: "fb", platformPostIdB: "yt" }];
+    await matchByCaption(store.userId);
+    expect(joined()).toHaveLength(1);
+  });
+
+  it("two newcomers with CONFLICTING brand-locked overrides never land in one group", async () => {
+    // Two distinct brand decisions (different amounts) — group pay would
+    // shadow one of them.
+    store.existingGroups = group();
+    store.posts = [
+      yt({ manualEarningsOverride: 40, overrideSource: "BRAND" }),
+      fb({ manualEarningsOverride: 55, overrideSource: "BRAND" }),
+    ];
+    await matchByCaption(store.userId);
+    expect(joined()).toHaveLength(1);
+  });
+
+  it("a brand-locked newcomer and a marked-irrelevant newcomer never land in one group", async () => {
+    store.existingGroups = group();
+    store.posts = [
+      yt({ manualEarningsOverride: 40, overrideSource: "BRAND" }),
+      fb({ markedIrrelevantAt: new Date("2026-06-01T00:00:00Z") }),
+    ];
+    await matchByCaption(store.userId);
+    expect(joined()).toHaveLength(1);
   });
 });
 

@@ -10,8 +10,8 @@
  *  - every requested post exists and belongs to the session user;
  *  - every post is on a distinct platform;
  *  - no post is already in a group;
- *  - all posts belong to the SAME, non-null campaign (cross-campaign
- *    leakage guard — a UnifiedVideo only ever holds one campaign's posts);
+ *  - all posts sit in ONE bucket (lib/matching/deal-rule.ts): the same deal,
+ *    or all on no deal — never a deal + no deal, never two deals;
  *  - a final transactional re-check that no post was claimed concurrently.
  *
  * A deliberate manual match is NOT blocked by a prior manual-unmatch
@@ -380,7 +380,7 @@ describe("POST /api/unified-videos/create", () => {
     expect(store.createdGroups).toHaveLength(0);
   });
 
-  // ── Cross-campaign leakage guard ──
+  // ── Exact-bucket rule: one deal, or all no deal ──
 
   it("returns 409 when posts belong to different campaigns", async () => {
     store.posts = [
@@ -392,12 +392,33 @@ describe("POST /api/unified-videos/create", () => {
     expect(store.createdGroups).toHaveLength(0);
   });
 
-  it("returns 409 when any post has a null campaignId (unattached account)", async () => {
+  it("returns 409 for a deal post + a no-deal post", async () => {
     store.posts = [
       { id: "ig", platform: "INSTAGRAM", userId: "user-1", campaignId: "c1", linked: false },
       { id: "tt", platform: "TIKTOK", userId: "user-1", campaignId: null, linked: false },
     ];
     const res = await POST(makeReq({ platformPostIds: ["ig", "tt"] }));
+    expect(res.status).toBe(409);
+    expect(store.createdGroups).toHaveLength(0);
+  });
+
+  it("creates a group of posts that are ALL on no deal (201)", async () => {
+    store.posts = [
+      { id: "ig", platform: "INSTAGRAM", userId: "user-1", campaignId: null, linked: false },
+      { id: "tt", platform: "TIKTOK", userId: "user-1", campaignId: null, linked: false },
+    ];
+    const res = await POST(makeReq({ platformPostIds: ["ig", "tt"] }));
+    expect(res.status).toBe(201);
+    expect(store.createdGroups).toHaveLength(1);
+  });
+
+  it("returns 409 for deal A + no deal + deal B", async () => {
+    store.posts = [
+      { id: "ig", platform: "INSTAGRAM", userId: "user-1", campaignId: "c1", linked: false },
+      { id: "tt", platform: "TIKTOK", userId: "user-1", campaignId: null, linked: false },
+      { id: "yt", platform: "YOUTUBE", userId: "user-1", campaignId: "c2", linked: false },
+    ];
+    const res = await POST(makeReq({ platformPostIds: ["ig", "tt", "yt"] }));
     expect(res.status).toBe(409);
     expect(store.createdGroups).toHaveLength(0);
   });

@@ -67,3 +67,33 @@ describe("J9-d remove-creator — lifecycle lock FIRST", () => {
     expect(between).toMatch(/=>\s*\{\s*await\s+$/);
   });
 });
+
+// 2026-11-04 (verifier): ONE lock convention, Campaign BEFORE ConnectedAccount
+// (lib/org/member-account-edit.ts moveStudentAccount, lib/swello/drive-settings.ts,
+// the analytics link, the Swello paths). This removal used to detach the
+// creator's accounts and only then UPDATE their campaigns, which deadlocked
+// (40P01) against a coach bind that locks the deal first. It now locks the
+// campaigns it unlinks right after the community row, before the membership
+// claim (campaign before membership: the join / absorb / group / invite order)
+// and before any ConnectedAccount write.
+describe("remove-creator — Campaign rows before ConnectedAccount rows", () => {
+  const iCampaignLock = code.indexOf(`SELECT id FROM "Campaign"`);
+  const iAccountDetach = code.indexOf("tx.connectedAccount.updateMany(");
+  const iCampaignUnlink = code.indexOf("tx.campaign.updateMany(");
+
+  it("locks the creator's campaigns this org unlinks, ORDER BY id, with the lock the unlink UPDATE takes", () => {
+    expect(iCampaignLock).toBeGreaterThan(-1);
+    const sql = code.slice(iCampaignLock, code.indexOf("`", iCampaignLock)).replace(/\s+/g, " ");
+    expect(sql).toContain(`WHERE "brandId" = \${orgId} AND "userId" = \${creatorId}`);
+    expect(sql).toContain("ORDER BY id FOR NO KEY UPDATE");
+  });
+
+  it("after the lifecycle and community locks, before the membership claim, the account detach and the unlink", () => {
+    expect(iLifecycleLock).toBeLessThan(iCampaignLock);
+    expect(iCommunityLock).toBeLessThan(iCampaignLock);
+    expect(iCampaignLock).toBeLessThan(iMembershipDelete);
+    expect(iAccountDetach).toBeGreaterThan(-1);
+    expect(iCampaignLock).toBeLessThan(iAccountDetach);
+    expect(iAccountDetach).toBeLessThan(iCampaignUnlink);
+  });
+});

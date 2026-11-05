@@ -513,6 +513,29 @@ describe("GET /api/posts/[id] — impersonation tenant scope (UnifiedVideo group
     expect(JSON.stringify(body)).not.toContain("campB");
   });
 
+  it("self-session: a group whose FIRST link is on no deal still shows the deal (and revenue) of a later link", async () => {
+    resolveActingUserIdMock.mockResolvedValue({
+      actingUserId: MEMBER,
+      sessionUserId: MEMBER,
+      scopeOrgId: null,
+      impersonating: false,
+      error: null,
+    });
+    scheduledPostFindFirstMock.mockResolvedValue(null);
+    unifiedVideoFindFirstMock.mockResolvedValue(unifiedGroup(null, "campA"));
+
+    const res = await GET(req(), params);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.campaign?.id).toBe("campA");
+    expect(body.revenue).not.toBeNull();
+    // The links are read in a fixed order, so the pick is deterministic.
+    const args = unifiedVideoFindFirstMock.mock.calls[0][0] as {
+      select: { links: { orderBy?: unknown } };
+    };
+    expect(args.select.links.orderBy).toEqual({ id: "asc" });
+  });
+
   it("self-session (not impersonating) is byte-identical: a mixed org-A/org-B group still serves in full", async () => {
     resolveActingUserIdMock.mockResolvedValue({
       actingUserId: MEMBER,

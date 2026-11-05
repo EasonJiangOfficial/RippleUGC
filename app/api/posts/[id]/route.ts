@@ -938,6 +938,9 @@ async function handlePlatformPostFallback(
       id: true,
       label: true,
       links: {
+        // Deterministic order: the deal pick below must not depend on the
+        // DB's natural row order.
+        orderBy: { id: "asc" },
         select: {
           id: true,
           platformPost: {
@@ -1000,7 +1003,14 @@ async function handlePlatformPostFallback(
 
   if (unified && unified.links.length > 0) {
     const firstPost = unified.links[0].platformPost;
-    const campaign = firstPost.connectedAccount.campaign;
+    // The group's deal comes from the first link whose account IS on a deal.
+    // A group can hold a no-deal copy (one grouped before the account was
+    // detached); reading links[0] alone then showed no deal and no revenue
+    // for a video that pays. Self-session only reaches here for mixed groups:
+    // the View-as guard below still 404s any group with a no-deal member.
+    const campaign =
+      unified.links.find((l) => l.platformPost.connectedAccount.campaign != null)
+        ?.platformPost.connectedAccount.campaign ?? null;
     // Impersonation scope (TENANT-BOUND, P1-GATE2 F4): the fallback serializes
     // EVERY linked post's handle, metrics, media/permalink and payout inputs — so
     // it is NOT enough to gate the whole group on links[0]'s campaign. Account

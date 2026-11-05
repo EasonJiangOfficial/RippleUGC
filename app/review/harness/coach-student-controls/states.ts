@@ -1,8 +1,14 @@
 /** The harness states (page.tsx documents each). Not in the client file: a server page can't read its values. */
 export const HARNESS_STATES = [
   "chips",
+  "chips-one",
+  "chips-six",
   "editor",
   "editor-revenue",
+  "deal-brand",
+  "deal-link",
+  "deal-empty",
+  "link-pick",
   "conflict",
   "join-list",
   "join-sponsored",
@@ -13,7 +19,6 @@ export const HARNESS_STATES = [
   "add-deal",
   "create-full",
   "cap",
-  "accounts",
   "handle-error",
   "handle-warning",
   "archived",

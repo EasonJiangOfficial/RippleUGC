@@ -56,3 +56,41 @@ export function isRetryableTxConflict(err: unknown): boolean {
 
   return false;
 }
+
+/**
+ * Thrown INSIDE a transaction body to ask `retryOnceOnTxConflict` for its one
+ * retry — e.g. a lock-ordered writer that resolved a post's group, took the
+ * locks, and found the post had moved to another group meanwhile (it must
+ * re-take the locks in order rather than lock a second group out of order).
+ */
+export class RetryTxSignal extends Error {}
+
+/** The transaction still conflicted after its one retry. Answer 409 "try again". */
+export class TxConflictAfterRetry extends Error {}
+
+/** The 409 body for TxConflictAfterRetry — the client can simply retry. */
+export const TX_CONFLICT_RETRY_MESSAGE =
+  "Someone else is changing this video right now. Please try again.";
+
+/**
+ * Run `fn` (a whole transaction); on a retryable conflict (deadlock /
+ * serialization failure, see isRetryableTxConflict) or a RetryTxSignal, run
+ * it ONCE more. A second conflict throws TxConflictAfterRetry; any other error
+ * propagates unchanged. `fn` must be safe to re-run from scratch — an
+ * aborted transaction wrote nothing.
+ */
+export async function retryOnceOnTxConflict<T>(fn: () => Promise<T>): Promise<T> {
+  const retryable = (err: unknown) =>
+    err instanceof RetryTxSignal || isRetryableTxConflict(err);
+  try {
+    return await fn();
+  } catch (err) {
+    if (!retryable(err)) throw err;
+  }
+  try {
+    return await fn();
+  } catch (err) {
+    if (retryable(err)) throw new TxConflictAfterRetry();
+    throw err;
+  }
+}

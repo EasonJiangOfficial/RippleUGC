@@ -39,6 +39,13 @@ export async function applyBulkAction(args: {
    * other actions.
    */
   amount?: number;
+  /**
+   * Each earning's OWN deal (the finances row's campaignId), keyed by earning
+   * id. Every PATCH carries its own row's deal — never one value shared
+   * across the batch — so each group write is scoped to the deal that row
+   * is paid under.
+   */
+  campaignIdByEarning?: ReadonlyMap<string, string | null>;
   fetchImpl?: FetchLike;
 }): Promise<BulkApplyResult> {
   const fetcher = args.fetchImpl ?? (globalThis.fetch as unknown as FetchLike);
@@ -52,7 +59,12 @@ export async function applyBulkAction(args: {
   await Promise.all(
     args.earningIds.map(async (earningId) => {
       try {
-        const body = buildBulkActionBody(args.action, earningId, args.amount);
+        const body = buildBulkActionBody(
+          args.action,
+          earningId,
+          args.amount,
+          args.campaignIdByEarning?.get(earningId),
+        );
         const res = await fetcher("/api/finances/post-payment", {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
