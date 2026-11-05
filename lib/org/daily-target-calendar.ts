@@ -308,6 +308,9 @@ const CALENDAR_ROW_SELECT = {
   facebookCrosspostTarget: { select: { scheduledPostId: true } },
 } as const;
 
+/** How far apart two rails' copies of one post may be dated (they share postedAt). */
+const RAIL_SKEW_MS = 2 * 24 * 60 * 60 * 1000;
+
 /** Rounds of {@link readDaysDone}'s closure before it stops and warns. */
 const CLOSURE_ROUNDS = 4;
 
@@ -318,7 +321,8 @@ const CLOSURE_ROUNDS = 4;
  *  - a shared UnifiedVideo;
  *  - one Ripple post (the rows minted by its targets, by relation, by row id
  *    or by account + platform id, and the PUBLISHED post itself);
- *  - one clip on two rails (the same `clipKey`, found with `clipSearchToken`).
+ *  - one clip on two rails (the same `clipKey`, found with `clipSearchToken`
+ *    on the platform's OTHER lens accounts within two days of the row).
  * Each round asks only for keys not asked before, one batched query per edge
  * type, until a round adds nothing (at most {@link CLOSURE_ROUNDS}; past that
  * it warns and stops). So a video's best copy (and so its date) is taken over
@@ -383,8 +387,11 @@ export async function readDaysDone(
     post: new Set<string>(posts.keys()),
     row: new Set<string>(),
     pair: new Set<string>(),
+    postPair: new Set<string>(),
     clip: new Set<string>(),
   };
+  // Lens account ids per platform, read once and only if a row has a permalink.
+  let railAccounts: Map<string, string[]> | null = null;
   const addRow = (r: Row) => {
     rows.set(r.id, r);
     asked.row.add(r.id);
@@ -411,9 +418,34 @@ export async function readDaysDone(
       asked.pair,
       targets.map((t) => (t.platformPostId ? `${t.connectedAccountId}|${t.platformPostId}` : null)),
     );
-    const clipped = held.filter((r) => fresh(asked.clip, [clipKey(r.platform, r.permalinkUrl)]).length > 0);
-    const tokens = [...new Set(clipped.map((r) => clipSearchToken(r.permalinkUrl)).filter((t): t is string => !!t))];
-    if (uv.length + postIds.length + rowIds.length + pairs.length + tokens.length === 0) break;
+    // A legacy post links its rows only by (account, platform id), with no
+    // target relation on the row: find it from the row's side too.
+    const postPairs = fresh(asked.postPair, held.map((r) => `${r.connectedAccountId}|${r.platformPostId}`));
+    const clipped = held.filter(
+      (r) => clipSearchToken(r.permalinkUrl) && fresh(asked.clip, [clipKey(r.platform, r.permalinkUrl)]).length > 0,
+    );
+    if (clipped.length > 0 && !railAccounts) {
+      railAccounts = new Map();
+      for (const a of await prisma.connectedAccount.findMany({ where: lens, select: { id: true, platform: true } })) {
+        railAccounts.set(a.platform, [...(railAccounts.get(a.platform) ?? []), a.id]);
+      }
+    }
+    // A rail copy is the SAME post on ANOTHER lens account of the platform
+    // (`dropCrossRailCopies` ignores same-account copies), so it shares the
+    // row's postedAt: each search is bounded to that account set and to two
+    // days either side, which the (account, platform, postedAt) index serves.
+    // A creator with one account per platform sends no clip query at all.
+    const railSearch: Prisma.PlatformPostWhereInput[] = clipped.flatMap((r) => {
+      const others = (railAccounts?.get(r.platform) ?? []).filter((id) => id !== r.connectedAccountId);
+      if (others.length === 0) return [];
+      return [{
+        platform: r.platform,
+        connectedAccountId: { in: others },
+        postedAt: { gte: new Date(r.postedAt.getTime() - RAIL_SKEW_MS), lte: new Date(r.postedAt.getTime() + RAIL_SKEW_MS) },
+        permalinkUrl: { contains: clipSearchToken(r.permalinkUrl)! },
+      }];
+    });
+    if (uv.length + postIds.length + rowIds.length + pairs.length + postPairs.length + railSearch.length === 0) break;
     if (round === CLOSURE_ROUNDS) {
       console.warn(`[daily-target-calendar] video closure still growing after ${CLOSURE_ROUNDS} rounds; dates may depend on the window`);
       break;
@@ -435,9 +467,27 @@ export async function readDaysDone(
     const [byUv, byRipple, byClip, morePosts] = await Promise.all([
       uv.length > 0 ? readRows({ unifiedVideoLink: { unifiedVideoId: { in: uv } } }) : none,
       rippleEdges.length > 0 ? readRows({ OR: rippleEdges }) : none,
-      tokens.length > 0 ? readRows({ OR: tokens.map((t) => ({ permalinkUrl: { contains: t } })) }) : none,
-      postIds.length > 0
-        ? prisma.scheduledPost.findMany({ where: postWhere({ id: { in: postIds } }), select: postSelect })
+      railSearch.length > 0 ? readRows({ OR: railSearch }) : none,
+      postIds.length + postPairs.length > 0
+        ? prisma.scheduledPost.findMany({
+            where: postWhere({
+              OR: [
+                ...(postIds.length > 0 ? [{ id: { in: postIds } }] : []),
+                // A superset (accounts x platform ids), narrowed to exact pairs below.
+                ...(postPairs.length > 0
+                  ? [{
+                      targets: {
+                        some: {
+                          connectedAccountId: { in: [...new Set(postPairs.map((k) => k.slice(0, k.indexOf("|"))))] },
+                          platformPostId: { in: [...new Set(postPairs.map((k) => k.slice(k.indexOf("|") + 1)))] },
+                        },
+                      },
+                    }]
+                  : []),
+              ],
+            }),
+            select: postSelect,
+          })
         : Promise.resolve([] as Post[]),
     ]);
     // A `contains` hit is a rail copy only when its clip key matches.
@@ -446,7 +496,12 @@ export async function readDaysDone(
       return k !== null && asked.clip.has(k);
     });
     for (const r of [...byUv, ...byRipple, ...rail]) if (!rows.has(r.id)) addRow(r);
-    for (const p of morePosts) posts.set(p.id, p);
+    for (const p of morePosts) {
+      const joined =
+        asked.post.has(p.id) ||
+        p.targets.some((t) => t.platformPostId && asked.postPair.has(`${t.connectedAccountId}|${t.platformPostId}`));
+      if (joined) posts.set(p.id, p), asked.post.add(p.id);
+    }
   }
 
   const requested = new Set(days);

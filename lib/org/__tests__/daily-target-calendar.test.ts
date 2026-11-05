@@ -14,6 +14,7 @@ const mockPrisma = vi.hoisted(() => ({
   campaign: { findMany: vi.fn() },
   platformPost: { findMany: vi.fn() },
   scheduledPost: { findMany: vi.fn() },
+  connectedAccount: { findMany: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
@@ -63,14 +64,18 @@ function row(over: Partial<Row> & { deal?: string } = {}): Row {
 }
 type RowWhere = {
   OR?: RowWhere[];
-  postedAt?: { gte: Date; lt: Date };
+  postedAt?: { gte: Date; lt?: Date; lte?: Date };
+  platform?: string;
+  connectedAccountId?: { in: string[] };
   unifiedVideoLink?: { unifiedVideoId: { in: string[] } };
   permalinkUrl?: { contains: string };
   id?: { in: string[] };
 };
 function rowMatches(r: Row, w: RowWhere): boolean {
   if (w.OR && !w.OR.some((o) => rowMatches(r, o))) return false;
-  if (w.postedAt && !(r.postedAt >= w.postedAt.gte && r.postedAt < w.postedAt.lt)) return false;
+  if (w.postedAt && !(r.postedAt >= w.postedAt.gte && (!w.postedAt.lt || r.postedAt < w.postedAt.lt) && (!w.postedAt.lte || r.postedAt <= w.postedAt.lte))) return false;
+  if (w.platform && r.platform !== w.platform) return false;
+  if (w.connectedAccountId && !w.connectedAccountId.in.includes(r.connectedAccountId)) return false;
   const uv = w.unifiedVideoLink?.unifiedVideoId.in;
   if (uv && !(r.unifiedVideoLink && uv.includes(r.unifiedVideoLink.unifiedVideoId))) return false;
   if (w.permalinkUrl && !(r.permalinkUrl ?? "").includes(w.permalinkUrl.contains)) return false;
@@ -82,6 +87,10 @@ function rowMatches(r: Row, w: RowWhere): boolean {
  * closure's reads (by UnifiedVideo id, by rail permalink token, by row id).
  */
 function serveRows(get: () => Row[]) {
+  // The lens accounts are the fixture's accounts, each on its rows' platform.
+  mockPrisma.connectedAccount.findMany.mockImplementation(async () => [
+    ...new Map(get().map((r) => [r.connectedAccountId, { id: r.connectedAccountId, platform: r.platform }])).values(),
+  ]);
   return async ({ where }: { where: RowWhere }) => get().filter((r) => rowMatches(r, where));
 }
 function ripple(over: Partial<RipplePostRow> = {}): RipplePostRow {
@@ -647,8 +656,16 @@ describe("loadPostedInLastDays — the identity block's 7-day count is the cells
     }
     const group = closure.find((w) => w.unifiedVideoLink);
     expect(group.unifiedVideoLink.unifiedVideoId.in.sort()).toEqual(["uv-1", "uv-2"]);
+    // The rail search: the platform's OTHER lens accounts (the fixture's
+    // Instagram rows sit on acc-deal-a, acc-partner and acc-pfm), two days
+    // either side of the partner copy.
     const rail = closure.find((w) => w.OR);
-    expect(rail.OR).toEqual([{ permalinkUrl: { contains: "RAIL1" } }]);
+    expect(rail.OR).toEqual([{
+      platform: "INSTAGRAM",
+      connectedAccountId: { in: ["acc-deal-a", "acc-pfm"] },
+      postedAt: { gte: new Date("2026-10-29T17:00:00Z"), lte: new Date("2026-11-02T17:00:00Z") },
+      permalinkUrl: { contains: "RAIL1" },
+    }]);
   });
 
   it("counts every lens account with no deal at all (Meer), the cells' way", async () => {

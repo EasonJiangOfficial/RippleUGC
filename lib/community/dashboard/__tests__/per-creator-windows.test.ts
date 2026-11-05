@@ -5,6 +5,7 @@ const db = vi.hoisted(() => ({
   campaign: { findMany: vi.fn() },
   platformPost: { findMany: vi.fn() },
   scheduledPost: { findMany: vi.fn() },
+  connectedAccount: { findMany: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
 
@@ -69,7 +70,9 @@ const inWin = (d: Date | null, p?: Win) =>
 function rowMatches(r: FakeRow, w: any = {}): boolean {
   if (w.OR && !w.OR.some((o: any) => rowMatches(r, o))) return false;
   if (w.id?.in && !w.id.in.includes(r.id)) return false;
-  if (w.connectedAccountId !== undefined && r.connectedAccountId !== w.connectedAccountId) return false;
+  if (typeof w.connectedAccountId === "string" && r.connectedAccountId !== w.connectedAccountId) return false;
+  if (w.connectedAccountId?.in && !w.connectedAccountId.in.includes(r.connectedAccountId)) return false;
+  if (w.platform !== undefined && r.platform !== w.platform) return false;
   if (w.platformPostId !== undefined && r.platformPostId !== w.platformPostId) return false;
   if (w.permalinkUrl?.contains && !(r.permalinkUrl ?? "").includes(w.permalinkUrl.contains)) return false;
   if (!inWin(r.postedAt, w.postedAt)) return false;
@@ -83,10 +86,14 @@ function rowMatches(r: FakeRow, w: any = {}): boolean {
   return true;
 }
 function postMatches(p: FakePost, w: any = {}): boolean {
+  if (w.OR && !w.OR.some((o: any) => postMatches(p, o))) return false;
   if (w.id?.in && !w.id.in.includes(p.id)) return false;
-  if (w.OR && !w.OR.some((o: any) =>
-    (o.scheduledAt && inWin(p.scheduledAt, o.scheduledAt)) ||
-    (o.targets && p.targets.some((t) => inWin(t.publishedAt, o.targets.some.publishedAt))))) return false;
+  if (w.scheduledAt && !inWin(p.scheduledAt, w.scheduledAt)) return false;
+  const some = w.targets?.some;
+  if (some && !p.targets.some((t) =>
+    (!some.publishedAt || inWin(t.publishedAt, some.publishedAt)) &&
+    (!some.connectedAccountId?.in || some.connectedAccountId.in.includes(t.connectedAccountId)) &&
+    (!some.platformPostId?.in || (t.platformPostId !== null && some.platformPostId.in.includes(t.platformPostId))))) return false;
   return true;
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */
@@ -111,6 +118,10 @@ function serve(rows: FakeRow[], posts: FakePost[] = postsFrom(rows)) {
     rows.filter((r) => rowMatches(r, where)));
   db.scheduledPost.findMany.mockImplementation(async ({ where }: { where?: unknown }) =>
     posts.filter((p) => postMatches(p, where)));
+  // The lens accounts are the fixture's accounts, each on its rows' platform.
+  db.connectedAccount.findMany.mockImplementation(async () => [
+    ...new Map(rows.map((r) => [r.connectedAccountId, { id: r.connectedAccountId, platform: r.platform }])).values(),
+  ]);
 }
 const monthPosted = async (month: string, at: Date) =>
   (await loadDailyTargetCalendar(gate, "creator", month, at)).days.reduce((n, d) => n + d.posted, 0);
@@ -421,5 +432,74 @@ describe("the closure is bounded", () => {
     // Window read + 4 rounds of the Ripple-edge row read; never one query per video.
     expect(db.platformPost.findMany.mock.calls.length).toBeLessThanOrEqual(1 + 4 * 3);
     warn.mockRestore();
+  });
+});
+
+// Round 4 (verify wf_e576f769-2ae). Each case failed on eafe2d32e.
+const tgt = (r: FakeRow, pub: Date | null, rel: boolean) => ({
+  connectedAccountId: r.connectedAccountId, platformPostId: r.platformPostId, publishedAt: pub,
+  platformPost: rel ? { id: r.id } : null, facebookCrosspostPlatformPost: null,
+});
+
+describe("a legacy Ripple post joined to its rows only by (account, platform id)", () => {
+  it("counts once across months and keeps 7d == cells for 0..40 day spacing", async () => {
+    const bad: string[] = [];
+    for (const anchor of ["2026-10-25T16:00:00Z", "2026-12-28T16:00:00Z"]) {
+      for (let gap = 0; gap <= 40; gap++) {
+        const a = edgeRow("a", anchor, 100);
+        const b = edgeRow("b", new Date(Date.parse(anchor) + gap * 86_400_000).toISOString(), 10);
+        serve([a, b], [{
+          id: "p", campaignId: null, status: "PUBLISHED", scheduledAt: a.postedAt!,
+          targets: [tgt(a, a.postedAt, false), tgt(b, a.postedAt, false)],
+        }]);
+        const at = new Date(b.postedAt!.getTime() + 86_400_000);
+        let total = 0;
+        for (const m of monthsBetween(localDay(a.postedAt!).slice(0, 7), localDay(b.postedAt!).slice(0, 7))) total += await monthPosted(m, at);
+        if (total !== 1) bad.push(`anchor=${anchor} gap=${gap} total=${total}`);
+        const d7 = await loadPostedInLastDays(gate, "creator", at);
+        const c7 = await cells(lastLocalDays(localDay(at), 7), at);
+        if (d7 !== c7) bad.push(`anchor=${anchor} gap=${gap} d7=${d7} c7=${c7}`);
+      }
+    }
+    expect(bad).toEqual([]);
+  }, 120_000);
+});
+
+describe("the rail search is bounded", () => {
+  it("a creator with one account per platform sends no clip query", async () => {
+    serve([
+      edgeRow("t", "2026-11-03T16:00:00Z", 10, { permalink: "https://www.tiktok.com/@c/video/1", ppid: "1" }),
+      edgeRow("i", "2026-11-03T17:00:00Z", 10, { platform: "INSTAGRAM", permalink: "https://www.instagram.com/reel/ABC/" }),
+    ]);
+    await loadPostedInLastDays(gate, "creator", now);
+    const wheres = db.platformPost.findMany.mock.calls.map((c) => JSON.stringify(c[0].where));
+    expect(wheres.some((w) => w.includes("permalinkUrl"))).toBe(false);
+    expect(db.platformPost.findMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("searches only the platform's other accounts, two days either side of the copy", async () => {
+    serve([
+      edgeRow("pfm", "2026-11-03T16:00:00Z", 450, { platform: "INSTAGRAM", permalink: "https://www.instagram.com/reel/ABC/", acct: "pfm" }),
+      edgeRow("partner", "2026-11-03T16:00:00Z", 520, { platform: "INSTAGRAM", permalink: "https://instagram.com/p/ABC", acct: "partner" }),
+      edgeRow("tt", "2026-11-03T16:00:00Z", 10),
+    ]);
+    expect(await loadPostedInLastDays(gate, "creator", now)).toBe(2);
+    const rail = db.platformPost.findMany.mock.calls.map((c) => c[0].where).find((w) => JSON.stringify(w).includes("permalinkUrl"));
+    expect(rail.OR).toEqual([{
+      platform: "INSTAGRAM",
+      connectedAccountId: { in: ["partner"] },
+      postedAt: { gte: new Date("2026-11-01T16:00:00Z"), lte: new Date("2026-11-05T16:00:00Z") },
+      permalinkUrl: { contains: "ABC" },
+    }]);
+  });
+
+  it("still finds the rail copy of a closure row far outside the window (bounded by the row, not the window)", async () => {
+    serve([
+      edgeRow("tt", "2026-11-20T16:00:00Z", 500, { uv: "g" }),
+      edgeRow("pfm", "2026-10-10T16:00:00Z", 450, { platform: "INSTAGRAM", permalink: "https://www.instagram.com/reel/ABC/", acct: "pfm", uv: "g" }),
+      edgeRow("partner", "2026-10-10T16:00:00Z", 520, { platform: "INSTAGRAM", permalink: "https://instagram.com/p/ABC", acct: "partner", excluded: true }),
+    ]);
+    const at = new Date("2026-11-25T17:00:00Z");
+    expect((await monthPosted("2026-10", at)) + (await monthPosted("2026-11", at))).toBe(1);
   });
 });
