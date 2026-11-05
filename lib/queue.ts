@@ -1729,3 +1729,51 @@ export async function enqueueCoverStill(
     { jobId: coverStillJobId(videoId, cropTag) },
   );
 }
+
+// ─── Tracking-only first scrape (2026-11-05) ────────────────────────────────
+/**
+ * Owner, 2026-11-05: "If users attach new accounts ... and it's not already
+ * scraped, then you need to scrape it". A coach adds a student's account by
+ * username (PUBLIC_HANDLE) and, before this queue, it waited for the next
+ * `public-handle-feed-refresh` tick (every 30 min). This is ONE job per account
+ * that runs the tick's own per-account step now (refreshOnePublicHandleAccount,
+ * lib/sync/public-handle-refresh.ts) on the enrich worker, the role that runs
+ * that tick.
+ *
+ * Spend: the job takes the tick's hourly gate key, so it IS that hour's attempt
+ * and the next tick skips the row. It only scans an account never scanned for
+ * its current deal + handle; anything else is left to the tick.
+ *
+ * Job id: one per account, NO COLON (see `filmstripJobId`). A double click or a
+ * retry while the job waits or runs collapses onto it. `removeOnComplete` /
+ * `removeOnFail` free the id once it ends, so a LATER re-point of the same
+ * account to another deal can queue its own first scrape. One attempt: a failed
+ * job is not retried, the tick picks the account up.
+ */
+export const PUBLIC_HANDLE_FIRST_SCRAPE_QUEUE = "public-handle-first-scrape";
+
+export const publicHandleFirstScrapeQueue = new Queue(PUBLIC_HANDLE_FIRST_SCRAPE_QUEUE, {
+  connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
+  defaultJobOptions: {
+    attempts: 1,
+    removeOnComplete: true,
+    removeOnFail: true,
+  },
+});
+
+export interface PublicHandleFirstScrapeJobData {
+  readonly accountId: string;
+}
+
+export function publicHandleFirstScrapeJobId(accountId: string): string {
+  return `public-handle-first-${accountId}`;
+}
+
+export async function enqueuePublicHandleFirstScrape(accountId: string): Promise<void> {
+  await publicHandleFirstScrapeQueue.add(
+    PUBLIC_HANDLE_FIRST_SCRAPE_QUEUE,
+    { accountId } satisfies PublicHandleFirstScrapeJobData,
+    { jobId: publicHandleFirstScrapeJobId(accountId) },
+  );
+}

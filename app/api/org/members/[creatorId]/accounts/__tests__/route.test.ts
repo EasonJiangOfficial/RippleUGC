@@ -45,6 +45,13 @@ vi.mock("@/lib/accounts/account-move-inspiration", () => ({
   syncInspirationAfterAccountMove: (...a: unknown[]) => mockInspiration(...a),
 }));
 
+// The first scrape after an add (owner 2026-11-05), tested in
+// lib/sync/__tests__/first-sync-on-attach.test.ts; here only that it fires.
+const mockKick = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/sync/first-sync-on-attach", () => ({
+  kickFirstSyncOnAttach: (...a: unknown[]) => mockKick(...a),
+}));
+
 import { POST } from "@/app/api/org/members/[creatorId]/accounts/route";
 import { IMPERSONATION_ROUTE_CLASSES } from "@/lib/community/impersonation-route-classes";
 import { CONNECTED_ACCOUNT_FORBIDDEN_RESPONSE_FIELDS } from "@/lib/connected-account/forbidden-response-fields";
@@ -269,6 +276,26 @@ describe("POST · add by username", () => {
     signIn("org-c", "BRAND");
     await POST(...req(ADD));
     expect(mockPrisma.notification.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST · the first scrape starts now (owner 2026-11-05)", () => {
+  it("a 201 add queues the new row's first read exactly once", async () => {
+    signIn("org-c", "BRAND");
+    const res = await POST(...req({ ...ADD, campaignId: "d-own" }));
+    expect(res.status).toBe(201);
+    const { account } = await res.json();
+    expect(mockKick).toHaveBeenCalledTimes(1);
+    expect(mockKick).toHaveBeenCalledWith(account.id, "coach-add");
+  });
+
+  it("a refused add (409, 400, 404) queues nothing", async () => {
+    signIn("org-c", "BRAND");
+    world.accounts = [fakeAccount({ id: "acc-login", username: "maya.glow", provider: "POST_FOR_ME" })];
+    expect((await POST(...req(ADD))).status).toBe(409);
+    expect((await POST(...req({ ...ADD, handle: "bad handle!" }))).status).toBe(400);
+    expect((await POST(...req({ platform: "INSTAGRAM", handle: "fresh.one", campaignId: "d-other" }))).status).toBe(404);
+    expect(mockKick).not.toHaveBeenCalled();
   });
 });
 

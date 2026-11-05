@@ -38,6 +38,13 @@ vi.mock("@/lib/accounts/account-move-inspiration", () => ({
   syncInspirationAfterAccountMove: (...a: unknown[]) => mockInspiration(...a),
 }));
 
+// The first read after a bind (owner 2026-11-05), tested in
+// lib/sync/__tests__/first-sync-on-attach.test.ts; here only when it fires.
+const mockKick = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/sync/first-sync-on-attach", () => ({
+  kickFirstSyncOnAttach: (...a: unknown[]) => mockKick(...a),
+}));
+
 import { PATCH, DELETE } from "@/app/api/org/members/[creatorId]/accounts/[accountId]/route";
 import { IMPERSONATION_ROUTE_CLASSES } from "@/lib/community/impersonation-route-classes";
 import { fakeAccount, fakeDeal, mockPrisma, resetWorld, world } from "@/lib/org/__tests__/coach-world";
@@ -145,6 +152,27 @@ describe("gate (nothing changes on any refusal)", () => {
   it("a missing orgKind -> 400", async () => {
     signIn("org-c", "BRAND");
     expect((await assign("acc-login", "d-own", { query: "" })).status).toBe(400);
+  });
+});
+
+describe("PATCH · a bind starts the account's first read (owner 2026-11-05)", () => {
+  it("onto a deal: fires once per bind, login and tracking-only alike", async () => {
+    signIn("org-c", "BRAND");
+    expect((await assign("acc-track", "d-own")).status).toBe(200);
+    expect((await assign("acc-login", "d-own")).status).toBe(200);
+    expect(mockKick.mock.calls).toEqual([
+      ["acc-track", "coach-assign"],
+      ["acc-login", "coach-assign"],
+    ]);
+  });
+
+  it("off a deal, a no-op re-assign, a refusal and a remove fire nothing", async () => {
+    signIn("org-c", "BRAND");
+    expect((await assign("acc-on-brand", null)).status).toBe(200);
+    expect((await assign("acc-fb-1", "d-own")).status).toBe(200); // already there
+    expect((await assign("acc-track", "d-sponsored")).status).not.toBe(200);
+    expect((await remove("acc-track")).status).toBe(200);
+    expect(mockKick).not.toHaveBeenCalled();
   });
 });
 
