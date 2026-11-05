@@ -10,8 +10,8 @@ build (Vercel `dpl_7kzEotzFmoU43rSHXRBhNXtBiQe7` log: "Applying migration
 `20261024000000_post_feedback`", then success). `20261025000000_platform_post_video_mirror` was applied by #1865's
 production deploy, and the three credits migrations (`20261029000100_monthly_edit_limits`,
 `20261029000200_plan_credits_expiry`, `20261029000300_lite_legacy_limits`) by #1867's production build on 2026-10-29
-(read-only `_prisma_migrations` read: all finished, 0 failed). `20261029100000_higgs_consolidation` is applied (read-only `_prisma_migrations` read on 2026-11-05: finished 2026-10-29T04:28:01Z, not rolled back; 418 applied rows). The candidate now has 211 directories and 1 pending:
-`20261105120000_connected_account_sync_health` (additive: five ConnectedAccount sync-health columns, no backfill, §1). No production write was performed from this branch.
+(read-only `_prisma_migrations` read: all finished, 0 failed). `20261029100000_higgs_consolidation` is applied (read-only `_prisma_migrations` read on 2026-11-05: finished 2026-10-29T04:28:01Z, not rolled back; 418 applied rows). The candidate now has 212 directories and 1 pending:
+`20261105140000_ugm_enable_todos_weekly_goals` (data only: one-row UPDATE, no schema change, §1). `20261105120000_connected_account_sync_health` is applied (read-only `_prisma_migrations` read on 2026-11-05: finished 2026-11-05T09:04:51Z). No production write was performed from this branch.
 Repeat §6 before applying any migration. This supersedes historical counts below.
 
 **Current snapshot — 2026-09-10 00:29 UTC:** V2 has launched. The
@@ -151,13 +151,14 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **The current local candidate carries 211 migration
+   both move. **The current local candidate carries 212 migration
    directories and 1 pending** against the 2026-10-24 02:28:10 UTC read-only refresh
    plus `20261024000000_post_feedback` (applied by #1860's production build),
    `20261025000000_platform_post_video_mirror` (applied by #1865's production deploy), the
    monthly edit limits, the plan credits expiry and the legacy Lite flag (applied by #1867's
    production build, 2026-10-29), `20261029100000_higgs_consolidation` (applied 2026-10-29T04:28:01Z per the 2026-11-05 read-only `_prisma_migrations` read), and
-   `20261105120000_connected_account_sync_health` (the figures §1 states, and the
+   `20261105120000_connected_account_sync_health` (applied 2026-11-05T09:04:51Z per the 2026-11-05 read-only ledger read), plus the new
+   `20261105140000_ugm_enable_todos_weekly_goals` (the figures §1 states, and the
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
    ⚠️ **These numbers move again before deploy day.** Migration
@@ -166,8 +167,7 @@ on `main`):
    §6's live `_prisma_migrations` query on the day, and update §1's
    prose and the drift-test constants in the same commit as the
    merge. Do not bump the number alone.
-2. **The current pending migrations in §1** (1 as of 2026-11-05): `20261105120000_connected_account_sync_health`, additive only (five
-   `ConnectedAccount` columns: four nullable, `syncFailCount INTEGER NOT NULL DEFAULT 0`; no index, no backfill).
+2. **The current pending migrations in §1** (1 as of 2026-11-05): `20261105140000_ugm_enable_todos_weekly_goals`, data only (one-row UPDATE, no schema change): enable To-dos & Weekly goals for the UGM community. The UPDATE is idempotent and skips a missing or non-COMMUNITY row.
    `20261029100000_higgs_consolidation` is applied (read-only `_prisma_migrations` read on 2026-11-05: finished 2026-10-29T04:28:01Z, not rolled back; 418 applied rows). The three credits migrations (`20261029000100_monthly_edit_limits`,
    `20261029000200_plan_credits_expiry`, `20261029000300_lite_legacy_limits`) are applied (#1867, 2026-10-29).
    `20261025000000_platform_post_video_mirror` and `20261024000000_post_feedback` are applied. `20261023180000_enable_deal_account_sets` is applied
@@ -462,7 +462,7 @@ After (still not cutover):
 
 ### Current production snapshot — 2026-10-24 02:28:10 UTC read-only refresh, plus three migrations added 2026-10-23
 
-`prisma/migrations/` has **211** migration directories in this branch. A fresh
+`prisma/migrations/` has **212** migration directories in this branch. A fresh
 read-only production query verified all 203 prior local names applied, 411 distinct
 successful migrations in the ledger and zero unresolved migrations.
 `20261023180000_enable_deal_account_sets` (removes `DriveWatchFolder_campaignId_key`) was applied
@@ -474,13 +474,17 @@ build (Vercel `dpl_7kzEotzFmoU43rSHXRBhNXtBiQe7` log: "Applying migration
 authored after that build and was applied by #1865's production deploy. `20261029000100_monthly_edit_limits`,
 `20261029000200_plan_credits_expiry` and `20261029000300_lite_legacy_limits` were applied by #1867's production
 build on 2026-10-29 (read-only `_prisma_migrations` read: all three finished, 0 failed).
-`20261029100000_higgs_consolidation` is applied (read-only `_prisma_migrations` read on 2026-11-05: finished 2026-10-29T04:28:01Z, not rolled back; 418 applied rows). `20261105120000_connected_account_sync_health` was authored on 2026-11-05. **1 is pending** in the local candidate:
+`20261029100000_higgs_consolidation` is applied (read-only `_prisma_migrations` read on 2026-11-05: finished 2026-10-29T04:28:01Z, not rolled back; 418 applied rows). `20261105120000_connected_account_sync_health` is applied (read-only `_prisma_migrations` read on 2026-11-05: finished 2026-11-05T09:04:51Z). **1 is pending** in the local candidate:
 
 ```text
-20261105120000_connected_account_sync_health
+20261105140000_ugm_enable_todos_weekly_goals
 ```
 
-`20261105120000_connected_account_sync_health` is ADDITIVE ONLY: `syncOkAt`, `syncErrorAt`, `syncErrorKind`, `syncFailingSince` (nullable) and
+`20261105140000_ugm_enable_todos_weekly_goals` is DATA ONLY: enable
+`User.todosAndWeeklyGoalsEnabled` for UGM community `cmqed5js40000jw04xaeaglus`.
+One idempotent UPDATE, no schema change; a missing or non-COMMUNITY row is skipped.
+
+(Applied, kept for history.) `20261105120000_connected_account_sync_health` is ADDITIVE ONLY: `syncOkAt`, `syncErrorAt`, `syncErrorKind`, `syncFailingSince` (nullable) and
 `syncFailCount INTEGER NOT NULL DEFAULT 0` on `ConnectedAccount`. No index, no data rewrite. The Vercel
 production build applies it; a Railway worker that boots on the new client before it is applied fails its
 full-row `ConnectedAccount` reads, so merge at a quiet minute and watch the worker logs.
