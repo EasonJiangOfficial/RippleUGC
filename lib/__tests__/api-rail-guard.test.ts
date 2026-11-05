@@ -380,6 +380,10 @@ describe("every campaign platform-slot query is rail-aware", () => {
 
     // the admin's own attach, which claims the PARTNER slot
     ["lib/connected-account/admin-connect.ts", "sameRailWhere("],
+    // a community coach's assign (the shared campaignPlatformHolderWhere)
+    ["lib/org/member-account-edit.ts", "rail: sameRailWhere("],
+    // the shared holder predicate itself: the caller's rail filter is spread in
+    ["lib/accounts/campaign-slot-conflict.ts", "...args.rail"],
   ])("%s narrows its slot query by rail", (file, marker) => {
     expect(code(read(file))).toContain(marker);
   });

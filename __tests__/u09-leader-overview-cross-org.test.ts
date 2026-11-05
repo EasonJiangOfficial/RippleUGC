@@ -83,6 +83,8 @@ const helpers = vi.hoisted(() => {
 });
 
 const txMock = vi.hoisted(() => ({
+  // removeCreatorFromOrg's campaign row lock (Campaign before ConnectedAccount).
+  $queryRaw: vi.fn(async () => [] as Row[]),
   brandMembership: { deleteMany: vi.fn(async () => ({ count: 1 })) },
   campaign: {
     findMany: vi.fn(async () => [] as Row[]),

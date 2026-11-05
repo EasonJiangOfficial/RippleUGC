@@ -142,7 +142,7 @@ export function coachArchivedDealWhere(gate: DealGate, creatorId: string): Prism
 }
 
 /** The student is still on this org's roster (as a User where). */
-function rosterUserWhere(gate: DealGate): Prisma.UserWhereInput {
+export function rosterUserWhere(gate: DealGate): Prisma.UserWhereInput {
   return { creatorMemberships: { some: { brandId: gate.orgId } } };
 }
 

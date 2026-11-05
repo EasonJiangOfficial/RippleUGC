@@ -13,8 +13,10 @@
  *  2. `guardAdminImpersonation`: an admin "Log in as" session is 403;
  *  3. a brand gate is 403;
  *  4. 30 adds per coach per hour, else 429;
- *  5. 400 bad body or username (Facebook and Snapchat refused), 404 a
- *     `campaignId` that is not one of THIS student's coach-editable deals,
+ *  5. 400 bad body or username (Facebook and Snapchat refused) or a
+ *     brand-sponsored `campaignId` (tracking only never goes on one), 404 a
+ *     `campaignId` that is not one of THIS student's active UGC deals, 404 a
+ *     student who left the roster mid-request (re-read in the write's tx),
  *     409 { code: "ALREADY_CONNECTED" | "HELD_BY_OTHER_USER" }.
  * `warning` (advisory, after commit): nothing public was found for the name.
  *
@@ -67,6 +69,8 @@ export async function POST(
       return NextResponse.json({ error: result.error }, { status: 400 });
     case "deal-not-found":
       return NextResponse.json({ error: "UGC deal not found" }, { status: 404 });
+    case "not-on-roster":
+      return NextResponse.json({ error: "Creator is not a member of your community" }, { status: 404 });
     case "already-connected":
       return NextResponse.json({ error: result.message, code: "ALREADY_CONNECTED" }, { status: 409 });
     case "held-by-other-user":

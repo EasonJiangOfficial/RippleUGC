@@ -39,6 +39,11 @@ const mockMatch = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => undefined))
 vi.mock("@/lib/matching/trigger", () => ({
   triggerMatchIfCampaignCrossPlatform: (...a: unknown[]) => mockMatch(...a),
 }));
+// The inspiration step the student's own attach runs (tested with that route).
+const mockInspiration = vi.hoisted(() => vi.fn(async (..._a: unknown[]): Promise<string[]> => []));
+vi.mock("@/lib/accounts/account-move-inspiration", () => ({
+  syncInspirationAfterAccountMove: (...a: unknown[]) => mockInspiration(...a),
+}));
 
 import { POST } from "@/app/api/org/members/[creatorId]/accounts/route";
 import { IMPERSONATION_ROUTE_CLASSES } from "@/lib/community/impersonation-route-classes";
@@ -72,6 +77,7 @@ beforeEach(() => {
     fakeDeal({ id: "d-own", name: "Glow" }),
     fakeDeal({ id: "d-sponsored", name: "Acme", brandId: "org-b" }),
     fakeDeal({ id: "d-other", userId: "creator-2", name: "Theirs" }),
+    fakeDeal({ id: "d-program", name: "UGM Program", brandId: "org-c" }),
   ];
 });
 
@@ -202,12 +208,44 @@ describe("POST · add by username", () => {
 
   it.each([
     ["another student's deal", "d-other"],
-    ["a brand-sponsored deal", "d-sponsored"],
+    ["the community's own program row", "d-program"],
     ["an unknown deal", "nope"],
   ])("404s a campaignId that is %s", async (_l, campaignId) => {
     signIn("org-c", "BRAND");
     const res = await POST(...req({ ...ADD, campaignId }));
     expect(res.status).toBe(404);
+    expect(world.accounts).toHaveLength(0);
+  });
+
+  it("onto a deal: the inspiration links pick the account up, as the student's own attach does", async () => {
+    signIn("org-c", "BRAND");
+    expect((await POST(...req({ ...ADD, campaignId: "d-own" }))).status).toBe(201);
+    expect(mockInspiration).toHaveBeenCalledWith({
+      creatorId: "creator-1",
+      target: { id: "d-own", brandId: null, masterCampaignId: null },
+      previousCampaignId: null,
+    });
+  });
+
+  it("a student who left the roster mid-request is not written to: 404, no row", async () => {
+    signIn("org-c", "BRAND");
+    const transaction = mockPrisma.$transaction.getMockImplementation()!;
+    mockPrisma.$transaction.mockImplementationOnce(async (fn) => {
+      world.members.delete("org-c|creator-1");
+      return transaction(fn);
+    });
+    const res = await POST(...req(ADD));
+    expect(res.status).toBe(404);
+    expect(world.accounts).toHaveLength(0);
+  });
+
+  it("a brand-sponsored deal is refused with the tracking-only reason, nothing written", async () => {
+    signIn("org-c", "BRAND");
+    const res = await POST(...req({ ...ADD, campaignId: "d-sponsored" }));
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe(
+      "A username-only account can't be attached to a brand-sponsored UGC deal. Connect the account with login first.",
+    );
     expect(world.accounts).toHaveLength(0);
   });
 

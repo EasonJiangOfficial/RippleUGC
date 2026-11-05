@@ -10,12 +10,15 @@
  * WHAT A COACH MAY DO:
  *  - add an Instagram, TikTok or YouTube account by username
  *    (lib/connected-account/public-handle.ts writes the row);
- *  - assign or unassign ANY live account of the student to and from the
- *    student's coach-editable deals (lib/org/member-deal-edit.ts), and put
- *    picked accounts on a deal made or joined for the student
- *    (lib/org/member-deal-join.ts; a tracking-only account never goes on a
- *    brand-sponsored deal);
+ *  - link or unlink ANY live account of the student to and from ANY of the
+ *    student's active UGC deals ({@link coachLinkableDealWhere}: personal,
+ *    joined and brand-sponsored alike, never a community's own program row),
+ *    and put picked accounts on a deal made or joined for the student
+ *    (lib/org/member-deal-join.ts). A tracking-only account never goes on a
+ *    brand-sponsored deal (refusesTrackingOnlyOnBrandDeal);
  *  - remove a tracking-only account (soft disconnect, history kept).
+ * Owner, 2026-11-04: "I should be able to connect social media accounts to
+ * campaigns ... from my side".
  * A coach can NEVER disconnect a logged-in account: only the student can.
  *
  * Legacy PARTNER (retired boosted) rows are not shown and not touched here.
@@ -37,7 +40,7 @@ import {
   type UpsertPublicHandleResult,
 } from "@/lib/connected-account/public-handle";
 import type { AccountBindError } from "@/lib/org/coach-joinable-types";
-import { isTrackingOnlyAccount, PARTNER_PROVIDER } from "@/lib/connected-account/rails";
+import { isTrackingOnlyAccount, PARTNER_PROVIDER, sameRailWhere } from "@/lib/connected-account/rails";
 import {
   refuseAdminControlledCampaignWrite,
   type CampaignBindRefusal,
@@ -45,11 +48,20 @@ import {
 import { probeBoostedReadability } from "@/lib/connected-account/boosted-readability";
 import { isRetryableTxConflict } from "@/lib/db/tx-conflict";
 import { platformLabel } from "@/lib/community/platform-labels";
-import { campaignPlatformTakenMessage } from "@/lib/accounts/campaign-slot-conflict";
+import {
+  campaignPlatformHolderWhere,
+  campaignPlatformTakenMessage,
+} from "@/lib/accounts/campaign-slot-conflict";
+import { syncInspirationAfterAccountMove } from "@/lib/accounts/account-move-inspiration";
+import { findCreatorPayOverride } from "@/lib/sync/campaign-pay-snapshot";
+import { resolveEffectivePayFields } from "@/lib/pay-overrides";
 import { triggerMatchIfCampaignCrossPlatform } from "@/lib/matching/trigger";
 import {
-  coachArchivedDealWhere,
+  COACH_DEAL_SELECT,
   coachEditableDealWhere,
+  rosterUserWhere,
+  toDealTerms,
+  type CoachDealTerms,
   type DealGate,
 } from "@/lib/org/member-deal-edit";
 import {
@@ -113,29 +125,153 @@ function log(what: string, gate: ActorGate, creatorId: string, extra: string) {
   );
 }
 
-async function isCoachEditableDeal(gate: DealGate, creatorId: string, campaignId: string): Promise<boolean> {
+/**
+ * The deals a coach may link a student's account to, or move one off: every
+ * ACTIVE deal of the student that is not a master. Personal deals, joined
+ * replicas and brand-sponsored deals alike. NEVER a community's own program
+ * row (a deal whose brand org is a COMMUNITY): that row is the community's,
+ * not one of the student's UGC deals. Only a COMMUNITY gate matches anything.
+ *
+ * A superset of coachEditableDealWhere (lib/org/member-deal-edit.ts): linking
+ * an account is not editing the deal's terms, and the brand still sets those.
+ * Every bind still runs the student's own guards (moveStudentAccount).
+ */
+export function coachLinkableDealWhere(gate: DealGate, creatorId: string): Prisma.CampaignWhereInput {
+  // Keyed on userId, never id: callers spread this and then set `id`.
+  if (gate.orgKind !== "COMMUNITY") return { userId: { in: [] } };
+  return {
+    userId: creatorId,
+    isMaster: false,
+    archivedAt: null,
+    NOT: [{ brand: { is: { orgType: "COMMUNITY" } } }],
+  };
+}
+
+/**
+ * The deals an account may be moved OFF (or removed from): the same deals in
+ * any state, archived included, a brand's too. Archiving does not unbind
+ * accounts, so without the archived half an account left on an archived deal
+ * could never be moved again. Still never a community's program row.
+ */
+function coachMovableOffWhere(gate: DealGate, creatorId: string): Prisma.CampaignWhereInput {
+  const { archivedAt: _active, ...anyState } = coachLinkableDealWhere(gate, creatorId);
+  void _active;
+  return anyState;
+}
+
+/** One of the student's active UGC deals, as the coach's deal panel shows it. */
+export type CoachActiveDeal = CoachDealTerms & {
+  /** The coach edits its terms (coachEditableDealWhere): a personal deal or a standalone replica. */
+  editable: boolean;
+  /** A brand's deal: read-only terms, and no tracking-only account goes on it. */
+  brandSponsored: boolean;
+  /** The student's live accounts on it (of `accounts`). */
+  accountCount: number;
+};
+
+/**
+ * Every deal a coach may link accounts to ({@link coachLinkableDealWhere}), by
+ * name, each with the number of `accounts` (the student's live accounts) on it.
+ *
+ * A brand's deal carries the pay THIS creator is paid on: their
+ * CreatorPaymentOverride, if the brand set one, resolved per field over the
+ * replica's rates (findCreatorPayOverride + resolveEffectivePayFields, the
+ * pair the sync snapshot uses). Only the resolved pay values leave here, never
+ * the override row.
+ */
+export async function coachActiveDeals(
+  gate: DealGate,
+  creatorId: string,
+  accounts: readonly { campaignId: string | null }[],
+): Promise<CoachActiveDeal[]> {
+  if (gate.orgKind !== "COMMUNITY") return [];
+  const rows = await prisma.campaign.findMany({
+    where: coachLinkableDealWhere(gate, creatorId),
+    // Named columns: the editable terms, the version, and what scopes a brand
+    // override. Never `*`, never a brand-private column (notes, budget cap).
+    select: { ...COACH_DEAL_SELECT, brandId: true, masterCampaignId: true },
+    orderBy: { name: "asc" },
+  });
+  return Promise.all(
+    rows.map(async ({ brandId, masterCampaignId, ...row }) => {
+      // A community's row is excluded by the where, so any brandId left is a
+      // brand's (refusesTrackingOnlyOnBrandDeal reads it the same way, fail closed).
+      const sponsored = brandId !== null;
+      const override = sponsored
+        ? await findCreatorPayOverride(prisma, creatorId, { id: row.id, name: row.name, brandId, masterCampaignId })
+        : null;
+      const pay = override ? resolveEffectivePayFields(row, override) : null;
+      return {
+        ...toDealTerms(pay ? { ...row, ...pay } : row),
+        editable: !sponsored,
+        brandSponsored: sponsored,
+        accountCount: accounts.filter((a) => a.campaignId === row.id).length,
+      };
+    }),
+  );
+}
+
+type LinkableDeal = { id: string; brandId: string | null; masterCampaignId: string | null };
+
+async function findCoachLinkableDeal(gate: DealGate, creatorId: string, campaignId: string): Promise<LinkableDeal | null> {
+  return prisma.campaign.findFirst({
+    where: { ...coachLinkableDealWhere(gate, creatorId), id: campaignId },
+    select: { id: true, brandId: true, masterCampaignId: true },
+  });
+}
+
+/**
+ * The student's ARCHIVED brand-sponsored deals (replicas of a brand's deal)
+ * that still hold one of their live accounts, by name: such an account may be
+ * moved off ({@link coachMovableOffWhere}) and is on no UGC deal. Listed so
+ * the coach's panel can say so, never for restore (restore is personal deals
+ * only: lib/org/member-deal-edit.ts coachArchivedDeals). An archived brand
+ * deal with no account of theirs is nobody's business here. Never a
+ * community's program row, never a master.
+ */
+export async function coachArchivedBrandDeals(gate: DealGate, creatorId: string): Promise<{ id: string; name: string }[]> {
+  if (gate.orgKind !== "COMMUNITY") return [];
+  return prisma.campaign.findMany({
+    where: {
+      ...coachMovableOffWhere(gate, creatorId),
+      archivedAt: { not: null },
+      brandId: { not: null },
+      connectedAccounts: { some: studentAccountWhere(creatorId) },
+    },
+    select: { id: true, name: true },
+    orderBy: { name: "asc" },
+  });
+}
+
+/** The deal an account may be moved OFF (or removed from) by a coach ({@link coachMovableOffWhere}). */
+async function isCoachOwnedOrigin(gate: DealGate, creatorId: string, campaignId: string): Promise<boolean> {
   const deal = await prisma.campaign.findFirst({
-    where: { ...coachEditableDealWhere(gate, creatorId), id: campaignId },
+    where: { ...coachMovableOffWhere(gate, creatorId), id: campaignId },
     select: { id: true },
   });
   return deal !== null;
 }
 
+/** The student is still on this org's roster, read inside the write's transaction. */
+async function stillOnRoster(db: Prisma.TransactionClient | typeof prisma, gate: DealGate, creatorId: string) {
+  return (await db.user.findFirst({ where: { id: creatorId, ...rosterUserWhere(gate) }, select: { id: true } })) !== null;
+}
+
 /**
- * The deal an account may be moved OFF (or removed from) by a coach: a
- * coach-editable deal, or the same personal deal once archived. Archiving does
- * not unbind accounts, so without the archived half an account left on an
- * archived personal deal could never be moved again.
+ * Inspiration links follow the account (the student's own attach runs the
+ * same helper). Best-effort: a failure is logged, never the coach's error.
  */
-async function isCoachOwnedOrigin(gate: DealGate, creatorId: string, campaignId: string): Promise<boolean> {
-  const deal = await prisma.campaign.findFirst({
-    where: {
-      id: campaignId,
-      OR: [coachEditableDealWhere(gate, creatorId), coachArchivedDealWhere(gate, creatorId)],
-    },
-    select: { id: true },
-  });
-  return deal !== null;
+async function syncInspirationAfterMove(
+  creatorId: string,
+  target: LinkableDeal | null,
+  previousCampaignId: string | null,
+): Promise<void> {
+  try {
+    const warnings = await syncInspirationAfterAccountMove({ creatorId, target, previousCampaignId });
+    for (const w of warnings) console.warn(`[member-account-edit] creator=${creatorId} ${w}`);
+  } catch (err) {
+    console.error(`[member-account-edit] inspiration sync failed creator=${creatorId}:`, err);
+  }
 }
 
 // ─── add by username ────────────────────────────────────────────────────────
@@ -152,9 +288,13 @@ export type AddStudentAccountResult =
   | { kind: "ok"; account: StudentAccount; revived: boolean; warning?: string }
   | { kind: "invalid"; error: string }
   | { kind: "deal-not-found" }
+  | { kind: "not-on-roster" }
   | { kind: "already-connected"; message: string }
   | { kind: "held-by-other-user"; message: string }
   | { kind: "conflict"; message: string };
+
+/** A coach bind that lost two deadlock / serialization aborts in a row. */
+export const ACCOUNT_BUSY = "Someone changed this account at the same moment. Try again.";
 
 const isUniqueViolation = (err: unknown) =>
   typeof err === "object" && err !== null && (err as { code?: string }).code === "P2002";
@@ -192,24 +332,33 @@ export async function addStudentAccountByHandle(args: {
   const platform = parsed.data.platform as Platform;
   const campaignId = parsed.data.campaignId ?? null;
 
-  if (campaignId && !(await isCoachEditableDeal(gate, creatorId, campaignId))) {
-    return { kind: "deal-not-found" };
-  }
+  // Any deal it may be linked to. A brand-sponsored one is then refused by
+  // upsertPublicHandleAccount's own refusesTrackingOnlyOnBrandDeal, as "invalid".
+  const deal = campaignId ? await findCoachLinkableDeal(gate, creatorId, campaignId) : null;
+  if (campaignId && !deal) return { kind: "deal-not-found" };
 
-  let written: UpsertPublicHandleResult | null = null;
+  let written: UpsertPublicHandleResult | "not-on-roster" | null = null;
   for (let attempt = 0; written === null; attempt++) {
     try {
-      written = await prisma.$transaction((tx) =>
-        upsertPublicHandleAccount(tx, { userId: creatorId, platform, handle, campaignId }),
+      // The roster is re-read inside the write's transaction (every attempt):
+      // a student who left mid-request is not written to.
+      // ponytail: a read, not a lock; the handle's advisory lock is this tx's
+      // one advisory lock. Take a membership row lock if a leave racing an add
+      // ever matters.
+      written = await prisma.$transaction(async (tx) =>
+        (await stillOnRoster(tx, gate, creatorId))
+          ? upsertPublicHandleAccount(tx, { userId: creatorId, platform, handle, campaignId })
+          : ("not-on-roster" as const),
       );
     } catch (err) {
       if (!isRetryableTxConflict(err) && !isUniqueViolation(err)) throw err;
       if (attempt >= 2) {
-        return { kind: "conflict", message: "Someone changed this account at the same moment. Try again." };
+        return { kind: "conflict", message: ACCOUNT_BUSY };
       }
     }
   }
 
+  if (written === "not-on-roster") return { kind: "not-on-roster" };
   switch (written.kind) {
     case "invalid":
       return written;
@@ -222,6 +371,7 @@ export async function addStudentAccountByHandle(args: {
   }
 
   if (campaignId) await triggerMatchIfCampaignCrossPlatform(creatorId, campaignId);
+  if (deal) await syncInspirationAfterMove(creatorId, deal, null);
   log("add", gate, creatorId, `account=${written.account.id} platform=${platform} revived=${written.revived}`);
 
   const probe = await probeBoostedReadability(platform, handle);
@@ -250,8 +400,9 @@ export type AssignStudentAccountResult =
   | { kind: "conflict"; message: string };
 
 /**
- * Put one live account of the student on one of their coach-editable deals,
- * or take it off (`campaignId: null`). Rules: {@link moveStudentAccount}.
+ * Put one live account of the student on any of their active deals
+ * ({@link coachLinkableDealWhere}), or take it off (`campaignId: null`).
+ * Rules: {@link moveStudentAccount}.
  */
 export async function assignStudentAccount(args: {
   gate: ActorGate;
@@ -276,7 +427,7 @@ export async function assignStudentAccount(args: {
     creatorId,
     accountId,
     campaignId: parsed.data.campaignId,
-    targetWhere: coachEditableDealWhere(gate, creatorId),
+    targetWhere: coachLinkableDealWhere(gate, creatorId),
   });
 }
 
@@ -286,7 +437,7 @@ const findStudentAccount = (creatorId: string, accountId: string) =>
     select: STUDENT_ACCOUNT_SELECT,
   });
 
-/** The account sits on a deal a coach can't change (a brand deal, another org's program). */
+/** The account sits on a deal a coach can't change (a community's program row). */
 async function onLockedDeal(gate: DealGate, creatorId: string, account: AccountRow): Promise<boolean> {
   return account.campaignId !== null && !(await isCoachOwnedOrigin(gate, creatorId, account.campaignId));
 }
@@ -294,17 +445,22 @@ async function onLockedDeal(gate: DealGate, creatorId: string, account: AccountR
 /**
  * Move one live account of the student onto `campaignId` (a deal matching
  * `targetWhere`), or off its deal (`null`). The account's CURRENT deal must be
- * coach-editable too, or the same personal deal archived: a coach never moves
- * an account off a brand deal. A tracking-only account never goes on a
- * brand-sponsored deal (refusesTrackingOnlyOnBrandDeal). Both ends ask the
- * shared bind guard. A Facebook Page keeps the one-Page-per-deal rule the
- * student's own attach has, checked under the same Facebook row locks the
- * student's Page switch takes. The write is compare-and-set on the account's
- * current deal.
+ * one a coach may move it off ({@link coachMovableOffWhere}): a coach never
+ * moves an account off a community's program row. A tracking-only account
+ * never goes on a brand-sponsored deal (refusesTrackingOnlyOnBrandDeal). Both
+ * ends ask the shared bind guard. A Facebook Page keeps the one-Page-per-deal
+ * rule the student's own attach has (the shared campaignPlatformHolderWhere,
+ * same rail), checked under the same Facebook row locks the student's Page
+ * switch takes.
  *
- * ponytail: the target deal is checked before the write, not locked, so an
- * archive racing the assign can leave the account on a just-archived personal
- * deal; it can be moved off again (see isCoachOwnedOrigin).
+ * ONE transaction: the target deal row FOR SHARE and its re-read against
+ * `targetWhere`, then the account row (the lock order is written out at `bind`
+ * below), so an archive racing the assign either lands first (the
+ * re-read refuses) or waits for the bind to commit; the account is never left
+ * on a deal archived under it. A deadlock or serialization abort is replayed
+ * once, then answered as a retryable 409. The write is compare-and-set on the
+ * account's current deal AND the student still being on this org's roster.
+ * Then the inspiration links follow the account, as on the student's attach.
  */
 async function moveStudentAccount(args: {
   gate: ActorGate;
@@ -320,60 +476,121 @@ async function moveStudentAccount(args: {
   if (account.campaignId === campaignId) return { kind: "ok", account: toStudentAccount(account) };
 
   if (await onLockedDeal(gate, creatorId, account)) return { kind: "locked", message: ACCOUNT_ON_LOCKED_DEAL };
+  let target: LinkableDeal | null = null;
   if (campaignId) {
-    const target = await prisma.campaign.findFirst({
+    const found = await prisma.campaign.findFirst({
       where: { ...args.targetWhere, id: campaignId },
-      select: { id: true, brandId: true, brand: { select: { orgType: true } } },
+      select: { id: true, brandId: true, masterCampaignId: true, brand: { select: { orgType: true } } },
     });
-    if (!target) return { kind: "deal-not-found" };
-    if (refusesTrackingOnlyOnBrandDeal(account, target)) {
+    if (!found) return { kind: "deal-not-found" };
+    if (refusesTrackingOnlyOnBrandDeal(account, found)) {
       return { kind: "locked", message: TRACKING_ONLY_BRAND_DEAL_MESSAGE };
     }
+    target = { id: found.id, brandId: found.brandId, masterCampaignId: found.masterCampaignId };
   }
 
   const refusal = await refuseAdminControlledCampaignWrite([account.campaignId, campaignId], account.id);
   if (refusal) return { kind: "bind-refused", refusal };
 
-  const write = async (db: Prisma.TransactionClient | typeof prisma) =>
-    (
-      await db.connectedAccount.updateMany({
-        where: { ...studentAccountWhere(creatorId), id: account.id, campaignId: account.campaignId },
-        data: { campaignId },
-      })
-    ).count;
-
-  let count: number;
-  if (campaignId && account.platform === "FACEBOOK") {
-    // The holder check and the bind under the student's Page switch row locks
-    // (app/api/campaigns/[id]/accounts switchAccountSlot): two Page assigns to
-    // one deal at once serialize, and the second sees the first holder.
-    const outcome = await prisma.$transaction(async (tx): Promise<string | number> => {
-      await tx.$queryRaw`
-        SELECT id FROM "ConnectedAccount"
-        WHERE platform = 'FACEBOOK' AND ("userId" = ${creatorId} OR "campaignId" = ${campaignId})
-        ORDER BY id
-        FOR UPDATE`;
-      const holder = await tx.connectedAccount.findFirst({
-        where: { campaignId, platform: "FACEBOOK", disconnectedAt: null, id: { not: account.id } },
-        select: { username: true },
-      });
-      if (holder) return campaignPlatformTakenMessage("FACEBOOK", holder.username);
-      return write(tx);
+  const GONE = "gone" as const;
+  /**
+   * LOCK ORDER: the deal (Campaign) row BEFORE any account (ConnectedAccount)
+   * row. The one convention of this codebase: the Drive import
+   * (lib/swello/drive-settings.ts lockDriveFolderInTx + lockDriveImportSettingsInTx:
+   * Campaign FOR UPDATE, then its postToAccountIds sorted), the analytics link
+   * (lib/connected-account/analytics-account-link.ts), boosted-feed refresh,
+   * the Swello status / remote-edit / journal / account-mapping paths, and
+   * removeCreatorFromOrg (lib/remove-creator.ts locks the creator's campaigns
+   * first). So a coach bind and any of them queue instead of deadlocking:
+   *   1. the target deal: FOR SHARE, then the re-read against `targetWhere`;
+   *   2. the account: FOR UPDATE. A Facebook Page takes every Page row the
+   *      student's Page switch locks (switchAccountSlot, ORDER BY id), which
+   *      includes this row;
+   *   3. the compare-and-set write.
+   * Taking an account OFF its deal locks only the account. An archive
+   * (lib/campaign-archive.ts) locks only the deal row (then Drive folders); the
+   * deal-cap advisory lock (create, restore) and the public-handle advisory
+   * lock (add by username) are never taken here.
+   */
+  const bind = () =>
+    prisma.$transaction(async (tx): Promise<typeof GONE | string | number> => {
+      const facebook = campaignId !== null && account.platform === "FACEBOOK";
+      if (campaignId) {
+        await tx.$queryRaw`SELECT id FROM "Campaign" WHERE id = ${campaignId} FOR SHARE`;
+        const still = await tx.campaign.findFirst({ where: { ...args.targetWhere, id: campaignId }, select: { id: true } });
+        if (!still) return GONE;
+      }
+      if (facebook) {
+        // Two Page assigns to one deal at once serialize, and the second sees
+        // the first holder.
+        await tx.$queryRaw`
+          SELECT id FROM "ConnectedAccount"
+          WHERE platform = 'FACEBOOK' AND ("userId" = ${creatorId} OR "campaignId" = ${campaignId})
+          ORDER BY id
+          FOR UPDATE`;
+      } else {
+        await tx.$queryRaw`SELECT id FROM "ConnectedAccount" WHERE id = ${account.id} FOR UPDATE`;
+      }
+      if (facebook) {
+        // The account's rail, read as a filter: this module never selects a token.
+        const apiRail = (await tx.connectedAccount.count({ where: { id: account.id, ...sameRailWhere(true) } })) > 0;
+        const holder = await tx.connectedAccount.findFirst({
+          where: campaignPlatformHolderWhere({
+            campaignId: campaignId!,
+            platform: "FACEBOOK",
+            accountId: account.id,
+            rail: sameRailWhere(apiRail),
+          }),
+          select: { username: true },
+        });
+        if (holder) return campaignPlatformTakenMessage("FACEBOOK", holder.username);
+      }
+      return (
+        await tx.connectedAccount.updateMany({
+          where: {
+            ...studentAccountWhere(creatorId),
+            id: account.id,
+            campaignId: account.campaignId,
+            user: rosterUserWhere(gate),
+          },
+          data: { campaignId },
+        })
+      ).count;
     });
-    if (typeof outcome === "string") return { kind: "conflict", message: outcome };
-    count = outcome;
-  } else {
-    count = await write(prisma);
+
+  // A deadlock or serialization abort is replayed once; a second one is a
+  // retryable 409, never a 500. isRetryableTxConflict covers both shapes
+  // Prisma gives it: P2034 when the engine sees the conflict, and P2010 with
+  // meta.code "40P01" / "40001" when it lands on one of the raw locks above
+  // (measured on real Postgres: integration/coach-bind-lock-order).
+  let outcome: typeof GONE | string | number;
+  try {
+    outcome = await bind();
+  } catch (err) {
+    if (!isRetryableTxConflict(err)) throw err;
+    try {
+      outcome = await bind();
+    } catch (again) {
+      if (!isRetryableTxConflict(again)) throw again;
+      return { kind: "conflict", message: ACCOUNT_BUSY };
+    }
   }
-  if (count === 0) {
-    // Lost the compare-and-set. A concurrent bind of this account to the SAME
-    // deal (a double submit) already did what was asked: say so, not "changed".
+  if (outcome === GONE) return { kind: "deal-not-found" };
+  if (typeof outcome === "string") return { kind: "conflict", message: outcome };
+  if (outcome === 0) {
+    // Lost the compare-and-set. A student who left the roster, or an account
+    // disconnected or gone meanwhile, is not there to change: 404. A
+    // concurrent bind to the SAME deal (a double submit) already did what was
+    // asked: say so. Any other concurrent change: 409.
+    if (!(await stillOnRoster(prisma, gate, creatorId))) return { kind: "account-not-found" };
     const now = await findStudentAccount(creatorId, accountId);
-    if (now && now.campaignId === campaignId) return { kind: "ok", account: toStudentAccount(now) };
+    if (!now) return { kind: "account-not-found" };
+    if (now.campaignId === campaignId) return { kind: "ok", account: toStudentAccount(now) };
     return { kind: "conflict", message: ACCOUNT_CHANGED };
   }
 
   if (campaignId) await triggerMatchIfCampaignCrossPlatform(creatorId, campaignId);
+  await syncInspirationAfterMove(creatorId, target, account.campaignId);
   log("assign", gate, creatorId, `account=${account.id} from=${account.campaignId ?? "none"} to=${campaignId ?? "none"}`);
   return { kind: "ok", account: toStudentAccount({ ...account, campaignId }) };
 }
@@ -501,11 +718,17 @@ export async function removeStudentAccount(args: {
     return { kind: "locked", message: ACCOUNT_ON_LOCKED_DEAL };
   }
 
-  const result = await prisma.$transaction((tx) =>
-    disconnectPublicHandleAccount(tx, { userId: creatorId, accountId }),
+  // The roster is re-read inside the write's transaction: a student who left
+  // mid-request is not written to (ponytail: a read, not a lock; see the add).
+  const result = await prisma.$transaction(async (tx) =>
+    (await stillOnRoster(tx, gate, creatorId))
+      ? disconnectPublicHandleAccount(tx, { userId: creatorId, accountId })
+      : ({ kind: "not-found" } as const),
   );
   if (result.kind === "not-found") return { kind: "account-not-found" };
   if (result.kind === "invalid") return { kind: "refused", message: result.error };
+  // Taking it off its deal un-scopes it there, as a move off does.
+  if (account.campaignId) await syncInspirationAfterMove(creatorId, null, account.campaignId);
   log("remove", gate, creatorId, `account=${accountId}`);
   return { kind: "ok" };
 }

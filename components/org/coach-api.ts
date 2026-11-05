@@ -11,6 +11,20 @@ import type { DealEditableValues } from "@/lib/campaigns/deal-fields";
 /** One of the student's coach-editable UGC deals, as GET and the writes return it. */
 export type CoachDeal = { id: string; updatedAt: string } & DealEditableValues;
 
+/**
+ * One of the student's active UGC deals (the payload's `activeDeals`): every
+ * deal a coach may link accounts to, with its terms. A brand-sponsored deal's
+ * terms are read-only.
+ */
+export type ActiveDeal = CoachDeal & {
+  /** The coach edits its terms and may archive it. */
+  editable: boolean;
+  /** A brand's deal: read-only terms, and no tracking-only account goes on it. */
+  brandSponsored: boolean;
+  /** The student's live accounts on it. */
+  accountCount: number;
+};
+
 export interface ArchivedDeal {
   id: string;
   name: string;
@@ -55,6 +69,10 @@ export interface StudentAccount {
   username: string;
   kind: "LOGIN" | "TRACKING";
   campaignId: string | null;
+  /** The payload's server-resolved profile link (a write's `account` has none). */
+  profileUrl?: string | null;
+  /** The login lapsed: the student must reconnect it. */
+  needsReauth?: boolean;
 }
 
 const enc = encodeURIComponent;

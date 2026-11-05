@@ -417,6 +417,42 @@ describe("connected creator — frozen PlatformPost views must not reach the lib
     expect(tiktokScrape).not.toHaveBeenCalled();
     expect(upsertedViews()).toEqual({ "v-old": FROZEN_PFM_VIEWS });
   });
+
+  // 2026-11-04: the shared PFM-id SHAPE predicate (lib/platform-display.ts),
+  // not a bare spc_ prefix. A real handle that starts with spc_ is scraped for
+  // live metrics like any other; a PFM sa_ id is not.
+  it("a real handle that merely STARTS with spc_ is scraped for live metrics", async () => {
+    findUniqueMock.mockResolvedValueOnce(creatorRow("TIKTOK", "spc_studio"));
+    findManyVideos.mockResolvedValueOnce([{ platformVideoId: "v-old" }]);
+    pfmAttempt.mockResolvedValueOnce({
+      usedPfm: true,
+      videos: [video("v-old", 90, FROZEN_PFM_VIEWS)],
+      connectedAccountId: "acct1",
+      frozenVideoIds: new Set(["v-old"]),
+    });
+    tiktokScrape.mockResolvedValueOnce([video("v-old", 90, LIVE_SCRAPED_VIEWS)]);
+
+    await refreshPublicCreator("c1");
+
+    expect(tiktokScrape).toHaveBeenCalled();
+    expect(upsertedViews()).toEqual({ "v-old": LIVE_SCRAPED_VIEWS });
+  });
+
+  it("a PFM sa_ id keeps the free PFM data, like an spc_ id", async () => {
+    findUniqueMock.mockResolvedValueOnce(creatorRow("TIKTOK", "sa_1AbCdEfGhIjKl"));
+    findManyVideos.mockResolvedValueOnce([{ platformVideoId: "v-old" }]);
+    pfmAttempt.mockResolvedValueOnce({
+      usedPfm: true,
+      videos: [video("v-old", 90, FROZEN_PFM_VIEWS)],
+      connectedAccountId: "acct1",
+      frozenVideoIds: new Set(["v-old"]),
+    });
+
+    await refreshPublicCreator("c1");
+
+    expect(tiktokScrape).not.toHaveBeenCalled();
+    expect(upsertedViews()).toEqual({ "v-old": FROZEN_PFM_VIEWS });
+  });
 });
 
 describe("REGRESSION GUARDS — do not unify these two windows", () => {
