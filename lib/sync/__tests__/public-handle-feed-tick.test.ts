@@ -20,6 +20,8 @@ vi.mock("@/lib/site-settings", () => ({ getSiteSettings: mocks.settings }));
 vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: mocks.gate }));
 vi.mock("@/lib/sync/follower-sync", () => ({ syncFollowerCount: mocks.followers }));
 vi.mock("@/lib/providers", () => ({ syncPostsForAccount: vi.fn() }));
+// Matching after an import is pinned in public-handle-one-account.test.ts.
+vi.mock("@/lib/queue", () => ({ matchQueue: { add: vi.fn() }, matchJobId: (u: string) => `match-user-${u}` }));
 vi.mock("@/lib/sync/boosted-feed-refresh", async (importActual) => ({
   ...(await importActual<typeof import("@/lib/sync/boosted-feed-refresh")>()),
   refreshBoostedFeedAccount: mocks.refresh,

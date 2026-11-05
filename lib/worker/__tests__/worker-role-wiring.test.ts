@@ -423,6 +423,7 @@ describe("worker/index.ts — role-gated require() sites match ROLE_QUEUES", () 
     "./scrape": "scrape",
     "./video-mirror": "scrape",
     "./inspiration-ask": "enrich",
+    "./public-handle-first-scrape": "enrich",
     "./media-url-backfill": "housekeeping",
     "./email-outbox": "housekeeping",
     // Lesson-video transcode (2026-08-02). Housekeeping, NOT scrape — see the
@@ -451,6 +452,7 @@ describe("worker/index.ts — role-gated require() sites match ROLE_QUEUES", () 
     "./scrape": ["scrape-creator", "transcribe-video"],
     "./video-mirror": ["inspiration-video-mirror"],
     "./inspiration-ask": ["inspiration-ask"],
+    "./public-handle-first-scrape": ["public-handle-first-scrape"],
     "./media-url-backfill": ["media-url-backfill"],
     "./email-outbox": ["email-outbox"],
     "./lesson-transcode": ["lesson-transcode"],
@@ -466,8 +468,9 @@ describe("worker/index.ts — role-gated require() sites match ROLE_QUEUES", () 
     found.push({ role: m[1], modPath: m[2] });
   }
 
-  it("finds exactly 15 role-gated require() sites — pinned; update ONLY when a role-gated module is added to/removed from index.ts", () => {
-    expect(found.length).toBe(15);
+  // 15 -> 16 (2026-11-05): "./public-handle-first-scrape" on enrich.
+  it("finds exactly 16 role-gated require() sites — pinned; update ONLY when a role-gated module is added to/removed from index.ts", () => {
+    expect(found.length).toBe(16);
     expect(found.map((f) => f.modPath).sort()).toEqual(
       Object.keys(REQUIRE_ROLE).sort(),
     );

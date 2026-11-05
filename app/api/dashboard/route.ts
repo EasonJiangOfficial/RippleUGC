@@ -63,13 +63,9 @@ import {
 } from "@/lib/dashboard-earnings";
 import { sanitizeCpmTiers, type CpmTier } from "@/lib/pay-cpm";
 import { type ViewBonus } from "@/lib/pay-aggregate";
-import { syncPostsForAccount } from "@/lib/providers";
 import { createManualRefreshContext } from "@/lib/sync/manual-account-refresh";
-import { ensureFreshAccountToken } from "@/lib/token-refresh";
-import { syncFollowerCount } from "@/lib/sync/follower-sync";
 import { getSiteSettings } from "@/lib/site-settings";
-import { matchQueue } from "@/lib/queue";
-import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
+import { refreshCreatorAccounts } from "@/lib/refresh/creator-accounts";
 import { getPublicUrl } from "@/lib/storage";
 import { getPublicUrlSafe } from "@/lib/media/safe-url";
 import { addHours, subDays, subHours } from "date-fns";
@@ -826,6 +822,13 @@ export async function GET(_req: NextRequest) {
 }
 
 /**
+ * The POST refresh runs in-request across every account, tracking-only
+ * (username) accounts' public-feed reads included: the same room the coach's
+ * refresh of one student and /api/community/refresh get.
+ */
+export const maxDuration = 300;
+
+/**
  * POST /api/dashboard — Refresh view counts for all connected accounts.
  */
 export async function POST(_req: NextRequest) {
@@ -915,62 +918,19 @@ export async function POST(_req: NextRequest) {
     );
   }
 
-  // Full rows — syncPostsForAccount needs provider + providerAccountId in
-  // addition to the legacy direct-API fields.
-  const accounts = await prisma.connectedAccount.findMany({
-    where: { userId: userId!, disconnectedAt: null },
-  });
-
-  let totalSynced = 0;
+  // The creator's refresh loop: every live account, then the scheduled-post
+  // links and the match job. Shared with a coach's refresh of one student
+  // (lib/refresh/creator-accounts.ts) so the two can never drift. Tracking-only
+  // (username) accounts are read too, through the public-feed tick's own
+  // per-account step (hourly gate, budgets), as on the coach's button
+  // (owner 2026-11-05: "As if I were logged in as Eason and refreshed my own").
   const manualContext = createManualRefreshContext();
-
-  for (const account of accounts) {
-    try {
-      // ALL platforms sync — the previous INSTAGRAM/TIKTOK filter meant the
-      // user-facing refresh never pulled YouTube or Facebook history, so
-      // those accounts' stats stayed frozen at whatever the one-shot
-      // on-connect sync landed (often zero). syncPostsForAccount routes by
-      // account.provider, so direct and POST_FOR_ME rows both work.
-      // Direct tokens are refreshed first (YouTube's expire after 1 hour).
-      const freshAccount = await ensureFreshAccountToken(account);
-      const result = await syncPostsForAccount(freshAccount, {
-        viewFreezeDays: settings.viewFreezeDays,
-        manualContext,
-      });
-      totalSynced += result.synced;
-      // Audience metric: followersCount rides the same refresh trigger
-      // (user-triggered → interactive budget tier). Never throws; a failed
-      // fetch keeps the last-known-good value.
-      await syncFollowerCount(freshAccount, { tier: "interactive" });
-    } catch (err) {
-      console.error(`[Dashboard Refresh] Error syncing account ${account.id}:`, err);
-    }
-  }
-
-  // Link posts from scheduled posts (these are known same-video pairs)
-  try {
-    await linkFromScheduledPosts(userId!);
-  } catch (err) {
-    console.error("[Dashboard Refresh] Scheduled post linking failed:", err);
-  }
-
-  // Trigger hash + caption matching for any new PlatformPost rows. The
-  // worker's match-after-oauth job runs generateHashes + matchByHash;
-  // hashes are cached on PlatformPostHash so it only processes posts
-  // that don't yet have a hash (i.e. ones synced this refresh). Without
-  // this, IG + TikTok copies of the same video remain unlinked and
-  // metrics double-count.
-  if (totalSynced > 0) {
-    try {
-      await matchQueue.add(
-        "match-after-refresh",
-        { userId: userId! },
-        { jobId: `match-user-${userId}` },
-      );
-    } catch (err) {
-      console.error("[Dashboard Refresh] match enqueue failed:", err);
-    }
-  }
+  const { synced: totalSynced } = await refreshCreatorAccounts(userId!, {
+    manualContext,
+    viewFreezeDays: settings.viewFreezeDays,
+    tier: "interactive",
+    includeTrackingOnly: true,
+  });
 
   return NextResponse.json({
     updated: totalSynced,
