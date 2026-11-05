@@ -7,18 +7,17 @@
  * end-to-end), plus the security-critical invariants:
  *   - total views, de-duped video count (cross-platform UnifiedVideo → 1 video),
  *     avg views, engagement rate, distinct platforms, per-video drill-down.
- *   - the campaign SCOPE is applied to BOTH reads (engagement scan + dedup scan)
- *     — every PlatformPost query is filtered by `connectedAccount.campaignId`.
+ *   - the campaign SCOPE is applied to the ONE PlatformPost read (stats and
+ *     tiles share it), filtered by `connectedAccount.campaignId`.
  *   - getCampaignCreatorIds returns DISTINCT live-account userIds for a campaign.
  *   - ranking by views with the viewer flagged; ties broken deterministically.
  *   - zero-content creators still appear; a tie / no-posts / detached account
  *     are all handled.
  *   - NO money field on any row (viewer OR peers).
  *
- * Like the community member-view test, the two `platformPost.findMany` reads
- * (engagement scan selects `likeCount`; the shared view-stats de-dup scan does
- * not) are dispatched by `select` shape so the tests don't depend on Promise
- * ordering.
+ * `setPosts` takes a second (`dedup`) row set that only a separate stats read
+ * (selecting no `caption`) would receive. The aggregation makes no such read
+ * any more; the one-read test feeds it divergent rows to prove that.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -138,6 +137,18 @@ describe("getCampaignCreatorIds", () => {
 });
 
 describe("aggregateCampaignCreatorLeaderboard — metric correctness", () => {
+  it("header stats and tiles come from ONE read, so a sync between reads cannot split them", async () => {
+    mockPrisma.user.findMany.mockResolvedValue([{ id: A, name: "Alice", image: null }]);
+    mockPrisma.connectedAccount.findMany.mockResolvedValue([]);
+    const a1 = post("a1", A, 100);
+    // A second read (the old separate stats query) would see a later sync.
+    setPosts([a1], [{ ...toDedup(a1), viewCount: 999 }]);
+    const [r] = await aggregateCampaignCreatorLeaderboard(CAMPAIGN, [A], VIEWER);
+    expect(r.totalViews).toBe(100);
+    expect(r.videos.reduce((sum, v) => sum + v.views, 0)).toBe(r.totalViews);
+    expect(r.videoCount).toBe(r.videos.length);
+  });
+
   it.each([false, true])("twin rows: drill-down tiles count the video once and sum to totalViews (reverse=%s)", async (reverse) => {
     mockPrisma.user.findMany.mockResolvedValue([{ id: A, name: "Alice", image: null }]);
     mockPrisma.connectedAccount.findMany.mockResolvedValue([]);
@@ -347,31 +358,24 @@ describe("aggregateCampaignCreatorLeaderboard — metric correctness", () => {
 // SECURITY / SCOPE
 // ───────────────────────────────────────────────────────────────────────────
 describe("aggregateCampaignCreatorLeaderboard — scope + money", () => {
-  it("scopes BOTH platformPost reads to this campaign's accounts", async () => {
+  it("scopes the ONE platformPost read to this campaign's accounts", async () => {
     mockPrisma.user.findMany.mockResolvedValue([{ id: A, name: "Alice", image: null }]);
     const a1 = post("a1", A, 100);
     setPosts([a1], [toDedup(a1)]);
 
     await aggregateCampaignCreatorLeaderboard(CAMPAIGN, [A], VIEWER);
 
-    // Engagement scan: connectedAccount filtered by campaignId + live + this creator set.
+    // Stats and tiles come from one scan: connectedAccount filtered by
+    // campaignId + live + this creator set.
+    expect(mockPrisma.platformPost.findMany).toHaveBeenCalledTimes(1);
     const eng = lastEngagementWhere as {
       connectedAccount: { campaignId: string; disconnectedAt: null; userId: { in: string[] } };
     };
     expect(eng.connectedAccount.campaignId).toBe(CAMPAIGN);
     expect(eng.connectedAccount.disconnectedAt).toBe(null);
     expect(eng.connectedAccount.userId.in).toEqual([A]);
-
-    // Dedup (view-stats) scan: also scoped to this exact campaign — never brand-wide.
-    const dedup = lastDedupWhere as {
-      connectedAccount: { campaignId: string; disconnectedAt: null };
-    };
-    expect(dedup.connectedAccount.campaignId).toBe(CAMPAIGN);
-    expect(dedup.connectedAccount.disconnectedAt).toBe(null);
     // Brand scope must NOT be applied (that would leak the brand's other campaigns).
-    expect(
-      (dedup.connectedAccount as { campaign?: unknown }).campaign,
-    ).toBeUndefined();
+    expect((eng.connectedAccount as { campaign?: unknown }).campaign).toBeUndefined();
   });
 
   it("emits NO money field on any row (viewer or peers)", async () => {

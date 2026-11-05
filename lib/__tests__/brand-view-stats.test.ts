@@ -98,9 +98,7 @@ describe("aggregateMemberViewStats", () => {
 
   it("returns zeros and does NOT query for an empty creator list", async () => {
     const out = await aggregateMemberViewStats([]);
-    expect(out.totalViews).toBe(0);
-    expect(out.totalVideos).toBe(0);
-    expect(out.byCreator.size).toBe(0);
+    expect(out).toEqual({ byCreator: new Map() });
     expect(mocks.prisma.platformPost.findMany).not.toHaveBeenCalled();
   });
 
@@ -114,8 +112,8 @@ describe("aggregateMemberViewStats", () => {
     const out = await aggregateMemberViewStats(["A", "B"]);
     expect(out.byCreator.get("A")).toEqual({ videosPosted: 2, totalViews: 800, allCopiesViews: 800 });
     expect(out.byCreator.get("B")).toEqual({ videosPosted: 2, totalViews: 50, allCopiesViews: 50 });
-    expect(out.totalViews).toBe(850);
-    expect(out.totalVideos).toBe(4);
+    // Every caller reads only byCreator, so the org-wide grouping pass is skipped.
+    expect(out).toEqual({ byCreator: out.byCreator });
   });
 
   it("counts a cross-platform UnifiedVideo once at its best views", async () => {
@@ -126,8 +124,6 @@ describe("aggregateMemberViewStats", () => {
     ]);
     const out = await aggregateMemberViewStats(["A"]);
     expect(out.byCreator.get("A")).toEqual({ videosPosted: 2, totalViews: 1050, allCopiesViews: 1450 });
-    expect(out.totalVideos).toBe(2);
-    expect(out.totalViews).toBe(1050);
   });
 
   it("scopes the query to members' active connected accounts (no campaign filter)", async () => {
@@ -179,8 +175,6 @@ describe("aggregateMemberViewStats", () => {
       "camp-7",
     );
     expect(out.byCreator.get("A")).toEqual({ videosPosted: 2, totalViews: 1050, allCopiesViews: 1450 });
-    expect(out.totalVideos).toBe(2);
-    expect(out.totalViews).toBe(1050);
   });
 });
 

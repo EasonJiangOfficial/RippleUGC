@@ -92,12 +92,14 @@ describe("railway.toml keeps the workers off the Next build", () => {
     ).not.toMatch(/next\s+start/);
   });
 
-  it("still runs migrations in the release phase", () => {
-    // Release runs before any worker boots; losing it reintroduces the
-    // split-brain this file's header describes.
-    expect(valueIn("deploy", "releaseCommand") ?? "").toMatch(
-      /prisma\s+migrate\s+deploy/,
-    );
+  it("never runs migrations from a Railway pre-deploy step", () => {
+    // Railway never applied migrations: `releaseCommand` is not a Railway field
+    // (the live service config shows no pre-deploy step, 2026-11-05). The
+    // Vercel production build is the only migrator, so an expand migration
+    // must land before code that reads its columns. A `preDeployCommand` here
+    // is refused on purpose: a failing one would silently stall all three
+    // workers (railway.toml header).
+    expect(valueIn("deploy", "preDeployCommand")).toBeNull();
   });
 });
 

@@ -75,6 +75,18 @@ describe("rollupCreatorShares · dedup vs raw math", () => {
       viewsByPlatform: { INSTAGRAM: 180, TIKTOK: 350, FACEBOOK: 50, YOUTUBE: 0 } });
   });
 
+  it.each([false, true])("a same-permalink rail pair with different platformPostIds counts once in the breakdown, like the total (reverse=%s)", (reverse) => {
+    const rail = { ...row({ creatorId: "alice", platform: "TIKTOK", views: 1000, likes: 4 }),
+      permalinkUrl: "https://www.tiktok.com/@alice/video/123" };
+    const twin = { ...row({ creatorId: "alice", platform: "TIKTOK", views: 1000, likes: 4 }),
+      permalinkUrl: "https://www.tiktok.com/@alice/video/123" };
+    const rows = reverse ? [twin, rail] : [rail, twin];
+    const { creators, postsByPlatform } = rollupCreatorShares(rows, NAMES);
+    expect(creators[0]).toMatchObject({ videos: 1, totalViews: 1000, engagement: 4,
+      viewsByPlatform: { INSTAGRAM: 0, TIKTOK: 1000, YOUTUBE: 0, FACEBOOK: 0 } });
+    expect(postsByPlatform.TIKTOK).toBe(1);
+  });
+
   it.each([false, true])("collapses a provider twin pair in per-platform views, posts and engagement (reverse=%s)", (reverse) => {
     const a = row({ creatorId: "alice", platform: "TIKTOK", views: 300, likes: 10, comments: 1 });
     const twin = { ...row({ creatorId: "alice", platform: "TIKTOK", views: 350, likes: 12, comments: 2 }), platformPostId: a.platformPostId };

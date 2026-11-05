@@ -158,7 +158,12 @@ export interface PerformanceWin {
 /** Week-over-week aggregates rendered as the "graphics" block. */
 export interface PerformanceWeekStats {
   recentViews: number;
-  priorViews: number;
+  /**
+   * The week before at the SAME age (views as they stood 7 days ago). Null
+   * when not known for enough of those videos: the email then shows no views
+   * comparison rather than one against older, longer-grown posts.
+   */
+  priorViews: number | null;
   recentVideos: number;
   priorVideos: number;
 }
@@ -187,6 +192,7 @@ function pctDelta(recent: number, prior: number): number | null {
 
 /** Big delta number block (e.g. "-62% views week over week"). */
 function deltaHeadline(stats: PerformanceWeekStats): string {
+  if (stats.priorViews === null) return "";
   const delta = pctDelta(stats.recentViews, stats.priorViews);
   if (delta === null) return "";
   const color = delta < 0 ? EMAIL_BRAND.warning : EMAIL_BRAND.success;
@@ -260,7 +266,8 @@ export function buildCreatorPerformanceEmail(
   // Declines like ENGAGEMENT_DECLINE / CADENCE_COLLAPSE / GOING_DORMANT can
   // fire while total views are flat or up, so the decline-only framing must
   // not claim a views dip unless views actually dropped week over week.
-  const viewsDropped = input.stats.recentViews < input.stats.priorViews;
+  const viewsDropped =
+    input.stats.priorViews !== null && input.stats.recentViews < input.stats.priorViews;
 
   const subject =
     hasWins && hasDeclines
@@ -285,14 +292,18 @@ export function buildCreatorPerformanceEmail(
         ? `Hey ${greetingName}, what a week. Your numbers moved the right way, and that is no accident. Here is what is working, and exactly how to keep it rolling.`
         : viewsDropped
           ? `Hey ${greetingName}, last week dipped a little, and that is completely normal. Here is the honest picture, plus exactly what to do next. Small adjustments this week can flip these numbers fast.`
-          : `Hey ${greetingName}, your views are holding steady, but one habit slipped a little this week. Here is the honest picture, plus exactly what to do next. A small adjustment now keeps your momentum safe.`;
+          : input.stats.priorViews === null
+            ? `Hey ${greetingName}, one habit slipped a little this week. Here is the honest picture, plus exactly what to do next. A small adjustment now keeps your momentum safe.`
+            : `Hey ${greetingName}, your views are holding steady, but one habit slipped a little this week. Here is the honest picture, plus exactly what to do next. A small adjustment now keeps your momentum safe.`;
 
   const inner = [
     emailEyebrow(),
     emailHeading(heading),
     emailParagraph(greeting),
     deltaHeadline(input.stats),
-    comparisonBars("Views", input.stats.recentViews, input.stats.priorViews),
+    input.stats.priorViews === null
+      ? ""
+      : comparisonBars("Views", input.stats.recentViews, input.stats.priorViews),
     comparisonBars(
       "Posts published",
       input.stats.recentVideos,

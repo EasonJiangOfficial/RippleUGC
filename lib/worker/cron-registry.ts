@@ -142,7 +142,7 @@ export const CRON_REGISTRY = {
     "maxGapMs": 10800000
   },
   "creator-trend-alerts": {
-    "schedule": "30 5 * * *",
+    "schedule": "15 8-14 * * *",
     "role": "housekeeping",
     "maxGapMs": 97200000
   },
@@ -157,7 +157,7 @@ export const CRON_REGISTRY = {
     "maxGapMs": 97200000
   },
   "creator-performance-emails": {
-    "schedule": "15 6 * * *",
+    "schedule": "30 8-14 * * *",
     "role": "housekeeping",
     "maxGapMs": 97200000
   },

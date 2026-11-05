@@ -252,6 +252,8 @@ describe("aggregateMemberHeroKpis + leaderboard — null-postedAt inclusion", ()
 
     // The hero IS the sum of the leaderboard rows.
     expect(hero.totalViews).toBe(lbViews);
+    expect(lbViews).toBe(14300);
+    expect(lbVideos).toBe(5);
     expect(hero.totalVideos).toBe(lbVideos);
 
     // And concretely: 6000+4000+1000+2500 + uv-x at its best copy 800 = 14,300;
