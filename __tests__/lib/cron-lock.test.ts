@@ -25,8 +25,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 // vi.hoisted runs BEFORE the hoisted vi.mock factory, so these stubs are
 // initialized when the factory closure executes (avoids the TDZ hazard of
 // referencing top-level `const`s from inside a hoisted mock factory).
-const { mockSet, mockEval, mockQuit, mockDisconnect, mockConnect, mockOn } =
+const { mockSmembers, mockSet, mockEval, mockQuit, mockDisconnect, mockConnect, mockOn } =
   vi.hoisted(() => ({
+    mockSmembers: vi.fn((..._args: unknown[]) => Promise.resolve<string[]>([])),
     mockSet: vi.fn((..._args: unknown[]) => Promise.resolve<string | null>(null)),
     mockEval: vi.fn((..._args: unknown[]) => Promise.resolve<unknown>(1)),
     mockQuit: vi.fn(() => Promise.resolve("OK" as string)),
@@ -38,6 +39,7 @@ const { mockSet, mockEval, mockQuit, mockDisconnect, mockConnect, mockOn } =
 vi.mock("ioredis", () => {
   class FakeIORedis {
     set = mockSet;
+    smembers = mockSmembers;
     eval = mockEval;
     quit = mockQuit;
     disconnect = mockDisconnect;
@@ -52,7 +54,12 @@ vi.mock("ioredis", () => {
 // test start fresh without re-importing.
 import {
   withCronLock,
+  releaseHeldCronLocks,
+  addDailyProgress,
+  readDailyProgress,
   closeCronLock,
+  markCronLockShuttingDown,
+  __resetCronLockShutdownForTests,
   __resetCronLockSkipLogForTests,
 } from "@/lib/cron-lock";
 
@@ -77,6 +84,7 @@ beforeEach(() => {
   // Fresh skip-log sample state per test — otherwise a prior test's "held by
   // another replica" log would suppress this test's first log too.
   __resetCronLockSkipLogForTests();
+  __resetCronLockShutdownForTests();
 });
 
 afterEach(async () => {
@@ -364,5 +372,149 @@ describe("withCronLock — invalid TTL", () => {
     await expect(withCronLock("x", -1, async () => {})).rejects.toThrow(
       /invalid ttlMs/,
     );
+  });
+});
+
+
+describe("held locks and daily progress", () => {
+  const OPT_IN = { releaseOnShutdown: true };
+
+  it("at shutdown releases only opted-in locks; others stay held until their TTL", async () => {
+    setupHappyPath();
+    let finishMoney!: () => void;
+    let finishViews!: () => void;
+    const money = withCronLock("escrow-disburse", 30_000, () => new Promise<void>(resolve => { finishMoney = resolve; }));
+    const views = withCronLock("auto-refresh-views", 30_000, () => new Promise<void>(resolve => { finishViews = resolve; }), OPT_IN);
+    await Promise.resolve();
+    mockEval.mockClear();
+    expect(await releaseHeldCronLocks()).toBe(1);
+    expect(mockEval).toHaveBeenCalledTimes(1);
+    expect(mockEval.mock.calls[0][2]).toBe("lock:cron:auto-refresh-views");
+    finishMoney(); finishViews(); await Promise.all([money, views]);
+  });
+
+  it.each([false, true])("clears the held map when the body throws=%s", async throws => {
+    setupHappyPath();
+    const run = withCronLock("held-map", 30_000, async () => {
+      if (throws) throw new Error("body failed");
+      return 1;
+    }, OPT_IN);
+    if (throws) await expect(run).rejects.toThrow("body failed"); else await run;
+    mockEval.mockClear();
+    expect(await releaseHeldCronLocks()).toBe(0);
+    expect(mockEval).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("token-checks shutdown releases when ownership changed=%s", async changed => {
+    setupHappyPath();
+    let storedToken = "";
+    mockSet.mockImplementation(async (...args) => { storedToken = String(args[1]); return "OK"; });
+    mockEval.mockImplementation(async (...args) => {
+      expect(args[0]).toContain('redis.call("GET", KEYS[1]) == ARGV[1]');
+      expect(args[0]).toContain('redis.call("DEL", KEYS[1])');
+      if (args[3] !== storedToken) return 0;
+      storedToken = "";
+      return 1;
+    });
+    let finish!: () => void;
+    const run = withCronLock("held-map", 30_000, () => new Promise<void>(resolve => { finish = resolve; }), OPT_IN);
+    await Promise.resolve();
+    const acquiredToken = storedToken;
+    if (changed) storedToken = "another-owner";
+    expect(await releaseHeldCronLocks()).toBe(changed ? 0 : 1);
+    expect(mockEval.mock.calls[0][2]).toBe("lock:cron:held-map");
+    expect(mockEval.mock.calls[0][3]).toBe(acquiredToken);
+    expect(storedToken).toBe(changed ? "another-owner" : "");
+    expect(await releaseHeldCronLocks()).toBe(0);
+    finish(); await run;
+    expect(storedToken).toBe(changed ? "another-owner" : "");
+  });
+
+  it("releases all held locks concurrently and swallows command failures", async () => {
+    setupHappyPath();
+    let finishA!: () => void;
+    let finishB!: () => void;
+    const a = withCronLock("a", 30_000, () => new Promise<void>(resolve => { finishA = resolve; }), OPT_IN);
+    const b = withCronLock("b", 30_000, () => new Promise<void>(resolve => { finishB = resolve; }), OPT_IN);
+    await Promise.resolve();
+    mockEval.mockRejectedValueOnce(new Error("timeout")).mockResolvedValueOnce(1);
+    await expect(releaseHeldCronLocks()).resolves.toBe(1);
+    expect(mockEval).toHaveBeenCalledTimes(2);
+    finishA(); finishB(); await Promise.all([a, b]);
+  });
+
+  it("does not forget a newer same-process owner when an older body finishes", async () => {
+    setupHappyPath();
+    let finishA!: () => void;
+    let finishB!: () => void;
+    const a = withCronLock("same", 30_000, () => new Promise<void>(resolve => { finishA = resolve; }), OPT_IN);
+    await Promise.resolve();
+    const b = withCronLock("same", 30_000, () => new Promise<void>(resolve => { finishB = resolve; }), OPT_IN);
+    await Promise.resolve();
+    const tokenB = mockSet.mock.calls[1][1];
+    finishA(); await a;
+    mockEval.mockClear();
+    expect(await releaseHeldCronLocks()).toBe(1);
+    expect(mockEval.mock.calls[0][3]).toBe(tokenB);
+    finishB(); await b;
+  });
+
+  it("uses a separate daily SET with an atomic 36 hour expiry and the same key for reads", async () => {
+    mockEval.mockResolvedValue(1);
+    await addDailyProgress("views", "2026-11-05", "user-a");
+    expect(mockEval).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining('redis.call("SADD", KEYS[1], ARGV[1])'),
+      1, "progress:cron:views:2026-11-05", "user-a", String(36 * 60 * 60),
+    );
+    expect(mockEval.mock.calls[0][0]).toContain('redis.call("EXPIRE", KEYS[1], ARGV[2])');
+    mockSmembers.mockResolvedValueOnce(["user-a", "user-b"]);
+    expect(await readDailyProgress("views", "2026-11-05")).toEqual(new Set(["user-a", "user-b"]));
+    expect(mockSmembers).toHaveBeenCalledWith("progress:cron:views:2026-11-05");
+  });
+
+  it("fails open on progress read and write failures", async () => {
+    mockSmembers.mockRejectedValueOnce(new Error("timeout"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect(await readDailyProgress("views", "2026-11-05")).toEqual(new Set());
+      expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('readDailyProgress("views") failed'));
+    } finally { warn.mockRestore(); }
+    mockEval.mockRejectedValueOnce(new Error("timeout"));
+    await expect(addDailyProgress("views", "2026-11-05", "user-a")).resolves.toBeUndefined();
+  });
+
+  it("after shutdown starts, skips new locks without SET but still releases a lock held before", async () => {
+    setupHappyPath();
+    let finish!: () => void;
+    const held = withCronLock("before", 30_000, () => new Promise<void>(resolve => { finish = resolve; }), OPT_IN);
+    await Promise.resolve();
+    const heldToken = mockSet.mock.calls[0][1];
+    markCronLockShuttingDown();
+    mockSet.mockClear();
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const fn = vi.fn(async () => 1);
+      await expect(withCronLock("after", 30_000, fn)).resolves.toEqual({ ran: false });
+      await expect(withCronLock("after-2", 30_000, fn)).resolves.toEqual({ ran: false });
+      expect(fn).not.toHaveBeenCalled();
+      expect(mockSet).not.toHaveBeenCalled();
+      expect(log.mock.calls.filter(c => String(c[0]).includes("shutting down"))).toHaveLength(1);
+    } finally { log.mockRestore(); }
+    mockEval.mockClear();
+    expect(await releaseHeldCronLocks()).toBe(1);
+    expect(mockEval).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('redis.call("DEL", KEYS[1])'), 1, "lock:cron:before", heldToken);
+    finish(); await held;
+  });
+
+  it("renews a 30 minute lease every ten minutes until the body completes", async () => {
+    setupHappyPath();
+    let finish!: () => void;
+    const run = withCronLock("views", 30 * 60_000, () => new Promise<void>(resolve => { finish = resolve; }));
+    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(10 * 60_000 - 1);
+    expect(mockEval).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(mockEval).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("PEXPIRE"), 1, "lock:cron:views", mockSet.mock.calls[0][1], String(30 * 60_000));
+    finish(); await run;
   });
 });

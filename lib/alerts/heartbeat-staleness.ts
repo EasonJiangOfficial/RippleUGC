@@ -239,7 +239,8 @@ async function resolveCleanAutoRefresh(
   const hb = all.services["auto-refresh-views"];
   if (!hb || hb.service !== "auto-refresh-views" || hb.stale || hb.status !== "ok" ||
       disabled.has(hb.service) || typeof hb.message !== "string" ||
-      !/^\d+ users, \d+ posts synced, 0 errors$/.test(hb.message)) return;
+      // Optional suffix: a clean same-day catch-up that resumed finished users.
+      !/^\d+ users, \d+ posts synced, 0 errors(?:; \d+ users already done today)?$/.test(hb.message)) return;
   const completedAt = new Date(hb.lastRunAt);
   if (!Number.isFinite(completedAt.getTime()) || completedAt.getTime() > Date.now()) return;
   signal?.throwIfAborted();

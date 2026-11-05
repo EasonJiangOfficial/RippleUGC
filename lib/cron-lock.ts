@@ -163,6 +163,49 @@ function getLockClient(): IORedis {
 }
 
 const KEY_PREFIX = "lock:cron:";
+const heldCronLocks = new Map<string, string>();
+let shuttingDown = false;
+let shutdownSkipLogged = false;
+
+/**
+ * Process is exiting: every later withCronLock call skips without acquiring,
+ * so no lock is taken after the shutdown release ran.
+ */
+export function markCronLockShuttingDown(): void {
+  shuttingDown = true;
+}
+
+/** True once shutdown started — long cron bodies stop taking new work. */
+export function isCronLockShuttingDown(): boolean {
+  return shuttingDown;
+}
+
+/** Test-only — clear the shutdown flag between test cases. */
+export function __resetCronLockShutdownForTests(): void {
+  shuttingDown = false;
+  shutdownSkipLogged = false;
+}
+
+/**
+ * Best-effort shutdown release of locks taken with `releaseOnShutdown`; all
+ * commands share the client's 5 s timeout. Other locks stay held until their
+ * TTL: their bodies may still be running (money crons, publish), and freeing
+ * them early would let a new container run the same work at the same time.
+ */
+export async function releaseHeldCronLocks(): Promise<number> {
+  const released = await Promise.all(
+    [...heldCronLocks].map(async ([key, token]) => {
+      try {
+        return (await getLockClient().eval(RELEASE_SCRIPT, 1, key, token)) === 1 ? 1 : 0;
+      } catch {
+        return 0;
+      } finally {
+        if (heldCronLocks.get(key) === token) heldCronLocks.delete(key);
+      }
+    }),
+  );
+  return released.reduce<number>((sum, count) => sum + count, 0);
+}
 
 /**
  * Separate namespace from KEY_PREFIX. A "do not attempt again before X"
@@ -172,6 +215,36 @@ const KEY_PREFIX = "lock:cron:";
  * different keyspaces under the same logical `name`.
  */
 const DEADLINE_KEY_PREFIX = "deadline:cron:";
+const DAILY_PROGRESS_KEY_PREFIX = "progress:cron:";
+const DAILY_PROGRESS_TTL_SECONDS = 36 * 60 * 60;
+// Atomic so a process death cannot leave a set without its expiry.
+const ADD_DAILY_PROGRESS_SCRIPT = `
+redis.call("SADD", KEYS[1], ARGV[1])
+return redis.call("EXPIRE", KEYS[1], ARGV[2])
+`.trim();
+
+export async function addDailyProgress(name: string, day: string, id: string): Promise<void> {
+  try {
+    await getLockClient().eval(
+      ADD_DAILY_PROGRESS_SCRIPT, 1, `${DAILY_PROGRESS_KEY_PREFIX}${name}:${day}`,
+      id, String(DAILY_PROGRESS_TTL_SECONDS),
+    );
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "unknown";
+    console.warn(`[cron-lock] addDailyProgress("${name}") failed: ${msg}`);
+  }
+}
+
+/** Fail open: unavailable progress means repeating the previous full-pass behaviour. */
+export async function readDailyProgress(name: string, day: string): Promise<Set<string>> {
+  try {
+    return new Set(await getLockClient().smembers(`${DAILY_PROGRESS_KEY_PREFIX}${name}:${day}`));
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "unknown";
+    console.warn(`[cron-lock] readDailyProgress("${name}") failed — full pass: ${msg}`);
+    return new Set();
+  }
+}
 
 /**
  * Read a previously-persisted deadline (epoch ms) for `name`. Returns 0 when
@@ -304,6 +377,8 @@ export async function withCronLock<T>(
   name: string,
   ttlMs: number,
   fn: () => Promise<T>,
+  /** releaseOnShutdown: free this lock at SIGTERM. Only for idempotent work. */
+  options: { releaseOnShutdown?: boolean } = {},
 ): Promise<{ ran: boolean; result?: T }> {
   const observe = observePrimaryCronLock();
   // Validate the TTL up front. An invalid value (NaN / zero / negative /
@@ -316,6 +391,15 @@ export async function withCronLock<T>(
     throw new Error(
       `[cron-lock] withCronLock("${name}") called with invalid ttlMs=${ttlMs} — must be a positive finite number of milliseconds`,
     );
+  }
+
+  if (shuttingDown) {
+    if (!shutdownSkipLogged) {
+      shutdownSkipLogged = true;
+      console.log(`[cron-lock] shutting down — skipping "${name}" and every later lock`);
+    }
+    observe("lock-held");
+    return { ran: false };
   }
 
   const key = `${KEY_PREFIX}${name}`;
@@ -357,6 +441,8 @@ export async function withCronLock<T>(
     return { ran: false };
   }
 
+  if (options.releaseOnShutdown) heldCronLocks.set(key, token);
+
   // Renew every ttlMs/3 so we extend well before expiry. Minimum 1 s to avoid
   // spamming Redis on very short TTLs (unit tests use tiny values).
   const renewIntervalMs = Math.max(1000, Math.floor(ttlMs / 3));
@@ -381,6 +467,7 @@ export async function withCronLock<T>(
     // Stop the heartbeat before releasing — no point renewing a lock we're
     // about to delete.
     stopRenewal();
+    if (heldCronLocks.get(key) === token) heldCronLocks.delete(key);
 
     // Release only if we still own the lock. If `fn` outran the TTL (and
     // renewal also failed), the lock may already belong to a different acquirer
