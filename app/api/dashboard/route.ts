@@ -822,6 +822,13 @@ export async function GET(_req: NextRequest) {
 }
 
 /**
+ * The POST refresh runs in-request across every account, tracking-only
+ * (username) accounts' public-feed reads included: the same room the coach's
+ * refresh of one student and /api/community/refresh get.
+ */
+export const maxDuration = 300;
+
+/**
  * POST /api/dashboard — Refresh view counts for all connected accounts.
  */
 export async function POST(_req: NextRequest) {

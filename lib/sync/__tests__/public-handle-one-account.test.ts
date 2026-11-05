@@ -145,6 +145,66 @@ describe("manual (a coach's refresh)", () => {
   });
 });
 
+describe("a provider back-off never burns the hourly gate", () => {
+  const later = new Date(NOW.getTime() + 30 * 60_000).toISOString();
+
+  it("manual: a row inside its back-off is not read, and the gate is not claimed", async () => {
+    mocks.findFirst.mockResolvedValue(scanned(row(), { retryAfterAt: later }));
+    expect((await run("manual")).outcome).toBe("backing-off");
+    expect(mocks.gate).not.toHaveBeenCalled();
+    expect(mocks.refresh).not.toHaveBeenCalled();
+    expect(lines(info)).toContain(
+      "[public-handle-feed] source=manual account=acc-brent platform=INSTAGRAM handle=@brentworld_ outcome=backing-off",
+    );
+  });
+
+  it("a passed back-off, or one on another deal's checkpoint, is read", async () => {
+    const earlier = new Date(NOW.getTime() - 60_000).toISOString();
+    mocks.findFirst.mockResolvedValue(scanned(row(), { retryAfterAt: earlier }));
+    expect((await run("manual")).outcome).toBe("ok");
+    mocks.findFirst.mockResolvedValue(scanned(row(), { retryAfterAt: later, campaignId: "old-deal" }));
+    expect((await run("manual")).outcome).toBe("ok");
+    expect(mocks.gate).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("the tick logs every due row it does not read", () => {
+  const tickWith = async (rows: ReturnType<typeof row>[]) => {
+    mocks.findMany.mockImplementation(async ({ where }: { where: { provider?: string } }) =>
+      where.provider === "PUBLIC_HANDLE" ? rows : [],
+    );
+    return runPublicHandleFeedRefresh({ createScraper: scraper() as never, now: () => NOW });
+  };
+
+  it("rate-gated", async () => {
+    mocks.gate.mockResolvedValue({ allowed: false, remaining: 0, retryAfterSec: 60 });
+    await tickWith([row({ id: "a1" })]);
+    expect(lines(info)).toEqual([
+      "[public-handle-feed] source=tick account=a1 platform=INSTAGRAM handle=@brentworld_ outcome=rate-gated",
+    ]);
+  });
+
+  it("platform-stopped, with the stop's reason", async () => {
+    mocks.refresh.mockResolvedValueOnce(ok({ pages: 0, discovered: 0, errors: 1, status: "budget" }));
+    await tickWith([row({ id: "a1" }), row({ id: "a2", username: "brent_builds_" })]);
+    expect(lines(info)[1]).toBe(
+      "[public-handle-feed] source=tick account=a2 platform=INSTAGRAM handle=@brent_builds_ outcome=platform-stopped reason=budget",
+    );
+    expect(mocks.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("over-cap: past the 50-account cap, each remaining row gets its line and no read", async () => {
+    const rows = Array.from({ length: 52 }, (_, i) => row({ id: `r${String(i).padStart(2, "0")}`, username: `h${i}` }));
+    await tickWith(rows);
+    expect(mocks.refresh).toHaveBeenCalledTimes(50);
+    expect(lines(info).filter((l: string) => l.includes("outcome=over-cap"))).toEqual([
+      "[public-handle-feed] source=tick account=r50 platform=INSTAGRAM handle=@h50 outcome=over-cap",
+      "[public-handle-feed] source=tick account=r51 platform=INSTAGRAM handle=@h51 outcome=over-cap",
+    ]);
+    expect(lines(info)).toHaveLength(52);
+  });
+});
+
 describe("outcomes, one line per account", () => {
   const failingWith = (stage: "resolve" | "posts", err: Error) => {
     const resolve = vi.fn(async () => (stage === "resolve" ? Promise.reject(err) : "id"));

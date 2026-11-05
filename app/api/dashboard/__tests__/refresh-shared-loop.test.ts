@@ -27,7 +27,7 @@ vi.mock("@/lib/refresh/creator-accounts", () => ({
 }));
 vi.mock("@/lib/storage", () => ({ getPublicUrl: (k: string) => `https://public/${k}` }));
 
-import { POST } from "@/app/api/dashboard/route";
+import { POST, maxDuration } from "@/app/api/dashboard/route";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -55,6 +55,10 @@ describe("POST /api/dashboard — the shared loop", () => {
     expect(mocks.claimDailyRefresh.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.refreshCreatorAccounts.mock.invocationCallOrder[0],
     );
+  });
+
+  it("has the in-request room the coach refresh has (300 s)", () => {
+    expect(maxDuration).toBe(300);
   });
 
   it("a refused claim never syncs", async () => {

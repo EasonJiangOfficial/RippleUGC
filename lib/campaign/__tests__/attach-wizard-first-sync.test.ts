@@ -15,7 +15,7 @@ import { attachWizardConnectedAccounts } from "@/lib/campaign/attach-wizard-acco
 const db = (claimed: Record<string, boolean>) => ({
   campaign: { findFirst: vi.fn(async () => ({ id: "rep-1", isMaster: false, name: "Rep" })) },
   connectedAccount: {
-    findMany: vi.fn(async () => [
+    findMany: vi.fn(async (): Promise<Array<{ id: string; platform: string; campaignId: string | null; disconnectedAt: null }>> => [
       { id: "a-ig", platform: "INSTAGRAM", campaignId: null, disconnectedAt: null },
       { id: "a-tt", platform: "TIKTOK", campaignId: null, disconnectedAt: null },
     ]),
@@ -38,7 +38,31 @@ describe("join wizard attach -> first read", () => {
       ["a-ig", "join-wizard"],
       ["a-tt", "join-wizard"],
     ]);
-    expect(fake.connectedAccount.updateMany.mock.invocationCallOrder.at(-1)!).toBeLessThan(kick.mock.invocationCallOrder[0]);
+    // Each kick right after ITS claim, before the next claim.
+    const [claim1, claim2] = fake.connectedAccount.updateMany.mock.invocationCallOrder;
+    const [kick1, kick2] = kick.mock.invocationCallOrder;
+    expect(claim1).toBeLessThan(kick1);
+    expect(kick1).toBeLessThan(claim2);
+    expect(claim2).toBeLessThan(kick2);
+  });
+
+  it("is scheduled right after each claim: a throw later in the pass cannot skip it", async () => {
+    const fake = db({ "a-ig": true });
+    // The TikTok pick is live on another deal; naming that deal throws.
+    fake.connectedAccount.findMany.mockResolvedValue([
+      { id: "a-ig", platform: "INSTAGRAM", campaignId: null, disconnectedAt: null },
+      { id: "a-tt", platform: "TIKTOK", campaignId: "other-deal", disconnectedAt: null },
+    ]);
+    fake.campaign.findFirst
+      .mockResolvedValueOnce({ id: "rep-1", isMaster: false, name: "Rep" })
+      .mockRejectedValueOnce(new Error("db down"));
+    await expect(
+      attachWizardConnectedAccounts(
+        { creatorId: "c1", campaignId: "rep-1", platforms: [], accountIds: ["a-ig", "a-tt"] },
+        fake as never,
+      ),
+    ).rejects.toThrow("db down");
+    expect(kick.mock.calls).toEqual([["a-ig", "join-wizard"]]);
   });
 
   it("an account it lost the claim on is not read", async () => {

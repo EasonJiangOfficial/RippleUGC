@@ -176,7 +176,10 @@ export type PublicHandleOutcome =
   | "not-eligible"
   | "already-scraped"
   | "held-by-login"
-  | "rate-gated";
+  | "rate-gated"
+  | "backing-off"
+  | "platform-stopped"
+  | "over-cap";
 
 type ScraperFailure = { stage: "resolve" | "posts"; kind: BoostedFeedScraperError["kind"] };
 
@@ -220,11 +223,30 @@ function logAccount(
   row: { id: string; platform: string; username: string } | { id: string },
   outcome: PublicHandleOutcome,
   one?: BoostedFeedAccountRefreshResult,
+  reason?: string,
 ) {
   const who =
     "platform" in row ? ` platform=${row.platform} handle=@${row.username.replace(/^@/, "")}` : "";
   const counts = one ? ` pages=${one.pages} discovered=${one.discovered} updated=${one.updated}` : "";
-  console.info(`[public-handle-feed] source=${source} account=${row.id}${who} outcome=${outcome}${counts}`);
+  console.info(
+    `[public-handle-feed] source=${source} account=${row.id}${who} outcome=${outcome}${reason ? ` reason=${reason}` : ""}${counts}`,
+  );
+}
+
+/**
+ * The row's checkpoint, for its CURRENT deal + handle + platform, holds a
+ * provider back-off that has not passed yet: the engine's own skip rule. A
+ * checkpoint for another scope is reset by the engine, so it never backs off.
+ */
+function backingOff(row: RosterRow, nowMs: number): boolean {
+  try {
+    const state = readBoostedFeedSyncState(row.boostedFeedSyncState);
+    if (!state || state.campaignId !== row.campaignId || state.handle !== row.username || state.platform !== row.platform)
+      return false;
+    return !!state.retryAfterAt && Date.parse(state.retryAfterAt) > nowMs;
+  } catch {
+    return false; // a corrupt checkpoint: the engine records it and backs off
+  }
 }
 
 export const createPublicHandleScraper = (platform: BoostedFeedPlatform) =>
@@ -249,6 +271,9 @@ async function attemptAccount(
   },
 ): Promise<{ outcome: PublicHandleOutcome; one: BoostedFeedAccountRefreshResult | null; followerRead: boolean }> {
   const platform = row.platform as BoostedFeedPlatform;
+  // The engine skips a row inside its provider back-off (retryAfterAt) even
+  // under `force`. Ask first, so a no-op never burns the hour's gate.
+  if (backingOff(row, ctx.now().getTime())) return { outcome: "backing-off", one: null, followerRead: false };
   // At most once per hour per account, whatever the cron cadence, a second
   // worker, or an early first scrape does. Fails closed: no Redis, no paid call.
   const gate = await checkRateLimit(`public-handle-feed:${row.id}`, {
@@ -320,9 +345,16 @@ export async function runPublicHandleFeedRefresh(options: {
   const scrapers = new Map<BoostedFeedPlatform, BoostedFeedScraper>();
 
   for (const { row, followers } of due) {
-    if (result.accounts >= PUBLIC_HANDLE_FEED_ACCOUNTS_PER_TICK) break;
     const platform = row.platform as BoostedFeedPlatform;
-    if (result.stopped[platform]) continue;
+    // Every due row the tick does not read still gets its one line.
+    if (result.accounts >= PUBLIC_HANDLE_FEED_ACCOUNTS_PER_TICK) {
+      logAccount("tick", row, "over-cap");
+      continue;
+    }
+    if (result.stopped[platform]) {
+      logAccount("tick", row, "platform-stopped", undefined, result.stopped[platform]);
+      continue;
+    }
     if (held.has(handleKey(row.userId, row.platform, row.username))) {
       logAccount("tick", row, "held-by-login");
       continue;
@@ -341,7 +373,11 @@ export async function runPublicHandleFeedRefresh(options: {
       source: "tick",
     });
     const one = attempt.one;
-    if (!one) continue; // rate-gated: this hour's attempt already happened
+    if (!one) {
+      // rate-gated (this hour's attempt already happened) or backing off.
+      logAccount("tick", row, attempt.outcome);
+      continue;
+    }
     result.accounts++;
     result.pages += one.pages;
     result.discovered += one.discovered;

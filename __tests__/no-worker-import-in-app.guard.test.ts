@@ -25,7 +25,14 @@ function sources(dir: string): string[] {
  * import fails; not a licence to add another.
  */
 const KNOWN = new Set(["app/api/brand/messaging/discord/send-digest-now/route.ts"]);
-const WORKER_IMPORT = /(?:from\s+|import\(\s*|require\(\s*)["'](?:@\/worker\/|(?:\.\.\/)+worker\/)/;
+/**
+ * Any module specifier that names worker/ or a file in it: `from`, a bare
+ * side-effect `import "..."`, a dynamic `import(...)`, `require(...)` and
+ * `export ... from`; through the `@/` alias or a relative path; the directory
+ * itself (its index) or any file under it.
+ */
+const WORKER_IMPORT =
+  /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)["'](?:@\/|(?:\.\.?\/)+)worker(?:\/[^"']*)?["']/;
 
 describe("no app or lib module imports worker code", () => {
   it.each(["app", "lib"])("%s/** never imports from worker/", (dir) => {
@@ -33,10 +40,27 @@ describe("no app or lib module imports worker code", () => {
     expect(offenders).toEqual([]);
   });
 
-  it("the guard catches a worker import (self-check)", () => {
-    expect(WORKER_IMPORT.test('import { x } from "@/worker/public-handle-first-scrape";')).toBe(true);
-    expect(WORKER_IMPORT.test('const m = await import("../../worker/scrape");')).toBe(true);
-    expect(WORKER_IMPORT.test('import { enqueuePublicHandleFirstScrape } from "@/lib/queue";')).toBe(false);
+  it.each([
+    'import { x } from "@/worker/public-handle-first-scrape";',
+    'const m = await import("../../worker/scrape");',
+    'import "@/worker/public-handle-first-scrape";',
+    "import '../../worker/scrape';",
+    'import { roles } from "@/worker";',
+    'import w from "../../../worker";',
+    'const w = require("@/worker/index");',
+    'export { runPublicHandleRefresh } from "@/worker/public-handle-refresh";',
+  ])("the guard catches %s", (line) => {
+    expect(WORKER_IMPORT.test(line)).toBe(true);
+  });
+
+  it.each([
+    'import { enqueuePublicHandleFirstScrape } from "@/lib/queue";',
+    'import { getWorkerConnection } from "@/lib/redis-connection";',
+    'import { ROLE_QUEUES } from "@/lib/worker/roles";',
+    'import x from "@/workers-shared/thing";',
+    'import "./worker-status-card";',
+  ])("the guard lets %s through", (line) => {
+    expect(WORKER_IMPORT.test(line)).toBe(false);
   });
 
   it("the new routes reach the worker only through lib/queue.ts", () => {

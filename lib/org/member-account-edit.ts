@@ -371,11 +371,14 @@ export async function addStudentAccountByHandle(args: {
       break;
   }
 
+  // The first scrape now, not on the next 30-minute tick (owner 2026-11-05).
+  // Scheduled straight after the commit, before any other post-commit await,
+  // so a throw in those can never skip it. It never throws itself.
+  kickFirstSyncOnAttach(written.account.id, "coach-add");
+
   if (campaignId) await triggerMatchIfCampaignCrossPlatform(creatorId, campaignId);
   if (deal) await syncInspirationAfterMove(creatorId, deal, null);
   log("add", gate, creatorId, `account=${written.account.id} platform=${platform} revived=${written.revived}`);
-  // The first scrape now, not on the next 30-minute tick (owner 2026-11-05).
-  kickFirstSyncOnAttach(written.account.id, "coach-add");
 
   const probe = await probeBoostedReadability(platform, handle);
   const account: StudentAccount = { ...written.account, kind: "TRACKING" };
@@ -592,11 +595,12 @@ async function moveStudentAccount(args: {
     return { kind: "conflict", message: ACCOUNT_CHANGED };
   }
 
+  // Put on a deal: a never-read account is read now (owner 2026-11-05).
+  // Scheduled straight after the commit, before any other post-commit await.
+  if (campaignId) kickFirstSyncOnAttach(account.id, "coach-assign");
   if (campaignId) await triggerMatchIfCampaignCrossPlatform(creatorId, campaignId);
   await syncInspirationAfterMove(creatorId, target, account.campaignId);
   log("assign", gate, creatorId, `account=${account.id} from=${account.campaignId ?? "none"} to=${campaignId ?? "none"}`);
-  // Put on a deal: a never-read account is read now (owner 2026-11-05).
-  if (campaignId) kickFirstSyncOnAttach(account.id, "coach-assign");
   return { kind: "ok", account: toStudentAccount({ ...account, campaignId }) };
 }
 

@@ -191,8 +191,8 @@ describe("POST · the refresh", () => {
     expect(status).toBe(200);
     expect(body).toMatchObject({ synced: 0, accounts: 0, remainingToday: 5 });
     expect(m.sync).not.toHaveBeenCalled();
-    expect(m.windows.get("coach-refresh:org-c:brent") ?? []).toHaveLength(0);
-    expect(m.windows.get("coach-refresh-spacing:org-c:brent") ?? []).toHaveLength(0);
+    expect(m.windows.get("coach-refresh:brent") ?? []).toHaveLength(0);
+    expect(m.windows.get("coach-refresh-spacing:brent") ?? []).toHaveLength(0);
   });
 });
 
@@ -206,7 +206,7 @@ describe("POST · the quota is per student, 5 a day, 10 minutes apart", () => {
     expect(limited.body).toEqual({ error: expect.any(String), retryAfterSec: 6 * 60, remainingToday: 4 });
     expect(limited.headers.get("Retry-After")).toBe("360");
     expect(m.sync).not.toHaveBeenCalled();
-    expect(m.windows.get("coach-refresh:org-c:brent")).toHaveLength(1);
+    expect(m.windows.get("coach-refresh:brent")).toHaveLength(1);
     advance(6 * MIN);
     expect((await post()).status).toBe(200);
   });
@@ -230,20 +230,32 @@ describe("POST · the quota is per student, 5 a day, 10 minutes apart", () => {
     expect((await post()).status).toBe(200);
   });
 
-  it("the quota is the coach's per student, never the student's own plan pool", async () => {
+  it("the quota is per STUDENT across every community and coach, never the student's own plan pool", async () => {
     for (let i = 0; i < 5; i++) {
       expect((await post()).status).toBe(200);
       advance(11 * MIN);
     }
-    // Another student of the same org is untouched.
+    // A coach of ANOTHER community the student is in shares the same 5.
+    m.gate.mockResolvedValue({ gate: { ...GATE, orgId: "org-d", userId: "coach-2" }, error: null });
+    const other = await post();
+    expect(other.status).toBe(429);
+    expect(other.body.remainingToday).toBe(0);
+    // Another student is untouched.
     m.rosterFindFirst.mockResolvedValue({ id: "maya" });
     expect((await call("POST", "maya")).status).toBe(200);
     expect([...m.windows.keys()].sort()).toEqual([
-      "coach-refresh-spacing:org-c:brent",
-      "coach-refresh-spacing:org-c:maya",
-      "coach-refresh:org-c:brent",
-      "coach-refresh:org-c:maya",
+      "coach-refresh-spacing:brent",
+      "coach-refresh-spacing:maya",
+      "coach-refresh:brent",
+      "coach-refresh:maya",
     ]);
+  });
+
+  it("the 10-minute spacing is per student across communities too", async () => {
+    expect((await post()).status).toBe(200);
+    m.gate.mockResolvedValue({ gate: { ...GATE, orgId: "org-d", userId: "coach-2" }, error: null });
+    advance(2 * MIN);
+    expect((await post()).status).toBe(429);
   });
 
   it("fails closed: no Redis, no refresh", async () => {
@@ -273,7 +285,7 @@ describe("GET · status", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ remainingToday: 5, lastRefreshedAt: null });
     expect(m.sync).not.toHaveBeenCalled();
-    expect(m.windows.get("coach-refresh:org-c:brent") ?? []).toHaveLength(0);
+    expect(m.windows.get("coach-refresh:brent") ?? []).toHaveLength(0);
   });
 
   it("after two refreshes: 3 left, and the newest time", async () => {

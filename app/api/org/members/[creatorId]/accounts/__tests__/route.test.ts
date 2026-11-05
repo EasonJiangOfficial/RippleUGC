@@ -289,6 +289,14 @@ describe("POST · the first scrape starts now (owner 2026-11-05)", () => {
     expect(mockKick).toHaveBeenCalledWith(account.id, "coach-add");
   });
 
+  it("is scheduled right after the commit: a throw in a later post-commit step cannot skip it", async () => {
+    signIn("org-c", "BRAND");
+    mockMatch.mockRejectedValueOnce(new Error("match trigger down"));
+    await expect(POST(...req({ ...ADD, campaignId: "d-own" }))).rejects.toThrow("match trigger down");
+    expect(mockKick).toHaveBeenCalledTimes(1);
+    expect(mockKick.mock.invocationCallOrder[0]).toBeLessThan(mockMatch.mock.invocationCallOrder[0]);
+  });
+
   it("a refused add (409, 400, 404) queues nothing", async () => {
     signIn("org-c", "BRAND");
     world.accounts = [fakeAccount({ id: "acc-login", username: "maya.glow", provider: "POST_FOR_ME" })];

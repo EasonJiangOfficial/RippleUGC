@@ -13,8 +13,9 @@
  * POST /api/dashboard); tracking-only rows go through the public-feed tick's
  * per-account step (same eligibility, hourly gate, provider budgets).
  *
- * QUOTA: per (org, student), NOT the student's own plan pool (a student with
- * no refreshes of their own must not block the coach). Two Redis windows, both
+ * QUOTA: per STUDENT, shared by every coach of every community the student is
+ * in, and NOT the student's own plan pool (a student with no refreshes of
+ * their own must not block the coach). Two Redis windows, both
  * fail closed (no Redis, no refresh): 5 per rolling 24 hours and at least 10
  * minutes between two refreshes of the same student. The 10-minute window is
  * claimed first, so a refused 10-minute claim never burns a daily slot. Both
@@ -44,8 +45,10 @@ const COACH_REFRESHES_PER_DAY = 5;
 const COACH_REFRESH_DAY_SEC = 24 * 60 * 60;
 const COACH_REFRESH_SPACING_SEC = 10 * 60;
 
-const dayKey = (orgId: string, creatorId: string) => `coach-refresh:${orgId}:${creatorId}`;
-const spacingKey = (orgId: string, creatorId: string) => `coach-refresh-spacing:${orgId}:${creatorId}`;
+// Per STUDENT, across every coach and every community: a student in two
+// communities still gets 5 a day, not 10.
+const dayKey = (creatorId: string) => `coach-refresh:${creatorId}`;
+const spacingKey = (creatorId: string) => `coach-refresh-spacing:${creatorId}`;
 const DAY = { maxRequests: COACH_REFRESHES_PER_DAY, windowSec: COACH_REFRESH_DAY_SEC, failClosed: true };
 const SPACING = { maxRequests: 1, windowSec: COACH_REFRESH_SPACING_SEC, failClosed: true };
 
@@ -66,14 +69,14 @@ async function isAdmin(userId: string): Promise<boolean> {
 }
 
 /** Read-only: refreshes left in the rolling day. Fails closed to 0. */
-async function remainingToday(orgId: string, creatorId: string): Promise<number> {
-  return (await peekRateLimit(dayKey(orgId, creatorId), DAY)).remaining;
+async function remainingToday(creatorId: string): Promise<number> {
+  return (await peekRateLimit(dayKey(creatorId), DAY)).remaining;
 }
 
 /** The newest claim in the rolling day, or null (also on a Redis error). */
-async function lastRefreshedAt(orgId: string, creatorId: string): Promise<string | null> {
+async function lastRefreshedAt(creatorId: string): Promise<string | null> {
   try {
-    const newest = await sharedRedis().zrange(`rl:${dayKey(orgId, creatorId)}`, -1, -1, "WITHSCORES");
+    const newest = await sharedRedis().zrange(`rl:${dayKey(creatorId)}`, -1, -1, "WITHSCORES");
     const ms = Number(newest[1]);
     return Number.isFinite(ms) && ms > 0 ? new Date(ms).toISOString() : null;
   } catch {
@@ -89,12 +92,12 @@ export async function GET(req: NextRequest, { params }: Params) {
   if (await isAdmin(gate.userId)) {
     return NextResponse.json({
       remainingToday: COACH_REFRESHES_PER_DAY,
-      lastRefreshedAt: await lastRefreshedAt(gate.orgId, creatorId),
+      lastRefreshedAt: await lastRefreshedAt(creatorId),
     });
   }
   const [remaining, last] = await Promise.all([
-    remainingToday(gate.orgId, creatorId),
-    lastRefreshedAt(gate.orgId, creatorId),
+    remainingToday(creatorId),
+    lastRefreshedAt(creatorId),
   ]);
   return NextResponse.json({ remainingToday: remaining, lastRefreshedAt: last });
 }
@@ -124,25 +127,25 @@ export async function POST(req: NextRequest, { params }: Params) {
       synced: 0,
       accounts: 0,
       refreshedAt: new Date().toISOString(),
-      remainingToday: admin ? COACH_REFRESHES_PER_DAY : await remainingToday(gate.orgId, creatorId),
+      remainingToday: admin ? COACH_REFRESHES_PER_DAY : await remainingToday(creatorId),
     });
   }
 
   let remaining = COACH_REFRESHES_PER_DAY;
   if (!admin) {
     // Spacing first: a refused spacing claim must not burn a daily slot.
-    const spacing = await checkRateLimit(spacingKey(gate.orgId, creatorId), SPACING);
+    const spacing = await checkRateLimit(spacingKey(creatorId), SPACING);
     if (!spacing.allowed) {
       return NextResponse.json(
         {
           error: "This student was refreshed a moment ago. Try again in a few minutes.",
           retryAfterSec: spacing.retryAfterSec,
-          remainingToday: await remainingToday(gate.orgId, creatorId),
+          remainingToday: await remainingToday(creatorId),
         },
         { status: 429, headers: { "Retry-After": String(spacing.retryAfterSec) } },
       );
     }
-    const day = await checkRateLimit(dayKey(gate.orgId, creatorId), DAY);
+    const day = await checkRateLimit(dayKey(creatorId), DAY);
     if (!day.allowed) {
       return NextResponse.json(
         {

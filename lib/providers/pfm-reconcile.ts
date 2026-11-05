@@ -33,6 +33,7 @@ import { prisma } from "@/lib/prisma";
 import { encrypt } from "@/lib/encrypt";
 import { matchQueue, matchJobId } from "@/lib/queue";
 import { checkRateLimit } from "@/lib/rate-limit";
+import { claimFirstFeedDrain, releaseFirstFeedDrain } from "@/lib/sync/first-feed-drain";
 import { postForMeProvider } from "@/lib/providers/post-for-me";
 import { assignedProvider } from "@/lib/providers/platform-support";
 import { pfmMayOverwriteRow } from "@/lib/providers/youtube-rollout";
@@ -1290,8 +1291,20 @@ export async function reconcilePfmAccounts(args: {
                 { maxRequests: 1, windowSec: 30 * 60 },
               );
               if (!throttle.allowed) return;
+            } else if (!(await claimFirstFeedDrain(account.id))) {
+              // Zero history: ONE first drain per account, shared with the
+              // first read after an attach (lib/sync/first-feed-drain.ts), so a
+              // connect plus an attach never drain the feed twice. A drain that
+              // wrote nothing frees the claim below, so the guarantee above
+              // still holds for the next reconcile. Fails closed.
+              return;
             }
-            await postForMeProvider.syncPosts(account, {});
+            let synced = 0;
+            try {
+              synced = (await postForMeProvider.syncPosts(account, {})).synced;
+            } finally {
+              if (!hasHistory && synced === 0) await releaseFirstFeedDrain(account.id);
+            }
             // Audience metric: refresh followersCount on the same
             // connect/reconcile trigger. PFM exposes no follower field on
             // its social-account API (verified 2026-06-10), so this routes

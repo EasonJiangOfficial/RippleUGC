@@ -18,8 +18,11 @@
  *    per-account step: same eligibility, login-held skip, hourly gate, budgets.
  *  - LOGIN: when the account has never synced (no PlatformPost row), run the
  *    same per-account feed sync a new connect gets from the PFM reconcile
- *    (syncPostsForAccount + a bulk-tier follower read), after the response.
- *    At most once per 30 minutes per account (fail closed).
+ *    (syncPostsForAccount + a bulk-tier follower read), after the response,
+ *    then the reconcile's follow-up (scheduled-post links + match job). The
+ *    drain claims `first-feed-drain:<id>`, the SAME claim the reconcile's
+ *    zero-history path takes (lib/sync/first-feed-drain.ts), so the two never
+ *    both drain one feed; fail closed.
  *
  * Everything runs inside `after()`: nothing here can slow, fail or change the
  * route's answer. Any error (no request scope, Redis or queue down, DB) is
@@ -28,10 +31,8 @@
  */
 import { after } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { checkRateLimit } from "@/lib/rate-limit";
+import { claimFirstFeedDrain, releaseFirstFeedDrain } from "@/lib/sync/first-feed-drain";
 import { PUBLIC_HANDLE_PROVIDER, sameRailWhere } from "@/lib/connected-account/rails";
-
-export const FIRST_LOGIN_SYNC_WINDOW_SEC = 30 * 60;
 
 /** The checkpoint covers this deal + handle + platform (mirrors the tick's re-scope test). */
 function scannedForCurrentScope(row: {
@@ -60,6 +61,7 @@ export async function runFirstSyncOnAttach(accountId: string, source: string): P
     where: { id: accountId, disconnectedAt: null },
     select: {
       id: true,
+      userId: true,
       provider: true,
       platform: true,
       username: true,
@@ -82,31 +84,55 @@ export async function runFirstSyncOnAttach(accountId: string, source: string): P
     select: { id: true },
   });
   if (hasPosts) return "has-posts";
-  // A double attach, or an attach racing a reconcile, reads the feed once.
-  const gate = await checkRateLimit(`first-login-sync:${row.id}`, {
-    maxRequests: 1,
-    windowSec: FIRST_LOGIN_SYNC_WINDOW_SEC,
-    failClosed: true,
-  });
-  if (!gate.allowed) return "rate-gated";
-  // The full row only now, and only a login row (a token column is read by
-  // the provider, never returned anywhere).
-  const account = await prisma.connectedAccount.findFirst({
-    where: { id: row.id, disconnectedAt: null, ...sameRailWhere(true) },
-  });
-  if (!account) return "gone";
-  const [{ ensureFreshAccountToken }, { syncPostsForAccount }, { syncFollowerCount }] = await Promise.all([
-    import("@/lib/token-refresh"),
-    import("@/lib/providers"),
-    import("@/lib/sync/follower-sync"),
-  ]);
-  const fresh = await ensureFreshAccountToken(account);
-  const result = await syncPostsForAccount(fresh, {});
-  await syncFollowerCount(fresh, { tier: "bulk" });
-  console.info(
-    `[first-sync] source=${source} account=${row.id} platform=${row.platform} synced=${result.synced} errors=${result.errors}`,
-  );
+  // ONE first drain per account, shared with the PFM reconcile's zero-history
+  // path (lib/sync/first-feed-drain.ts): a connect plus an attach, or a double
+  // attach, drains the feed once. Fails closed.
+  if (!(await claimFirstFeedDrain(row.id))) return "rate-gated";
+  let synced = 0;
+  try {
+    // The full row only now, and only a login row (a token column is read by
+    // the provider, never returned anywhere).
+    const account = await prisma.connectedAccount.findFirst({
+      where: { id: row.id, disconnectedAt: null, ...sameRailWhere(true) },
+    });
+    if (!account) return "gone";
+    const [{ ensureFreshAccountToken }, { syncPostsForAccount }, { syncFollowerCount }] = await Promise.all([
+      import("@/lib/token-refresh"),
+      import("@/lib/providers"),
+      import("@/lib/sync/follower-sync"),
+    ]);
+    const fresh = await ensureFreshAccountToken(account);
+    const result = await syncPostsForAccount(fresh, {});
+    synced = result.synced;
+    await syncFollowerCount(fresh, { tier: "bulk" });
+    console.info(
+      `[first-sync] source=${source} account=${row.id} platform=${row.platform} synced=${result.synced} errors=${result.errors}`,
+    );
+  } finally {
+    // An empty or failed drain frees the claim for the next reconcile.
+    if (synced === 0) await releaseFirstFeedDrain(row.id);
+  }
+  if (synced > 0) await matchAfterFirstSync(row.userId, row.id);
   return "synced-login";
+}
+
+/**
+ * The same follow-up the reconcile runs after its feed sync: scheduled-post
+ * links, then the match job (match-after-oauth, one per user). Best-effort.
+ */
+async function matchAfterFirstSync(userId: string, accountId: string): Promise<void> {
+  try {
+    const { linkFromScheduledPosts } = await import("@/lib/matching/link-scheduled");
+    await linkFromScheduledPosts(userId);
+  } catch (err) {
+    console.error(`[first-sync] account=${accountId} scheduled-post linking failed:`, err instanceof Error ? err.message : String(err));
+  }
+  try {
+    const { matchQueue, matchJobId } = await import("@/lib/queue");
+    await matchQueue.add("match-after-oauth", { userId }, { jobId: matchJobId(userId) });
+  } catch (err) {
+    console.error(`[first-sync] account=${accountId} match enqueue failed:`, err instanceof Error ? err.message : String(err));
+  }
 }
 
 /**

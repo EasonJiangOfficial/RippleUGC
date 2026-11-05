@@ -9,8 +9,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   findFirst: vi.fn(),
   postFindFirst: vi.fn(),
-  gate: vi.fn(),
+  claim: vi.fn(),
+  release: vi.fn(),
   enqueue: vi.fn(),
+  match: vi.fn(),
+  link: vi.fn(),
   sync: vi.fn(),
   fresh: vi.fn(),
   followers: vi.fn(),
@@ -23,8 +26,13 @@ vi.mock("@/lib/prisma", () => ({
     platformPost: { findFirst: mocks.postFindFirst },
   },
 }));
-vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: mocks.gate }));
-vi.mock("@/lib/queue", () => ({ enqueuePublicHandleFirstScrape: mocks.enqueue }));
+vi.mock("@/lib/sync/first-feed-drain", () => ({ claimFirstFeedDrain: mocks.claim, releaseFirstFeedDrain: mocks.release }));
+vi.mock("@/lib/queue", () => ({
+  enqueuePublicHandleFirstScrape: mocks.enqueue,
+  matchQueue: { add: mocks.match },
+  matchJobId: (u: string) => `match-${u}`,
+}));
+vi.mock("@/lib/matching/link-scheduled", () => ({ linkFromScheduledPosts: mocks.link }));
 vi.mock("@/lib/providers", () => ({ syncPostsForAccount: mocks.sync }));
 vi.mock("@/lib/token-refresh", () => ({ ensureFreshAccountToken: mocks.fresh }));
 vi.mock("@/lib/sync/follower-sync", () => ({ syncFollowerCount: mocks.followers }));
@@ -40,13 +48,13 @@ const handleRow = (over: Record<string, unknown> = {}) => ({
   boostedFeedSyncState: null,
   ...over,
 });
-const loginRow = { id: "acc-2", provider: "POST_FOR_ME", platform: "TIKTOK", username: "brentwrld", campaignId: "invo", boostedFeedSyncState: null };
+const loginRow = { id: "acc-2", userId: "brent", provider: "POST_FOR_ME", platform: "TIKTOK", username: "brentwrld", campaignId: "invo", boostedFeedSyncState: null };
 const fullLogin = { ...loginRow, accessToken: "ciphertext", disconnectedAt: null };
 
 beforeEach(() => {
   vi.clearAllMocks();
   vi.spyOn(console, "info").mockImplementation(() => {});
-  mocks.gate.mockResolvedValue({ allowed: true, remaining: 0, retryAfterSec: 0 });
+  mocks.claim.mockResolvedValue(true);
   mocks.postFindFirst.mockResolvedValue(null);
   mocks.fresh.mockImplementation(async (a: unknown) => a);
   mocks.sync.mockResolvedValue({ synced: 12, errors: 0 });
@@ -90,28 +98,58 @@ describe("tracking-only", () => {
 });
 
 describe("login", () => {
-  it("never synced (no post): the per-account feed sync a new connect gets, once per 30 min, fail closed", async () => {
+  it("never synced (no post): the per-account feed sync a new connect gets, under the shared first-drain claim", async () => {
     mocks.findFirst.mockResolvedValueOnce(loginRow).mockResolvedValueOnce(fullLogin);
     expect(await runFirstSyncOnAttach("acc-2", "student-attach")).toBe("synced-login");
-    expect(mocks.gate).toHaveBeenCalledWith("first-login-sync:acc-2", { maxRequests: 1, windowSec: 1800, failClosed: true });
+    expect(mocks.claim).toHaveBeenCalledWith("acc-2");
+    // Posts were written: the claim is kept, so a racing reconcile skips.
+    expect(mocks.release).not.toHaveBeenCalled();
     // The full row is read only as a LOGIN row.
     expect(mocks.findFirst.mock.calls[1][0].where).toEqual({ id: "acc-2", disconnectedAt: null, accessToken: { not: "" } });
     expect(mocks.sync).toHaveBeenCalledWith(fullLogin, {});
     expect(mocks.followers).toHaveBeenCalledWith(fullLogin, { tier: "bulk" });
     expect(mocks.enqueue).not.toHaveBeenCalled();
+    // The reconcile's follow-up: scheduled-post links, then the match job.
+    expect(mocks.link).toHaveBeenCalledWith("brent");
+    expect(mocks.match).toHaveBeenCalledWith("match-after-oauth", { userId: "brent" }, { jobId: "match-brent" });
+    expect(mocks.sync.mock.invocationCallOrder[0]).toBeLessThan(mocks.match.mock.invocationCallOrder[0]);
+  });
+
+  it("an empty drain frees the claim (the next reconcile may drain) and queues no match", async () => {
+    mocks.findFirst.mockResolvedValueOnce(loginRow).mockResolvedValueOnce(fullLogin);
+    mocks.sync.mockResolvedValue({ synced: 0, errors: 0 });
+    expect(await runFirstSyncOnAttach("acc-2", "student-attach")).toBe("synced-login");
+    expect(mocks.release).toHaveBeenCalledWith("acc-2");
+    expect(mocks.match).not.toHaveBeenCalled();
+  });
+
+  it("a drain that throws frees the claim too", async () => {
+    mocks.findFirst.mockResolvedValueOnce(loginRow).mockResolvedValueOnce(fullLogin);
+    mocks.sync.mockRejectedValue(new Error("PFM 500"));
+    await expect(runFirstSyncOnAttach("acc-2", "student-attach")).rejects.toThrow("PFM 500");
+    expect(mocks.release).toHaveBeenCalledWith("acc-2");
+  });
+
+  it("a failed link or match enqueue never fails the first sync", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.findFirst.mockResolvedValueOnce(loginRow).mockResolvedValueOnce(fullLogin);
+    mocks.link.mockRejectedValue(new Error("db"));
+    mocks.match.mockRejectedValue(new Error("redis"));
+    expect(await runFirstSyncOnAttach("acc-2", "student-attach")).toBe("synced-login");
+    expect(mocks.match).toHaveBeenCalled();
   });
 
   it("already has posts: no re-sync", async () => {
     mocks.findFirst.mockResolvedValue(loginRow);
     mocks.postFindFirst.mockResolvedValue({ id: "pp" });
     expect(await runFirstSyncOnAttach("acc-2", "student-attach")).toBe("has-posts");
-    expect(mocks.gate).not.toHaveBeenCalled();
+    expect(mocks.claim).not.toHaveBeenCalled();
     expect(mocks.sync).not.toHaveBeenCalled();
   });
 
-  it("a second attach inside the window (or Redis down) does not sync again", async () => {
+  it("the first drain is already claimed (a reconcile, a second attach, or Redis down): no second drain", async () => {
     mocks.findFirst.mockResolvedValue(loginRow);
-    mocks.gate.mockResolvedValue({ allowed: false, remaining: 0, retryAfterSec: 60 });
+    mocks.claim.mockResolvedValue(false);
     expect(await runFirstSyncOnAttach("acc-2", "student-attach")).toBe("rate-gated");
     expect(mocks.sync).not.toHaveBeenCalled();
   });

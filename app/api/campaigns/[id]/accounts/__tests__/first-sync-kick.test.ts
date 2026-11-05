@@ -13,6 +13,7 @@ import { NextRequest } from "next/server";
 const mocks = vi.hoisted(() => ({
   requireSession: vi.fn(),
   kick: vi.fn(),
+  match: vi.fn(),
   prisma: {
     campaign: { findFirst: vi.fn(), findUnique: vi.fn(), findMany: vi.fn() },
     connectedAccount: { findFirst: vi.fn(), findUnique: vi.fn(), update: vi.fn() },
@@ -25,7 +26,7 @@ vi.mock("@/lib/sync/first-sync-on-attach", () => ({
   kickFirstSyncOnAttach: (...a: unknown[]) => mocks.kick(...a),
 }));
 vi.mock("@/lib/matching/trigger", () => ({
-  triggerMatchIfCampaignCrossPlatform: vi.fn().mockResolvedValue(undefined),
+  triggerMatchIfCampaignCrossPlatform: (...a: unknown[]) => mocks.match(...a),
 }));
 vi.mock("@/lib/brand-inspiration", () => ({
   reconcileBrandInspiration: vi.fn().mockResolvedValue({ ok: true }),
@@ -61,6 +62,7 @@ async function attach(accountId = "acct-1") {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.match.mockResolvedValue(undefined);
   mocks.requireSession.mockResolvedValue({ userId: "student-1", error: null });
   mocks.prisma.campaign.findFirst.mockResolvedValue({ id: CAMPAIGN, userId: "student-1", brandId: null, masterCampaignId: null });
   mocks.prisma.campaign.findMany.mockResolvedValue([]);
@@ -89,6 +91,14 @@ describe("student attach -> first read", () => {
     );
     expect((await attach("acct-login")).status).toBe(200);
     expect(mocks.kick).toHaveBeenCalledWith("acct-login", "student-attach");
+  });
+
+  it("is scheduled right after the write: a throw in a later step cannot skip it", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.match.mockRejectedValueOnce(new Error("match trigger down"));
+    expect((await attach()).status).toBe(500);
+    expect(mocks.kick).toHaveBeenCalledWith("acct-1", "student-attach");
+    expect(mocks.kick.mock.invocationCallOrder[0]).toBeLessThan(mocks.match.mock.invocationCallOrder[0]);
   });
 
   it("a refused attach (403 brand deal, 404 not theirs) fires nothing", async () => {

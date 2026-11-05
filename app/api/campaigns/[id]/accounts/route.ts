@@ -373,14 +373,15 @@ async function postHandler(req: NextRequest, { params }: Params) {
     });
   }
 
+  // A never-read account is read now, after the response (owner 2026-11-05):
+  // a tracking-only row queues its first scrape, a never-synced login row
+  // gets the per-account feed sync a new connect gets. Scheduled straight
+  // after the write, before any other await, so a throw below cannot skip it.
+  kickFirstSyncOnAttach(updated.id, "student-attach");
+
   // If this campaign now has both an IG and a TikTok account, kick off
   // cross-platform matching so the same video on both platforms groups.
   await triggerMatchIfCampaignCrossPlatform(userId!, campaignId);
-
-  // A never-read account is read now, after the response (owner 2026-11-05):
-  // a tracking-only row queues its first scrape, a never-synced login row
-  // gets the per-account feed sync a new connect gets.
-  kickFirstSyncOnAttach(updated.id, "student-attach");
 
   // The account is now campaign-scoped: surface it in campaign-mates'
   // "Same-Campaign Creators" right away; a switch also unbound the Page that

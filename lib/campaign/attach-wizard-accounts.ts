@@ -227,6 +227,16 @@ export async function attachWizardConnectedAccounts(
     return claim.count === 1;
   };
 
+  /**
+   * Record a claimed account and schedule its first read right after its
+   * claim (owner 2026-11-05; lib/sync/first-sync-on-attach.ts), so a throw
+   * later in this pass can never skip it. The kick never throws.
+   */
+  const markAttached = (id: string, platform: Platform): void => {
+    attached.push({ id, platform });
+    kickFirstSyncOnAttach(id, "join-wizard");
+  };
+
   /** Name the OTHER campaign, scoped to this creator so no foreign tenant's
    *  campaign name can ever leak. */
   const reportBoundElsewhere = async (
@@ -291,7 +301,7 @@ export async function attachWizardConnectedAccounts(
       );
       if (decision.action === "attach") {
         if (await claimOrphan(row.id)) {
-          attached.push({ id: row.id, platform: row.platform });
+          markAttached(row.id, row.platform);
           settled.add(row.platform);
         }
         // A LOST race leaves the platform unsettled on purpose — pass 2 may
@@ -380,7 +390,7 @@ export async function attachWizardConnectedAccounts(
           // EXACTLY that account atomically. No fallback (guessing would risk a
           // wrong account).
           if (await claimOrphan(markerAccount.id)) {
-            attached.push({ id: markerAccount.id, platform });
+            markAttached(markerAccount.id, platform);
           }
         } else if (decision.action === "bound_elsewhere") {
           // The marker resolves to an account already live on a DIFFERENT
@@ -400,7 +410,7 @@ export async function attachWizardConnectedAccounts(
           const staleOrphan = await findNewestOrphan();
           if (staleOrphan) {
             if (await claimOrphan(staleOrphan.id)) {
-              attached.push({ id: staleOrphan.id, platform });
+              markAttached(staleOrphan.id, platform);
             }
           } else {
             await reportBoundElsewhere(platform, decision.currentCampaignId);
@@ -430,7 +440,7 @@ export async function attachWizardConnectedAccounts(
       );
       if (decision.action === "attach") {
         if (await claimOrphan(orphan.id)) {
-          attached.push({ id: orphan.id, platform });
+          markAttached(orphan.id, platform);
         }
       }
       continue;
@@ -461,10 +471,6 @@ export async function attachWizardConnectedAccounts(
     // decision.action === "noop" (already on this campaign — impossible past
     // the occupied check) or "attach" (unreachable for a bound row) → nothing.
   }
-
-  // Every claimed account is on the replica now: a never-read one is read
-  // now, after the response (owner 2026-11-05; lib/sync/first-sync-on-attach.ts).
-  for (const account of attached) kickFirstSyncOnAttach(account.id, "join-wizard");
 
   return { attached, boundElsewhere };
 }

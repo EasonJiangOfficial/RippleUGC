@@ -166,6 +166,14 @@ describe("PATCH · a bind starts the account's first read (owner 2026-11-05)", (
     ]);
   });
 
+  it("is scheduled right after the commit: a throw in a later post-commit step cannot skip it", async () => {
+    signIn("org-c", "BRAND");
+    mockMatch.mockRejectedValueOnce(new Error("match trigger down"));
+    await expect(assign("acc-track", "d-own")).rejects.toThrow("match trigger down");
+    expect(mockKick).toHaveBeenCalledWith("acc-track", "coach-assign");
+    expect(mockKick.mock.invocationCallOrder[0]).toBeLessThan(mockMatch.mock.invocationCallOrder[0]);
+  });
+
   it("off a deal, a no-op re-assign, a refusal and a remove fire nothing", async () => {
     signIn("org-c", "BRAND");
     expect((await assign("acc-on-brand", null)).status).toBe(200);
