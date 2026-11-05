@@ -390,8 +390,11 @@ describe("loadDailyTargetCalendar — the reads", () => {
     const accountWhere = mockPrisma.platformPost.findMany.mock.calls[0][0].where.connectedAccount;
     expect(accountWhere).toEqual({ userId: "creator-1", disconnectedAt: null });
     expect(JSON.stringify(accountWhere)).not.toContain("campaignId");
-    // Ripple posts not synced yet: still the deal set's own.
-    expect(mockPrisma.scheduledPost.findMany.mock.calls[0][0].where.campaignId).toEqual({ in: ["open-art", "teamily"] });
+    // Ripple posts not synced yet: the same lens, never the deal set.
+    const rippleArgs = mockPrisma.scheduledPost.findMany.mock.calls[0][0];
+    expect(rippleArgs.where.campaignId).toBeUndefined();
+    expect(rippleArgs.where.targets).toEqual({ some: { connectedAccount: { userId: "creator-1", disconnectedAt: null } } });
+    expect(rippleArgs.select.targets.where).toEqual({ connectedAccount: { userId: "creator-1", disconnectedAt: null } });
   });
 
   it("the brand lens pins deals to this brand's and the creator's personal deals, posts to the lens", async () => {
@@ -412,16 +415,15 @@ describe("loadDailyTargetCalendar — the reads", () => {
     mockPrisma.platformPost.findMany.mockResolvedValue([row({ connectedAccount: { campaignId: null } })]);
     const cal = await loadDailyTargetCalendar(COMMUNITY, "creator-1", "2026-10", NOW);
     expect(on(cal.days, "2026-10-20")).toMatchObject({ target: 0, posted: 1, status: "none" });
-    expect(mockPrisma.scheduledPost.findMany).not.toHaveBeenCalled();
   });
 
-  it("drops the org-root deal row; with no deal left only the Ripple read is skipped", async () => {
+  it("drops the org-root deal row; with no deal left both post reads still run", async () => {
     mockPrisma.campaign.findMany.mockResolvedValue([
       { id: "root", userId: "org-b", brandId: "org-b", dailyVideos: 3, createdAt: JOINED, archivedAt: null },
     ]);
     const cal = await loadDailyTargetCalendar(BRAND, "creator-1", "2026-10", NOW);
     expect(mockPrisma.platformPost.findMany).toHaveBeenCalledTimes(1);
-    expect(mockPrisma.scheduledPost.findMany).not.toHaveBeenCalled();
+    expect(mockPrisma.scheduledPost.findMany).toHaveBeenCalledTimes(1);
     expect(cal.days.every((d) => d.target === 0)).toBe(true);
   });
 
@@ -434,6 +436,118 @@ describe("loadDailyTargetCalendar — the reads", () => {
     expect(json).not.toMatch(/email|payment|earnings|override|snapshot|amount|\$/i);
     expect(Object.keys(cal).sort()).toEqual(["days", "month", "summary", "timeZone", "today"]);
     expect(Object.keys(cal.days[0]).sort()).toEqual(["date", "platforms", "posted", "status", "target", "videos"]);
+  });
+});
+
+// 2026-11-04 (verification finding 1): the Ripple half reads through the SAME
+// lens as the synced half, so a post counts the same before and after it syncs.
+describe("loadDailyTargetCalendar — unsynced Ripple posts read through the lens", () => {
+  const COMMUNITY = { orgId: "org-c", orgKind: "COMMUNITY" as const };
+  const BRAND = { orgId: "org-b", orgKind: "BRAND" as const };
+  /** The creator's accounts as the DB holds them. */
+  const ACCOUNTS: Record<string, { userId: string; disconnectedAt: null; campaignId: string | null; brandId: string | null }> = {
+    "acc-ugm": { userId: "creator-1", disconnectedAt: null, campaignId: "deal-ugm", brandId: "org-c" },
+    "acc-free": { userId: "creator-1", disconnectedAt: null, campaignId: null, brandId: null },
+    "acc-other-brand": { userId: "creator-1", disconnectedAt: null, campaignId: "deal-x", brandId: "org-x" },
+    "acc-b": { userId: "creator-1", disconnectedAt: null, campaignId: "deal-b", brandId: "org-b" },
+  };
+  type Lens = { userId?: string; disconnectedAt?: null; OR?: Record<string, unknown>[] };
+  /** The lens shapes orgVisibleAccountWhere emits, evaluated the DB's way. */
+  function inLens(accId: string, lens: Lens | undefined): boolean {
+    if (!lens) return true;
+    const a = ACCOUNTS[accId];
+    if (!a || (lens.userId && a.userId !== lens.userId)) return false;
+    if (!lens.OR) return true;
+    return lens.OR.some((c) =>
+      "campaignId" in c
+        ? a.campaignId === null
+        : a.campaignId !== null && a.brandId === (c.campaign as { brandId: string | null }).brandId,
+    );
+  }
+  let posts: RipplePostRow[] = [];
+  let synced: Row[] = [];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockPrisma.user.findUnique.mockResolvedValue({ timezone: NY, driveWatchFolders: [] });
+    mockPrisma.campaign.findMany.mockResolvedValue([
+      { id: "deal-a", userId: "creator-1", brandId: null, dailyVideos: 1, createdAt: JOINED, archivedAt: null },
+    ]);
+    posts = [];
+    synced = [];
+    mockPrisma.platformPost.findMany.mockImplementation(async () => synced);
+    // The DB, for real: `targets.some.connectedAccount` filters the posts,
+    // the select's `targets.where` filters the targets, the select projects.
+    mockPrisma.scheduledPost.findMany.mockImplementation(
+      async (args: {
+        where: { campaignId?: { in: string[] }; targets?: { some?: { connectedAccount?: Lens } } };
+        select: { targets: { where?: { connectedAccount?: Lens }; select: Record<string, unknown> } };
+      }) =>
+        posts
+          .filter((p) => !args.where.campaignId || args.where.campaignId.in.includes(p.campaignId ?? ""))
+          .filter((p) => p.targets.some((t) => inLens(t.connectedAccountId, args.where.targets?.some?.connectedAccount)))
+          .map((p) => ({
+            ...p,
+            targets: p.targets
+              .filter((t) => inLens(t.connectedAccountId, args.select.targets.where?.connectedAccount))
+              .map((t) =>
+                Object.fromEntries(
+                  Object.entries(t).filter(([k]) => k in args.select.targets.select),
+                ) as RipplePostRow["targets"][number],
+              ),
+          })),
+    );
+  });
+  const target = (acc: string, over: Partial<RipplePostRow["targets"][number]> = {}) => ({
+    connectedAccountId: acc,
+    platformPostId: null,
+    publishedAt: new Date("2026-10-20T15:00:00Z"),
+    platformPost: null,
+    facebookCrosspostPlatformPost: null,
+    ...over,
+  });
+
+  it("counts an unsynced post on a community-program-deal account (deal outside the set)", async () => {
+    posts = [ripple({ campaignId: "deal-ugm", targets: [target("acc-ugm")] })];
+    const cal = await loadDailyTargetCalendar(COMMUNITY, "creator-1", "2026-10", NOW);
+    expect(on(cal.days, "2026-10-20")).toMatchObject({ posted: 1, status: "hit" });
+  });
+
+  it("counts an unsynced post with campaignId null", async () => {
+    posts = [ripple({ campaignId: null, targets: [target("acc-free")] })];
+    const cal = await loadDailyTargetCalendar(COMMUNITY, "creator-1", "2026-10", NOW);
+    expect(on(cal.days, "2026-10-20")).toMatchObject({ posted: 1, status: "hit" });
+  });
+
+  it("brand lens: a post on a personal deal whose only target is on another brand's account does NOT count", async () => {
+    posts = [ripple({ campaignId: "deal-a", targets: [target("acc-other-brand")] })];
+    const cal = await loadDailyTargetCalendar(BRAND, "creator-1", "2026-10", NOW);
+    expect(on(cal.days, "2026-10-20")).toMatchObject({ posted: 0, status: "missed" });
+    // Same post, a target on this brand's account: counted.
+    posts = [ripple({ campaignId: "deal-a", targets: [target("acc-b")] })];
+    const ok = await loadDailyTargetCalendar(BRAND, "creator-1", "2026-10", NOW);
+    expect(on(ok.days, "2026-10-20").posted).toBe(1);
+  });
+
+  it("a synced plus unsynced pair counts once", async () => {
+    const pp = row({ connectedAccountId: "acc-free", connectedAccount: { campaignId: null } });
+    synced = [pp];
+    posts = [ripple({ campaignId: null, targets: [target("acc-free", { platformPostId: pp.platformPostId, platformPost: { id: pp.id } })] })];
+    const cal = await loadDailyTargetCalendar(COMMUNITY, "creator-1", "2026-10", NOW);
+    expect(on(cal.days, "2026-10-20")).toMatchObject({ posted: 1, videos: [{ postId: pp.id }] });
+  });
+
+  it("a lens target not synced yet counts even when its other target synced outside the lens", async () => {
+    // The outside target's PlatformPost is never in the synced read; read
+    // unfiltered, it would mark the post "synced elsewhere" and drop it.
+    posts = [
+      ripple({
+        campaignId: "deal-a",
+        targets: [target("acc-b"), target("acc-other-brand", { platformPostId: "x-1", platformPost: { id: "pp-outside" } })],
+      }),
+    ];
+    const cal = await loadDailyTargetCalendar(BRAND, "creator-1", "2026-10", NOW);
+    expect(on(cal.days, "2026-10-20").posted).toBe(1);
   });
 });
 

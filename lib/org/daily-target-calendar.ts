@@ -32,15 +32,18 @@
  * (`orgVisibleAccountWhere`), bound to a deal or not. `listDoneVideos`
  * (lib/targets/daily-target.ts) does the counting: synced VIDEO/REELS/REEL
  * rows, one per UnifiedVideo group, cross-rail copies once, dated by the
- * group's most-viewed row; plus published Ripple posts on the deal set that
- * have not synced yet. Only PUBLISHED / PARTIALLY_PUBLISHED Ripple posts are
+ * group's most-viewed row; plus published Ripple posts with a target on a
+ * lens account that have not synced yet (the same lens, so a post counts the
+ * same before and after it syncs; its deal does not matter). Only PUBLISHED / PARTIALLY_PUBLISHED Ripple posts are
  * read: this page shows what went live, so a scheduled-but-unpublished post
  * never counts on any day.
  *
- * STATUS is pooled: "hit" when target > 0 and posted >= target, "partial"
- * when 0 < posted < target, "missed" when posted is 0 on a past day with a
- * target. Days after today are "future", days with no target are "none".
- * The summary counts the same statuses.
+ * STATUS is pooled, for every day up to and including today: "none" when
+ * target is 0, else "hit" when posted >= target, "partial" when
+ * 0 < posted < target, "missed" when posted is 0. TODAY gets the same
+ * statuses, so a day still in progress reads "partial" or "missed" here; the
+ * UI relabels today, and the summary leaves today out until it is "hit".
+ * Days after today are "future".
  *
  * DAYS: the creator's zone, `resolveTimeZone(User.timezone, newest Drive
  * folder zone)`, exactly as the reminders resolve it. DST days are 23h/25h.
@@ -299,11 +302,14 @@ async function readMonthDone(
   month: string,
   now: Date,
 ): Promise<DoneVideo<CalendarRow>[]> {
-  const { lens, timeZone, deals } = scope;
+  const { lens, timeZone } = scope;
   const days = monthDays(month);
   const from = zonedDayWindow(days[0], timeZone).start;
   const to = zonedDayWindow(days[days.length - 1], timeZone).end;
-  const ids = deals.map((d) => d.id);
+  // Both halves read through the SAME lens, so a post counts the same before
+  // and after it syncs. Only lens targets are read, so a target synced on an
+  // account outside the lens can never hide or add a video.
+  const lensTarget = { connectedAccount: lens } satisfies Prisma.PostTargetWhereInput;
 
   const [synced, ripple] = await Promise.all([
     prisma.platformPost.findMany({
@@ -315,21 +321,18 @@ async function readMonthDone(
       },
       select: { ...SYNCED_SELECT, mediaUrl: true },
     }),
-    ids.length === 0
-      ? []
-      : prisma.scheduledPost.findMany({
-          where: {
-            campaignId: { in: ids },
-            videoId: { not: null },
-            status: { in: PUBLISHED_POST_STATUSES },
-            targets: { some: {} },
-            OR: [
-              { scheduledAt: { gte: from, lt: to } },
-              { targets: { some: { publishedAt: { gte: from, lt: to } } } },
-            ],
-          },
-          select: RIPPLE_SELECT,
-        }),
+    prisma.scheduledPost.findMany({
+      where: {
+        videoId: { not: null },
+        status: { in: PUBLISHED_POST_STATUSES },
+        targets: { some: lensTarget },
+        OR: [
+          { scheduledAt: { gte: from, lt: to } },
+          { targets: { some: { ...lensTarget, publishedAt: { gte: from, lt: to } } } },
+        ],
+      },
+      select: { ...RIPPLE_SELECT, targets: { where: lensTarget, select: RIPPLE_SELECT.targets.select } },
+    }),
   ]);
   return listDoneVideos(synced, ripple, now);
 }
