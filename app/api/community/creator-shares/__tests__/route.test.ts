@@ -43,6 +43,7 @@ function req(qs = ""): NextRequest {
   return new NextRequest(`http://localhost/api/community/creator-shares${qs}`);
 }
 
+let fixtureId = 0;
 function makePost(p: {
   userId: string;
   platform?: string;
@@ -52,6 +53,10 @@ function makePost(p: {
   uv?: string | null;
 }) {
   return {
+    id: `row-${++fixtureId}`, platformPostId: `post-${fixtureId}`,
+    permalinkUrl: null, connectedAccountId: `account-${p.userId}`, postedAt: null,
+    shareCount: null, savedCount: null,
+    scheduledPostTarget: null, facebookCrosspostTarget: null,
     platform: p.platform ?? "INSTAGRAM",
     viewCount: p.views ?? 0,
     likeCount: p.likes ?? 0,

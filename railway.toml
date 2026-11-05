@@ -1,9 +1,14 @@
 # Railway deployment config for the BullMQ worker.
 #
-# `release` runs ONCE per deploy BEFORE any worker process starts. If
-# `prisma migrate deploy` fails, the deploy is halted and the old worker
-# keeps running against the old DB — preventing split-brain where the
-# code expects new columns the DB doesn't have yet.
+# ⚠️ RAILWAY DOES NOT APPLY MIGRATIONS. `releaseCommand` below is NOT a Railway
+# config field: Railway ignores it, and the live service config shows no
+# pre-deploy step (checked 2026-11-05). The ONLY thing that runs
+# `prisma migrate deploy` is the Vercel PRODUCTION build (package.json
+# `build`). A Railway worker can boot on new code before that build has
+# migrated, so an EXPAND migration (new columns) must land, and be applied,
+# BEFORE any code that reads those columns ships. The line is kept only so
+# nobody "restores" it as `preDeployCommand`: a failing pre-deploy step would
+# silently stall all three workers.
 #
 # `start` boots the worker via worker/start.ts, which dispatches by the
 # WORKER_ROLE env var: unset/"main" → worker/index.ts (default, all services
@@ -12,10 +17,6 @@
 # instead of also draining the shared publish/cron/email queues. Per
 # docs/DEPLOYMENT.md we intentionally do NOT use the `npm run worker` script
 # (which loads .env.local via dotenv); Railway injects env vars natively.
-#
-# `prisma migrate deploy` is idempotent — re-running it on a no-op
-# deploy is safe. Verbose by default (no --silent) so the Railway
-# release log shows which migrations applied.
 #
 # `build` exists to STOP Railway building the Next.js app. Without an explicit
 # buildCommand, Railway's builder auto-detects a Node repo and runs

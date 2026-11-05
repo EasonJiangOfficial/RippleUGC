@@ -83,6 +83,8 @@ export function computeCreatorAggregates(
   let recentInteractions = 0;
   let recentVideos = 0;
   let priorViews = 0;
+  let priorSnapshotViews = 0;
+  let priorSnapshotVideos = 0;
   let priorInteractions = 0;
   let priorVideos = 0;
   let views30d = 0;
@@ -105,6 +107,10 @@ export function computeCreatorAggregates(
       recentVideos += 1;
     } else if (d <= 13) {
       priorViews += views;
+      if (p.priorViewCount != null) {
+        priorSnapshotViews += p.priorViewCount;
+        priorSnapshotVideos += 1;
+      }
       priorInteractions += interactions;
       priorVideos += 1;
     }
@@ -118,11 +124,12 @@ export function computeCreatorAggregates(
     if (d <= 2) {
       // Breakout candidates (≤ 3 calendar days old) — EVERY recent post with
       // its identity, so multiple breakouts stay distinct alerts.
-      breakoutCandidates.push({ postId: p.postId, views });
+      breakoutCandidates.push({ postId: p.postId, views, videoPostIds: p.videoPostIds });
     }
     if (d < VIRAL_RECENCY_DAYS) {
       viralCandidates.push({
         postId: p.postId,
+        videoPostIds: p.videoPostIds,
         views,
         likeCount: p.likeCount,
         commentCount: p.commentCount,
@@ -131,7 +138,7 @@ export function computeCreatorAggregates(
     }
   }
 
-  // Current posting streak in consecutive UTC days. The 05:30 UTC cron runs
+  // Current posting streak in consecutive UTC days. The morning UTC cron runs
   // before most of the day's posting, so a missing TODAY doesn't break the
   // streak — counting may start at yesterday instead (early-cron grace).
   let streakDays = 0;
@@ -147,6 +154,10 @@ export function computeCreatorAggregates(
     recentInteractions,
     recentVideos,
     priorViews,
+    // Like with like: scale the covered videos' same-age average to the whole
+    // prior cohort, so an uncovered video never reads as 0 views.
+    priorViewsAtSameAge: priorVideos > 0 && priorSnapshotVideos / priorVideos >= 0.8
+      ? Math.round((priorSnapshotViews / priorSnapshotVideos) * priorVideos) : null,
     priorInteractions,
     priorVideos,
     views30d,
@@ -170,6 +181,7 @@ function candidate(
   creatorId: string,
   context: Record<string, number | string | null>,
   periodSuffix?: string,
+  videoPostIds?: string[],
 ): CandidateAlert {
   const { title, message } = buildAlertCopy(type, context);
   const basePeriod = TREND_ALERT_PERIOD[type];
@@ -182,6 +194,7 @@ function candidate(
     message,
     context,
     cooldownDays: TREND_ALERT_COOLDOWN_DAYS[type],
+    ...(videoPostIds ? { videoPostIds } : {}),
   };
 }
 
@@ -198,36 +211,39 @@ export function evaluateCreatorTrends(
 ): CandidateAlert[] {
   const out: CandidateAlert[] = [];
   const t = thresholds;
+  const priorViewsAtSameAge = agg.priorViewsAtSameAge;
 
   const currentRate = rate(agg.recentInteractions, agg.recentViews);
   const priorRate = rate(agg.priorInteractions, agg.priorViews);
 
   // 1 · MOMENTUM_DECLINE — recent/prior views < 0.6 on a ≥100-view baseline.
   if (
-    agg.priorViews >= t.momentumDecline.minPriorViews &&
+    priorViewsAtSameAge !== null &&
+    priorViewsAtSameAge >= t.momentumDecline.minPriorViews &&
     agg.recentVideos >= 1 &&
-    agg.recentViews / agg.priorViews < t.momentumDecline.declineThreshold
+    agg.recentViews / priorViewsAtSameAge < t.momentumDecline.declineThreshold
   ) {
     out.push(
       candidate("MOMENTUM_DECLINE", agg.creatorId, {
         recentViews: agg.recentViews,
-        priorViews: agg.priorViews,
-        deltaPct: deltaPct(agg.recentViews, agg.priorViews),
+        priorViews: priorViewsAtSameAge,
+        deltaPct: deltaPct(agg.recentViews, priorViewsAtSameAge),
       }),
     );
   }
 
   // 6 · MOMENTUM_SURGE — recent/prior views ≥ 2.0 on a ≥50-view baseline.
   if (
-    agg.priorViews >= t.momentumSurge.minPriorViews &&
+    priorViewsAtSameAge !== null &&
+    priorViewsAtSameAge >= t.momentumSurge.minPriorViews &&
     agg.recentVideos >= 1 &&
-    agg.recentViews / agg.priorViews >= t.momentumSurge.surgeThreshold
+    agg.recentViews / priorViewsAtSameAge >= t.momentumSurge.surgeThreshold
   ) {
     out.push(
       candidate("MOMENTUM_SURGE", agg.creatorId, {
         recentViews: agg.recentViews,
-        priorViews: agg.priorViews,
-        deltaPct: deltaPct(agg.recentViews, agg.priorViews),
+        priorViews: priorViewsAtSameAge,
+        deltaPct: deltaPct(agg.recentViews, priorViewsAtSameAge),
       }),
     );
   }
@@ -313,8 +329,8 @@ export function evaluateCreatorTrends(
   }
 
   // 5 · AVG_VIEWS_DECLINE — recent avg/post < 0.65 of a ≥500 prior avg.
-  if (agg.recentVideos >= 1 && agg.priorVideos >= 1) {
-    const priorAvg = agg.priorViews / agg.priorVideos;
+  if (priorViewsAtSameAge !== null && agg.recentVideos >= 1 && agg.priorVideos >= 1) {
+    const priorAvg = priorViewsAtSameAge / agg.priorVideos;
     const currentAvg = agg.recentViews / agg.recentVideos;
     if (
       priorAvg >= t.avgViewsDecline.minPriorAvgViews &&
@@ -355,6 +371,7 @@ export function evaluateCreatorTrends(
               multiplier: Math.round((post.views / avg30d) * 100) / 100,
             },
             post.postId,
+            post.videoPostIds,
           ),
         );
       }
@@ -387,6 +404,7 @@ export function evaluateCreatorTrends(
               : null,
         },
         post.postId,
+        post.videoPostIds,
       ),
     );
   }

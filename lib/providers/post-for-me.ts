@@ -689,7 +689,7 @@ export const postForMeProvider: PostingProvider = {
       console.warn(
         `[POST_FOR_ME sync] account ${account.id} has no providerAccountId — skipping`,
       );
-      return { synced: 0, errors: 0 };
+      return { synced: 0, errors: 0, skipped: true };
     }
 
     // Incremental-sync optimization (skipped when `force: true` — the

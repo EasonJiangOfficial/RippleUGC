@@ -5,8 +5,8 @@
  * `lib/community/dashboard/trends.ts`).
  *
  * What's pinned here:
- *  - METRIC CORRECTNESS: hero totals (members/videos/views, de-duped video count,
- *    total-reach views), the trend series shapes (views-by-platform · cadence ·
+ *  - METRIC CORRECTNESS: hero totals (members/videos/views, same-video count,
+ *    best-copy views), the trend series shapes (views-by-platform · cadence ·
  *    new-members), and that the community-wide content band is wired through.
  *  - PEER PRIVACY (owner, 2026-08-08): the bundle carries NO per-peer band —
  *    no creators-health rows, no top-videos grid, no creator id/name anywhere.
@@ -54,6 +54,7 @@ import {
   aggregateMemberHeroKpis,
 } from "@/lib/community/dashboard/trends";
 import { aggregateMemberLeaderboard } from "@/lib/community/member-view/aggregate";
+import { aggregateMemberViewStats } from "@/lib/brand-view-stats";
 
 const COMMUNITY = "community-1";
 const A = "creator-a";
@@ -185,7 +186,7 @@ describe("aggregateMemberHeroKpis — money-free hero", () => {
 
     const hero = await aggregateMemberHeroKpis([A], COMMUNITY);
     expect(hero.totalVideos).toBe(1); // collapsed to one video
-    expect(hero.totalViews).toBe(10000); // but BOTH platforms' reach counts
+    expect(hero.totalViews).toBe(6000); // at its best copy, never the sum
   });
 
   it("NEVER selects a pay column and NEVER queries campaign", async () => {
@@ -212,12 +213,11 @@ describe("aggregateMemberHeroKpis — money-free hero", () => {
  * Regression for the Bugbot finding: the hero Views/Videos headline used a
  * windowed total that SKIPPED null-`postedAt` posts, while the leaderboard
  * (`aggregateMemberViewStats` + the per-member scan) COUNTS them for all-time
- * totals. So a member could show a lower hero Views/Videos than their own
- * leaderboard row. The all-time hero totals must equal the leaderboard sum for
- * the SAME member set, INCLUDING posts with a null `postedAt`.
+ * totals. Both reads must include null-dated rows, and both count each video
+ * once at its best copy, so the hero equals the sum of the leaderboard rows.
  */
-describe("aggregateMemberHeroKpis ⇄ leaderboard — null-postedAt reconciliation", () => {
-  it("hero Views/Videos equals the leaderboard sum incl. null-postedAt posts", async () => {
+describe("aggregateMemberHeroKpis + leaderboard — null-postedAt inclusion", () => {
+  it("hero Views/Videos equal the sum of the leaderboard rows, undated posts included", async () => {
     // A mix of dated AND null-`postedAt` posts. The prisma mock returns the
     // SAME rows for every findMany, so the hero (all-time, no `since`) and the
     // leaderboard (aggregateMemberViewStats all-time + engagement scan) read
@@ -227,7 +227,7 @@ describe("aggregateMemberHeroKpis ⇄ leaderboard — null-postedAt reconciliati
       post({ userId: A, viewCount: 4000, postedAt: null }), // undated — must count
       post({ userId: B, viewCount: 1000, postedAt: daysAgo(4) }),
       post({ userId: B, viewCount: 2500, postedAt: null }), // undated — must count
-      // cross-platform copy of an undated video → de-dups to ONE video, BOTH reach.
+      // Cross-platform copy: one video, best views on the leaderboard.
       post({ userId: A, viewCount: 800, postedAt: null, unifiedVideoId: "uv-x" }),
       post({ userId: A, viewCount: 700, postedAt: daysAgo(9), unifiedVideoId: "uv-x" }),
     ];
@@ -250,14 +250,49 @@ describe("aggregateMemberHeroKpis ⇄ leaderboard — null-postedAt reconciliati
     const lbViews = leaderboard.reduce((s, r) => s + r.totalViews, 0);
     const lbVideos = leaderboard.reduce((s, r) => s + r.videoCount, 0);
 
-    // The headline MUST match the leaderboard, not silently undercount.
+    // The hero IS the sum of the leaderboard rows.
     expect(hero.totalViews).toBe(lbViews);
+    expect(lbViews).toBe(14300);
+    expect(lbVideos).toBe(5);
     expect(hero.totalVideos).toBe(lbVideos);
 
-    // And concretely: every post's reach counts (6000+4000+1000+2500+800+700),
-    // de-duped videos = A: p1 + undated p2 + uv-x(once) = 3; B: 2 → total 5.
-    expect(hero.totalViews).toBe(15000);
+    // And concretely: 6000+4000+1000+2500 + uv-x at its best copy 800 = 14,300;
+    // videos = A: p1 + undated p2 + uv-x(once) = 3; B: 2 → total 5.
+    expect(hero.totalViews).toBe(14300);
     expect(hero.totalVideos).toBe(5);
+  });
+});
+
+describe("aggregateMemberHeroKpis + leaderboard — a collab media shared by two members", () => {
+  it("credits each member, so the hero equals the sum of the leaderboard rows (2 videos)", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      { ...post({ userId: A, viewCount: 5000, postedAt: daysAgo(3), id: "collab-a" }), platformPostId: "ig-collab" },
+      { ...post({ userId: B, viewCount: 4800, postedAt: daysAgo(3), id: "collab-b" }), platformPostId: "ig-collab" },
+    ]);
+    mockPrisma.brandMembership.findMany.mockResolvedValue([
+      { joinedAt: daysAgo(5), creatorId: A },
+      { joinedAt: daysAgo(6), creatorId: B },
+    ]);
+    mockPrisma.user.findMany.mockResolvedValue([
+      { id: A, name: "Alice", image: null },
+      { id: B, name: "Bob", image: null },
+    ]);
+    mockPrisma.connectedAccount.findMany.mockResolvedValue([]);
+
+    const [hero, leaderboard, perCreator] = await Promise.all([
+      aggregateMemberHeroKpis([A, B], COMMUNITY),
+      aggregateMemberLeaderboard([A, B], A),
+      aggregateMemberViewStats([A, B]),
+    ]);
+    const rows = [...perCreator.byCreator.values()];
+    expect(hero.totalVideos).toBe(rows.reduce((s, r) => s + r.videosPosted, 0));
+    expect(hero.totalViews).toBe(rows.reduce((s, r) => s + r.totalViews, 0));
+    // And the leaderboard rows themselves (#1892 groups the drill-down per member).
+    expect(hero.totalViews).toBe(leaderboard.reduce((s, r) => s + r.totalViews, 0));
+    expect(hero.totalVideos).toBe(leaderboard.reduce((s, r) => s + r.videoCount, 0));
+    // The org-wide `totals` would read 1 video / 5,000: the hero must not.
+    expect(hero.totalVideos).toBe(2);
+    expect(hero.totalViews).toBe(9800);
   });
 });
 
@@ -316,6 +351,23 @@ describe("aggregateMemberTrends — money-free trends", () => {
       }
     }
     expect(mockPrisma.campaign.findMany).not.toHaveBeenCalled();
+  });
+
+  it("reads only the chart columns: no peer username, permalink or row id", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
+    mockPrisma.brandMembership.findMany.mockResolvedValue([]);
+
+    await aggregateMemberTrends([A], "30d", COMMUNITY);
+
+    expect(mockPrisma.platformPost.findMany).toHaveBeenCalledTimes(1);
+    const [arg] = mockPrisma.platformPost.findMany.mock.calls[0];
+    expect(arg.select).toEqual({
+      viewCount: true,
+      platform: true,
+      postedAt: true,
+      connectedAccount: { select: { userId: true } },
+      unifiedVideoLink: { select: { unifiedVideoId: true } },
+    });
   });
 });
 

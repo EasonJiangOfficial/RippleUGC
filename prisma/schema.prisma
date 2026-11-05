@@ -1953,6 +1953,17 @@ model ConnectedAccount {
   // (lib/providers/pfm-reconcile.ts upsert).
   needsReauthAt DateTime?
 
+  /// Sync health (lib/sync/sync-health.ts). Best-effort, written once per real
+  /// feed sync (syncPostsForAccount's provider call, the tracking-only tick).
+  /// A success stamps syncOkAt and clears the other four; a failure stamps
+  /// syncErrorAt + syncErrorKind, increments syncFailCount, and sets
+  /// syncFailingSince only when it is null (the start of this failing run).
+  syncOkAt         DateTime?
+  syncErrorAt      DateTime?
+  syncErrorKind    String?
+  syncFailingSince DateTime?
+  syncFailCount    Int       @default(0)
+
   /// The EXACT platform slug this account is connected under at Post for Me
   /// (PFM's `SocialAccount.platform`). Stamped straight from PFM on every
   /// reconcile — never derived, never guessed.

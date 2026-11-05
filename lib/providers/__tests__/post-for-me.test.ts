@@ -795,12 +795,13 @@ describe("POST_FOR_ME provider", () => {
       expect(result).toEqual({ synced: 1, errors: 1 });
     });
 
-    it("returns {synced:0, errors:0} when account has no providerAccountId", async () => {
+    it("returns {synced:0, errors:0, skipped} when account has no providerAccountId", async () => {
       const { postForMeProvider } = await import("../post-for-me");
       const result = await postForMeProvider.syncPosts(
         makeAccount({ providerAccountId: null }),
       );
-      expect(result).toEqual({ synced: 0, errors: 0 });
+      // `skipped`: PFM was never contacted, so sync health records nothing.
+      expect(result).toEqual({ synced: 0, errors: 0, skipped: true });
       expect(mockAxiosGet).not.toHaveBeenCalled();
     });
   });
