@@ -25,7 +25,7 @@ import { syncPostsForAccount } from "@/lib/providers";
 import type { ManualRefreshContext } from "@/lib/sync/manual-account-refresh";
 import { ensureFreshAccountToken } from "@/lib/token-refresh";
 import { syncFollowerCount } from "@/lib/sync/follower-sync";
-import { matchQueue } from "@/lib/queue";
+import { matchQueue, matchJobId } from "@/lib/queue";
 import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
 import { PUBLIC_HANDLE_PROVIDER } from "@/lib/connected-account/rails";
 
@@ -109,11 +109,10 @@ export async function refreshCreatorAccounts(
   // metrics double-count.
   if (totalSynced > 0) {
     try {
-      await matchQueue.add(
-        "match-after-refresh",
-        { userId },
-        { jobId: `match-user-${userId}` },
-      );
+      // Bucketed id (lib/queue.ts matchJobId): a static `match-user-<id>`
+      // collapsed every later refresh onto the retained COMPLETED job, so a
+      // second refresh never regrouped anything.
+      await matchQueue.add("match-after-refresh", { userId }, { jobId: matchJobId(userId) });
     } catch (err) {
       console.error(`[${label}] match enqueue failed:`, err);
     }

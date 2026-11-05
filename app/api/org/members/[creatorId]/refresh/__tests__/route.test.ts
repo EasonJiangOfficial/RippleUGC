@@ -71,7 +71,10 @@ vi.mock("@/lib/providers", () => ({ syncPostsForAccount: (...a: unknown[]) => m.
 vi.mock("@/lib/token-refresh", () => ({ ensureFreshAccountToken: async (a: unknown) => a }));
 vi.mock("@/lib/sync/follower-sync", () => ({ syncFollowerCount: (...a: unknown[]) => m.followers(...a) }));
 vi.mock("@/lib/matching/link-scheduled", () => ({ linkFromScheduledPosts: (...a: unknown[]) => m.link(...a) }));
-vi.mock("@/lib/queue", () => ({ matchQueue: { add: (...a: unknown[]) => m.match(...a) } }));
+vi.mock("@/lib/queue", () => ({
+  matchQueue: { add: (...a: unknown[]) => m.match(...a) },
+  matchJobId: (u: string) => `match-user-${u}-${Math.floor(Date.now() / 60_000)}`,
+}));
 vi.mock("@/lib/sync/public-handle-refresh", () => ({
   refreshOnePublicHandleAccount: (...a: unknown[]) => m.publicHandle(...a),
 }));
@@ -173,7 +176,7 @@ describe("POST · the refresh", () => {
       ["acc-track", { tier: "interactive" }],
     ]);
     expect(m.link).toHaveBeenCalledWith("brent");
-    expect(m.match).toHaveBeenCalledWith("match-after-refresh", { userId: "brent" }, { jobId: "match-user-brent" });
+    expect(m.match).toHaveBeenCalledWith("match-after-refresh", { userId: "brent" }, { jobId: `match-user-brent-${Math.floor(T0 / 60_000)}` });
   });
 
   it("one failing account never stops the others", async () => {
