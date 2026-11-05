@@ -22,8 +22,8 @@
  *     the window)
  *   - totalViews / totalLikes / totalComments (each video once, at its best
  *     platform copy: countMemberViewStats / groupSameVideo totals)
- *   - instagramViews / tiktokViews / youtubeViews (per-platform views; a post
- *     synced twice counts once, at its higher copy)
+ *   - instagramViews / tiktokViews / youtubeViews (per-platform views; each
+ *     clip once, at its most-viewed copy, even when synced on two rails)
  *   - totalEarnings (windowed by the earning event's own timestamp — the
  *     PlatformPost.postedAt the pay path attributes the dollars to; rows
  *     with NO postedAt cannot be attributed to a window and drop out of
@@ -42,7 +42,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import { dedupePlatformPosts } from "@/lib/platform-post-identity";
 import { countMemberViewStats } from "@/lib/brand-view-stats";
 import { groupSameVideo } from "@/lib/org/video-group";
 import { SAME_VIDEO_SELECT, toSameVideoRow } from "@/lib/org/same-video-rows";
@@ -662,18 +661,18 @@ export async function GET(_req: NextRequest) {
   // and comments follow the same rule: each group's best copy.
   const viewStats = countMemberViewStats(statsPosts);
   const uniqueVideoCount = viewStats.totalVideos;
+  // Views by platform: every platform's own clip, once. A clip is the same
+  // grouping the Views tile uses (post id OR permalink across rails/providers),
+  // read at its most-viewed copy.
   let totalLikes = 0;
   let totalComments = 0;
+  const viewsMap: Record<string, number> = {};
   for (const group of groupSameVideo(statsPosts.map(toSameVideoRow))) {
     totalLikes += group.totals.likes;
     totalComments += group.totals.comments;
-  }
-
-  // Views by platform: every platform's own views, a post synced under two
-  // providers counted once at its higher copy.
-  const viewsMap: Record<string, number> = {};
-  for (const row of dedupePlatformPosts(statsPosts)) {
-    viewsMap[row.platform] = (viewsMap[row.platform] ?? 0) + (row.viewCount ?? 0);
+    for (const clip of group.clips) {
+      viewsMap[clip.platform] = (viewsMap[clip.platform] ?? 0) + clip.viewCount;
+    }
   }
 
   // Build thumbnail URLs for recent posts (same as campaign route).

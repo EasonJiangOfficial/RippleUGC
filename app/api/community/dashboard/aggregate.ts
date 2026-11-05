@@ -80,8 +80,8 @@ export async function getCommunityMemberIds(
  * - Views/videos come from ALL synced `PlatformPost` content across the member's
  *   connected accounts (via the shared `aggregateMemberViewStats`), NOT just
  *   Ripple-scheduled posts — so the members table reconciles with the hero KPIs
- *   and the trend/content charts. `totalViews` is total cross-platform reach;
- *   `videoCount` de-dupes cross-posted videos by UnifiedVideo.
+ *   and the trend/content charts. `totalViews` is the sum of each video's best
+ *   platform copy; `videoCount` counts same-video groups (countMemberViewStats).
  * - When `window` is "30d"/"90d", only posts with `postedAt` inside the window
  *   count; "all" applies no time filter.
  * - "Brands they're working with" = distinct brand names across each member's
@@ -126,10 +126,10 @@ export async function aggregateMembers(
   // PlatformPost across their connected accounts — NOT just Ripple-scheduled
   // posts), and the brands across all their campaigns. Using the shared
   // `aggregateMemberViewStats` keeps the members table on the same PlatformPost
-  // population as the hero KPIs and the trend/content charts. One exception:
-  // a media id two members share (an IG collab) is credited to EACH of them
-  // here but counted once in the totals, so the members column can sum to more
-  // than the hero total. A window bounds on `postedAt`; "all" counts every post.
+  // population as the hero KPIs and the trend/content charts. A media id two
+  // members share (an IG collab) is credited to EACH of them here, and the
+  // hero sums these same per-creator figures, so the members column sums to
+  // the hero total. A window bounds on `postedAt`; "all" counts every post.
   const [members, viewStats, campaigns] = await Promise.all([
     prisma.user.findMany({
       where: { id: { in: memberIds } },

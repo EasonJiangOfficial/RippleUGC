@@ -1089,17 +1089,49 @@ export async function fetchMoneyFreePosts(
 ): Promise<MoneyFreePostRow[]> {
   if (memberIds.length === 0) return [];
   const posts = await prisma.platformPost.findMany({
-    where: {
-      connectedAccount: {
-        userId: { in: [...memberIds] },
-        disconnectedAt: null,
-        ...(scopeCampaignId ? { campaignId: scopeCampaignId } : {}),
-      },
-      ...(since ? { postedAt: { gte: since } } : {}),
-    },
+    where: moneyFreeWhere(memberIds, since, scopeCampaignId),
     select: SAME_VIDEO_SELECT,
   });
   return posts as unknown as MoneyFreePostRow[];
+}
+
+/**
+ * The chart-only twin of {@link fetchMoneyFreePosts}: the same rows, but only
+ * the columns the per-day views/cadence series read. No same-video edges, so a
+ * member view never loads peers' usernames or permalinks for a chart.
+ */
+export async function fetchMoneyFreeSeriesPosts(
+  memberIds: readonly string[],
+  since?: Date,
+  scopeCampaignId?: string,
+): Promise<TrendSeriesPostRow[]> {
+  if (memberIds.length === 0) return [];
+  const posts = await prisma.platformPost.findMany({
+    where: moneyFreeWhere(memberIds, since, scopeCampaignId),
+    select: {
+      viewCount: true,
+      platform: true,
+      postedAt: true,
+      connectedAccount: { select: { userId: true } },
+      unifiedVideoLink: { select: { unifiedVideoId: true } },
+    },
+  });
+  return posts as unknown as TrendSeriesPostRow[];
+}
+
+function moneyFreeWhere(
+  memberIds: readonly string[],
+  since?: Date,
+  scopeCampaignId?: string,
+): Prisma.PlatformPostWhereInput {
+  return {
+    connectedAccount: {
+      userId: { in: [...memberIds] },
+      disconnectedAt: null,
+      ...(scopeCampaignId ? { campaignId: scopeCampaignId } : {}),
+    },
+    ...(since ? { postedAt: { gte: since } } : {}),
+  };
 }
 
 /**
@@ -1149,17 +1181,14 @@ export async function aggregateMemberTrends(
   const dayKeys = dayKeysInWindow(start);
 
   const [posts, newMembers] = await Promise.all([
-    fetchMoneyFreePosts(memberIds, start),
+    fetchMoneyFreeSeriesPosts(memberIds, start),
     buildNewMembers(communityId, start, dayKeys),
   ]);
 
   return {
     window,
-    viewsByPlatform: buildViewsByPlatform(
-      posts as unknown as PlatformPostRow[],
-      dayKeys,
-    ),
-    cadence: buildCadence(posts as unknown as PlatformPostRow[], dayKeys),
+    viewsByPlatform: buildViewsByPlatform(posts, dayKeys),
+    cadence: buildCadence(posts, dayKeys),
     newMembers,
   };
 }

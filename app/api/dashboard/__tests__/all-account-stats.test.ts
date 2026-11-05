@@ -137,6 +137,22 @@ describe("GET /api/dashboard — full-account scope", () => {
     expect(body.totalLikes).toBe(9);
   });
 
+  it("a permalink rail pair (two post ids, one TikTok clip) counts once in the per-platform views", async () => {
+    const link = "https://www.tiktok.com/@ripple/video/7400000000000000001";
+    const pair = [
+      { ...statsRow({ platform: "TIKTOK", views: 900, platformPostId: "pfm-1" }), permalinkUrl: link },
+      { ...statsRow({ platform: "TIKTOK", views: 850, platformPostId: "outstand-1" }), permalinkUrl: link },
+    ];
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    mocks.prisma.platformPost.findMany.mockImplementation((args: any) =>
+      Promise.resolve(isStatsCall(args) ? pair : []),
+    );
+    const body = await (await GET(req())).json();
+    expect(body.totalPosted).toBe(1);
+    expect(body.totalViews).toBe(900);
+    expect(body.tiktokViews).toBe(900);
+  });
+
   it("the stats scope is the creator's connected accounts only — no Ripple-publication filter", async () => {
     await GET(req());
 
