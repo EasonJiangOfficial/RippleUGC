@@ -50,6 +50,12 @@ import {
   type BoostedFeedAccountRefreshResult,
 } from "@/lib/sync/boosted-feed-refresh";
 import { syncFollowerCount } from "@/lib/sync/follower-sync";
+import {
+  healthBackoffActive,
+  recordSyncFailure,
+  recordSyncOk,
+  type SyncErrorKind,
+} from "@/lib/sync/sync-health";
 
 export const PUBLIC_HANDLE_FEED_ACCOUNTS_PER_TICK = 50;
 export const PUBLIC_HANDLE_FEED_INTERVAL_SEC = 60 * 60;
@@ -86,6 +92,9 @@ const ROSTER_SELECT = {
   username: true,
   campaignId: true,
   boostedFeedSyncState: true,
+  // Sync health: the tick's repeated-failure back-off (backingOff).
+  syncErrorAt: true,
+  syncFailCount: true,
   campaign: { select: { viewFreezeDays: true } },
 } satisfies Prisma.ConnectedAccountSelect;
 type RosterRow = Prisma.ConnectedAccountGetPayload<{ select: typeof ROSTER_SELECT }>;
@@ -237,8 +246,16 @@ function logAccount(
  * The row's checkpoint, for its CURRENT deal + handle + platform, holds a
  * provider back-off that has not passed yet: the engine's own skip rule. A
  * checkpoint for another scope is reset by the engine, so it never backs off.
+ *
+ * `health` (the tick only): the row also backs off for 24 h after its 3rd
+ * failure in a row (lib/sync/sync-health.ts). The engine stores no back-off for
+ * a handle that never resolves (its state stays null), so without this a dead
+ * handle was read every hour forever (@quadhustles, `payload`, 2026-11-05). A
+ * coach's first scrape after re-pointing the handle, or a manual refresh, still
+ * goes: the hourly gate bounds those.
  */
-function backingOff(row: RosterRow, nowMs: number): boolean {
+function backingOff(row: RosterRow, nowMs: number, health = false): boolean {
+  if (health && healthBackoffActive(row, nowMs)) return true;
   try {
     const state = readBoostedFeedSyncState(row.boostedFeedSyncState);
     if (!state || state.campaignId !== row.campaignId || state.handle !== row.username || state.platform !== row.platform)
@@ -300,13 +317,15 @@ async function attemptAccount(
     now: () => Date;
     followers: boolean;
     force?: boolean;
+    /** The cron tick: also honour the repeated-failure back-off. */
+    healthBackoff?: boolean;
     source: string;
   },
 ): Promise<{ outcome: PublicHandleOutcome; one: BoostedFeedAccountRefreshResult | null; followerRead: boolean }> {
   const platform = row.platform as BoostedFeedPlatform;
   // The engine skips a row inside its provider back-off (retryAfterAt) even
   // under `force`. Ask first, so a no-op never burns the hour's gate.
-  if (backingOff(row, ctx.now().getTime())) return { outcome: "backing-off", one: null, followerRead: false };
+  if (backingOff(row, ctx.now().getTime(), ctx.healthBackoff)) return { outcome: "backing-off", one: null, followerRead: false };
   // At most once per hour per account, whatever the cron cadence, a second
   // worker, or an early first scrape does. Fails closed: no Redis, no paid call.
   const gate = await checkRateLimit(`public-handle-feed:${row.id}`, {
@@ -326,6 +345,7 @@ async function attemptAccount(
   });
   const outcome = outcomeOf(one, watched.failure());
   logAccount(ctx.source, row, outcome, one);
+  await recordHealth(row.id, outcome, one, ctx.now());
   let followerRead = false;
   // IG and TikTok only (syncFollowerCount skips YouTube). Its own budget gate.
   if (one.status === "ok" && ctx.followers && one.pages > 0) {
@@ -336,6 +356,32 @@ async function attemptAccount(
     followerRead = count !== null;
   }
   return { outcome, one, followerRead };
+}
+
+/**
+ * Sync health (lib/sync/sync-health.ts), from the account's own result only. A
+ * budget, config or rate-limit stop is the platform's (it stops every row on it
+ * for the tick), never this handle's health, so it records nothing; nor does a
+ * skip or a scan that read no page. `not-found` is the scraper's `payload`
+ * error at the resolve step (the providers cannot tell a missing handle from a
+ * bad answer), so it is recorded as the kind the scraper threw.
+ */
+const HEALTH_KIND: Partial<Record<PublicHandleOutcome, SyncErrorKind>> = {
+  "not-found": "payload",
+  "error:payload": "payload",
+  "error:transient": "provider",
+  "error:persistence": "unknown",
+};
+
+async function recordHealth(
+  accountId: string,
+  outcome: PublicHandleOutcome,
+  one: BoostedFeedAccountRefreshResult,
+  at: Date,
+) {
+  const kind = HEALTH_KIND[outcome];
+  if (kind) await recordSyncFailure(accountId, kind, at);
+  else if (outcome === "ok" && one.pages > 0) await recordSyncOk(accountId, at);
 }
 
 export interface PublicHandleFeedTickResult {
@@ -405,6 +451,7 @@ export async function runPublicHandleFeedRefresh(options: {
       autoRefreshHour,
       now,
       followers,
+      healthBackoff: true,
       source: "tick",
     });
     const one = attempt.one;

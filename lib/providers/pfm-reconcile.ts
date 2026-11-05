@@ -38,6 +38,7 @@ import { postForMeProvider } from "@/lib/providers/post-for-me";
 import { assignedProvider } from "@/lib/providers/platform-support";
 import { pfmMayOverwriteRow } from "@/lib/providers/youtube-rollout";
 import { syncFollowerCount } from "@/lib/sync/follower-sync";
+import { withSyncHealth } from "@/lib/sync/sync-health";
 import { retireSupersededAccounts } from "@/lib/accounts/retire-superseded";
 import { retireMatchingPublicHandleAfterConnect } from "@/lib/connected-account/public-handle-upgrade";
 import {
@@ -1301,7 +1302,9 @@ export async function reconcilePfmAccounts(args: {
             }
             let synced = 0;
             try {
-              synced = (await postForMeProvider.syncPosts(account, {})).synced;
+              // A real feed sync outside syncPostsForAccount: record its outcome
+              // here (once), so a reconnected account stops reading as failing.
+              synced = (await withSyncHealth(account.id, () => postForMeProvider.syncPosts(account, {}))).synced;
             } finally {
               if (!hasHistory && synced === 0) await releaseFirstFeedDrain(account.id);
             }
