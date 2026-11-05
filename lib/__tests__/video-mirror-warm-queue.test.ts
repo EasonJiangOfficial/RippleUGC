@@ -164,18 +164,18 @@ describe("cross-queue independence — a pending warm job must not mute a real u
   });
 });
 
-// Owner 2026-10-25: a member post is mirrored only when a coach opens it.
-// `enqueueVideoMirrorWarm`'s type already excludes PLATFORM_POST; this pins the
-// runtime refusal for a caller that widens past the type.
-describe("enqueueVideoMirrorWarm refuses PLATFORM_POST", () => {
-  it("returns false and writes nothing to either queue", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const forged = { ...TIKTOK, source: "PLATFORM_POST" } as unknown as Parameters<
-      typeof enqueueVideoMirrorWarm
-    >[0];
-    await expect(enqueueVideoMirrorWarm(forged)).resolves.toBe(false);
-    expect(stored.size).toBe(0);
-    warn.mockRestore();
+// Owner 2026-11-04: member posts are warmed ahead of the click (the
+// member-video-warm cron). REPLACES the 2026-10-25 refusal.
+describe("enqueueVideoMirrorWarm takes PLATFORM_POST", () => {
+  it("lands on the WARM queue, flagged warm on the warm tier, under the deterministic jobId", async () => {
+    await expect(
+      enqueueVideoMirrorWarm({ videoId: "pp-1", source: "PLATFORM_POST", pageUrl: TIKTOK.pageUrl, strategy: "yt-dlp" }),
+    ).resolves.toBe(true);
+    const key = `${VIDEO_MIRROR_WARM_QUEUE_NAME}::${videoMirrorJobId("pp-1", "PLATFORM_POST", Date.now())}`;
+    expect([...stored.keys()]).toEqual([key]);
+    const job = stored.get(key)!;
+    expect(job.data).toMatchObject({ videoId: "pp-1", source: "PLATFORM_POST", warm: true, tier: "warm" });
+    expect((job.opts as { priority?: number }).priority).toBe(VIDEO_MIRROR_WARM_PRIORITY);
   });
 
   it("the live queue still takes a PLATFORM_POST job (the coach play path)", async () => {

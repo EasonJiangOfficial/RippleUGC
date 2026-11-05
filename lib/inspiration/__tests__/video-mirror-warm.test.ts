@@ -594,46 +594,115 @@ describe("runWarmVideoMirrorJob — warm budget exhaustion must not blacklist un
   });
 });
 
-// Owner 2026-10-25: a member post (PLATFORM_POST) is mirrored only "the first
-// time a coach opens it" — never speculatively. The type excludes it from the
-// warm path; these pin the runtime twin, because a payload crosses Redis.
-describe("PLATFORM_POST is never warmed", () => {
-  it("the warmable subset is exactly the three inspiration tables", async () => {
-    const { isWarmableVideoMirrorSource } = await import("@/lib/inspiration/video-mirror");
-    expect(isWarmableVideoMirrorSource("TREND_VIDEO")).toBe(true);
-    expect(isWarmableVideoMirrorSource("PUBLIC_CREATOR_VIDEO")).toBe(true);
-    expect(isWarmableVideoMirrorSource("TRENDING_FORMAT_EXAMPLE")).toBe(true);
-    expect(isWarmableVideoMirrorSource("PLATFORM_POST")).toBe(false);
-    // Type-level: PLATFORM_POST is not assignable to the warm source.
-    type Warm = import("@/lib/inspiration/video-mirror").WarmableVideoMirrorSource;
-    const typeGuard: "PLATFORM_POST" extends Warm ? true : false = false;
-    expect(typeGuard).toBe(false);
+// Owner 2026-11-04: "if theyre scraped why are they not automatically
+// downloaded". REPLACES the 2026-10-25 opened-only rule: member posts
+// (PLATFORM_POST) are now warmed by the member-video-warm cron. PlatformPost
+// has no warm column and its one cooldown column is the coach click path's 24h
+// lockout, so a warm failure there must write NOTHING.
+describe("PLATFORM_POST is warm-capable (owner 2026-11-04)", () => {
+  const ppPayload = {
+    videoId: "pp-1",
+    source: "PLATFORM_POST" as const,
+    pageUrl: "https://www.tiktok.com/@u/video/1",
+    strategy: "yt-dlp" as const,
+    warm: true,
+    tier: "warm" as const,
+  };
+  function ppReadDb(row: unknown) {
+    const findUnique = vi.fn(async (_args: unknown) => row);
+    const other = { findUnique: vi.fn() };
+    return {
+      findUnique,
+      readDb: {
+        trendVideo: other,
+        publicCreatorVideo: other,
+        trendingFormatExampleVideo: other,
+        platformPost: { findUnique },
+      } as unknown as VideoMirrorReadDb,
+    };
+  }
+  const COLD = { mirroredVideoKey: null, videoMirrorAttemptedAt: null };
+  const quiet = { warn: () => {}, log: () => {} };
+
+  it("re-reads PlatformPost (live columns only), spends on the WARM tier, and records the key on success", async () => {
+    const { db, platformPost } = makeDb();
+    const { readDb, findUnique } = ppReadDb(COLD);
+    const mirrorTikTok = vi.fn(
+      async (_s: VideoMirrorSource, _i: string, _p: string, _t?: TikTokApi23Tier) =>
+        ({ status: "mirrored", key: "inspiration/videos/PLATFORM_POST/pp-1.mp4", bytes: 9, contentType: "video/mp4" }) as const,
+    );
+    const out = await runWarmVideoMirrorJob(
+      ppPayload,
+      { attemptsMade: 0, configuredAttempts: 1 },
+      { db, readDb, mirrorTikTok, checkWarmBudget: async () => ({ allowed: true }), logger: quiet },
+    );
+    expect(out.status).toBe("mirrored");
+    expect(findUnique).toHaveBeenCalledWith({
+      where: { id: "pp-1" },
+      select: { mirroredVideoKey: true, videoMirrorAttemptedAt: true },
+    });
+    expect(mirrorTikTok.mock.calls[0][3]).toBe("warm");
+    expect(platformPost.update).toHaveBeenCalledTimes(1);
+    expect(platformPost.update.mock.calls[0][0].data.mirroredVideoKey).toBe(
+      "inspiration/videos/PLATFORM_POST/pp-1.mp4",
+    );
   });
 
-  it("a forged warm PLATFORM_POST job is skipped before ANY read, spend or stamp", async () => {
+  it("a warm FAILURE stamps nothing on PlatformPost, so the click path still tries", async () => {
     const { db, trendVideo, publicCreatorVideo, trendingFormatExampleVideo, platformPost } = makeDb();
-    const findUnique = vi.fn();
-    const readDb = {
-      trendVideo: { findUnique },
-      publicCreatorVideo: { findUnique },
-      trendingFormatExampleVideo: { findUnique },
-    } as unknown as VideoMirrorReadDb;
+    const { readDb } = ppReadDb(COLD);
+    await expect(
+      runWarmVideoMirrorJob(
+        ppPayload,
+        { attemptsMade: 0, configuredAttempts: 1 }, // attempt 1 IS the final one on the warm queue
+        { db, readDb, mirrorTikTok: vi.fn(FAILING_MIRROR), checkWarmBudget: async () => ({ allowed: true }), logger: quiet },
+      ),
+    ).rejects.toThrow(/fetch-failed/);
+    for (const t of [trendVideo, publicCreatorVideo, trendingFormatExampleVideo, platformPost]) {
+      expect(t.update).not.toHaveBeenCalled();
+    }
+    // The row the click path reads is untouched, so a coach's click enqueues a live mirror.
+    expect(shouldEnqueueVideoMirror(COLD)).toBe(true);
+  });
+
+  it("a TERMINAL warm failure (malformed payload) also stamps nothing on PlatformPost", async () => {
+    const { db, platformPost } = makeDb();
+    const { readDb } = ppReadDb(COLD);
+    const out = await runWarmVideoMirrorJob(
+      { ...ppPayload, pageUrl: undefined },
+      { attemptsMade: 0, configuredAttempts: 1 },
+      { db, readDb, checkWarmBudget: async () => ({ allowed: true }), logger: quiet },
+    );
+    expect(out).toEqual({ status: "skipped", reason: "missing-source" });
+    expect(platformPost.update).not.toHaveBeenCalled();
+  });
+
+  it("a PlatformPost a coach's click mirrored while the job sat queued spends nothing", async () => {
+    const { db } = makeDb();
+    const { readDb } = ppReadDb({ mirroredVideoKey: "inspiration/videos/PLATFORM_POST/pp-1.mp4", videoMirrorAttemptedAt: null });
     const mirrorTikTok = vi.fn(FAILING_MIRROR);
     const checkWarmBudget = vi.fn(async () => ({ allowed: true }));
     const out = await runWarmVideoMirrorJob(
-      {
-        videoId: "pp-1",
-        source: "PLATFORM_POST",
-        pageUrl: "https://www.tiktok.com/@u/video/1",
-        strategy: "yt-dlp",
-        warm: true,
-        tier: "warm",
-      },
+      ppPayload,
       { attemptsMade: 0, configuredAttempts: 1 },
-      { db, readDb, mirrorTikTok, checkWarmBudget, logger: { warn: () => {}, log: () => {} } },
+      { db, readDb, mirrorTikTok, checkWarmBudget, logger: quiet },
     );
     expect(out).toEqual({ status: "skipped-stale", reason: "not-warmable" });
-    expect(findUnique).not.toHaveBeenCalled();
+    expect(checkWarmBudget).not.toHaveBeenCalled();
+    expect(mirrorTikTok).not.toHaveBeenCalled();
+  });
+
+  it("a forged unknown source is skipped before ANY spend or stamp", async () => {
+    const { db, trendVideo, publicCreatorVideo, trendingFormatExampleVideo, platformPost } = makeDb();
+    const { readDb } = ppReadDb(COLD);
+    const mirrorTikTok = vi.fn(FAILING_MIRROR);
+    const checkWarmBudget = vi.fn(async () => ({ allowed: true }));
+    const out = await runWarmVideoMirrorJob(
+      { ...ppPayload, source: "SOMETHING_ELSE" as unknown as VideoMirrorSource },
+      { attemptsMade: 0, configuredAttempts: 1 },
+      { db, readDb, mirrorTikTok, checkWarmBudget, logger: quiet },
+    );
+    expect(out).toEqual({ status: "skipped-stale", reason: "not-warmable" });
     expect(checkWarmBudget).not.toHaveBeenCalled();
     expect(mirrorTikTok).not.toHaveBeenCalled();
     for (const t of [trendVideo, publicCreatorVideo, trendingFormatExampleVideo, platformPost]) {
