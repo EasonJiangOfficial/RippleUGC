@@ -4,8 +4,10 @@ vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
 import {
   groupVideosByCreator,
+  lifetimeVideosByCreator,
   priorCohortCopyIds,
   toTrendPostInputs,
+  type LifetimeVideoRow,
   type TrendVideoRow,
 } from "@/lib/alerts/creator-trends/load-inputs";
 
@@ -59,5 +61,27 @@ describe("toTrendPostInputs · same-age prior views", () => {
     expect(byId.get("fb")).toMatchObject({ viewCount: 60_000, priorViewCount: 30_000 });
     expect(byId.get("late")?.priorViewCount).toBe(0);
     expect(byId.get("unsynced")?.priorViewCount).toBeNull();
+  });
+});
+
+describe("lifetimeVideosByCreator", () => {
+  it("joins copies on the same edges as the scan (scheduled post, permalink), not only unified links", () => {
+    const life = (id: string, platform: string, over: Partial<LifetimeVideoRow> = {}): LifetimeVideoRow => ({
+      id, connectedAccountId: "acc-a", platform: platform as LifetimeVideoRow["platform"], platformPostId: id, permalinkUrl: null,
+      unifiedVideoLink: null, scheduledPostTarget: null, facebookCrosspostTarget: null,
+      postedAt: new Date("2026-09-01T10:00:00Z"), ...over,
+    });
+    const rows = [
+      life("v1-tt", "TIKTOK", { scheduledPostTarget: { scheduledPostId: "sp-1" } }),
+      life("v1-ig", "INSTAGRAM", { scheduledPostTarget: { scheduledPostId: "sp-1" } }),
+      life("v1-fb", "FACEBOOK", { facebookCrosspostTarget: { scheduledPostId: "sp-1" } }),
+      life("v2-tt", "TIKTOK", { scheduledPostTarget: { scheduledPostId: "sp-2" } }),
+      life("v2-ig", "INSTAGRAM", { scheduledPostTarget: { scheduledPostId: "sp-2" } }),
+      life("v2-fb", "FACEBOOK", { postedAt: new Date("2026-09-03T10:00:00Z"), facebookCrosspostTarget: { scheduledPostId: "sp-2" } }),
+    ];
+    expect(lifetimeVideosByCreator(rows, new Map([["acc-a", "creator-a"]])).get("creator-a")).toEqual({
+      lifetimeVideos: 2,
+      lastPostedAt: new Date("2026-09-03T10:00:00Z"),
+    });
   });
 });

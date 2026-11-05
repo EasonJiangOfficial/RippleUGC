@@ -124,11 +124,12 @@ export function computeCreatorAggregates(
     if (d <= 2) {
       // Breakout candidates (≤ 3 calendar days old) — EVERY recent post with
       // its identity, so multiple breakouts stay distinct alerts.
-      breakoutCandidates.push({ postId: p.postId, views });
+      breakoutCandidates.push({ postId: p.postId, views, videoPostIds: p.videoPostIds });
     }
     if (d < VIRAL_RECENCY_DAYS) {
       viralCandidates.push({
         postId: p.postId,
+        videoPostIds: p.videoPostIds,
         views,
         likeCount: p.likeCount,
         commentCount: p.commentCount,
@@ -153,8 +154,10 @@ export function computeCreatorAggregates(
     recentInteractions,
     recentVideos,
     priorViews,
+    // Like with like: scale the covered videos' same-age average to the whole
+    // prior cohort, so an uncovered video never reads as 0 views.
     priorViewsAtSameAge: priorVideos > 0 && priorSnapshotVideos / priorVideos >= 0.8
-      ? priorSnapshotViews : null,
+      ? Math.round((priorSnapshotViews / priorSnapshotVideos) * priorVideos) : null,
     priorInteractions,
     priorVideos,
     views30d,
@@ -178,6 +181,7 @@ function candidate(
   creatorId: string,
   context: Record<string, number | string | null>,
   periodSuffix?: string,
+  videoPostIds?: string[],
 ): CandidateAlert {
   const { title, message } = buildAlertCopy(type, context);
   const basePeriod = TREND_ALERT_PERIOD[type];
@@ -190,6 +194,7 @@ function candidate(
     message,
     context,
     cooldownDays: TREND_ALERT_COOLDOWN_DAYS[type],
+    ...(videoPostIds ? { videoPostIds } : {}),
   };
 }
 
@@ -366,6 +371,7 @@ export function evaluateCreatorTrends(
               multiplier: Math.round((post.views / avg30d) * 100) / 100,
             },
             post.postId,
+            post.videoPostIds,
           ),
         );
       }
@@ -398,6 +404,7 @@ export function evaluateCreatorTrends(
               : null,
         },
         post.postId,
+        post.videoPostIds,
       ),
     );
   }

@@ -300,14 +300,14 @@ describe("cadence recovery", () => {
       row({ id: "failed", creatorId: "failed-creator", alertType: "CADENCE_COLLAPSE" }),
       row({ id: "user-dismissed", alertType: "CADENCE_COLLAPSE", dismissedAt: NOW }),
     ];
-    expect(planWrites(rows, [], NOW, new Set(["creator-1"])).autoDismissIds).toEqual(["cadence", "dormant"]);
-    expect(planWrites(rows, [], NOW).autoDismissIds).toEqual([]);
+    expect(planWrites(rows, [], NOW, new Set(["creator-1"])).recoveryDismissIds).toEqual(["cadence", "dormant"]);
+    expect(planWrites(rows, [], NOW).recoveryDismissIds).toEqual([]);
   });
 
   it("keeps an active cadence rule even when its candidate is cooldown-skipped", () => {
     const active = row({ alertType: "CADENCE_COLLAPSE", cooldownUntil: new Date(NOW.getTime() + DAY_MS) });
     const plan = planWrites([active], [cand({ alertType: "CADENCE_COLLAPSE" })], NOW, new Set(["creator-1"]));
-    expect(plan.autoDismissIds).toEqual([]);
+    expect(plan.recoveryDismissIds).toEqual([]);
     expect(plan.skippedInCooldown).toBe(1);
   });
 
@@ -318,7 +318,36 @@ describe("cadence recovery", () => {
     expect(result.autoDismissed).toBe(0);
     expect(mockPrisma.creatorTrendAlert.updateMany).toHaveBeenLastCalledWith({
       where: { id: { in: ["row-1"] }, brandId: "brand-1", dismissedAt: null },
-      data: { dismissedAt: NOW },
+      data: { dismissedAt: NOW, cooldownUntil: NOW },
     });
+  });
+});
+
+describe("per-video alert identity", () => {
+  const breakout = (over: Partial<CandidateAlert> = {}) => cand({
+    alertType: "BREAKOUT_POST", severity: "WIN", period: "7d#tt",
+    context: { postId: "tt", postViews: 5000, multiplier: 25 }, videoPostIds: ["ig", "tt"], ...over,
+  });
+
+  it("treats a row keyed on ANY copy of the video as the same alert", () => {
+    const inCooldown = row({ alertType: "BREAKOUT_POST", period: "7d#ig", cooldownUntil: new Date(NOW.getTime() + DAY_MS) });
+    expect(planWrites([inCooldown], [breakout()], NOW)).toMatchObject({ upserts: [], skippedInCooldown: 1 });
+    const due = row({ alertType: "BREAKOUT_POST", period: "7d#ig" });
+    expect(planWrites([due], [breakout()], NOW).upserts[0].targetPeriod).toBe("7d#ig");
+    // Without video ids (another video) the key stays exact.
+    expect(planWrites([inCooldown], [breakout({ videoPostIds: undefined })], NOW).upserts).toHaveLength(1);
+  });
+
+  it("dismisses a pre-cutover row on a non-representative copy, once, and keeps the rest", () => {
+    const before = new Date("2026-11-05T11:59:00Z");
+    const rows = [
+      row({ id: "fb-copy", alertType: "BREAKOUT_POST", period: "7d#fb", createdAt: before }),
+      row({ id: "rep", alertType: "VIRAL_VELOCITY", period: "7d#ig", createdAt: before }),
+      row({ id: "new", alertType: "BREAKOUT_POST", period: "7d#fb2", createdAt: new Date("2026-11-05T12:00:00Z") }),
+      row({ id: "matched", alertType: "BREAKOUT_POST", period: "7d#tt-old", createdAt: before }),
+    ];
+    const reps = new Map([["fb", "ig"], ["ig", "ig"], ["fb2", "ig"], ["tt-old", "ig"]]);
+    const plan = planWrites(rows, [breakout({ videoPostIds: ["ig", "tt-old"], period: "7d#ig" })], NOW, new Set(), reps);
+    expect(plan.autoDismissIds).toEqual(["fb-copy"]);
   });
 });

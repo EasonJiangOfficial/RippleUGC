@@ -935,8 +935,20 @@ describe("same-age snapshot coverage", () => {
     expect(computeCreatorAggregates("c1", posts, lifetime, NOW).priorViewsAtSameAge).toBe(0);
     posts[0].priorViewCount = 30000;
     const a = computeCreatorAggregates("c1", [...posts, post(1, 1000)], lifetime, NOW);
-    expect(a.priorViewsAtSameAge).toBe(30000);
+    // Covered average 7,500 x 5 prior videos (the uncovered one is not a 0).
+    expect(a.priorViewsAtSameAge).toBe(37500);
     expect(evaluateCreatorTrends(a, undefined, NOW).map(c => c.alertType)).toContain("MOMENTUM_DECLINE");
+  });
+
+  it("compares like with like at partial coverage (no false surge, no hidden decline)", () => {
+    // 5 prior videos, 4 covered at 1,000 each: true same-age total 5,000.
+    const prior = Array.from({ length: 5 }, (_, i) => ({ ...post(8, 9000), priorViewCount: i < 4 ? 1000 : null }));
+    const surge = computeCreatorAggregates("c1", [...prior, post(1, 8000)], lifetime, NOW);
+    expect(surge.priorViewsAtSameAge).toBe(5000);
+    expect(evaluateCreatorTrends(surge, undefined, NOW).map(c => c.alertType)).not.toContain("MOMENTUM_SURGE");
+    // 2,800 / 5,000 = 0.56: a real decline the uncovered-as-0 sum (0.7) hid.
+    const decline = computeCreatorAggregates("c1", [...prior, post(1, 2800)], lifetime, NOW);
+    expect(evaluateCreatorTrends(decline, undefined, NOW).map(c => c.alertType)).toContain("MOMENTUM_DECLINE");
   });
 
   it("keeps engagement's denominator at lifetime views while momentum uses snapshots", () => {

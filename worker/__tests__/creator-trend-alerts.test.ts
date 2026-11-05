@@ -111,16 +111,18 @@ function videoRow(id: string, daysAgo: number, views: number, over: Record<strin
   };
 }
 
+function lifetimeRow(account: string, platformPostId: string, postedAt: Date, over: Record<string, unknown> = {}) {
+  return {
+    id: `life-${account}-${platformPostId}`, connectedAccountId: account, platform: "TIKTOK",
+    platformPostId, permalinkUrl: null, unifiedVideoLink: null, scheduledPostTarget: null,
+    facebookCrosspostTarget: null, postedAt, ...over,
+  };
+}
+
 function lifetimeRows() {
   return [
-    ...Array.from({ length: 3 }, (_, i) => ({
-      connectedAccountId: "acc-a", platform: "TIKTOK", platformPostId: `a-${i}`,
-      postedAt: at(1), unifiedVideoLink: null,
-    })),
-    ...Array.from({ length: 6 }, (_, i) => ({
-      connectedAccountId: "acc-b", platform: "TIKTOK", platformPostId: `b-${i}`,
-      postedAt: at(40), unifiedVideoLink: null,
-    })),
+    ...Array.from({ length: 3 }, (_, i) => lifetimeRow("acc-a", `a-${i}`, at(1))),
+    ...Array.from({ length: 6 }, (_, i) => lifetimeRow("acc-b", `b-${i}`, at(40))),
   ];
 }
 
@@ -720,8 +722,8 @@ describe("video identity and same-age views", () => {
       videoRow("fb", 1, 2000, { ...shared, platform: "FACEBOOK" }),
     ], [], [
       ...lifetimeRows(),
-      { ...lifetimeRows()[0], platformPostId: "extra-1" },
-      { ...lifetimeRows()[0], platformPostId: "extra-2" },
+      lifetimeRow("acc-a", "extra-1", at(1)),
+      lifetimeRow("acc-a", "extra-2", at(1)),
     ]);
     await evaluateAllCreatorTrends(NOW);
     expect(aggregate.mock.calls[0][1]).toHaveLength(6);
@@ -757,7 +759,11 @@ describe("video identity and same-age views", () => {
     expect(firedTypes()).not.toContain("AVG_VIEWS_DECLINE");
     expect(mockPrisma.postViewSnapshot.findMany).toHaveBeenCalledTimes(1);
     expect(mockPrisma.postViewSnapshot.findMany.mock.calls[0][0]).toEqual({
-      where: { platformPostId: { in: ["prior-fb", "prior-tt"] }, capturedAt: { lte: new Date(NOW.getTime() - 7 * 86400000) } },
+      where: {
+        platformPostId: { in: ["prior-fb", "prior-tt"] },
+        // Bounded: the in-memory distinct never reads a post's whole history.
+        capturedAt: { gte: new Date(NOW.getTime() - 15 * 86400000), lte: new Date(NOW.getTime() - 7 * 86400000) },
+      },
       orderBy: [{ platformPostId: "asc" }, { capturedAt: "desc" }],
       distinct: ["platformPostId"], select: { platformPostId: true, views: true },
     });
@@ -771,8 +777,68 @@ describe("video identity and same-age views", () => {
       { id: "dismissed", creatorId: "creator-a", alertType: "CADENCE_COLLAPSE", period: "7d", cooldownUntil: at(-1), dismissedAt: at(1) },
     ]);
     await evaluateAllCreatorTrends(NOW);
+    // cooldownUntil = now too, so a real relapse inside the old cooldown fires.
     expect(mockPrisma.creatorTrendAlert.updateMany).toHaveBeenCalledWith({
       where: { id: { in: ["cadence", "dormant"] }, brandId: "org-1", dismissedAt: null },
+      data: { dismissedAt: NOW, cooldownUntil: NOW },
+    });
+  });
+
+  it("never reads a creator with no live account in the lens as recovered", async () => {
+    stubVideos([]);
+    mockPrisma.connectedAccount.findMany.mockResolvedValue([]); // all disconnected / off the deal
+    mockPrisma.creatorTrendAlert.findMany.mockResolvedValue([
+      { id: "dormant", creatorId: "creator-a", alertType: "GOING_DORMANT", period: "30d", cooldownUntil: at(-1), dismissedAt: null },
+      { id: "cadence", creatorId: "creator-a", alertType: "CADENCE_COLLAPSE", period: "7d", cooldownUntil: at(-1), dismissedAt: null },
+    ]);
+    await evaluateAllCreatorTrends(NOW);
+    expect(mockPrisma.creatorTrendAlert.updateMany.mock.calls.some((c) => c[0].where.id)).toBe(false);
+  });
+
+  it("keeps ONE breakout alert when the video's best copy flips (IG -> TikTok)", async () => {
+    const baseline = Array.from({ length: 10 }, (_, i) => videoRow(`base-${i}`, 10 + i, 200));
+    const shared = { scheduledPostTarget: { scheduledPostId: "sp-1" } };
+    // Yesterday's run keyed the alert on the Instagram copy; today TikTok leads.
+    stubVideos([
+      ...baseline,
+      videoRow("ig", 1, 3100, { ...shared, platform: "INSTAGRAM", platformPostId: "ig-1" }),
+      videoRow("tt", 1, 5000, shared),
+    ], [], Array.from({ length: 12 }, (_, i) => lifetimeRow("acc-a", `life-${i}`, at(1))));
+    const existing = (cooldownUntil: Date) => [{
+      id: "breakout-ig", creatorId: "creator-a", alertType: "BREAKOUT_POST", period: "7d#ig",
+      cooldownUntil, dismissedAt: null, createdAt: NOW,
+    }];
+    mockPrisma.creatorTrendAlert.findMany.mockResolvedValue(existing(at(-3)));
+    await evaluateAllCreatorTrends(NOW);
+    expect(firedTypes()).not.toContain("BREAKOUT_POST");
+
+    // Out of cooldown: the re-fire updates the SAME row (its period kept).
+    mockPrisma.creatorTrendAlert.create.mockClear();
+    mockPrisma.creatorTrendAlert.updateMany.mockClear();
+    mockPrisma.creatorTrendAlert.updateMany.mockResolvedValue({ count: 0 });
+    mockPrisma.creatorTrendAlert.findMany.mockResolvedValue(existing(at(2)));
+    await evaluateAllCreatorTrends(NOW);
+    const breakoutUpdate = mockPrisma.creatorTrendAlert.updateMany.mock.calls
+      .find((c) => c[0].where.alertType === "BREAKOUT_POST");
+    expect(breakoutUpdate?.[0].where.period).toBe("7d#ig");
+    // Its guard matched nothing (a racing dismiss): no second row is created.
+    expect(firedTypes()).not.toContain("BREAKOUT_POST");
+  });
+
+  it("dismisses pre-cutover per-row breakouts keyed on a non-representative copy", async () => {
+    const shared = { scheduledPostTarget: { scheduledPostId: "sp-1" } };
+    stubVideos([
+      videoRow("ig", 9, 3000, { ...shared, platform: "INSTAGRAM", platformPostId: "ig-1" }),
+      videoRow("fb", 9, 800, { ...shared, platform: "FACEBOOK", platformPostId: "fb-1" }),
+    ]);
+    const before = new Date("2026-11-04T05:30:00Z");
+    mockPrisma.creatorTrendAlert.findMany.mockResolvedValue([
+      { id: "fb-copy", creatorId: "creator-a", alertType: "BREAKOUT_POST", period: "7d#fb", cooldownUntil: at(-3), dismissedAt: null, createdAt: before },
+      { id: "ig-rep", creatorId: "creator-a", alertType: "BREAKOUT_POST", period: "7d#ig", cooldownUntil: at(-3), dismissedAt: null, createdAt: before },
+    ]);
+    await evaluateAllCreatorTrends(NOW);
+    expect(mockPrisma.creatorTrendAlert.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ["fb-copy"] }, brandId: "org-1", dismissedAt: null },
       data: { dismissedAt: NOW },
     });
   });
@@ -780,9 +846,11 @@ describe("video identity and same-age views", () => {
   it("counts lifetime videos distinctly across platforms and twin accounts", async () => {
     stubOrg("COMMUNITY");
     mockPrisma.brandMembership.findMany.mockResolvedValue([{ creatorId: "creator-a" }]);
-    const copies = Array.from({ length: 6 }, (_, i) => ({
-      connectedAccountId: "acc-a", platform: i % 2 ? "FACEBOOK" : "TIKTOK",
-      platformPostId: `copy-${i}`, postedAt: at(40), unifiedVideoLink: { unifiedVideoId: "one-old-video" },
+    // 2 videos x 3 platforms, joined ONLY by their scheduled post (no unified
+    // link): 6 rows, 2 videos, under the >= 5 lifetime guard.
+    const copies = Array.from({ length: 6 }, (_, i) => lifetimeRow("acc-a", `copy-${i}`, at(40), {
+      platform: ["TIKTOK", "INSTAGRAM", "FACEBOOK"][i % 3],
+      scheduledPostTarget: { scheduledPostId: `sp-${i < 3 ? 1 : 2}` },
     }));
     mockPrisma.platformPost.findMany.mockImplementation(args => Promise.resolve(args.select.mediaType ? [] : copies));
     await evaluateAllCreatorTrends(NOW);

@@ -9,7 +9,7 @@
  *    rail duplicates), counts are the best platform copy's, `postedAt` is the
  *    video's first post;
  *  - video media types only (`VIDEO_MEDIA_TYPES`);
- *  - lifetime counts are distinct videos (`unifiedVideoId ?? platform::id`);
+ *  - lifetime counts are distinct videos (the same `groupSameVideo` edges);
  *  - same-age prior views: each prior-cohort video's views as they stood at
  *    `now − 7 days` (latest PostViewSnapshot at or before then, max over its
  *    copies), read in ONE batched query per call.
@@ -56,12 +56,35 @@ export type TrendVideoRow = Prisma.PlatformPostGetPayload<{
   select: typeof TREND_VIDEOS_SELECT;
 }>;
 
-export interface LifetimeVideoRow {
-  connectedAccountId: string;
-  platform: string;
-  platformPostId: string;
-  postedAt: Date | null;
+/** Minimal lifetime select: identity and grouping edges only (counts read as 0). */
+export const LIFETIME_VIDEOS_SELECT = {
+  id: true,
+  connectedAccountId: true,
+  platform: true,
+  platformPostId: true,
+  permalinkUrl: true,
+  unifiedVideoLink: { select: { unifiedVideoId: true } },
+  scheduledPostTarget: { select: { scheduledPostId: true } },
+  facebookCrosspostTarget: { select: { scheduledPostId: true } },
+  postedAt: true,
+} satisfies Prisma.PlatformPostSelect;
+
+export type LifetimeVideoRow = Prisma.PlatformPostGetPayload<{
+  select: typeof LIFETIME_VIDEOS_SELECT;
+}>;
+
+function edges(p: {
   unifiedVideoLink: { unifiedVideoId: string } | null;
+  scheduledPostTarget: { scheduledPostId: string } | null;
+  facebookCrosspostTarget: { scheduledPostId: string } | null;
+}) {
+  return {
+    unifiedVideoId: p.unifiedVideoLink?.unifiedVideoId ?? null,
+    scheduledPostId:
+      p.scheduledPostTarget?.scheduledPostId ??
+      p.facebookCrosspostTarget?.scheduledPostId ??
+      null,
+  };
 }
 
 /** Pure: each creator's scanned rows grouped into videos. */
@@ -80,11 +103,7 @@ export function groupVideosByCreator(
       platform: p.platform,
       platformPostId: p.platformPostId,
       permalinkUrl: p.permalinkUrl,
-      unifiedVideoId: p.unifiedVideoLink?.unifiedVideoId ?? null,
-      scheduledPostId:
-        p.scheduledPostTarget?.scheduledPostId ??
-        p.facebookCrosspostTarget?.scheduledPostId ??
-        null,
+      ...edges(p),
       viewCount: p.viewCount ?? 0,
       likeCount: p.likeCount ?? 0,
       commentCount: p.commentCount ?? 0,
@@ -139,29 +158,56 @@ export function toTrendPostInputs(
       commentCount: group.totals.comments,
       postedAt: group.firstPostedAt,
       priorViewCount,
+      videoPostIds: group.memberIds,
     }];
   });
 }
 
-/** Pure: lifetime distinct-video count and newest post per creator. */
+/** Pure: lifetime video count (grouped like the scan) and newest post per creator. */
 export function lifetimeVideosByCreator(
   rows: readonly LifetimeVideoRow[],
   creatorByAccount: ReadonlyMap<string, string>,
 ): Map<string, CreatorLifetimeStats> {
-  const keysByCreator = new Map<string, Set<string>>();
-  const out = new Map<string, CreatorLifetimeStats>();
+  const rowsByCreator = new Map<string, SameVideoInputRow[]>();
   for (const row of rows) {
     const creatorId = creatorByAccount.get(row.connectedAccountId);
     if (!creatorId) continue;
-    const keys = keysByCreator.get(creatorId) ?? new Set<string>();
-    keys.add(row.unifiedVideoLink?.unifiedVideoId ?? `${row.platform}::${row.platformPostId}`);
-    keysByCreator.set(creatorId, keys);
-    const acc = out.get(creatorId) ?? { lifetimeVideos: 0, lastPostedAt: null };
-    acc.lifetimeVideos = keys.size;
-    if (row.postedAt && (!acc.lastPostedAt || row.postedAt > acc.lastPostedAt)) {
-      acc.lastPostedAt = row.postedAt;
+    const list = rowsByCreator.get(creatorId) ?? [];
+    list.push({
+      id: row.id,
+      connectedAccountId: row.connectedAccountId,
+      campaignId: null,
+      platform: row.platform,
+      platformPostId: row.platformPostId,
+      permalinkUrl: row.permalinkUrl,
+      ...edges(row),
+      viewCount: 0,
+      likeCount: 0,
+      commentCount: 0,
+      shareCount: 0,
+      savedCount: 0,
+      postedAt: row.postedAt,
+    });
+    rowsByCreator.set(creatorId, list);
+  }
+  return new Map([...rowsByCreator].map(([creatorId, list]) => {
+    let lastPostedAt: Date | null = null;
+    for (const r of list) {
+      if (r.postedAt && (!lastPostedAt || r.postedAt > lastPostedAt)) lastPostedAt = r.postedAt;
     }
-    out.set(creatorId, acc);
+    return [creatorId, { lifetimeVideos: groupSameVideo(list).length, lastPostedAt }];
+  }));
+}
+
+/** Pure: every scanned copy id → its video's representative id. */
+export function representativeByPostId(
+  groupsByCreator: ReadonlyMap<string, readonly SameVideoGroup[]>,
+): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const groups of groupsByCreator.values()) {
+    for (const g of groups) {
+      for (const id of g.memberIds) out.set(id, g.representative.id);
+    }
   }
   return out;
 }
@@ -169,6 +215,10 @@ export function lifetimeVideosByCreator(
 export interface CreatorTrendInputs {
   postsByCreator: Map<string, TrendPostInput[]>;
   lifetimeByCreator: Map<string, CreatorLifetimeStats>;
+  /** Creators with at least one live account in the lens. */
+  creatorsWithAccounts: Set<string>;
+  /** Every scanned copy id → its video's representative id. */
+  representativeByPostId: Map<string, string>;
 }
 
 /**
@@ -203,28 +253,27 @@ export async function loadCreatorTrendInputs({
     select: TREND_VIDEOS_SELECT,
   });
 
-  const lifetimeRows: LifetimeVideoRow[] = await prisma.platformPost.findMany({
+  const lifetimeRows = await prisma.platformPost.findMany({
     where: {
       connectedAccountId: { in: accounts.map((a) => a.id) },
       mediaType: { in: VIDEO_MEDIA_TYPES },
       ...postWhere,
     },
-    select: {
-      connectedAccountId: true,
-      platform: true,
-      platformPostId: true,
-      postedAt: true,
-      unifiedVideoLink: { select: { unifiedVideoId: true } },
-    },
+    select: LIFETIME_VIDEOS_SELECT,
   });
 
   const groupsByCreator = groupVideosByCreator(posts);
   const copyIds = priorCohortCopyIds(groupsByCreator, now);
   // ONE batched read: each copy's latest snapshot at or before now − 7d.
+  // Bounded below at now − 15d (the cohort is ≤ 14 days old), so Prisma's
+  // in-memory `distinct` never grows with a post's whole history.
   const snapshots = copyIds.length === 0 ? [] : await prisma.postViewSnapshot.findMany({
     where: {
       platformPostId: { in: copyIds },
-      capturedAt: { lte: new Date(now.getTime() - 7 * DAY_MS) },
+      capturedAt: {
+        gte: new Date(now.getTime() - 15 * DAY_MS),
+        lte: new Date(now.getTime() - 7 * DAY_MS),
+      },
     },
     orderBy: [{ platformPostId: "asc" }, { capturedAt: "desc" }],
     distinct: ["platformPostId"],
@@ -237,5 +286,7 @@ export async function loadCreatorTrendInputs({
       [...groupsByCreator].map(([id, groups]) => [id, toTrendPostInputs(groups, priorViewsByCopy, now)]),
     ),
     lifetimeByCreator: lifetimeVideosByCreator(lifetimeRows, creatorByAccount),
+    creatorsWithAccounts: new Set(accounts.map((a) => a.userId)),
+    representativeByPostId: representativeByPostId(groupsByCreator),
   };
 }

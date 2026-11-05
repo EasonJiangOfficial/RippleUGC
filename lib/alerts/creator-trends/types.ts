@@ -48,6 +48,8 @@ export interface TrendPostInput {
   postId: string;
   /** Best copy snapshot at or before now − 7 days; missing means unknown. */
   priorViewCount?: number | null;
+  /** Every PlatformPost id of the video (the per-video alert identity). */
+  videoPostIds?: string[];
   viewCount: number | null;
   likeCount: number | null;
   commentCount: number | null;
@@ -58,11 +60,13 @@ export interface TrendPostInput {
 export interface BreakoutCandidatePost {
   postId: string;
   views: number;
+  videoPostIds?: string[];
 }
 
 /** A post within the viral-velocity recency window (see viral-velocity.ts). */
 export interface ViralCandidatePost {
   postId: string;
+  videoPostIds?: string[];
   views: number;
   likeCount: number | null;
   commentCount: number | null;
@@ -90,7 +94,11 @@ export interface CreatorTrendAggregates {
   recentVideos: number;
   /** Prior 7d window — `utcDaysAgo(13) <= postedAt < utcDaysAgo(6)`. */
   priorViews: number;
-  /** Snapshot total at now − 7d; null when prior-video coverage is below 80%. */
+  /**
+   * Prior cohort views at now − 7d: the covered videos' average × priorVideos
+   * (so AVG_VIEWS_DECLINE's prior average is the covered average); null when
+   * prior-video coverage is below 80%.
+   */
   priorViewsAtSameAge: number | null;
   priorInteractions: number;
   priorVideos: number;
@@ -135,6 +143,12 @@ export interface CandidateAlert {
   /** Metric snapshot used to render the card chip + interpolate copy. */
   context: Record<string, number | string | null>;
   cooldownDays: number;
+  /**
+   * Per-video alerts (BREAKOUT_POST / VIRAL_VELOCITY): every PlatformPost id
+   * of the video. An existing row keyed on ANY of them is the same alert, so
+   * a best-copy flip never opens a second one.
+   */
+  videoPostIds?: string[];
 }
 
 /** Serialized alert row for the API responses (ISO timestamp strings). */

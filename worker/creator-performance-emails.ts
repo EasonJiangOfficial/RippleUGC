@@ -224,8 +224,8 @@ async function processBatch(
         declines,
         stats: {
           recentViews: agg.recentViews,
-          // Same-age figure when known, so the bars match the rule that fired.
-          priorViews: agg.priorViewsAtSameAge ?? agg.priorViews,
+          // Same-age figure only; null hides the views comparison.
+          priorViews: agg.priorViewsAtSameAge,
           recentVideos: agg.recentVideos,
           priorVideos: agg.priorVideos,
         },

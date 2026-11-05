@@ -35,18 +35,26 @@ export interface ExistingTrendAlertRow {
   period: string;
   cooldownUntil: Date;
   dismissedAt: Date | null;
+  createdAt?: Date;
 }
 
 /** One planned upsert — the candidate plus its computed cooldown horizon. */
 export interface PlannedUpsert {
   candidate: CandidateAlert;
   cooldownUntil: Date;
+  /** The existing row's period when it is keyed on another copy of the video. */
+  targetPeriod?: string;
 }
 
 export interface TrendWritePlan {
   upserts: PlannedUpsert[];
-  /** Active inverse-pair or recovered cadence rows to stamp `dismissedAt: now`. */
+  /** Active inverse-pair (or pre-per-video duplicate) rows to stamp `dismissedAt: now`. */
   autoDismissIds: string[];
+  /**
+   * Recovered CADENCE_COLLAPSE / GOING_DORMANT rows: `dismissedAt` AND
+   * `cooldownUntil` = now, so a real relapse fires again at once.
+   */
+  recoveryDismissIds: string[];
   /** Candidates suppressed because their row is inside `cooldownUntil`. */
   skippedInCooldown: number;
 }
@@ -104,15 +112,31 @@ export function planWrites(
   existingRows: readonly ExistingTrendAlertRow[],
   candidates: readonly CandidateAlert[],
   now: Date,
-  evaluatedCreatorIds: ReadonlySet<string> = new Set(),
+  /** Creators evaluated without error AND with a live account in the lens. */
+  recoveryCreatorIds: ReadonlySet<string> = new Set(),
+  /** Every scanned PlatformPost id → its video's representative id. */
+  representativeByPostId: ReadonlyMap<string, string> = new Map(),
 ): TrendWritePlan {
   const byKey = new Map<string, ExistingTrendAlertRow>();
   for (const r of existingRows) {
     byKey.set(rowKey(r.creatorId, r.alertType, r.period), r);
   }
+  // Per-video alerts: a row keyed `<base>#<id>` on ANY copy of the video.
+  const findExisting = (c: CandidateAlert): ExistingTrendAlertRow | undefined => {
+    const exact = byKey.get(rowKey(c.creatorId, c.alertType, c.period));
+    if (exact || !c.videoPostIds) return exact;
+    const base = c.period.split("#")[0];
+    const ids = new Set(c.videoPostIds);
+    return existingRows.find((r) =>
+      r.creatorId === c.creatorId && r.alertType === c.alertType &&
+      r.period.split("#")[0] === base && ids.has(periodPostId(r.period) ?? ""),
+    );
+  };
 
   const upserts: PlannedUpsert[] = [];
   const autoDismissIds: string[] = [];
+  const recoveryDismissIds: string[] = [];
+  const matchedIds = new Set<string>();
   let skippedInCooldown = 0;
 
   for (const c of dedupeCandidates(candidates)) {
@@ -127,7 +151,8 @@ export function planWrites(
       }
     }
 
-    const existing = byKey.get(rowKey(c.creatorId, c.alertType, c.period));
+    const existing = findExisting(c);
+    if (existing) matchedIds.add(existing.id);
     if (existing && now < existing.cooldownUntil) {
       skippedInCooldown += 1;
       continue; // zero writes inside the cooldown / snooze window
@@ -136,19 +161,43 @@ export function planWrites(
     upserts.push({
       candidate: c,
       cooldownUntil: new Date(now.getTime() + c.cooldownDays * DAY_MS),
+      ...(existing && existing.period !== c.period ? { targetPeriod: existing.period } : {}),
     });
   }
 
-  // Only a successful evaluation is evidence of recovery. Do not touch a
-  // user-dismissed row, or clear another creator after a partial failure.
+  // Only a successful evaluation of a creator with a live account in the lens
+  // is evidence of recovery. Never touch a user-dismissed row.
   for (const row of existingRows) {
-    if (evaluatedCreatorIds.has(row.creatorId) && row.dismissedAt === null &&
+    if (recoveryCreatorIds.has(row.creatorId) && row.dismissedAt === null &&
         (row.alertType === "CADENCE_COLLAPSE" || row.alertType === "GOING_DORMANT") &&
         !candidates.some(c => c.creatorId === row.creatorId && c.alertType === row.alertType)) {
+      recoveryDismissIds.push(row.id);
+    }
+  }
+
+  // ponytail: one-time cleanup of pre-per-video alerts; delete after 2026-11-20
+  // Rows fired per PlatformPost row before the per-video cut-over and keyed on
+  // a copy that is not its video's representative are duplicates (Nolan's 12
+  // Facebook-copy breakouts). Dismiss them; cooldown left as is.
+  for (const row of existingRows) {
+    const postId = periodPostId(row.period);
+    const representative = postId ? representativeByPostId.get(postId) : undefined;
+    if (row.dismissedAt === null && !matchedIds.has(row.id) &&
+        (row.alertType === "BREAKOUT_POST" || row.alertType === "VIRAL_VELOCITY") &&
+        row.createdAt !== undefined && row.createdAt < PER_VIDEO_CUTOVER &&
+        representative !== undefined && representative !== postId) {
       autoDismissIds.push(row.id);
     }
   }
-  return { upserts, autoDismissIds, skippedInCooldown };
+  return { upserts, autoDismissIds, recoveryDismissIds, skippedInCooldown };
+}
+
+const PER_VIDEO_CUTOVER = new Date("2026-11-05T12:00:00.000Z");
+
+/** The `#<postId>` suffix of a per-post period, or null. */
+function periodPostId(period: string): string | null {
+  const i = period.indexOf("#");
+  return i < 0 ? null : period.slice(i + 1);
 }
 
 /** True when an error is Prisma's unique-constraint violation (P2002). */
@@ -186,7 +235,7 @@ export async function executeTrendWritePlan(
   let upserted = 0;
   const fired: CandidateAlert[] = [];
 
-  for (const { candidate, cooldownUntil } of plan.upserts) {
+  for (const { candidate, cooldownUntil, targetPeriod } of plan.upserts) {
     const snapshot = {
       severity: candidate.severity,
       title: candidate.title,
@@ -201,7 +250,7 @@ export async function executeTrendWritePlan(
         brandId,
         creatorId: candidate.creatorId,
         alertType: candidate.alertType,
-        period: candidate.period,
+        period: targetPeriod ?? candidate.period,
         // The race guard: re-checked atomically at write time, not trusted
         // from the plan's earlier read.
         cooldownUntil: { lte: now },
@@ -213,6 +262,9 @@ export async function executeTrendWritePlan(
       fired.push(candidate);
       continue;
     }
+    // The video already has a row under another copy's key that stopped
+    // matching the guard (e.g. a racing user dismiss): never open a second.
+    if (targetPeriod) continue;
 
     try {
       await prisma.creatorTrendAlert.create({
@@ -245,6 +297,17 @@ export async function executeTrendWritePlan(
       data: { dismissedAt: now },
     });
     autoDismissed = res.count;
+  }
+  if (plan.recoveryDismissIds.length > 0) {
+    const res = await prisma.creatorTrendAlert.updateMany({
+      where: {
+        id: { in: plan.recoveryDismissIds },
+        brandId,
+        dismissedAt: null,
+      },
+      data: { dismissedAt: now, cooldownUntil: now },
+    });
+    autoDismissed += res.count;
   }
 
   return { upserted, autoDismissed, fired };

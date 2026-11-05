@@ -223,16 +223,19 @@ async function evaluateOrg(
   // One input per video, same-age prior views, lifetime videos — the shared
   // loader the weekly coaching email uses too. Lean, MONEY-FREE select (both
   // lenses). BRAND lens only: marked-irrelevant posts drop out of brand stats.
-  const { postsByCreator, lifetimeByCreator } = await loadCreatorTrendInputs({
-    accountWhere: orgCanonicalAccountWhere(memberIds, brandLens ? org.id : undefined),
-    postWhere: brandLens ? { markedIrrelevantAt: null } : {},
-    now,
-  });
+  const { postsByCreator, lifetimeByCreator, creatorsWithAccounts, representativeByPostId } =
+    await loadCreatorTrendInputs({
+      accountWhere: orgCanonicalAccountWhere(memberIds, brandLens ? org.id : undefined),
+      postWhere: brandLens ? { markedIrrelevantAt: null } : {},
+      now,
+    });
 
   // Per-creator evaluation — fail-soft so one bad creator never blocks the rest.
   const candidates: CandidateAlert[] = [];
   let errors = 0;
-  const evaluatedCreatorIds = new Set<string>();
+  // Recovery evidence: evaluated without error AND has a live account in the
+  // lens (a creator with none reads as "no posts", never as recovered).
+  const recoveryCreatorIds = new Set<string>();
   for (const creatorId of memberIds) {
     try {
       const agg = computeCreatorAggregates(
@@ -245,7 +248,7 @@ async function evaluateOrg(
         now,
       );
       candidates.push(...evaluateCreatorTrends(agg, undefined, now));
-      evaluatedCreatorIds.add(creatorId);
+      if (creatorsWithAccounts.has(creatorId)) recoveryCreatorIds.add(creatorId);
     } catch (err) {
       errors += 1;
       console.error(
@@ -266,9 +269,10 @@ async function evaluateOrg(
         period: true,
         cooldownUntil: true,
         dismissedAt: true,
+        createdAt: true,
       },
     });
-  const plan = planWrites(existing, candidates, now, evaluatedCreatorIds);
+  const plan = planWrites(existing, candidates, now, recoveryCreatorIds, representativeByPostId);
   const { upserted, autoDismissed, fired } = await executeTrendWritePlan(
     org.id,
     plan,
