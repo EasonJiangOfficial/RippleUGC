@@ -14,6 +14,7 @@ const mockAxiosGet = vi.fn();
 const mockAccountFindUnique = vi.fn();
 const mockAccountUpdateMany = vi.fn();
 const mockRetire = vi.fn();
+const mockPostFindMany = vi.fn();
 
 vi.mock("axios", async () => {
   const actual = await vi.importActual<typeof import("axios")>("axios");
@@ -37,7 +38,7 @@ vi.mock("@/lib/prisma", () => ({
     },
     platformPost: {
       upsert: vi.fn().mockResolvedValue({}),
-      findMany: vi.fn().mockResolvedValue([]),
+      findMany: (...args: unknown[]) => mockPostFindMany(...args),
       findUnique: vi.fn().mockResolvedValue(null),
       updateMany: vi.fn().mockResolvedValue({ count: 1 }),
     },
@@ -90,6 +91,13 @@ function storedRow(username: string, platform = "TIKTOK") {
   return { userId: "user-brent", platform, provider: "POST_FOR_ME", disconnectedAt: null, username };
 }
 
+/** Stored PlatformPost permalinks the sync reads (its select names `permalinkUrl`). */
+function storedPosts(rows: Array<{ permalinkUrl: string | null; postedAt: Date }>) {
+  mockPostFindMany.mockImplementation(async (args: { select?: Record<string, unknown> }) =>
+    args.select?.permalinkUrl ? rows : [],
+  );
+}
+
 function handleWrites() {
   return mockAccountUpdateMany.mock.calls.map(
     (c) => (c[0] as { data: { username?: string } }).data.username,
@@ -105,6 +113,7 @@ beforeEach(() => {
     args.select?.provider ? storedRow(BRENT_ID) : { campaign: null },
   );
   mockAccountUpdateMany.mockResolvedValue({ count: 1 });
+  storedPosts([]);
   mockRetire.mockResolvedValue({ retiredAccountIds: [], movedCampaignId: null, failed: false });
 });
 
@@ -145,6 +154,50 @@ describe("POST_FOR_ME syncPosts - observed TikTok handle", () => {
     await postForMeProvider.syncPosts(makeAccount());
 
     expect(handleWrites()).toEqual(["buildwith_brent"]);
+  });
+
+  it("an inactive renamed account is fixed from its stored posts when the feed drops them all", async () => {
+    // The incremental drain filtered every known >30-day post: the feed is empty.
+    feed([]);
+    storedPosts([
+      { permalinkUrl: "https://www.tiktok.com/@buildwith_brent/video/9", postedAt: new Date("2026-08-01T10:00:00Z") },
+      { permalinkUrl: "https://www.tiktok.com/@studywithbrent/video/8", postedAt: new Date("2026-07-01T10:00:00Z") },
+    ]);
+    const { postForMeProvider } = await import("../post-for-me");
+
+    await postForMeProvider.syncPosts(makeAccount());
+
+    expect(handleWrites()).toEqual(["buildwith_brent"]);
+    expect(mockPostFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ connectedAccountId: "acc-brent", platform: "TIKTOK" }),
+        orderBy: { postedAt: "desc" },
+      }),
+    );
+  });
+
+  it("a newer stored post beats an older unknown feed item", async () => {
+    feed([item("old-unknown", "2026-06-01T10:00:00Z", "https://www.tiktok.com/@studywithbrent/video/1")]);
+    storedPosts([
+      { permalinkUrl: "https://www.tiktok.com/@buildwith_brent/video/9", postedAt: new Date("2026-08-01T10:00:00Z") },
+    ]);
+    const { postForMeProvider } = await import("../post-for-me");
+
+    await postForMeProvider.syncPosts(makeAccount());
+
+    expect(handleWrites()).toEqual(["buildwith_brent"]);
+  });
+
+  it("a newer feed item beats an older stored post", async () => {
+    feed([item("new", "2026-11-01T10:00:00Z", "https://www.tiktok.com/@newest_name/video/1")]);
+    storedPosts([
+      { permalinkUrl: "https://www.tiktok.com/@buildwith_brent/video/9", postedAt: new Date("2026-08-01T10:00:00Z") },
+    ]);
+    const { postForMeProvider } = await import("../post-for-me");
+
+    await postForMeProvider.syncPosts(makeAccount());
+
+    expect(handleWrites()).toEqual(["newest_name"]);
   });
 
   it("an already-current handle writes nothing", async () => {

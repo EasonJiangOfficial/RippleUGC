@@ -1603,13 +1603,34 @@ export const postForMeProvider: PostingProvider = {
 
     // Keep the stored TikTok @handle current. PFM never sends one, so the
     // newest post's permalink (`tiktok.com/@handle/video/…`) is the only
-    // source, and it costs no extra call. Best effort: never fails the sync.
+    // source. Best effort: never fails the sync, no provider call.
+    //
+    // The incremental drain DROPS known posts older than 30 days, so the
+    // feed alone misses a creator who renamed and then stopped posting, and
+    // can let an older unknown post beat a newer known one. So the newest
+    // stored permalinks (one indexed read) compete with the feed.
     if (account.platform === "TIKTOK") {
       try {
+        const stored = await prisma.platformPost.findMany({
+          where: {
+            connectedAccountId: account.id,
+            platform: "TIKTOK",
+            permalinkUrl: { contains: "tiktok.com/@" },
+          },
+          select: { permalinkUrl: true, postedAt: true },
+          orderBy: { postedAt: "desc" },
+          take: 5,
+        });
         let newest: { at: number; handle: string } | null = null;
-        for (const item of feed) {
-          const handle = extractTikTokHandle(item.platform_url);
-          const at = item.posted_at ? Date.parse(item.posted_at) : NaN;
+        const candidates = [
+          ...feed.map((item) => ({
+            url: item.platform_url,
+            at: item.posted_at ? Date.parse(item.posted_at) : NaN,
+          })),
+          ...stored.map((row) => ({ url: row.permalinkUrl, at: row.postedAt.getTime() })),
+        ];
+        for (const { url, at } of candidates) {
+          const handle = extractTikTokHandle(url);
           if (handle && Number.isFinite(at) && (!newest || at > newest.at)) {
             newest = { at, handle };
           }
