@@ -28,6 +28,11 @@
  * deals, connecting accounts via username"). A deal write refetches this
  * payload (`dealTerms`, `archivedDeals`) and remounts the target calendar, so
  * its cells read the new posts per day; an account write refetches only.
+ *
+ * The coach's Refresh (owner, 2026-11-05: "refresh all of the videos across
+ * all of the accounts attached to that student") re-syncs every account, then
+ * refetches every block that shows videos or numbers: this payload (views,
+ * deals), the Videos card (a new fetcher) and the target calendar (a remount).
  */
 import { use, useCallback, useEffect, useMemo, useState } from "react";
 import { Spinner } from "@/components/ui/Spinner";
@@ -103,8 +108,13 @@ export default function CommunityCreatorDetailPage({
     }
   }, [creatorId, toast]);
 
-  // Stable across re-renders: the Videos card refetches when its fetcher changes.
-  const fetchVideos = useMemo(() => creatorVideosFetcher("community", creatorId), [creatorId]);
+  // Stable across re-renders: the Videos card refetches when its fetcher
+  // changes, so a Refresh hands it a new one.
+  const [videosVersion, setVideosVersion] = useState(0);
+  const fetchVideos = useMemo(() => {
+    void videosVersion;
+    return creatorVideosFetcher("community", creatorId);
+  }, [creatorId, videosVersion]);
 
   useEffect(() => {
     loadDetail();
@@ -149,6 +159,11 @@ export default function CommunityCreatorDetailPage({
           void loadDetail();
         }}
         onStale={() => void loadDetail()}
+        onRefreshed={() => {
+          setVideosVersion((v) => v + 1);
+          setTargetsVersion((v) => v + 1);
+          void loadDetail();
+        }}
       />
 
       <CreatorVideosCard

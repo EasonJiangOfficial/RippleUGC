@@ -46,6 +46,13 @@
  *
  * View-as and the brand twin keep the old line 2: every handle chip (a
  * tracking-only one says so), every deal chip and brand chip, no control.
+ *
+ * Refresh (owner, 2026-11-05: "It should just refresh all of the videos across
+ * all of the accounts attached to that student. As if I were logged in as
+ * Eason and refreshed my own"): the coach view only, beside View portfolio.
+ * The sync runs inside the request (10-60 s), so the button holds its
+ * "Refreshing…" state that long; on success `onRefreshed` refetches the page.
+ * Icon-only on a phone, so line 1 never crowds the name.
  */
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
@@ -60,6 +67,7 @@ import {
   NotebookPen,
   OctagonAlert,
   Plus,
+  RefreshCw,
   TriangleAlert,
   UserRound,
   type LucideIcon,
@@ -75,11 +83,23 @@ import { formatHandle, platformDisplayName } from "@/lib/platform-display";
 import { formatCompactCount } from "@/lib/format-views";
 import { computeProgressLogFreshness } from "@/lib/org/progress-log";
 import { useToast } from "@/lib/toast-context";
+import { timeAgo } from "@/lib/relative-time";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { CreatorDealEditor } from "@/components/org/CreatorDealEditor";
 import { accountsLabel, ArchivedDealsSheet, LinkToDealSheet } from "@/components/org/CoachDealSheets";
 import { AddDealPanel } from "@/components/org/AddDealPanel";
 import { accountLabel, accountProfileHref, TRACKING_TITLE } from "@/components/org/CreatorAccountsPanel";
-import type { ActiveDeal, ArchivedDeal, CoachDeal, StudentAccount } from "@/components/org/coach-api";
+import {
+  coachRequest,
+  coachUrls,
+  refreshStudent,
+  retryAfterLabel,
+  type ActiveDeal,
+  type ArchivedDeal,
+  type CoachDeal,
+  type CoachRefreshStatus,
+  type StudentAccount,
+} from "@/components/org/coach-api";
 import type { CreatorNowFacts } from "@/lib/org/creator-now";
 import type { TrackerLight } from "@/lib/org/tracker";
 
@@ -129,6 +149,8 @@ export interface CreatorIdentityBlockProps {
   onDealsChanged?: () => void;
   /** The payload is stale (a 409, an account change): refetch it. */
   onStale?: () => void;
+  /** Coach view: every account's videos were re-synced; refetch everything that shows them. */
+  onRefreshed?: () => void;
 }
 
 // Mirrors CreatorTracker's LIGHT_META (components/org/CreatorTracker.tsx, which
@@ -244,6 +266,7 @@ export function CreatorIdentityBlock({
   studentAccounts = EMPTY,
   onDealsChanged,
   onStale,
+  onRefreshed,
 }: CreatorIdentityBlockProps) {
   const toast = useToast();
   const community = orgKind === "community";
@@ -382,15 +405,18 @@ export function CreatorIdentityBlock({
             Day <span className="nums">{now.dayN}</span>
           </p>
         )}
-        <div className="ml-auto flex shrink-0 items-center gap-3">
+        {/* On a phone the row is 44px tall, so both buttons' invisible hit
+            areas (HIT_AREA) fit inside it and never reach the rows around it. */}
+        <div className="ml-auto flex shrink-0 items-center gap-3 max-sm:min-h-11">
           <p className="inline-flex items-center gap-1.5 text-body-sm text-themed-muted">
             <Eye className="h-3.5 w-3.5 text-themed-dim" aria-hidden />
             <span className="nums font-semibold text-themed">{formatCompactCount(totalViews)}</span>
             <span>views</span>
           </p>
+          {coach && <RefreshButton creatorId={creatorId} onRefreshed={onRefreshed} />}
           <ViewProfileButton
             href={publicProfileUrl}
-            className="border-themed text-themed-muted hover:border-[var(--input-border)] hover:text-themed max-sm:py-1"
+            className={`border-themed text-themed-muted hover:border-[var(--input-border)] hover:text-themed max-sm:py-1 ${HIT_AREA} max-sm:before:inset-x-0`}
           />
         </div>
       </div>
@@ -596,6 +622,96 @@ export function CreatorIdentityBlock({
         />
       )}
     </section>
+  );
+}
+
+/** View portfolio's own button (ViewProfileButton + the override this block gives it). */
+const HEADER_BUTTON =
+  "inline-flex items-center gap-1 rounded-lg border border-themed px-3 py-1.5 text-xs font-medium text-themed-muted transition hover:border-[var(--input-border)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:py-1";
+
+/**
+ * A phone hit area of at least 44x44 that does not change how the button
+ * looks: an invisible ::before, 10px beyond the border above and below
+ * (24-27px tall buttons). Its insets count from the padding box, hence 11px
+ * for 10 past the 1px border. The row's 12px gap leaves room for Refresh's
+ * 6px each side, so it never reaches View portfolio.
+ */
+const HIT_AREA = "relative max-sm:before:absolute max-sm:before:-inset-y-[11px]";
+
+function refreshesLeft(n: number): string {
+  return n <= 0 ? "No refreshes left today" : `${n} ${n === 1 ? "refresh" : "refreshes"} left today`;
+}
+
+function plural(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+/**
+ * Refresh: re-sync every video across every account of the student (contract:
+ * POST /api/org/members/[id]/refresh). The title says when it last ran and,
+ * once the server has said, how many refreshes are left today.
+ */
+function RefreshButton({ creatorId, onRefreshed }: { creatorId: string; onRefreshed?: () => void }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<CoachRefreshStatus | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void coachRequest<Partial<CoachRefreshStatus>>(coachUrls.refresh(creatorId), "GET", undefined, "").then((r) => {
+      if (active && r.ok && typeof r.body.remainingToday === "number") {
+        setStatus({ remainingToday: r.body.remainingToday, lastRefreshedAt: r.body.lastRefreshedAt ?? null });
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [creatorId]);
+
+  const run = async () => {
+    setBusy(true);
+    const r = await refreshStudent(creatorId);
+    setBusy(false);
+    if (r.kind === "ok") {
+      setStatus({ remainingToday: r.body.remainingToday, lastRefreshedAt: r.body.refreshedAt });
+      toast.success(
+        `Updated ${plural(r.body.synced, "video", "videos")} across ${plural(r.body.accounts, "account", "accounts")}`,
+      );
+      onRefreshed?.();
+    } else if (r.kind === "limited") {
+      // The server's own count: 0 on the daily limit, the real count on the spacing one.
+      setStatus((s) => ({ remainingToday: r.remainingToday, lastRefreshedAt: s?.lastRefreshedAt ?? null }));
+      const sentence = /[.!?]$/.test(r.error) ? r.error : `${r.error}.`;
+      toast.warning(r.retryAfterSec > 0 ? `${sentence} Try again in ${retryAfterLabel(r.retryAfterSec)}.` : sentence);
+    } else {
+      toast.error("Couldn't refresh. Try again.");
+    }
+  };
+
+  const last = status?.lastRefreshedAt ? timeAgo(status.lastRefreshedAt) : "";
+  const title = busy
+    ? "Refreshing every account's videos"
+    : [last ? `Last refreshed ${last}` : "Refresh every account's videos", status ? refreshesLeft(status.remainingToday) : ""]
+        .filter(Boolean)
+        .join(" · ");
+  return (
+    <button
+      type="button"
+      onClick={() => void run()}
+      disabled={busy}
+      aria-busy={busy || undefined}
+      title={title}
+      className={`${HEADER_BUTTON} ${HIT_AREA} max-sm:before:-inset-x-[7px] disabled:cursor-progress max-sm:px-2`}
+      data-testid="refresh-student"
+    >
+      {busy ? (
+        <RippleLoader variant="inline" hideLabel color="current" label="Refreshing" size={14} />
+      ) : (
+        <RefreshCw className="h-3.5 w-3.5 shrink-0" aria-hidden />
+      )}
+      {/* Icon-only on a phone; the name stays for a screen reader. */}
+      <span className="max-sm:sr-only">{busy ? "Refreshing…" : "Refresh"}</span>
+    </button>
   );
 }
 

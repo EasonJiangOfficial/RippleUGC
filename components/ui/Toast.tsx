@@ -75,6 +75,13 @@ function ToastItemComponent({ toast, onDismiss }: ToastItemProps) {
   );
 }
 
+export const TOAST_STACK =
+  "pointer-events-none fixed z-[9999] flex flex-col gap-2 " +
+  "top-[max(1rem,env(safe-area-inset-top))] " +
+  "start-[max(1rem,env(safe-area-inset-left),env(safe-area-inset-right))] " +
+  "end-[max(1rem,env(safe-area-inset-left),env(safe-area-inset-right))] " +
+  "sm:top-4 sm:start-auto sm:end-4 sm:w-full sm:max-w-sm";
+
 export function ToastContainer() {
   const toasts = useToastList();
   const { dismiss } = useToast();
@@ -88,8 +95,17 @@ export function ToastContainer() {
   // only, so unlike SlideoutPanel there is no framer `x` sign to flip alongside
   // it. (framer's `x` is NOT direction-aware, which is why flipping that
   // component's anchor ALONE would make it worse, not better.)
+  //
+  // Below `sm` the stack is pinned to BOTH sides inside a 16px gutter (or the
+  // safe-area inset, whichever is larger). `w-full` from `end-4` ran the toast
+  // 16px off the opposite edge of a phone and cut its rounded corner. Both
+  // sides take the larger of the two side insets, so the rule needs no RTL
+  // mirror. From `sm` up the placement is the old one.
   return (
-    <div className="fixed top-4 end-4 z-[9999] flex flex-col gap-2 w-full max-w-sm pointer-events-none">
+    <div
+      className={TOAST_STACK}
+      data-testid="toast-stack"
+    >
       <AnimatePresence mode="popLayout">
         {toasts.map((toast) => (
           <ToastItemComponent

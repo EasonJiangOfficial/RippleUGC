@@ -99,7 +99,21 @@ function seed() {
   // A brand deal they joined, since archived: never in Archived (n) (restore is
   // personal deals only), but an account left on it may be moved off.
   const archivedBrand = [{ id: "d-fall", name: "Fall Brand Push" }];
-  return { deals, brandDeals, archived, archivedBrand, accounts, cap: false, conflict: false, bindFail: false, noJoinable: false, n: 0 };
+  return {
+    deals,
+    brandDeals,
+    archived,
+    archivedBrand,
+    accounts,
+    cap: false,
+    conflict: false,
+    bindFail: false,
+    noJoinable: false,
+    n: 0,
+    views: 48_200,
+    /** What POST .../refresh answers: a 200, a never-ending sync, a 429 or a 500. */
+    refresh: "ok" as "ok" | "hang" | "limited" | "error",
+  };
 }
 
 /** The open deals the student can join (GET .../joinable). Logos are null: no network. */
@@ -220,8 +234,8 @@ function payload() {
       username: "maya.chen",
       image: null,
       joinedAt: "2026-10-07T15:00:00.000Z",
-      totalViews: 48_200,
-      publicProfileUrl: null,
+      totalViews: store.views,
+      publicProfileUrl: "/portfolio/maya-chen",
       brands: ["Acme"],
       accounts,
     },
@@ -272,6 +286,8 @@ function installFakeServer(state: HarnessState) {
   store.conflict = state === "conflict";
   store.bindFail = state === "bind-errors";
   store.noJoinable = state === "join-empty";
+  store.refresh =
+    state === "refresh-running" ? "hang" : state === "refresh-limited" ? "limited" : state === "refresh-error" ? "error" : "ok";
   const real = window.fetch.bind(window);
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -288,6 +304,18 @@ function installFakeServer(state: HarnessState) {
     if (path === "/api/org/member-statuses") return json({ statuses: [] });
 
     const base = `/api/org/members/${CREATOR_ID}`;
+    if (path === `${base}/refresh`) {
+      if (method === "GET") {
+        return json({ remainingToday: 3, lastRefreshedAt: new Date(Date.now() - 5 * 60_000).toISOString() });
+      }
+      if (store.refresh === "hang") return new Promise<Response>(() => {});
+      if (store.refresh === "limited") {
+        return json({ error: "Maya's accounts were refreshed 5 times today", retryAfterSec: 6_900, remainingToday: 0 }, 429);
+      }
+      if (store.refresh === "error") return json({ error: "Sync failed" }, 500);
+      store.views = 51_900;
+      return json({ synced: 42, accounts: 6, refreshedAt: new Date().toISOString(), remainingToday: 2 });
+    }
     // Moves the picked accounts onto `dealId`; the bind-errors state refuses @maya.chen.
     const bind = (dealId: string) => {
       const ids = Array.isArray(body.accountIds) ? (body.accountIds as string[]) : [];
@@ -502,6 +530,7 @@ async function openAdd(tab: "join" | "create" = "join") {
   if (tab === "create") await click(`${ADD} [role="tab"]`, "Create your own");
 }
 
+const REFRESH = '[data-testid="refresh-student"]';
 const chip = (id: string) => `[data-testid="deal-chip"][data-deal-id="${id}"]`;
 const DEAL = '[data-testid="deal-editor"]';
 const LINK = `${DEAL} [data-testid="deal-link"]`;
@@ -590,6 +619,26 @@ async function drive(state: HarnessState) {
       return;
     case "archived":
       return click('[data-testid="archived-deals"]');
+    case "refresh-idle":
+      // The title is set once the GET answers.
+      for (let i = 0; i < 40 && !(await find(REFRESH)).title.startsWith("Last refreshed"); i++) await sleep(50);
+      return;
+    case "refresh-running":
+      await click(REFRESH);
+      await find(`${REFRESH}[aria-busy="true"]`);
+      return;
+    case "refresh-success":
+      await click(REFRESH);
+      await find("body *", "~Updated 42 videos");
+      return;
+    case "refresh-limited":
+      await click(REFRESH);
+      await find("body *", "~Try again in 2 hours");
+      return;
+    case "refresh-error":
+      await click(REFRESH);
+      await find("body *", "~Couldn't refresh");
+      return;
     default:
       return;
   }
@@ -652,6 +701,7 @@ export function CoachStudentControlsStates({ state }: { state: HarnessState }) {
             studentAccounts={data.studentAccounts}
             onDealsChanged={() => void load()}
             onStale={() => void load()}
+            onRefreshed={() => void load()}
           />
         )}
       </div>
