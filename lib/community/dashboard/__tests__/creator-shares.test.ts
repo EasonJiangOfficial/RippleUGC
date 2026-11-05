@@ -72,7 +72,24 @@ describe("rollupCreatorShares · dedup vs raw math", () => {
     if (reverse) rows.reverse();
     const { creators } = rollupCreatorShares(rows, NAMES);
     expect(creators[0]).toMatchObject({ videos: 2, totalViews: 430,
-      viewsByPlatform: { INSTAGRAM: 180, TIKTOK: 650, FACEBOOK: 50, YOUTUBE: 0 } });
+      viewsByPlatform: { INSTAGRAM: 180, TIKTOK: 350, FACEBOOK: 50, YOUTUBE: 0 } });
+  });
+
+  it.each([false, true])("collapses a provider twin pair in per-platform views, posts and engagement (reverse=%s)", (reverse) => {
+    const a = row({ creatorId: "alice", platform: "TIKTOK", views: 300, likes: 10, comments: 1 });
+    const twin = { ...row({ creatorId: "alice", platform: "TIKTOK", views: 350, likes: 12, comments: 2 }), platformPostId: a.platformPostId };
+    // An IG collab: one media id on two creators' accounts.
+    const collabA = row({ creatorId: "alice", platform: "INSTAGRAM", views: 90 });
+    const collabB = { ...row({ creatorId: "bob", platform: "INSTAGRAM", views: 90 }), platformPostId: collabA.platformPostId };
+    const rows = [a, twin, collabA, collabB];
+    if (reverse) rows.reverse();
+    const { creators, postsByPlatform } = rollupCreatorShares(rows, NAMES);
+    const alice = creators.find((c) => c.creatorId === "alice")!;
+    const bob = creators.find((c) => c.creatorId === "bob")!;
+    expect(alice.viewsByPlatform).toEqual({ INSTAGRAM: 90, TIKTOK: 350, YOUTUBE: 0, FACEBOOK: 0 });
+    expect(alice.engagement).toBe(12 + 2); // the twin's best copy only
+    expect(bob.viewsByPlatform.INSTAGRAM).toBe(90); // the collab still counts for each creator
+    expect(postsByPlatform).toEqual({ INSTAGRAM: 1, TIKTOK: 1, YOUTUBE: 0, FACEBOOK: 0 });
   });
 
   it("de-dupes a cross-posted video: ONE video, reach = best copy; per-platform views stay RAW", () => {

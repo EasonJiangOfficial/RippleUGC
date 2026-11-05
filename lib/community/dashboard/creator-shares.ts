@@ -14,16 +14,20 @@
  * Dedup conventions (see {@link CreatorShareRollup}):
  *  - `videos` / `totalViews`: same-video groups and their best copies, using
  *    the shared creator counting rule (identical to the Videos card).
- *  - `viewsByPlatform`: RAW per-platform sums — a platform donut counts that
- *    platform's posts, cross-posts included.
- *  - `engagement`: raw likes + comments over every row (each platform's
- *    interactions are distinct events).
+ *  - `viewsByPlatform`: per-platform sums — a platform donut counts that
+ *    platform's posts, cross-posts included. Provider twins (same platform +
+ *    platformPostId, e.g. one account connected twice) count once, at their
+ *    best views (`dedupePlatformPosts`): per creator for `viewsByPlatform`
+ *    and `engagement`, brand-wide for `postsByPlatform`.
+ *  - `engagement`: likes + comments over every twin-collapsed row (each
+ *    platform's interactions are distinct events).
  *
  * Output order is TOTAL and deterministic (totalViews desc, videos desc,
  * creatorId asc) so the client's color assignment is stable between fetches.
  */
 import { countMemberViewStats, type CountablePlatformPost } from "@/lib/brand-view-stats";
 import { SAME_VIDEO_SELECT } from "@/lib/org/same-video-rows";
+import { dedupePlatformPosts } from "@/lib/platform-post-identity";
 import { prisma } from "@/lib/prisma";
 import type {
   CreatorSharePlatform,
@@ -63,25 +67,26 @@ export function rollupCreatorShares(
   const stats = countMemberViewStats(supportedRows).byCreator;
   const byCreator = new Map<string, CreatorAgg>();
 
+  // Unsupported platforms are excluded from both raw and grouped rollups.
+  // Brand-wide post counts: a twin (or a collab two creators share) is one post.
+  for (const r of dedupePlatformPosts(supportedRows)) {
+    postsByPlatform[r.platform as CreatorSharePlatform] += 1;
+  }
+
+  const rowsByCreator = new Map<string, CreatorSharePostRow[]>();
   for (const r of supportedRows) {
-    // Unsupported platforms are excluded from both raw and grouped rollups.
-    const platform = r.platform as CreatorSharePlatform;
-    const creatorId = r.connectedAccount.userId;
-    postsByPlatform[platform] += 1;
-
-    let agg = byCreator.get(creatorId);
-    if (!agg) {
-      agg = {
-        creatorId,
-        engagement: 0,
-        viewsByPlatform: zeroByPlatform(),
-      };
-      byCreator.set(creatorId, agg);
+    const list = rowsByCreator.get(r.connectedAccount.userId) ?? [];
+    list.push(r);
+    rowsByCreator.set(r.connectedAccount.userId, list);
+  }
+  for (const [creatorId, list] of rowsByCreator) {
+    const agg: CreatorAgg = { creatorId, engagement: 0, viewsByPlatform: zeroByPlatform() };
+    byCreator.set(creatorId, agg);
+    // Per-platform views + engagement: every post once, twins at their best copy.
+    for (const r of dedupePlatformPosts(list)) {
+      agg.viewsByPlatform[r.platform as CreatorSharePlatform] += r.viewCount ?? 0;
+      agg.engagement += (r.likeCount ?? 0) + (r.commentCount ?? 0);
     }
-
-    // RAW per-platform views + engagement: every row counts.
-    agg.viewsByPlatform[platform] += r.viewCount ?? 0;
-    agg.engagement += (r.likeCount ?? 0) + (r.commentCount ?? 0);
   }
 
   const creators: CreatorShareRollup[] = [...byCreator.values()].map((a) => ({
