@@ -15,6 +15,7 @@ import {
   TRACKING_ONLY_BRAND_DEAL_MESSAGE,
 } from "@/lib/connected-account/public-handle";
 import { prisma } from "@/lib/prisma";
+import { kickFirstSyncOnAttach } from "@/lib/sync/first-sync-on-attach";
 import type { Platform } from "@prisma/client";
 import { z } from "zod";
 import { removeCreatorFromBrandInspiration } from "@/lib/brand-inspiration";
@@ -179,6 +180,10 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   // If the account was just attached to a campaign and that campaign now
   // spans both IG + TikTok, kick off cross-platform matching.
   if (campaignId) {
+    // Put on a deal: a never-read account is read now, after the response
+    // (owner 2026-11-05; lib/sync/first-sync-on-attach.ts). Before the match
+    // trigger, so a throw there cannot skip it.
+    kickFirstSyncOnAttach(updated.id, "student-account-edit");
     await triggerMatchIfCampaignCrossPlatform(userId!, campaignId);
   }
 

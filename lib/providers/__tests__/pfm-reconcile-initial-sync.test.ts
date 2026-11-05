@@ -11,7 +11,10 @@
  *
  * These tests pin:
  *   - An account with ZERO synced posts is synced on every reconcile,
- *     bypassing (and not consuming) the throttle.
+ *     bypassing (and not consuming) the throttle, under ONE shared first-drain
+ *     claim (lib/sync/first-feed-drain.ts) that the first read after an attach
+ *     takes too: whichever claims second skips, and a drain that wrote
+ *     nothing frees the claim so the next reconcile still drains.
  *   - An account WITH history still honors the 30-minute throttle.
  *   - A sync failure is contained: other accounts still sync and the match
  *     job is still enqueued (the connect flow never breaks).
@@ -28,6 +31,8 @@ const mockCheckRateLimit = vi.fn();
 const mockSyncPosts = vi.fn();
 const mockSyncFollowerCount = vi.fn();
 const mockMatchQueueAdd = vi.fn();
+const mockClaimDrain = vi.fn();
+const mockReleaseDrain = vi.fn();
 
 vi.mock("axios", async () => {
   const actual = await vi.importActual<typeof import("axios")>("axios");
@@ -75,6 +80,10 @@ vi.mock("@/lib/rate-limit", () => ({
 }));
 vi.mock("@/lib/providers/post-for-me", () => ({
   postForMeProvider: { syncPosts: (...a: unknown[]) => mockSyncPosts(...a) },
+}));
+vi.mock("@/lib/sync/first-feed-drain", () => ({
+  claimFirstFeedDrain: (...a: unknown[]) => mockClaimDrain(...a),
+  releaseFirstFeedDrain: (...a: unknown[]) => mockReleaseDrain(...a),
 }));
 vi.mock("@/lib/sync/follower-sync", () => ({
   syncFollowerCount: (...a: unknown[]) => mockSyncFollowerCount(...a),
@@ -126,6 +135,8 @@ beforeEach(() => {
   mockSyncPosts.mockResolvedValue({ synced: 0, errors: 0 });
   mockSyncFollowerCount.mockResolvedValue(null);
   mockMatchQueueAdd.mockResolvedValue(undefined);
+  mockClaimDrain.mockResolvedValue(true);
+  mockReleaseDrain.mockResolvedValue(undefined);
 });
 
 describe("reconcilePfmAccounts — zero-history initial sync", () => {
@@ -184,6 +195,41 @@ describe("reconcilePfmAccounts — zero-history initial sync", () => {
     await expect(runReconcileAndFlushAfter()).resolves.toBeDefined();
     // The failure is contained per-account; the match enqueue still runs.
     expect(mockMatchQueueAdd).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("reconcilePfmAccounts — the shared first-drain claim", () => {
+  it("a zero-history drain claims first-feed-drain for the account", async () => {
+    mockAxiosGet.mockResolvedValue({ data: { data: [pfmYouTube] } });
+    mockSyncPosts.mockResolvedValue({ synced: 5, errors: 0 });
+    await runReconcileAndFlushAfter();
+    expect(mockClaimDrain).toHaveBeenCalledWith("row-YOUTUBE");
+    expect(mockSyncPosts).toHaveBeenCalledTimes(1);
+    // Posts written: the claim is kept, so an attach's first read skips.
+    expect(mockReleaseDrain).not.toHaveBeenCalled();
+  });
+
+  it("already claimed (an attach's first read, or Redis down): the reconcile does not drain again", async () => {
+    mockAxiosGet.mockResolvedValue({ data: { data: [pfmYouTube] } });
+    mockClaimDrain.mockResolvedValue(false);
+    await runReconcileAndFlushAfter();
+    expect(mockSyncPosts).not.toHaveBeenCalled();
+    expect(mockMatchQueueAdd).toHaveBeenCalledTimes(1);
+  });
+
+  it("an empty or failed drain frees the claim, so the next reconcile still drains", async () => {
+    mockAxiosGet.mockResolvedValue({ data: { data: [pfmYouTube, pfmTikTok] } });
+    mockSyncPosts.mockResolvedValueOnce({ synced: 0, errors: 0 }).mockRejectedValueOnce(new Error("PFM 500"));
+    await runReconcileAndFlushAfter();
+    expect(mockReleaseDrain.mock.calls.map((c) => c[0]).sort()).toEqual(["row-TIKTOK", "row-YOUTUBE"]);
+  });
+
+  it("a history-bearing account never touches the first-drain claim", async () => {
+    mockAxiosGet.mockResolvedValue({ data: { data: [pfmTikTok] } });
+    mockPlatformPostFindFirst.mockResolvedValue({ id: "pp-1" });
+    await runReconcileAndFlushAfter();
+    expect(mockClaimDrain).not.toHaveBeenCalled();
+    expect(mockReleaseDrain).not.toHaveBeenCalled();
   });
 });
 

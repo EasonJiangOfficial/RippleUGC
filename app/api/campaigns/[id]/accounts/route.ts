@@ -36,6 +36,7 @@ import {
 } from "@/lib/providers/pfm-reconcile";
 import { assertNotImpersonatingMutation } from "@/lib/community/mutation-guard";
 import { isRetryableTxConflict } from "@/lib/db/tx-conflict";
+import { kickFirstSyncOnAttach } from "@/lib/sync/first-sync-on-attach";
 
 const schema = z.object({
   accountId: z.string().min(1),
@@ -371,6 +372,12 @@ async function postHandler(req: NextRequest, { params }: Params) {
       select: { id: true, platform: true, username: true, campaignId: true },
     });
   }
+
+  // A never-read account is read now, after the response (owner 2026-11-05):
+  // a tracking-only row queues its first scrape, a never-synced login row
+  // gets the per-account feed sync a new connect gets. Scheduled straight
+  // after the write, before any other await, so a throw below cannot skip it.
+  kickFirstSyncOnAttach(updated.id, "student-attach");
 
   // If this campaign now has both an IG and a TikTok account, kick off
   // cross-platform matching so the same video on both platforms groups.

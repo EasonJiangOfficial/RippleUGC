@@ -418,6 +418,9 @@ if (roles.has("scrape")) require("./scrape");
 if (roles.has("scrape")) require("./video-mirror");
 // enrich (kept in original file order):
 if (roles.has("enrich")) require("./inspiration-ask");
+// The first scrape of a tracking-only account right after it is added or put
+// on a deal; enrich, the role that runs the public-handle-feed-refresh tick.
+if (roles.has("enrich")) require("./public-handle-first-scrape");
 // housekeeping modules:
 if (roles.has("housekeeping")) require("./media-url-backfill");  // post-mortem #2 re-scrape
 if (roles.has("housekeeping")) require("./email-outbox");        // post-mortem #12 outbox drain

@@ -80,6 +80,8 @@ import {
   parseRetryAfterMs,
 } from "./pfm-backoff";
 import { PfmPublishPendingError } from "./pfm-errors";
+import { extractTikTokHandle } from "@/lib/platform-display";
+import { applyObservedHandle } from "@/lib/connected-account/observed-handle";
 import {
   legacyFacebookPlatformPostId,
   normalizeFacebookPlatformPostId,
@@ -1596,6 +1598,57 @@ export const postForMeProvider: PostingProvider = {
             );
           }
         }
+      }
+    }
+
+    // Keep the stored TikTok @handle current. PFM never sends one, so the
+    // newest post's permalink (`tiktok.com/@handle/video/…`) is the only
+    // source. Best effort: never fails the sync, no provider call.
+    //
+    // The incremental drain DROPS known posts older than 30 days, so the
+    // feed alone misses a creator who renamed and then stopped posting, and
+    // can let an older unknown post beat a newer known one. So the newest
+    // stored permalinks (one indexed read) compete with the feed.
+    if (account.platform === "TIKTOK") {
+      try {
+        const stored = await prisma.platformPost.findMany({
+          where: {
+            connectedAccountId: account.id,
+            platform: "TIKTOK",
+            permalinkUrl: { contains: "tiktok.com/@" },
+          },
+          select: { permalinkUrl: true, postedAt: true },
+          orderBy: { postedAt: "desc" },
+          take: 5,
+        });
+        let newest: { at: number; handle: string } | null = null;
+        const candidates = [
+          ...feed.map((item) => ({
+            url: item.platform_url,
+            at: item.posted_at ? Date.parse(item.posted_at) : NaN,
+          })),
+          ...stored.map((row) => ({ url: row.permalinkUrl, at: row.postedAt.getTime() })),
+        ];
+        for (const { url, at } of candidates) {
+          const handle = extractTikTokHandle(url);
+          if (handle && Number.isFinite(at) && (!newest || at > newest.at)) {
+            newest = { at, handle };
+          }
+        }
+        if (newest) {
+          await applyObservedHandle({
+            accountId: account.id,
+            userId: account.userId,
+            platform: "TIKTOK",
+            observed: newest.handle,
+            source: "tiktok-permalink",
+          });
+        }
+      } catch (err) {
+        console.warn(
+          `[POST_FOR_ME sync] account=${account.id} observed handle failed:`,
+          err instanceof Error ? err.message : err,
+        );
       }
     }
 

@@ -154,6 +154,10 @@ export const ROLE_QUEUES: Record<WorkerRole, readonly string[]> = {
     "popular-creator-metric-refresh",
     "format-discover",
     "inspiration-ask",
+    // worker/public-handle-first-scrape.ts (2026-11-05): a tracking-only
+    // account's first scrape right after it is added. Enrich, the role that
+    // runs the public-handle-feed-refresh tick it shares its per-account step with.
+    "public-handle-first-scrape",
   ],
   // stripe-connect-payouts worker (index.ts :2276) + wise-batch-payouts +
   // email-outbox + media-url-backfill required under housekeeping, plus

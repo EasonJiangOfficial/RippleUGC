@@ -25,6 +25,7 @@ import { encrypt } from "@/lib/encrypt";
 import { matchQueue, matchJobId } from "@/lib/queue";
 import { postForMeProvider } from "@/lib/providers/post-for-me";
 import { checkRateLimit } from "@/lib/rate-limit";
+import { claimFirstFeedDrain, releaseFirstFeedDrain } from "@/lib/sync/first-feed-drain";
 import { syncFollowerCount } from "@/lib/sync/follower-sync";
 import {
   consumePfmPendingAttach,
@@ -480,8 +481,19 @@ async function handleAccountEvent(
             windowSec: 30 * 60,
           })
         : null;
-      if (!hasHistory || throttle?.allowed) {
-        await postForMeProvider.syncPosts(account, {});
+      // Zero history: ONE first drain per account, shared with the reconcile
+      // and the first read after an attach (lib/sync/first-feed-drain.ts), so
+      // a webhook plus an attach never drain the feed twice. A drain that
+      // wrote nothing (or threw) frees the claim, so the guarantee above
+      // holds for the next reconcile. Fails closed.
+      const drain = hasHistory ? throttle?.allowed === true : await claimFirstFeedDrain(account.id);
+      if (drain) {
+        let synced = 0;
+        try {
+          synced = (await postForMeProvider.syncPosts(account, {})).synced;
+        } finally {
+          if (!hasHistory && synced === 0) await releaseFirstFeedDrain(account.id);
+        }
         // Audience metric: followersCount rides the same webhook-driven
         // connect trigger (background → bulk budget tier; the shared 30-min
         // throttle above bounds per-account spend). Never throws; a failed
