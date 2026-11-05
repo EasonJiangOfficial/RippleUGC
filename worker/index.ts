@@ -316,6 +316,7 @@ import { utcDateKey } from "@/lib/date-utc";
 import { runHealthAlertDigest } from "@/lib/health/digest";
 import { runCapacityCheck } from "@/lib/capacity/run";
 import { runResourceCapacity } from "./resource-capacity";
+import { runMemberVideoWarmTick } from "@/lib/inspiration/member-video-warm";
 import { sweepEditGateHeldPosts } from "@/lib/posts/edit-gate-sweep";
 import { runPublicHandleRefresh } from "./public-handle-refresh";
 import {
@@ -4265,6 +4266,18 @@ if (roles.has("enrich")) cron.schedule("*/30 * * * *", () => {
     console.log("[public-handle-feed]", await runPublicHandleRefresh());
   });
 }, { name: "public-handle-feed-refresh" });
+
+// ─── Member videos download before the click (2026-11-04) ────────────────────
+// Owner: "if theyre scraped why are they not automatically downloaded". Feeds
+// the WARM mirror pool, so it runs on the role that hosts that pool (scrape).
+// Capped per UTC day and fail-closed on Redis inside the tick
+// (lib/inspiration/member-video-warm.ts). 14-minute crash lease: a crashed
+// tick frees the lock before the next one; a live one renews it.
+if (roles.has("scrape")) cron.schedule("*/15 * * * *", () => {
+  void safeWithCronLock("member-video-warm", 14 * 60 * 1000, async () => {
+    console.log("[member-video-warm]", await runMemberVideoWarmTick());
+  });
+}, { name: "member-video-warm" });
 
 // ─── Popular-creator metric refresh — daily at 06:00 UTC (post-mortem #4) ───
 // Tiered, capped refresh of PublicCreatorVideo view/like/comment counts.

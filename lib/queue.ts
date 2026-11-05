@@ -5,7 +5,6 @@ import { createHash } from "crypto";
 import {
   MIRROR_FAILURE_COOLDOWN_MS,
   type VideoMirrorSource,
-  type WarmableVideoMirrorSource,
 } from "@/lib/inspiration/video-mirror";
 import type { AskRetrievalContext } from "@/lib/inspiration/ask";
 import type { ReferenceVideoType } from "@prisma/client";
@@ -763,7 +762,8 @@ export interface VideoMirrorJobData {
   readonly videoId: string;
   /**
    * The table `videoId` lives in. `PLATFORM_POST` (a member's own post, the
-   * coach slideout) is LIVE-only: {@link enqueueVideoMirrorWarm} refuses it.
+   * coach slideout) rides both queues: the live one on a coach's click, the
+   * warm one from the `member-video-warm` cron (owner 2026-11-04).
    */
   readonly source: VideoMirrorSource;
   /**
@@ -786,12 +786,14 @@ export interface VideoMirrorJobData {
    */
   readonly tier?: "interactive" | "bulk" | "warm";
   /**
-   * True when this job is SPECULATIVE — enqueued at ingest or by the backfill
-   * script, for a video nobody has asked to watch yet.
+   * True when this job is SPECULATIVE — enqueued at ingest, by the backfill
+   * script, or by the member-video warm cron, for a video nobody has asked to
+   * watch yet.
    *
    * The only thing it changes downstream is which cooldown column a FAILURE
    * stamps (see lib/inspiration/video-mirror.ts#runVideoMirrorJob and
-   * PublicCreatorVideo.videoMirrorWarmAttemptedAt). That single bit is what
+   * PublicCreatorVideo.videoMirrorWarmAttemptedAt); for PLATFORM_POST, which
+   * has no warm column, a warm failure stamps NOTHING. That single bit is what
    * keeps a warm failure from converting a merely-cold row into a 24h dead end
    * for a real user. Absent === false === a live, user-triggered mirror.
    */
@@ -1202,22 +1204,8 @@ export const videoMirrorWarmQueue = new Queue(VIDEO_MIRROR_WARM_QUEUE_NAME, {
  * anyway: a warm job enqueued at ingest may not run for hours.
  */
 export async function enqueueVideoMirrorWarm(
-  data: Omit<VideoMirrorJobData, "warm" | "tier" | "source"> & {
-    /** Never PLATFORM_POST: a member post is mirrored only when a coach opens it. */
-    readonly source: WarmableVideoMirrorSource;
-  },
+  data: Omit<VideoMirrorJobData, "warm" | "tier">,
 ): Promise<boolean> {
-  // The type already excludes PLATFORM_POST; this is the runtime twin, for a
-  // caller that widened its way past the type (owner 2026-10-25: one paid call
-  // per member post, "the first time a coach opens it" — never speculatively).
-  // Compared inline (not via isWarmableVideoMirrorSource) so the suites that
-  // stub lib/inspiration/video-mirror down to its one constant keep loading.
-  if ((data.source as VideoMirrorSource) === "PLATFORM_POST") {
-    console.warn(
-      `[video-mirror-warm] refusing a warm mirror for ${String(data.source)}/${data.videoId}: not a warmable source`,
-    );
-    return false;
-  }
   const payload: VideoMirrorJobData = { ...data, warm: true, tier: "warm" };
   try {
     const accepted = addWithoutCorpse(videoMirrorWarmQueue, VIDEO_MIRROR_WARM_QUEUE_NAME, payload, {

@@ -26,9 +26,23 @@
  * retention sweep (worker/clip-retention-sweep.ts) deletes only
  * `Video.storagePath` (plus its derived Instagram-compat sibling) and
  * `EditRequestAsset.storagePath`, so it never touches these keys, and nothing
- * on this path ever calls `deleteStorageObject`. Only videos a coach actually
- * opened are mirrored; PLATFORM_POST is never warmed
- * (lib/inspiration/video-mirror.ts#WarmableVideoMirrorSource).
+ * on this path ever calls `deleteStorageObject`.
+ *
+ * WARMED AHEAD OF THE CLICK (owner, 2026-11-04, verbatim: "also the videso
+ * never load for when I hit on the vids, if theyre scraped why are they not
+ * automatically downloaded"). This REPLACES the 2026-10-25 "only videos a
+ * coach actually opened are mirrored" rule. The `member-video-warm` cron
+ * (lib/inspiration/member-video-warm.ts, scrape role, every 15 min) mirrors
+ * ONE copy of each roster member's video from the last 7 days that has no
+ * playable copy yet (TikTok first, else Instagram via a BULK-tier Looter2
+ * call), on the warm mirror pool. Measured 2026-11-04: a TikTok click waited
+ * 6-25 s on `tiktok-mirror-pending`, and many were abandoned after 2-4 polls.
+ * Spend: `MEMBER_VIDEO_WARM_DAILY_MAX` (default 300) videos per UTC day,
+ * fleet-wide, fail-closed on Redis; tiktok-api23 "warm" tier and Looter2
+ * "bulk" tier only, so a warm never spends a click's interactive headroom. A
+ * warm failure never stamps `videoMirrorAttemptedAt`, so it never adds a
+ * lockout to the click path below. Once one copy is mirrored, SIBLING
+ * FALLBACK step a plays it for every copy, Facebook and YouTube included.
  *
  * THE GATE is the post-detail read's, exactly: `requireOrgMemberGate`, then a
  * lens-scoped `findFirst` through `postLensWhere` (lib/org/post-detail.ts). No

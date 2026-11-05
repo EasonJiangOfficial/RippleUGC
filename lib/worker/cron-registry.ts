@@ -231,6 +231,13 @@ export const CRON_REGISTRY = {
     "role": "enrich",
     "maxGapMs": 5400000
   },
+  // Owner 2026-11-04: member videos download before the click. On `scrape`,
+  // the role that hosts the warm mirror pool (lib/worker/roles.ts).
+  "member-video-warm": {
+    "schedule": "*/15 * * * *",
+    "role": "scrape",
+    "maxGapMs": 2700000
+  },
   "auto-refresh-views": {
     "schedule": "0 * * * *",
     "role": "enrich",

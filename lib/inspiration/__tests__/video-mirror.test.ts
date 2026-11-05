@@ -355,12 +355,14 @@ describe("recordVideoMirrorOutcome", () => {
     expect(db.trendingFormatExampleVideo.update).not.toHaveBeenCalled();
   });
 
-  it("PLATFORM_POST failure stamps the LIVE cooldown, even on a forged warm flag (it has no warm column)", async () => {
+  // Owner 2026-11-04: member posts are warmed too. PlatformPost has no warm
+  // column, and `videoMirrorAttemptedAt` is the click path's 24h lockout, so a
+  // WARM failure must write nothing (the warm cooldown is a Redis key).
+  it("PLATFORM_POST: a LIVE failure stamps the live cooldown; a WARM failure writes nothing", async () => {
     const db = fakeDb();
     await recordVideoMirrorOutcome("PLATFORM_POST", "pp-1", { status: "failed" }, db, now);
     await recordVideoMirrorOutcome("PLATFORM_POST", "pp-1", { status: "failed", warm: true }, db, now);
     expect(db.platformPost.update.mock.calls).toEqual([
-      [{ where: { id: "pp-1" }, data: { videoMirrorAttemptedAt: now } }],
       [{ where: { id: "pp-1" }, data: { videoMirrorAttemptedAt: now } }],
     ]);
     expect(db.publicCreatorVideo.update).not.toHaveBeenCalled();
