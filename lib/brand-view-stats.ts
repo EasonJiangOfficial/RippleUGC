@@ -18,8 +18,7 @@
  */
 import { prisma } from "@/lib/prisma";
 import { dedupePlatformPosts } from "@/lib/platform-post-identity";
-import { groupSameVideo } from "@/lib/org/video-group";
-import { SAME_VIDEO_SELECT, toSameVideoRow, type SameVideoPostRow } from "@/lib/org/same-video-rows";
+import { SAME_VIDEO_SELECT, groupSameVideoRows, type SameVideoPostRow } from "@/lib/org/same-video-rows";
 
 export interface MemberViewStats {
   /** Number of same-video groups, matching the Videos card. */
@@ -119,7 +118,24 @@ export type CountablePlatformPost = SameVideoPostRow;
  */
 export function countMemberViewStats(
   posts: readonly CountablePlatformPost[],
-): MemberViewAggregate {
+  opts: { orgWide: false },
+): Pick<MemberViewAggregate, "byCreator">;
+export function countMemberViewStats(
+  posts: readonly CountablePlatformPost[],
+  opts?: { orgWide?: true },
+): MemberViewAggregate;
+/**
+ * `{ orgWide: false }` skips the org-wide grouping pass for callers that read
+ * only `byCreator` (brand roster, creator shares, top creators).
+ * ponytail: the org pass is a second groupSameVideo over every row — measured
+ * 100k rows: 1.35 s / +170 MB with it vs 0.19 s / +23 MB without. Upgrade
+ * path if a caller needs both at that size: derive org totals by grouping the
+ * per-creator groups' representatives instead of re-grouping all rows.
+ */
+export function countMemberViewStats(
+  posts: readonly CountablePlatformPost[],
+  opts?: { orgWide?: boolean },
+): Pick<MemberViewAggregate, "byCreator"> | MemberViewAggregate {
   const byCreator = new Map<string, MemberViewStats>();
   const postsByCreator = new Map<string, CountablePlatformPost[]>();
   for (const p of posts) {
@@ -128,7 +144,7 @@ export function countMemberViewStats(
     postsByCreator.set(p.connectedAccount.userId, list);
   }
   const count = (rows: readonly CountablePlatformPost[]): MemberViewStats => {
-    const groups = groupSameVideo(rows.map(toSameVideoRow));
+    const groups = groupSameVideoRows(rows);
     return {
       videosPosted: groups.length,
       totalViews: groups.reduce((sum, group) => sum + group.totals.views, 0),
@@ -138,6 +154,7 @@ export function countMemberViewStats(
   for (const [creatorId, list] of postsByCreator) {
     byCreator.set(creatorId, count(list));
   }
+  if (opts?.orgWide === false) return { byCreator };
 
   const totals = count(posts);
   return {

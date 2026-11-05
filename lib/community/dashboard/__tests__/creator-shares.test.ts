@@ -288,7 +288,7 @@ describe("aggregateCreatorShares · prisma read", () => {
 });
 
 describe("rollupCreatorShares · a platform with no slot (Snapchat)", () => {
-  it("skips the row whole: no NaN in counts, views or totals", () => {
+  it("skips the row in the per-platform breakdown only; totals still count it (no NaN)", () => {
     const { creators, postsByPlatform } = rollupCreatorShares(
       [
         row({ creatorId: "alice", platform: "INSTAGRAM", views: 100 }),
@@ -297,7 +297,22 @@ describe("rollupCreatorShares · a platform with no slot (Snapchat)", () => {
       NAMES,
     );
     expect(postsByPlatform).toEqual({ INSTAGRAM: 1, TIKTOK: 0, YOUTUBE: 0, FACEBOOK: 0 });
-    expect(creators[0]).toMatchObject({ totalViews: 100, videos: 1, viewsByPlatform: { INSTAGRAM: 100, TIKTOK: 0, YOUTUBE: 0, FACEBOOK: 0 } });
+    expect(creators[0]).toMatchObject({ totalViews: 1099, videos: 2, engagement: 0,
+      viewsByPlatform: { INSTAGRAM: 100, TIKTOK: 0, YOUTUBE: 0, FACEBOOK: 0 } });
     expect(JSON.stringify({ creators, postsByPlatform })).not.toContain("null");
+  });
+
+  it("a video whose best copy is Snapchat counts at that copy, and a Snapchat-only creator still appears", () => {
+    const { creators } = rollupCreatorShares(
+      [
+        row({ creatorId: "alice", platform: "INSTAGRAM", views: 100, uv: "uv" }),
+        row({ creatorId: "alice", platform: "SNAPCHAT" as CreatorSharePlatform, views: 999, uv: "uv" }),
+        row({ creatorId: "bob", platform: "SNAPCHAT" as CreatorSharePlatform, views: 40 }),
+      ],
+      NAMES,
+    );
+    expect(creators.find((c) => c.creatorId === "alice")).toMatchObject({ videos: 1, totalViews: 999 });
+    expect(creators.find((c) => c.creatorId === "bob")).toMatchObject({ videos: 1, totalViews: 40,
+      viewsByPlatform: { INSTAGRAM: 0, TIKTOK: 0, YOUTUBE: 0, FACEBOOK: 0 } });
   });
 });

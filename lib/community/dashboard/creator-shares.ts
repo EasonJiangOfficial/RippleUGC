@@ -63,11 +63,16 @@ export function rollupCreatorShares(
   nameById: ReadonlyMap<string, string | null>,
 ): CreatorSharesData {
   const postsByPlatform = zeroByPlatform();
+  // Videos / totalViews count EVERY row (a Snapchat copy can be a video's
+  // best copy, or its only one), matching the Videos card. Only the
+  // per-platform breakdown below skips platforms the chart has no slot for.
+  const stats = countMemberViewStats(rows, { orgWide: false }).byCreator;
   const supportedRows = rows.filter((r) => Object.prototype.hasOwnProperty.call(postsByPlatform, r.platform));
-  const stats = countMemberViewStats(supportedRows).byCreator;
   const byCreator = new Map<string, CreatorAgg>();
+  for (const creatorId of stats.keys()) {
+    byCreator.set(creatorId, { creatorId, engagement: 0, viewsByPlatform: zeroByPlatform() });
+  }
 
-  // Unsupported platforms are excluded from both raw and grouped rollups.
   // Brand-wide post counts: a twin (or a collab two creators share) is one post.
   for (const r of dedupePlatformPosts(supportedRows)) {
     postsByPlatform[r.platform as CreatorSharePlatform] += 1;
@@ -80,8 +85,7 @@ export function rollupCreatorShares(
     rowsByCreator.set(r.connectedAccount.userId, list);
   }
   for (const [creatorId, list] of rowsByCreator) {
-    const agg: CreatorAgg = { creatorId, engagement: 0, viewsByPlatform: zeroByPlatform() };
-    byCreator.set(creatorId, agg);
+    const agg = byCreator.get(creatorId)!;
     // Per-platform views + engagement: every post once, twins at their best copy.
     for (const r of dedupePlatformPosts(list)) {
       agg.viewsByPlatform[r.platform as CreatorSharePlatform] += r.viewCount ?? 0;
