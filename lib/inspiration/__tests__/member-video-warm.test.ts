@@ -1007,7 +1007,7 @@ describe("MEMBER_VIDEO_WARM_BACKFILL_DAYS (owner 2026-11-05: raise the cap)", ()
     h.prisma.platformPost.findMany.mockClear();
     const next = await loadMemberVideoSeeds(new Date(NOW), { backfillDays: 60, take: 2, after: { postedAt: last.postedAt, id: last.id } });
     expect(next.map((p) => p.id)).toEqual(["c"]);
-    expect(h.prisma.platformPost.findMany.mock.calls[0][0].where.AND[1]).toEqual({
+    expect((h.prisma.platformPost.findMany.mock.calls[0][0].where as { AND: unknown[] }).AND[1]).toEqual({
       OR: [{ postedAt: { lt: last.postedAt } }, { postedAt: last.postedAt, id: { gt: "b" } }],
     });
   });
