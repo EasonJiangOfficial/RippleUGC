@@ -38,14 +38,19 @@ beforeEach(() => {
 });
 
 describe("POST /api/dashboard — the shared loop", () => {
-  it("calls refreshCreatorAccounts once for the signed-in creator, with its manual context and freeze window; tracking-only stays off", async () => {
+  it("calls refreshCreatorAccounts once for the signed-in creator, with its manual context and freeze window, tracking-only accounts included", async () => {
     const res = await POST(new NextRequest("http://localhost/api/dashboard", { method: "POST" }));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ updated: 9, refreshCount: 1, maxRefreshes: 3 });
     expect(mocks.refreshCreatorAccounts).toHaveBeenCalledTimes(1);
     const [userId, options] = mocks.refreshCreatorAccounts.mock.calls[0];
     expect(userId).toBe("user-1");
-    expect(options).toEqual({ manualContext: expect.any(Object), viewFreezeDays: 30, tier: "interactive" });
+    expect(options).toEqual({
+      manualContext: expect.any(Object),
+      viewFreezeDays: 30,
+      tier: "interactive",
+      includeTrackingOnly: true,
+    });
     // The slot is claimed before the sync.
     expect(mocks.claimDailyRefresh.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.refreshCreatorAccounts.mock.invocationCallOrder[0],

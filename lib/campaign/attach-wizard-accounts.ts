@@ -47,6 +47,7 @@ import {
 } from "@/lib/providers/pfm-reconcile";
 import { getPfmLinkedAccount } from "@/lib/oauth-pfm-pending-attach";
 import { sameRailWhere } from "@/lib/connected-account/rails";
+import { kickFirstSyncOnAttach } from "@/lib/sync/first-sync-on-attach";
 
 /**
  * THE WIZARD ONLY EVER TOUCHES THE API RAIL (2026-08-29).
@@ -460,6 +461,10 @@ export async function attachWizardConnectedAccounts(
     // decision.action === "noop" (already on this campaign — impossible past
     // the occupied check) or "attach" (unreachable for a bound row) → nothing.
   }
+
+  // Every claimed account is on the replica now: a never-read one is read
+  // now, after the response (owner 2026-11-05; lib/sync/first-sync-on-attach.ts).
+  for (const account of attached) kickFirstSyncOnAttach(account.id, "join-wizard");
 
   return { attached, boundElsewhere };
 }

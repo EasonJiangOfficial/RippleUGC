@@ -16,8 +16,8 @@
  * so `syncPostsForAccount` reads nothing for it. When set, such a row's posts
  * come from the public-feed tick's own per-account step instead
  * (refreshOnePublicHandleAccount, mode "manual": same eligibility, login-held
- * skip, hourly gate and provider budgets). The dashboard leaves it off, so its
- * behaviour is unchanged.
+ * skip, hourly gate and provider budgets). Both callers set it, so the
+ * creator's own refresh and the coach's cover every attached account.
  */
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -63,7 +63,7 @@ export async function refreshCreatorAccounts(
     try {
       if (options.includeTrackingOnly && account.provider === PUBLIC_HANDLE_PROVIDER) {
         const { refreshOnePublicHandleAccount } = await import("@/lib/sync/public-handle-refresh");
-        const run = await refreshOnePublicHandleAccount(account.id, { mode: "manual", source: label });
+        const run = await refreshOnePublicHandleAccount(account.id, { mode: "manual", source: label.toLowerCase().replace(/\s+/g, "-") });
         totalSynced += run.discovered + run.updated;
         await syncFollowerCount(account, { tier });
         continue;

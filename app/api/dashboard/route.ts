@@ -913,12 +913,16 @@ export async function POST(_req: NextRequest) {
 
   // The creator's refresh loop: every live account, then the scheduled-post
   // links and the match job. Shared with a coach's refresh of one student
-  // (lib/refresh/creator-accounts.ts) so the two can never drift.
+  // (lib/refresh/creator-accounts.ts) so the two can never drift. Tracking-only
+  // (username) accounts are read too, through the public-feed tick's own
+  // per-account step (hourly gate, budgets), as on the coach's button
+  // (owner 2026-11-05: "As if I were logged in as Eason and refreshed my own").
   const manualContext = createManualRefreshContext();
   const { synced: totalSynced } = await refreshCreatorAccounts(userId!, {
     manualContext,
     viewFreezeDays: settings.viewFreezeDays,
     tier: "interactive",
+    includeTrackingOnly: true,
   });
 
   return NextResponse.json({
