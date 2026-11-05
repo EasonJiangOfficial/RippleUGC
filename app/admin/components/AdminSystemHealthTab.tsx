@@ -471,7 +471,7 @@ function AlertsOverview({ onDrill }: { onDrill: (opts: DrillOpts) => void }): Re
               {worst && (
                 <div className="text-xs text-themed-muted mt-0.5">
                   Worst:{" "}
-                  <span className="font-mono">{describeAnomaly(worst)}</span>
+                  {describeAnomaly(worst)}
                   {" · started "}
                   {formatRelative(worst.firstSeenAt)}
                 </div>
@@ -481,7 +481,7 @@ function AlertsOverview({ onDrill }: { onDrill: (opts: DrillOpts) => void }): Re
                   onClick={() =>
                     onDrill({ severity: ["CRITICAL"], sources: [], state: "open" })
                   }
-                  className="text-label inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] text-[var(--color-danger)] hover:bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] transition font-mono tabular-nums"
+                  className="text-label inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] text-[var(--color-danger)] hover:bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] transition nums"
                 >
                   <AlertOctagon className="h-3 w-3" />
                   {summary.openCritical} open critical
@@ -494,7 +494,7 @@ function AlertsOverview({ onDrill }: { onDrill: (opts: DrillOpts) => void }): Re
                       state: "open",
                     })
                   }
-                  className="text-label inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)] hover:bg-[color-mix(in_srgb,var(--color-warning)_20%,transparent)] transition font-mono tabular-nums"
+                  className="text-label inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)] hover:bg-[color-mix(in_srgb,var(--color-warning)_20%,transparent)] transition nums"
                 >
                   <Activity className="h-3 w-3" />
                   {summary.activeAnomalyCount} active{" "}
@@ -694,7 +694,7 @@ function AlertsOverview({ onDrill }: { onDrill: (opts: DrillOpts) => void }): Re
                           {meta.label}
                         </span>
                       </td>
-                      <td className="py-2 pr-3 text-right font-mono tabular-nums text-themed">
+                      <td className="py-2 pr-3 text-right nums text-themed">
                         {t.count.toLocaleString()}
                       </td>
                       <td className="py-2 pr-3 text-themed-dim whitespace-nowrap">
@@ -771,12 +771,12 @@ function AlertRowCard({
               {r.code}
             </span>
             {r.occurrenceCount > 1 && (
-              <span className="text-micro px-1.5 py-0.5 rounded-full bg-[var(--surface-secondary)] text-themed-muted font-mono tabular-nums">
+              <span className="text-micro px-1.5 py-0.5 rounded-full bg-[var(--surface-secondary)] text-themed-muted nums">
                 ×{r.occurrenceCount}
               </span>
             )}
             {r.reopenCount > 0 && (
-              <span className="text-micro px-1.5 py-0.5 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)] font-mono tabular-nums">
+              <span className="text-micro px-1.5 py-0.5 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)] nums">
                 reopened ×{r.reopenCount}
               </span>
             )}
@@ -815,7 +815,7 @@ function AlertRowCard({
             </div>
           )}
           <details>
-            <summary className="text-micro font-mono text-themed-dim cursor-pointer flex items-center gap-1">
+            <summary className="text-micro text-themed-dim cursor-pointer flex items-center gap-1">
               <ChevronRight className="h-3 w-3" />
               context
             </summary>
@@ -825,7 +825,7 @@ function AlertRowCard({
           </details>
           {Array.isArray(r.recentOccurrences) && r.recentOccurrences.length > 0 && (
             <details>
-              <summary className="text-micro font-mono text-themed-dim cursor-pointer flex items-center gap-1">
+              <summary className="text-micro text-themed-dim cursor-pointer flex items-center gap-1">
                 <ChevronRight className="h-3 w-3" />
                 recent occurrences
               </summary>
@@ -958,10 +958,10 @@ export function AlertGroupCard({
           </div>
           <div className="flex items-center gap-2 flex-wrap mt-1">
             {/* The headline number: distinct alerts folded into this one line. */}
-            <span className="text-micro px-1.5 py-0.5 rounded-full bg-[var(--surface-secondary)] text-themed font-mono tabular-nums">
+            <span className="text-micro px-1.5 py-0.5 rounded-full bg-[var(--surface-secondary)] text-themed nums">
               {group.alertCount} {group.alertCount === 1 ? "alert" : "alerts"}
             </span>
-            <span className="text-micro px-1.5 py-0.5 rounded-full bg-[var(--surface-secondary)] text-themed-muted font-mono tabular-nums">
+            <span className="text-micro px-1.5 py-0.5 rounded-full bg-[var(--surface-secondary)] text-themed-muted nums">
               ×{group.occurrenceCount.toLocaleString()}
             </span>
             {fullyResolved ? (
@@ -971,7 +971,7 @@ export function AlertGroupCard({
             ) : (
               stateFilter === "all" &&
               group.openCount < group.alertCount && (
-                <span className="text-micro px-1.5 py-0.5 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)] font-mono tabular-nums">
+                <span className="text-micro px-1.5 py-0.5 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)] nums">
                   {group.openCount} open
                 </span>
               )
@@ -1209,7 +1209,7 @@ export default function AdminSystemHealthTab() {
             <p className="text-xs text-themed-muted mt-1">
               Unified worker / API / cron failure feed. Polls every 30 s.{" "}
               {grouped ? "Problem types" : "Alerts"}:{" "}
-              <span className="font-mono tabular-nums font-medium text-themed">
+              <span className="nums font-medium text-themed">
                 {total}
               </span>
               .
@@ -1328,7 +1328,7 @@ export default function AdminSystemHealthTab() {
                 <button
                   key={s}
                   onClick={() => toggleSource(s)}
-                  className={`text-xs inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md transition font-mono ${
+                  className={`text-xs inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md transition ${
                     active
                       ? "bg-[var(--surface-secondary)] text-themed ring-1 ring-[var(--glass-border)]"
                       : "text-themed-muted hover:text-themed border border-[var(--glass-border)]"
@@ -1392,9 +1392,9 @@ export default function AdminSystemHealthTab() {
         {total > PAGE_SIZE && (
           <div className="flex items-center justify-between mt-4 text-xs text-themed-muted">
             <span>
-              Page <span className="font-mono tabular-nums">{currentPage}</span> /{" "}
-              <span className="font-mono tabular-nums">{totalPages}</span> ·{" "}
-              <span className="font-mono tabular-nums">{total}</span> total
+              Page <span className="nums">{currentPage}</span> /{" "}
+              <span className="nums">{totalPages}</span> ·{" "}
+              <span className="nums">{total}</span> total
             </span>
             <div className="flex items-center gap-2">
               <button

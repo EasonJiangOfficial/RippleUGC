@@ -887,13 +887,13 @@ export function CreatorSettingsSections() {
                 server's answers and re-derives nothing.
 
                 DESIGN: status is TYPOGRAPHIC — a 7px square dot plus a micro
-                mono caps label in the status colour, never a filled pill.
+                caps label (Inter) in the status colour, never a filled pill.
                 Same recipe as components/posts/BoostedMark.tsx. NOT
                 colour-alone: the plan word and the sentence beside it carry
                 the meaning in greyscale. */}
             <span
               data-testid="settings-plan-mark"
-              className={`inline-flex items-center gap-1.5 text-micro font-mono uppercase ${
+              className={`inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] ${
                 planIsAdmin
                   ? "text-[var(--color-primary)]"
                   : softwareFeaturesAvailable

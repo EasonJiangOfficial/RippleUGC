@@ -26,7 +26,7 @@ const columns: TableColumn<Row>[] = [
     key: "views",
     header: "Views",
     align: "right",
-    className: "nums font-mono",
+    className: "nums",
     render: (r) => r.views,
   },
 ];

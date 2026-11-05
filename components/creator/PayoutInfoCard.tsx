@@ -455,7 +455,7 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
                       <div className="space-y-3">
                         <div className="flex items-center gap-2">
                           <Landmark className="h-4 w-4 text-themed-dim" />
-                          <span className="font-mono text-micro uppercase text-themed-muted">
+                          <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
                             Stripe status
                           </span>
                           <Badge
@@ -488,7 +488,7 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
                       </div>
                     ) : method === "PAYPAL" ? (
                       <div className="space-y-2">
-                        <label className="font-mono text-micro uppercase text-themed-muted">
+                        <label className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
                           PayPal email
                         </label>
                         <Input
@@ -503,7 +503,7 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
                     ) : (
                       <div className="space-y-4">
                         <div className="space-y-2">
-                          <label className="font-mono text-micro uppercase text-themed-muted">
+                          <label className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
                             Wise email
                           </label>
                           <Input
@@ -523,10 +523,10 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
                         <div className="space-y-2">
                           <label
                             htmlFor="wise-payout-currency"
-                            className="flex items-center gap-2 font-mono text-micro uppercase text-themed-muted"
+                            className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted"
                           >
                             Get paid in
-                            <span className="rounded-sm border border-current px-1.5 py-0.5 font-mono text-micro uppercase">
+                            <span className="rounded-sm border border-current px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-[0.14em]">
                               Optional
                             </span>
                           </label>
@@ -594,7 +594,7 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
                           )}
                         </div>
                         <div className="space-y-2">
-                          <label className="font-mono text-micro uppercase text-themed-muted">
+                          <label className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
                             Wise payment link (optional)
                           </label>
                           <Input

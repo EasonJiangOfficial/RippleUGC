@@ -288,7 +288,7 @@ export function DiscordManualSetup({
           )}
 
           <div>
-            <p className="mb-1.5 font-mono text-micro uppercase text-themed-muted">
+            <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
               1. Invite the Ripple bot to your server
             </p>
             {info?.inviteUrl ? (
@@ -313,7 +313,7 @@ export function DiscordManualSetup({
           <div>
             <label
               htmlFor="discord-manual-guild-id"
-              className="mb-1.5 block font-mono text-micro uppercase text-themed-muted"
+              className="mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted"
             >
               2. Server ID
             </label>
@@ -338,7 +338,7 @@ export function DiscordManualSetup({
           <div>
             <label
               htmlFor="discord-manual-channel-id"
-              className="mb-1.5 block font-mono text-micro uppercase text-themed-muted"
+              className="mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted"
             >
               Default channel ID <span className="text-themed-dim">(optional)</span>
             </label>

@@ -209,7 +209,7 @@ export function MemberCourseView({
             <div className="space-y-4">
               {course.modules.map((m) => (
                 <div key={m.id}>
-                  <p className="mb-2 font-mono text-micro uppercase text-themed-muted">
+                  <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
                     {m.title}
                   </p>
                   {m.lessons.length === 0 ? (
@@ -1043,7 +1043,7 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
 
       {resources.length > 0 && (
         <div className="mt-5 border-t border-themed pt-4">
-          <p className="mb-2 font-mono text-micro uppercase text-themed-muted">
+          <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
             Resources
           </p>
           <ul className="space-y-1.5">
@@ -1082,7 +1082,7 @@ export function LessonCompletedPill() {
   return (
     // V2.1 § Status: "Never a filled pill. Tag variant: 1px current-color
     // border, 2px radius, transparent fill."
-    <span className="inline-flex shrink-0 items-center gap-1.5 rounded-sm border border-current bg-transparent px-2 py-1 font-mono text-micro uppercase text-[var(--color-success)]">
+    <span className="inline-flex shrink-0 items-center gap-1.5 rounded-sm border border-current bg-transparent px-2 py-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--color-success)]">
       <CheckCircle2 className="h-3.5 w-3.5" /> Completed
     </span>
   );

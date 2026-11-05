@@ -168,11 +168,11 @@ export function CreditBalanceCard({
             <Coins className="h-5 w-5 text-[var(--color-primary)]" />
           </div>
           <div className="min-w-0">
-            <p className="font-mono text-micro uppercase text-themed-dim">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim">
               Hyper Credits
             </p>
             <p
-              className="mt-1.5 font-mono text-[28px] leading-none text-themed"
+              className="mt-1.5 text-[28px] leading-none text-themed"
               data-testid="credit-balance-amount"
             >
               Unlimited
@@ -228,11 +228,11 @@ export function CreditBalanceCard({
         </div>
 
         <div className="min-w-0 flex-1">
-          <p className="font-mono text-micro uppercase text-themed-dim">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim">
             Hyper Credits
           </p>
           <p
-            className="mt-1.5 font-mono text-[28px] leading-none nums text-themed"
+            className="mt-1.5 text-[28px] leading-none nums text-themed"
             data-testid="credit-balance-amount"
           >
             {/* `?? balance.balanceCredits` so a hook with nothing to say still

@@ -433,9 +433,9 @@ export function EditorEarningsView() {
             </p>
           </div>
 
-          {/* Dollars only. Mono tabular figures for money. */}
+          {/* Dollars only. Inter with tabular figures for money. */}
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-            <p className="font-mono text-3xl font-semibold tabular-nums text-themed">
+            <p className="text-3xl font-semibold tabular-nums text-themed">
               ${summary.availableCredits}
             </p>
           </div>
@@ -557,7 +557,7 @@ export function EditorEarningsView() {
                   onChange={(e) => setAmountInput(e.target.value)}
                   disabled={!summary.canRequest || requesting}
                   aria-describedby="editor-withdrawal-amount-hint"
-                  className="h-10 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 font-mono text-sm tabular-nums text-themed disabled:cursor-not-allowed disabled:opacity-50"
+                  className="h-10 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 text-sm tabular-nums text-themed disabled:cursor-not-allowed disabled:opacity-50"
                 />
               </div>
               <button
@@ -660,7 +660,7 @@ export function EditorEarningsView() {
               >
                 <div className="flex flex-col gap-1">
                   <span
-                    className={`inline-flex w-fit items-center gap-1 rounded-sm border px-1.5 py-0.5 text-micro font-mono uppercase ${
+                    className={`inline-flex w-fit items-center gap-1 rounded-sm border px-1.5 py-0.5 text-micro uppercase ${
                       HISTORY_STATUS_TAG_CLASS[row.status] ??
                       "border-themed text-themed-dim"
                     }`}
@@ -700,7 +700,7 @@ export function EditorEarningsView() {
                     </p>
                   )}
                 </div>
-                <p className="font-mono tabular-nums text-sm text-themed">
+                <p className="tabular-nums text-sm text-themed">
                   ${row.amountCredits}
                 </p>
               </div>

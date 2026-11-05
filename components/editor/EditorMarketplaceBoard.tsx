@@ -48,8 +48,8 @@ import { TranslatedEditorNote } from "@/components/editor/TranslatedEditorNote";
  * amber, rose, emerald, violet, blue and zinc pills, all `rounded-full`, none
  * of them a token. Every one is now a STATUS TOKEN rendered typographically:
  * a square-edged tag with a 1px current-colour border and a transparent fill,
- * or a 7px square dot plus a micro-caps mono label. Deadlines are figures, so
- * they are mono and tabular. Radius is 0 (`--radius`) throughout — the pills
+ * or a 7px square dot plus a micro-caps Inter label. Deadlines are figures, so
+ * they are tabular (Inter, never mono). Radius is 0 (`--radius`) throughout — the pills
  * are gone, and depth is the hairline, never a shadow.
  *
  * `LAPSE_META` used to pack four Tailwind classes into one `tone` string that
@@ -154,7 +154,7 @@ export { urgencyOf, formatDuration };
 export type { DeadlineUrgency };
 
 /**
- * Tag: 1px current-colour border, 2px radius, transparent fill, mono caps.
+ * Tag: 1px current-colour border, 2px radius, transparent fill, Inter caps.
  *
  * ⚠️ NO `shrink-0`, and `max-w-full` on purpose. These tags live in
  * `flex-wrap justify-between` rows next to a `min-w-0` heading, and several of
@@ -165,7 +165,7 @@ export type { DeadlineUrgency };
  * it shrink makes it wrap inside its own border instead.
  */
 const TAG =
-  "inline-flex max-w-full items-center gap-1.5 rounded-sm border border-current px-2 py-0.5 font-mono text-micro uppercase";
+  "inline-flex max-w-full items-center gap-1.5 rounded-sm border border-current px-2 py-0.5 text-micro uppercase";
 
 /**
  * The cap used ONLY when the server did not send one.
@@ -1045,7 +1045,7 @@ export function EditorClaimedJobsPanel({
             data-testid="editor-queue-marketplace-capacity"
             data-active-claims={capacity.activeClaims}
             data-max-active-claims={capacity.maxActiveClaims}
-            className="font-mono text-label uppercase tabular-nums text-themed-muted"
+            className="text-[11px] font-semibold uppercase tracking-[0.14em] tabular-nums text-themed-muted"
           >
             {t("capacity.count", {
               active: capacity.activeClaims,
@@ -1346,7 +1346,7 @@ function EditorIssueDialog({
         </div>
 
         <fieldset className="flex flex-col gap-2">
-          <legend className="mb-2 font-mono text-micro uppercase text-themed-muted">
+          <legend className="mb-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
             {t("issue.why")}
           </legend>
           {copy.options.map((opt) => (
@@ -1385,11 +1385,11 @@ function EditorIssueDialog({
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <label
               htmlFor={`issue-note-${request.id}`}
-              className="font-mono text-micro uppercase text-themed-muted"
+              className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted"
             >
               {noteRequired ? t("issue.note.required") : t("issue.note.optional")}
             </label>
-            <span className="font-mono text-micro tabular-nums text-themed-muted">
+            <span className="text-micro tabular-nums text-themed-muted">
               {note.length}/{EDIT_REQUEST_ISSUE_NOTE_MAX}
             </span>
           </div>
@@ -1991,7 +1991,7 @@ function ScheduledLine({
     >
       <CalendarClock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
       {t("schedule.posts")}{" "}
-      <span className="font-mono tabular-nums">{localInstant(valid)}</span>{" "}
+      <span className="tabular-nums">{localInstant(valid)}</span>{" "}
       {/* The `{" "}` is NOT cosmetic — flex `gap` spaces the boxes but leaves
           `textContent` as "…PDTin 10h", which is what a screen reader says. */}
       {past ? (
@@ -2656,7 +2656,7 @@ function CreatorBrief({ request }: { request: EditorRequestDto }) {
       data-testid="editor-creator-brief"
       className="surface-secondary flex flex-col gap-1 px-3 py-2"
     >
-      <span className="font-mono text-micro uppercase text-themed-muted">
+      <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
         {t("brief.heading")}
         {round > 1 ? (
           <span data-testid="editor-brief-round" className="ms-2">
@@ -2796,7 +2796,7 @@ function AssetDownloads({
     return (
       <p
         data-testid="editor-assets-none"
-        className="font-mono text-micro uppercase text-themed-muted"
+        className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted"
       >
         {t("assets.none")}
       </p>
@@ -2826,7 +2826,7 @@ function AssetDownloads({
       className="flex flex-col gap-2 border border-[var(--hairline)] p-3"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="font-mono text-micro uppercase text-themed-muted">
+        <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
           {t(
             request.assetCount === 1
               ? "assets.heading.one"
@@ -2837,7 +2837,7 @@ function AssetDownloads({
         {busy && (
           <span
             data-testid="editor-assets-loading"
-            className="inline-flex items-center gap-2 font-mono text-micro uppercase text-themed-muted"
+            className="inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted"
           >
             <RippleLoader
               variant="inline"
@@ -2862,13 +2862,13 @@ function AssetDownloads({
                 data-testid="editor-asset-row"
                 className="flex flex-wrap items-center gap-2 text-body-sm"
               >
-                <span className="font-mono text-micro uppercase text-themed-muted">
+                <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
                   {a.kind}
                 </span>
                 <span className="min-w-0 flex-1 truncate text-themed">
                   {a.filename}
                 </span>
-                <span className="shrink-0 font-mono text-micro tabular-nums text-themed-muted">
+                <span className="shrink-0 text-micro tabular-nums text-themed-muted">
                   {formatAssetBytes(a.sizeBytes)}
                 </span>
                 {!a.unavailableReason ? (
@@ -3145,7 +3145,7 @@ function EditorJobSlideout({
               data-testid="editor-job-caption"
               className="surface-secondary flex flex-col gap-1 px-3 py-2"
             >
-              <span className="font-mono text-micro uppercase text-themed-muted">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
                 {t("slideout.caption")}
               </span>
               <p className="whitespace-pre-wrap text-body-sm text-themed">
@@ -3354,7 +3354,7 @@ function DeliveredPerformance({
 
   return (
     <div data-testid="editor-delivered-performance" className="flex flex-col gap-3">
-      <span className="font-mono text-micro uppercase text-themed-muted">
+      <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
         {t("performance.heading")}
       </span>
       {loading ? (
@@ -3562,7 +3562,7 @@ function DeliverPanel({
       data-testid="editor-deliver-form"
       className="flex flex-col gap-3 border border-[var(--hairline)] p-4"
     >
-      <span className="font-mono text-micro uppercase text-themed-muted">
+      <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
         {t("deliver.heading")}
       </span>
 
@@ -3608,7 +3608,7 @@ function DeliverPanel({
           <span className="text-body-sm font-medium text-themed">
             {t("deliver.dropzone")}
           </span>
-          <span className="font-mono text-micro uppercase tabular-nums text-themed-muted">
+          <span className="text-[11px] font-semibold uppercase tracking-[0.14em] tabular-nums text-themed-muted">
             {t("deliver.formats")}
           </span>
         </label>
@@ -3651,7 +3651,7 @@ function DeliverPanel({
                 aria-live="polite"
                 data-testid="editor-deliver-state"
                 className={cn(
-                  "font-mono text-micro uppercase tabular-nums",
+                  "text-[11px] font-semibold uppercase tracking-[0.14em] tabular-nums",
                   phase === "failed"
                     ? "text-[var(--color-danger)]"
                     : "text-themed-muted",
@@ -3676,7 +3676,7 @@ function DeliverPanel({
                 <label
                   htmlFor={inputId}
                   data-testid="editor-deliver-replace"
-                  className="cursor-pointer font-mono text-micro uppercase text-themed-muted hover:text-themed"
+                  className="cursor-pointer text-micro uppercase text-themed-muted hover:text-themed"
                 >
                   {t("deliver.replace")}
                 </label>
@@ -3723,7 +3723,7 @@ function DeliverPanel({
                   style={{ width: `${pct}%` }}
                 />
               </span>
-              <span className="font-mono text-micro tabular-nums text-themed-muted">
+              <span className="text-micro tabular-nums text-themed-muted">
                 {pct}%
               </span>
             </div>
@@ -3802,7 +3802,7 @@ function DeliveredRow({
       </div>
       {request.deliveryNote && (
         <p className="whitespace-pre-wrap text-body-sm text-themed-muted">
-          <span className="font-mono text-micro uppercase text-themed">
+          <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed">
             {t("delivered.yourNote")}{" "}
           </span>
           {request.deliveryNote}

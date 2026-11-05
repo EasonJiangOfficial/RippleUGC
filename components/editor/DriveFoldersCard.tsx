@@ -11,7 +11,7 @@
  *
  * V2.1 (Signal · Grid · Klein): a flat `surface-card` panel, radius 0, hairline
  * sub-frames per campaign, and the auto-import state rendered as a TYPOGRAPHIC
- * status — a 7px square dot plus a micro-caps mono label in the status token,
+ * status — a 7px square dot plus a micro-caps Inter label in the status token,
  * never a filled pill. Drive folder ids are identifiers, so the fields keep the
  * mono data voice via `ui/Input`'s own styling.
  */
@@ -243,7 +243,7 @@ export function DriveFoldersCard({ creatorId }: { creatorId: string }) {
                     <p className="truncate text-body-sm font-medium text-themed">
                       {c.campaignName}
                     </p>
-                    {/* Typographic status: a square dot + micro mono label, in
+                    {/* Typographic status: a square dot + micro-caps Inter label, in
                         --color-success / --color-warning / --glass-text-dim.
                         Recomputed against the V2.2 neutral ground: Day 5.54:1 /
                         5.68:1 / 5.32:1, Night 10.11:1 / 11.33:1 / 5.85:1 — all
@@ -251,7 +251,7 @@ export function DriveFoldersCard({ creatorId }: { creatorId: string }) {
                         faint step, which stopped being a token when Night
                         warmed to #948A7A; __tests__/design/palette-contrast.test.ts
                         owns these numbers now, this is a pointer, not a copy.) */}
-                    <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-micro uppercase">
+                    <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-semibold uppercase tracking-[0.14em]">
                       <span
                         className={
                           c.isActive

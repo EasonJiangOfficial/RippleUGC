@@ -9,7 +9,7 @@
  * V2.1 (Signal · Grid · Klein): a flat `surface-card` per org with a hairline
  * rule under its head, `ui/Avatar` for the identity plate (this file held one
  * of the eleven verbatim copies of `initials()` that primitive replaced), and
- * every figure — queue depth, "yours", avg edit time — in the mono data voice
+ * every figure — queue depth, "yours", avg edit time — in Inter (no mono, owner 2026-11-04)
  * with tabular numerals so the column stays aligned row to row.
  */
 import { useCallback, useEffect, useState } from "react";
@@ -90,7 +90,7 @@ export function CreatorEditorRoster({
                 ) : null}
               </div>
             </div>
-            <p className="font-mono text-micro uppercase text-themed-muted">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
               Queue + avg edit time (30d)
             </p>
           </div>
@@ -141,7 +141,7 @@ export function CreatorEditorRoster({
                         </span>
                       ) : null}
                     </div>
-                    <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 font-mono text-micro uppercase text-themed-muted">
+                    <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
                       <span className="inline-flex items-center gap-1.5 tabular-nums">
                         <Film className="h-3.5 w-3.5" aria-hidden="true" />
                         {editor.pendingEdits} in queue

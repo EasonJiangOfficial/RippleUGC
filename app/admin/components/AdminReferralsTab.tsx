@@ -281,16 +281,16 @@ function AdminReferralsAnalyticsSection() {
                         {row.referrerEmail}
                       </div>
                     </td>
-                    <td className="py-2.5 pr-4 font-mono tabular-nums text-themed-muted">
+                    <td className="py-2.5 pr-4 nums text-themed-muted">
                       {row.clicks}
                     </td>
-                    <td className="py-2.5 pr-4 font-mono tabular-nums text-themed-muted">
+                    <td className="py-2.5 pr-4 nums text-themed-muted">
                       {row.signups}
                     </td>
-                    <td className="py-2.5 pr-4 font-mono tabular-nums text-themed-muted">
+                    <td className="py-2.5 pr-4 nums text-themed-muted">
                       {row.conversions}
                     </td>
-                    <td className="py-2.5 font-mono tabular-nums text-themed">
+                    <td className="py-2.5 nums text-themed">
                       {formatUsd(row.earningsCents)}
                     </td>
                   </tr>
@@ -409,7 +409,7 @@ function AdminReferralsAnalyticsSection() {
                     <td className="px-4 py-3 text-xs text-themed-muted">
                       {formatDate(row.convertedAt)}
                     </td>
-                    <td className="px-4 py-3 font-mono tabular-nums text-themed">
+                    <td className="px-4 py-3 nums text-themed">
                       {row.commissionCents > 0
                         ? formatUsd(row.commissionCents)
                         : "—"}
@@ -457,8 +457,8 @@ function AdminReferralsAnalyticsSection() {
           </button>
           <span className="text-xs text-themed-dim">
             Page{" "}
-            <span className="font-mono tabular-nums">{data.page}</span> of{" "}
-            <span className="font-mono tabular-nums">{totalPages}</span>
+            <span className="nums">{data.page}</span> of{" "}
+            <span className="nums">{totalPages}</span>
           </span>
           <button
             type="button"

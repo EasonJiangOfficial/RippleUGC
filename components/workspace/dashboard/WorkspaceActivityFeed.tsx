@@ -133,7 +133,7 @@ export function WorkspaceActivityFeed({
                 <div className="min-w-0 flex-1">
                   <p className="text-themed">{item.message}</p>
                   {(item.subtitle || durationLabel(item, t)) && (
-                    <p className="mt-1 flex flex-wrap items-center gap-x-2 font-mono text-micro uppercase text-themed-muted">
+                    <p className="mt-1 flex flex-wrap items-center gap-x-2 text-micro uppercase text-themed-muted">
                       {item.subtitle && <span className="truncate">{item.subtitle}</span>}
                       {item.subtitle && durationLabel(item, t) && (
                         <span aria-hidden className="text-themed-dim">·</span>
@@ -147,7 +147,7 @@ export function WorkspaceActivityFeed({
                   )}
                 </div>
                 <time
-                  className="shrink-0 font-mono text-micro uppercase tabular-nums text-themed-dim"
+                  className="shrink-0 text-micro uppercase tabular-nums text-themed-dim"
                   dateTime={item.timestamp}
                 >
                   {formatActivityTime(item.timestamp, t)}

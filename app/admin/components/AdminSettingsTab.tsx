@@ -304,7 +304,7 @@ function BrandBillingSettingsGroup({
           </div>
         ) : (
           <div className="flex items-center gap-2">
-            <span className="text-lg font-bold font-mono tabular-nums text-themed">
+            <span className="text-lg font-bold nums text-themed">
               ${seatPrice.toFixed(2)}
             </span>
             <button

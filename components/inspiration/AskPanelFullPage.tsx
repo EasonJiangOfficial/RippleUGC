@@ -122,7 +122,7 @@ function RippleAgentTierMark({ access }: { access: RippleAgentAccess }) {
   return (
     <span
       data-testid="ripple-agent-tier"
-      className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider"
+      className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em]"
       style={{ color: hue }}
     >
       <span

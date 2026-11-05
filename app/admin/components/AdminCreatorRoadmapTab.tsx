@@ -35,7 +35,7 @@
  * A new route would have bought nothing but a second auth surface to get wrong.
  *
  * Visual language: the CURRENT radius vocabulary (12 card / 8 control — see
- * __tests__/radius-vocabulary-guard.test.ts), hairline cards, mono micro-caps
+ * __tests__/radius-vocabulary-guard.test.ts), hairline cards, Inter micro-caps
  * labels, typographic status (7px square dot), no filled pills, no
  * `animate-spin`. It was authored while `--radius` was globally collapsed to
  * 0, so every box here spelled no `rounded-*` at all; when the vocabulary was
@@ -89,7 +89,9 @@ import { adminPlatformScopeHeader } from "@/lib/community/admin-platform-scope";
 //     rather than as two products. ────────────────────────────────────────────
 const CARD = "rounded-xl border border-[var(--hairline)] bg-[var(--surface)]";
 const INPUT = "glass-input h-9 w-full px-3 text-body-sm";
-const MICRO = "font-mono text-micro uppercase text-themed-muted";
+const MICRO = "text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted";
+// Raw step ids and route paths are technical strings, so they alone stay mono.
+const MICRO_ID = "font-mono text-micro uppercase text-themed-muted";
 const HELP = "text-body-sm text-themed-muted";
 const BTN_PRIMARY =
   "inline-flex h-9 items-center gap-1.5 rounded-md border border-[var(--accent-fill-border)] bg-[var(--color-primary)] px-4 text-control font-medium text-[var(--color-primary-foreground)] transition-colors duration-state ease-state hover:bg-[var(--color-primary-hover)] active:translate-y-px disabled:opacity-50";
@@ -181,11 +183,11 @@ function lessonSummary(l: RawLesson): string {
   return parts.length > 0 ? parts.join(" · ") : "Empty";
 }
 
-/** The 7px square dot + mono micro-caps label. V2.1 status, never a filled pill. */
+/** The 7px square dot + micro-caps label. V2.1 status, never a filled pill. */
 function StatusDot({ tone, children }: { tone: string; children: React.ReactNode }) {
   return (
     <span
-      className="inline-flex shrink-0 items-center gap-1.5 font-mono text-micro uppercase"
+      className="inline-flex shrink-0 items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em]"
       style={{ color: tone }}
     >
       <span aria-hidden="true" className="h-[7px] w-[7px]" style={{ backgroundColor: tone }} />
@@ -942,7 +944,7 @@ export default function AdminCreatorRoadmapTab() {
                     title="Edit step"
                   >
                     <span className="text-body-sm text-themed hover:underline">{shown}</span>
-                    <span className={`ml-2 ${MICRO}`}>{step.id}</span>
+                    <span className={`ml-2 ${MICRO_ID}`}>{step.id}</span>
                     {edited && <span className={`ml-2 ${MICRO}`}>· Edited</span>}
                   </button>
 
@@ -1069,7 +1071,7 @@ export default function AdminCreatorRoadmapTab() {
               >
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                   <span className="text-body-sm text-themed">{route.label}</span>
-                  <span className={MICRO}>{route.href}</span>
+                  <span className={MICRO_ID}>{route.href}</span>
                 </div>
                 <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2">
                   {ordered.map((step) => (
@@ -1472,7 +1474,7 @@ function StepMaterial({
                         : "border-[var(--hairline)]"
                     }`}
                   >
-                    <span className={`${MICRO} shrink-0 tabular-nums`}>{i + 1}</span>
+                    <span className={`${MICRO} shrink-0 nums`}>{i + 1}</span>
                     <button
                       type="button"
                       className="min-w-0 flex-1 truncate text-left text-body-sm text-themed hover:underline"

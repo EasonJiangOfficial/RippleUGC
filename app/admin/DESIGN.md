@@ -12,6 +12,12 @@ The page uses a compact Admin heading above a five-column section control. A sec
 
 Overview places **Needs Attention** before the four business totals. Queue items are compact, full-width rows that open the exact destination. Detailed statistics stay behind an explicit disclosure. People uses compact creator rows and opens person-level history in a sheet; organization creation stays in two side-by-side cards on wider screens and one column on mobile.
 
+## Typography
+
+Admin text is Inter: names, emails, labels, eyebrows, table headers, chips, buttons, counts, money, dates, timestamps, and pagination. Numbers that sit in columns, stat tiles, or counters add `.nums` (tabular lining numerals); they never use mono for alignment. Small uppercase labels and table headers use the root eyebrow style, `text-[11px] font-semibold uppercase tracking-[0.14em]`.
+
+**Mono (`font-mono`): technical strings only: raw IDs, keys, code, keyboard shortcuts, file paths. Never metric values, timestamps, handles, labels or card stats; those are Inter, with numbers in `.nums`.** In the admin that means user and entity IDs, temporary passwords, env var names, alert source paths and error codes, request URLs, JSON context, log and stack output, and build workdir listings. Owner, 2026-11-04: *"For the UI, I'm not really sure why, but there's this weird mono font in some of the places. Look at the design doc and standardize the fonts when they are used throughout the UI elements. This mono font just doesn't look good on this page for the cards."*
+
 ## Components
 
 ### Navigation
@@ -33,3 +39,4 @@ Person history opens from its creator row only when the credit review grant is p
 - **Do** keep financial controls and account actions in their existing permission scope.
 - **Don't** infer an all-clear from a failed or missing count.
 - **Don't** apply the landing page's motion or decorative treatment to this operations surface.
+- **Don't** set counts, money, dates, labels, or table headers in mono. Use Inter, with `.nums` where numbers align.

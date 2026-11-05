@@ -193,16 +193,16 @@ const clampDay = (n: number) => Math.min(7, Math.max(1, n));
 /* ── V2.1 recipes (Signal · Grid · Klein) ───────────────────────────────
    36px controls, 1px borders, radius 0 (collapsed globally by
    tailwind.config), depth from hairlines rather than shadow, and every
-   label/numeral in the mono data voice. Declared once so the add form and
+   label in the Inter eyebrow and every numeral tabular (`nums`); no mono (owner 2026-11-04). Declared once so the add form and
    the per-step edit form cannot drift apart. `CARD` is spelled out rather
    than using `.surface-card` because several call sites need to override
    the border colour on hover, and a utility can't reliably beat that
    class's `border` shorthand. */
 const CARD = "border border-[var(--hairline)] bg-[var(--surface)]";
 const INPUT = "glass-input h-9 px-3 text-body-sm";
-const NUM_INPUT = "glass-input h-9 w-14 px-2 font-mono text-mono-data tabular-nums";
+const NUM_INPUT = "glass-input h-9 w-14 px-2 text-mono-data tabular-nums";
 /** Labels, statuses, column headers — never sentences. */
-const MICRO = "font-mono text-micro uppercase text-themed-muted";
+const MICRO = "text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted";
 const HELP = "text-body-sm text-themed-muted";
 const BTN_PRIMARY =
   "inline-flex h-9 items-center gap-1.5 border border-[var(--accent-fill-border)] bg-[var(--color-primary)] px-4 text-body-sm font-medium text-[var(--color-primary-foreground)] transition-colors duration-state ease-state hover:bg-[var(--color-primary-hover)] active:translate-y-px";
@@ -213,7 +213,7 @@ const ICON_BTN =
 const ICON_BTN_DANGER =
   "inline-flex min-h-[44px] min-w-[44px] items-center justify-center text-themed-muted transition-colors duration-state ease-state hover:text-[var(--color-danger)]";
 
-/** The step kind as a typographic data label. V2.1 status is mono micro-caps,
+/** The step kind as a typographic data label. V2.1 status is Inter micro-caps,
  *  never an emoji tag — the U+2011 non-breaking hyphen is kept from the old
  *  copy so "to‑do" can still never break across two lines on mobile. */
 const KIND_LABEL: Record<Step["kind"], string> = {
@@ -758,7 +758,7 @@ export default function RoadmapBuilderPage() {
                 <div className="h-1.5 flex-1 bg-[var(--surface-secondary)]">
                   <div className="h-full bg-[var(--color-primary)]" style={{ width: `${m.pct}%` }} />
                 </div>
-                <span className="w-12 text-right font-mono text-mono-data tabular-nums text-themed-muted">
+                <span className="w-12 text-right text-mono-data tabular-nums text-themed-muted">
                   {m.pct}%
                 </span>
                 {m.counts.overdue > 0 && (
@@ -1256,7 +1256,7 @@ function StepRow({
       {dragHandle}
       <button onClick={() => setEditing(true)} className="min-w-0 flex-1 text-left" title="Edit step">
         <span className="text-body-sm text-themed hover:underline">{step.title}</span>
-        {/* The step's specs read as one mono micro-caps readout — kind, day
+        {/* The step's specs read as one Inter micro-caps readout — kind, day
             range, counts. The emoji tags are gone; V2.1 status is typographic. */}
         <span className={`ml-2 ${MICRO}`}>
           {KIND_LABEL[step.kind]} · {formatDayRange(step.startDayOffset, step.dueDayOffset)}
@@ -1278,7 +1278,7 @@ function StepRow({
           <span
             // Full-contrast ink, NOT Klein: this is a status, and the accent
             // is reserved for action/selection/focus/links (spec § components).
-            className="ml-2 font-mono text-micro uppercase text-themed"
+            className="ml-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed"
             title="The whole team is emailed when a member completes this step"
           >
             · Notifies team

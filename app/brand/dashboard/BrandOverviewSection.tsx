@@ -270,7 +270,7 @@ function RangeSelector({
                 >
                   <span className="min-w-0">
                     {/* Dates are the data voice. */}
-                    <span className="nums block truncate font-mono text-mono-data">
+                    <span className="nums block truncate text-mono-data">
                       {fmtCycleLabel(c.periodStart, c.periodEnd)}
                     </span>
                     {c.campaignName && (
@@ -317,9 +317,9 @@ function PlatformChips({
   format?: (n: number) => string;
 }) {
   // Tag variant (spec § Status): 1px hairline, 2px radius, transparent fill —
-  // never a filled pill. The figure inside is the mono data voice.
+  // never a filled pill. The figure inside is Inter with tabular `nums`.
   const chipCls =
-    "nums inline-flex items-center gap-1 rounded-sm border border-[var(--hairline)] px-1.5 py-0.5 font-mono text-micro normal-case text-themed-muted";
+    "nums inline-flex items-center gap-1 rounded-sm border border-[var(--hairline)] px-1.5 py-0.5 text-micro normal-case text-themed-muted";
   const iconCls = "h-3 w-3";
   const facebook = split.FACEBOOK ?? 0;
   return (
@@ -352,7 +352,7 @@ function PlatformChips({
 
 /** Settlement-state tag: 1px current-colour border, 2px radius, no fill. */
 const SETTLEMENT_TAG =
-  "nums inline-flex items-center gap-1 rounded-sm border border-current px-1.5 py-0.5 font-mono text-micro normal-case";
+  "nums inline-flex items-center gap-1 rounded-sm border border-current px-1.5 py-0.5 text-micro normal-case";
 
 interface OverviewTileProps {
   label: string;
@@ -604,7 +604,7 @@ export function BrandOverviewSection({
           style={{ background: "var(--border-strong)" }}
         />
         <div>
-          <p className="font-mono text-[11px] font-medium uppercase tracking-[0.16em] text-themed-dim">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim">
             Overview
           </p>
           <h2 className="text-body-sm text-themed">

@@ -77,10 +77,10 @@ export default function InvoiceTable({
             const busy = busyId === invoice.id;
             return (
               <tr key={invoice.id} className="border-b border-themed hover:bg-[var(--surface-hover)] transition-colors">
-                <td className="py-3 px-3 font-mono text-xs text-themed">{invoice.invoiceNumber}</td>
+                <td className="py-3 px-3 text-xs nums text-themed">{invoice.invoiceNumber}</td>
                 <td className="py-3 px-3 font-medium text-themed">{invoice.billToName}</td>
-                <td className="py-3 px-3 text-themed-muted font-mono text-xs">{fmtDate(invoice.invoiceDate)}</td>
-                <td className="py-3 px-3 text-right font-mono tabular-nums text-themed">{fmtMoney(invoice.total)}</td>
+                <td className="py-3 px-3 text-themed-muted text-xs nums">{fmtDate(invoice.invoiceDate)}</td>
+                <td className="py-3 px-3 text-right nums text-themed">{fmtMoney(invoice.total)}</td>
                 <td className="py-3 px-3 text-center">
                   <span className={`inline-block px-2 py-0.5 rounded-full text-label font-semibold ${STATUS_STYLE[invoice.status]}`}>
                     {STATUS_LABEL[invoice.status]}

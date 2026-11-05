@@ -438,7 +438,7 @@ function LatestPostRow({
       {/* Caption (inline "more") + platform/@handle/age byline. */}
       <div className="min-w-0 flex-1">
         <ExpandableCaption caption={post.caption} />
-        <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 font-mono text-micro normal-case">
+        <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-micro normal-case">
           <PlatformHandle platform={post.platform} username={post.username} />
           {/* The data layer coalesces a missing postedAt to the Unix epoch —
               suppress the age for those legacy rows instead of rendering
@@ -449,16 +449,16 @@ function LatestPostRow({
         </p>
       </div>
 
-      {/* Metrics — views dominant, likes quiet beneath. Figures are mono +
+      {/* Metrics — views dominant, likes quiet beneath. Figures are
           tabular so the column aligns down the page. */}
       <div className="shrink-0 text-right">
         <p className="text-sm font-bold leading-tight tabular-nums text-themed">
           {formatViewCount(post.views)}
         </p>
-        <p className="font-mono text-micro leading-tight text-themed-muted">
+        <p className="text-micro leading-tight text-themed-muted">
           views
         </p>
-        <p className="nums mt-0.5 font-mono text-micro normal-case text-themed-muted">
+        <p className="nums mt-0.5 text-micro normal-case text-themed-muted">
           {fmtCompact(post.likes)} likes
         </p>
       </div>

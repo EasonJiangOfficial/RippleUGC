@@ -234,7 +234,7 @@ export function AlertRoutingMatrix() {
       ) : null}
 
       <div className="mb-5">
-        <h3 className="mb-2 font-mono text-micro uppercase text-themed-muted">
+        <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
           Wins
         </h3>
         <div className="space-y-2">
@@ -306,7 +306,7 @@ function RoutingSection({
 }: RoutingSectionProps) {
   return (
     <div className="mb-5 last:mb-0">
-      <h3 className="mb-2 font-mono text-micro uppercase text-themed-muted">
+      <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
         {heading}
       </h3>
       <div className="space-y-2">

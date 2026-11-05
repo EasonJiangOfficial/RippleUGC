@@ -95,7 +95,7 @@ export function WorkspaceAssigneeNav({
           )}
           aria-hidden="true"
         />
-        <span className="font-mono text-micro uppercase">{sectionLabel}</span>
+        <span className="text-[11px] font-semibold uppercase tracking-[0.14em]">{sectionLabel}</span>
       </div>
 
       {/* The tree spine is a hairline — decorative structure, not an edge a

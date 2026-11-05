@@ -113,14 +113,14 @@ export function StepHashtags({
         <div className="surface-card p-5 space-y-4">
           {readOnly && (
             <p
-              className="inline-flex items-center gap-1.5 rounded-sm border border-[var(--border-strong)] px-2 py-0.5 font-mono text-micro uppercase text-themed-muted"
+              className="inline-flex items-center gap-1.5 rounded-sm border border-[var(--border-strong)] px-2 py-0.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted"
               role="note"
             >
               Set by the brand
             </p>
           )}
           <div>
-            <label htmlFor="wizard-hashtags" className="block font-mono text-micro uppercase text-themed-muted mb-2">
+            <label htmlFor="wizard-hashtags" className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted mb-2">
               Hashtags <span className="text-themed-dim">(up to {MAX_DEFAULT_HASHTAGS}, optional)</span>
             </label>
             <input
@@ -137,7 +137,7 @@ export function StepHashtags({
                 if (e.key === "Enter") void handleContinue();
               }}
               placeholder="#fyp #studytok #productivity @yourbrand"
-              className="glass-input w-full px-4 py-3 font-mono text-body-sm focus:outline-none disabled:opacity-70 disabled:cursor-not-allowed"
+              className="glass-input w-full px-4 py-3 text-body-sm focus:outline-none disabled:opacity-70 disabled:cursor-not-allowed"
               autoFocus={!readOnly}
             />
             {!readOnly && (
@@ -154,7 +154,7 @@ export function StepHashtags({
                   key={`${t}-${i}`}
                   initial={{ opacity: 0, scale: 0.85 }}
                   animate={{ opacity: 1, scale: 1 }}
-                  className="inline-flex items-center rounded-sm border border-current px-2 py-0.5 font-mono text-micro text-[var(--color-primary)]"
+                  className="inline-flex items-center rounded-sm border border-current px-2 py-0.5 text-micro text-[var(--color-primary)]"
                 >
                   {t}
                 </motion.span>

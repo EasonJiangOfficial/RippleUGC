@@ -23,7 +23,7 @@ const purposeLabel = (purpose: string) => ({ EDITING: "Editing", PREMIUM_POST: "
 function Figure({ label, value, note }: { label: string; value: string; note?: string }) {
   return <div className="min-w-0 rounded-md border border-themed bg-[var(--surface-secondary)] p-2.5">
     <dt className="text-xs text-themed-muted">{label}</dt>
-    <dd className="mt-0.5 break-words font-mono text-base tabular-nums text-themed">{value}</dd>
+    <dd className="mt-0.5 break-words text-base nums text-themed">{value}</dd>
     {note && <p className="mt-1 text-xs text-themed-muted">{note}</p>}
   </div>;
 }
@@ -31,8 +31,8 @@ function Figure({ label, value, note }: { label: string; value: string; note?: s
 function MoneyFigure({ label, cents }: { label: string; cents: number }) {
   return <div className="min-w-0 rounded-md border border-themed bg-[var(--surface-secondary)] p-2.5">
     <dt className="text-xs text-themed-muted">{label}</dt>
-    <dd className="mt-0.5 font-mono text-base tabular-nums text-themed">{number(cents / 100)} <span className="text-xs">credits</span></dd>
-    <p className="font-mono text-xs tabular-nums text-themed-muted">{dollars(cents)}</p>
+    <dd className="mt-0.5 text-base nums text-themed">{number(cents / 100)} <span className="text-xs">credits</span></dd>
+    <p className="text-xs nums text-themed-muted">{dollars(cents)}</p>
   </div>;
 }
 
@@ -57,11 +57,11 @@ function Section<T>({ title, meta, page, pageKey, setPage, children }: {
   return <Card className="min-w-0 space-y-3 p-4">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div><h3 className="text-sm font-semibold text-themed">{title}</h3>{meta && <p className="text-xs text-themed-muted">{meta}</p>}</div>
-      <span className="font-mono text-xs tabular-nums text-themed-muted">{number(page.total)} total</span>
+      <span className="text-xs nums text-themed-muted">{number(page.total)} total</span>
     </div>
     {page.rows.length ? <div className="space-y-2">{children}</div> : <p className="text-sm text-themed-muted">No records.</p>}
     {page.total > 25 && <nav aria-label={`${title} pages`} className="flex flex-wrap items-center justify-between gap-2 border-t border-themed pt-3">
-      <span className="font-mono text-xs tabular-nums text-themed-muted">{start}–{end} of {page.total}</span>
+      <span className="text-xs nums text-themed-muted">{start}–{end} of {page.total}</span>
       <div className="flex gap-2">
         <Button size="compact" variant="outline" disabled={page.page <= 1} aria-label={`Previous ${pageKey} page`} onClick={() => setPage(pageKey, page.page - 1)}>Previous</Button>
         <Button size="compact" variant="outline" disabled={!page.hasMore} aria-label={`Next ${pageKey} page`} onClick={() => setPage(pageKey, page.page + 1)}>Next</Button>
@@ -73,7 +73,7 @@ function Section<T>({ title, meta, page, pageKey, setPage, children }: {
 function Row({ title, detail, subdetail, amount, aside }: { title: string; detail: string; subdetail?: string; amount?: string; aside?: string }) {
   return <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-3 gap-y-1 rounded-md border border-themed px-3 py-2 text-sm">
     <div className="min-w-0 flex-1"><p className="break-words font-medium text-themed">{title}</p>{subdetail && <p className="break-words text-xs text-themed">{subdetail}</p>}<p className="break-words text-xs text-themed-muted">{detail}</p></div>
-    <div className="text-right">{amount && <p className="font-mono tabular-nums text-themed">{amount}</p>}{aside && <p className="text-xs text-themed-muted">{aside}</p>}</div>
+    <div className="text-right">{amount && <p className="nums text-themed">{amount}</p>}{aside && <p className="text-xs text-themed-muted">{aside}</p>}</div>
   </div>;
 }
 

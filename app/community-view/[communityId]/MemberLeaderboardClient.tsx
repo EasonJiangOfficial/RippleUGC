@@ -240,10 +240,10 @@ function MetricChip({
     <div className="flex min-w-0 items-center gap-2 border border-[var(--hairline)] bg-[var(--surface)] px-3 py-2">
       <Icon className="h-3.5 w-3.5 shrink-0 text-themed-dim" />
       <div className="min-w-0">
-        <p className="font-mono text-micro uppercase leading-tight text-themed-muted">
+        <p className="text-[11px] font-semibold uppercase tracking-[0.14em] leading-tight text-themed-muted">
           {label}
         </p>
-        <p className="mt-0.5 font-mono text-mono-data font-medium leading-tight tabular-nums text-themed">
+        <p className="mt-0.5 text-mono-data font-medium leading-tight tabular-nums text-themed">
           {value}
         </p>
       </div>
@@ -274,7 +274,7 @@ function VideoCard({ video }: { video: MemberVideo }) {
             but the STRING is now the human label, so a platform whose label
             differs from its enum renders correctly instead of leaking the
             column value. */}
-        <span className="absolute left-1.5 top-1.5 bg-[var(--loud)] px-1.5 py-0.5 font-mono text-micro uppercase text-[var(--loud-text)]">
+        <span className="absolute left-1.5 top-1.5 bg-[var(--loud)] px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--loud-text)]">
           {platformLabel(video.platform)}
         </span>
       </div>
@@ -312,7 +312,7 @@ function ViewerStatsCard({ row }: { row: MemberLeaderboardRow }) {
     <div className="overflow-hidden border border-[var(--hairline)] bg-[var(--surface)]">
       <div className="flex items-center gap-2 border-b border-[var(--border-strong)] px-5 py-3">
         <Trophy className="h-4 w-4 text-[var(--color-warning)]" />
-        <h2 className="font-mono text-micro uppercase text-themed-muted">
+        <h2 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
           Your stats
         </h2>
       </div>
@@ -330,7 +330,7 @@ function ViewerStatsCard({ row }: { row: MemberLeaderboardRow }) {
             <div className="mt-0.5 flex items-center gap-3 text-xs text-themed-dim">
               <span className="flex items-center gap-1">
                 <Video className="h-3 w-3" />
-                <span className="font-mono tabular-nums">{row.videoCount}</span>{" "}
+                <span className="tabular-nums">{row.videoCount}</span>{" "}
                 videos
               </span>
               {platformNames.length > 0 && (
@@ -345,7 +345,7 @@ function ViewerStatsCard({ row }: { row: MemberLeaderboardRow }) {
               )}
             </div>
           </div>
-          <div className="flex shrink-0 items-center gap-1.5 font-mono text-body-sm font-medium tabular-nums text-themed">
+          <div className="flex shrink-0 items-center gap-1.5 text-body-sm font-medium tabular-nums text-themed">
             <Eye className="h-3.5 w-3.5 text-themed-dim" />
             {fmtNum(row.totalViews)}
           </div>
@@ -572,7 +572,7 @@ export function MemberLeaderboardClient({
           PageHeader carries title/description/icon/actions only, and an
           eyebrow is the page's own business (see its docblock). */}
       <div>
-        <p className="mb-2 font-mono text-micro uppercase text-[var(--link)]">
+        <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--link)]">
           {analyticsHidden ? "Your standing" : "Community analytics"}
         </p>
         <PageHeader
@@ -592,7 +592,7 @@ export function MemberLeaderboardClient({
                 />
               ) : (
                 <span
-                  className="flex h-11 w-11 shrink-0 items-center justify-center border border-[var(--accent-fill-border)] bg-[var(--accent-fill)] font-mono text-base font-medium text-[var(--accent-fill-label)]"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center border border-[var(--accent-fill-border)] bg-[var(--accent-fill)] text-base font-medium text-[var(--accent-fill-label)]"
                   role="img"
                   aria-label={`${data.communityName} logo`}
                 >
@@ -611,11 +611,11 @@ export function MemberLeaderboardClient({
                 <span data-dashboard-card="standing">
                   {" "}
                   You&rsquo;re{" "}
-                  <span className="font-mono font-medium tabular-nums text-themed">
+                  <span className="font-medium tabular-nums text-themed">
                     #{data.viewerRank}
                   </span>{" "}
                   of{" "}
-                  <span className="font-mono tabular-nums">
+                  <span className="tabular-nums">
                     {data.totalMembers}
                   </span>
                   .
@@ -715,10 +715,10 @@ export function MemberLeaderboardClient({
         >
           <div className="flex items-center gap-2 border-b border-[var(--border-strong)] px-5 py-3">
             <Trophy className="h-4 w-4 text-[var(--color-primary)]" />
-            <h2 className="font-mono text-micro uppercase text-themed-muted">
+            <h2 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
               Leaderboard
             </h2>
-            <span className="ml-auto font-mono text-mono-data tabular-nums text-themed-dim">
+            <span className="ml-auto text-mono-data tabular-nums text-themed-dim">
               {leaderboard.length}
             </span>
           </div>

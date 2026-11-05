@@ -57,8 +57,8 @@ function timezoneOptions(): string[] {
 /** The canonical flat input (globals.css): raised fill, load-bearing 1px, radius 0. */
 const inputCls = "glass-input h-9 w-full px-2.5 text-body-sm";
 
-/** Micro mono caps in muted — the spec's field label. */
-const labelCls = "font-mono text-micro uppercase text-themed-muted";
+/** Inter eyebrow caps in muted — the spec's field label (DESIGN.md). */
+const labelCls = "text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted";
 
 export function VaShiftEditor({
   vaUserId,
