@@ -1,5 +1,5 @@
 /**
- * Daily creator-trend evaluation (cron 05:30 UTC — registered in
+ * Daily creator-trend evaluation (hourly 08:15–14:15 UTC, sync-gated — registered in
  * worker/index.ts with the safeWithCronLock + heartbeat pattern).
  *
  * For every BRAND-role org (covers brands AND communities — a community is a
@@ -7,7 +7,7 @@
  *   1. loads the org's creators (BrandMembership),
  *   2. runs ONE windowed PlatformPost scan over their connected accounts
  *      (mirroring the single-scan accumulator style of
- *      `aggregateCreatorsHealth`) plus one lifetime groupBy,
+ *      `aggregateCreatorsHealth`) plus one lifetime video scan,
  *   3. evaluates the pure trend catalog per creator,
  *   4. persists via the cooldown-aware planner (skip / re-fire /
  *      inverse-pair auto-dismiss, R9).
@@ -24,7 +24,7 @@
  *    creator-detail page uses: an alert email/Discord ping is an outbound
  *    action, so it stays pinned to content the brand actually commissioned.
  *  - COMMUNITY org → ALL member live-account content, no campaign scope, and
- *    MONEY-FREE: the select below carries views/likes/comments/postedAt only
+ *    MONEY-FREE: the loader's select carries metrics and video identity only
  *    — never a pay-snapshot column. (The same lean select serves both lenses.)
  *    An account with NO campaign is a normal live connect, not an orphan, so
  *    it is in scope here exactly as it is on the community detail page.
@@ -46,25 +46,32 @@ import { buildCreatorTrendDigestEmail } from "@/lib/email/creator-trend-digest";
 import {
   computeCreatorAggregates,
   evaluateCreatorTrends,
-  utcDaysAgo,
 } from "@/lib/alerts/creator-trends/evaluate";
+import { loadCreatorTrendInputs } from "@/lib/alerts/creator-trends/load-inputs";
 import {
   executeTrendWritePlan,
   planWrites,
   type ExistingTrendAlertRow,
 } from "@/lib/alerts/creator-trends/persist";
 import { autoPingTrendWins } from "@/lib/alerts/creator-trends/discord-auto-ping";
-import type {
-  CandidateAlert,
-  TrendPostInput,
-} from "@/lib/alerts/creator-trends/types";
+import type { CandidateAlert } from "@/lib/alerts/creator-trends/types";
 
-/**
- * Scan horizon: the deepest window is the consistency baseline
- * (`utcDaysAgo(34) <= postedAt < utcDaysAgo(6)` — 4 full weeks before the
- * recent 7d window), so one ≥ utcDaysAgo(34) scan feeds every rule.
- */
-const SCAN_DAYS_AGO = 34;
+/** The caller passes only an ok own heartbeat; sync heartbeats mark completed passes. */
+export function shouldRunCreatorTrendAlerts({ now, ownLastOkAt, viewSyncLastRunAt }: {
+  now: Date;
+  ownLastOkAt: Date | string | null;
+  viewSyncLastRunAt: Date | string | null;
+}): boolean {
+  const today = now.toISOString().slice(0, 10);
+  const isToday = (value: Date | string | null) => {
+    if (value === null) return false;
+    const time = new Date(value).getTime();
+    return Number.isFinite(time) && time <= now.getTime() &&
+      new Date(time).toISOString().slice(0, 10) === today;
+  };
+  if (isToday(ownLastOkAt)) return false;
+  return isToday(viewSyncLastRunAt) || now.getUTCHours() >= 14;
+}
 
 export interface TrendRunSummary {
   orgs: number;
@@ -189,85 +196,19 @@ async function evaluateOrg(
 
   const brandLens = org.orgType === "BRAND";
 
-  // Account universe for the lens — also the lifetime-groupBy id → creator map.
-  const accounts = await prisma.connectedAccount.findMany({
-    where: orgCanonicalAccountWhere(memberIds, brandLens ? org.id : undefined),
-    select: { id: true, userId: true },
+  // One input per video, same-age prior views, lifetime videos — the shared
+  // loader the weekly coaching email uses too. Lean, MONEY-FREE select (both
+  // lenses). BRAND lens only: marked-irrelevant posts drop out of brand stats.
+  const { postsByCreator, lifetimeByCreator } = await loadCreatorTrendInputs({
+    accountWhere: orgCanonicalAccountWhere(memberIds, brandLens ? org.id : undefined),
+    postWhere: brandLens ? { markedIrrelevantAt: null } : {},
+    now,
   });
-  const creatorByAccount = new Map(accounts.map((a) => [a.id, a.userId]));
-
-  // ONE windowed scan per org. Lean, MONEY-FREE select (both lenses).
-  const posts = await prisma.platformPost.findMany({
-    where: {
-      connectedAccount: orgCanonicalAccountWhere(
-        memberIds,
-        brandLens ? org.id : undefined,
-      ),
-      postedAt: { gte: utcDaysAgo(SCAN_DAYS_AGO, now) },
-      // BRAND lens only: marked-irrelevant posts drop out of brand stats
-      // (constraint 2 — column verified present). No-scope readers keep them.
-      ...(brandLens ? { markedIrrelevantAt: null } : {}),
-    },
-    select: {
-      // `id` is post IDENTITY (money-free) — BREAKOUT_POST keys each breakout
-      // post's alert on it so multiple breakouts never collapse into one.
-      id: true,
-      viewCount: true,
-      likeCount: true,
-      commentCount: true,
-      postedAt: true,
-      connectedAccount: { select: { userId: true } },
-    },
-  });
-
-  // Lifetime stats (date-unbounded, same lens scope) for the dormancy /
-  // breakout / cadence lifetime guards.
-  const lifetimeRows = await prisma.platformPost.groupBy({
-    by: ["connectedAccountId"],
-    where: {
-      connectedAccountId: { in: accounts.map((a) => a.id) },
-      ...(brandLens ? { markedIrrelevantAt: null } : {}),
-    },
-    _count: { _all: true },
-    _max: { postedAt: true },
-  });
-  const lifetimeByCreator = new Map<
-    string,
-    { lifetimeVideos: number; lastPostedAt: Date | null }
-  >();
-  for (const row of lifetimeRows) {
-    const creatorId = creatorByAccount.get(row.connectedAccountId);
-    if (!creatorId) continue;
-    const acc = lifetimeByCreator.get(creatorId) ?? {
-      lifetimeVideos: 0,
-      lastPostedAt: null,
-    };
-    acc.lifetimeVideos += row._count._all;
-    const last = row._max.postedAt;
-    if (last && (!acc.lastPostedAt || last > acc.lastPostedAt)) {
-      acc.lastPostedAt = last;
-    }
-    lifetimeByCreator.set(creatorId, acc);
-  }
-
-  // Group the scan per creator (bounded: ≤35 days of posts per org).
-  const postsByCreator = new Map<string, TrendPostInput[]>();
-  for (const p of posts) {
-    const creatorId = p.connectedAccount.userId;
-    const list = postsByCreator.get(creatorId) ?? [];
-    list.push({
-      postId: p.id,
-      viewCount: p.viewCount,
-      likeCount: p.likeCount,
-      commentCount: p.commentCount,
-      postedAt: p.postedAt,
-    });
-    postsByCreator.set(creatorId, list);
-  }
 
   // Per-creator evaluation — fail-soft so one bad creator never blocks the rest.
   const candidates: CandidateAlert[] = [];
   let errors = 0;
+  const evaluatedCreatorIds = new Set<string>();
   for (const creatorId of memberIds) {
     try {
       const agg = computeCreatorAggregates(
@@ -280,6 +221,7 @@ async function evaluateOrg(
         now,
       );
       candidates.push(...evaluateCreatorTrends(agg, undefined, now));
+      evaluatedCreatorIds.add(creatorId);
     } catch (err) {
       errors += 1;
       console.error(
@@ -302,7 +244,7 @@ async function evaluateOrg(
         dismissedAt: true,
       },
     });
-  const plan = planWrites(existing, candidates, now);
+  const plan = planWrites(existing, candidates, now, evaluatedCreatorIds);
   const { upserted, autoDismissed, fired } = await executeTrendWritePlan(
     org.id,
     plan,

@@ -3744,24 +3744,36 @@ if (roles.has("housekeeping")) cron.schedule("0 * * * *", () => {
   });
 }, { name: "clip-retention-sweep" });
 
-// ─── Creator trend alerts — runs daily at 05:30 UTC ─────────────────────────
-// Evaluates the 9-type creator trend catalog (lib/alerts/creator-trends) for
-// every BRAND-role org (brands AND communities) and upserts CreatorTrendAlert
-// rows. 05:30 runs after token-refresh (02:00) and the 04:00 reconciler;
-// 05:00 is taken by stripe-reconciliation. Idempotent within a UTC day
-// (composite-unique upsert + cooldown-skip), so the lock TTL is a safety net,
-// not a correctness requirement.
+// ─── Creator trend alerts — hourly 08:15–14:15 UTC, once after view sync ─────
+// Evaluate all orgs after today's view-sync completion heartbeat. Retry each
+// hour; 14:15 is the fallback if the sync never completes. Successful own
+// heartbeats gate repeated runs within the UTC day under the cron lock.
 
-if (roles.has("housekeeping")) cron.schedule("30 5 * * *", () => {
+if (roles.has("housekeeping")) cron.schedule("15 8-14 * * *", () => {
   // 15 min TTL — full sweep over every org; well under the daily cadence.
   void safeWithCronLock("creator-trend-alerts", 15 * 60 * 1000, async () => {
-    console.log("[cron] Running creator trend evaluation...");
     const start = Date.now();
     try {
-      const r = await evaluateAllCreatorTrends();
+      const { readHeartbeat } = await import("@/lib/worker-heartbeat");
+      const { isAutoRefreshSettingsLoadFailure } = await import("@/lib/auto-refresh-schedule");
+      const { shouldRunCreatorTrendAlerts } = await import("./creator-trend-alerts");
+      const [own, viewSync] = await Promise.all([
+        readHeartbeat("creator-trend-alerts"),
+        readHeartbeat("auto-refresh-views"),
+      ]);
+      const now = new Date();
+      if (!shouldRunCreatorTrendAlerts({
+        now,
+        ownLastOkAt: own?.status === "ok" ? own.lastRunAt : null,
+        // A settings-load failure never started the sync; it retries later.
+        viewSyncLastRunAt: viewSync && !isAutoRefreshSettingsLoadFailure(viewSync.message)
+          ? viewSync.lastRunAt : null,
+      })) return;
+      console.log("[cron] Running creator trend evaluation...");
+      const r = await evaluateAllCreatorTrends(now);
       await heartbeat(
         "creator-trend-alerts",
-        "ok",
+        r.errors === 0 ? "ok" : "error",
         `Evaluated ${r.creators} creators across ${r.orgs} orgs — ${r.upserted} alerts upserted, ${r.errors} errors`,
         Date.now() - start,
       );
@@ -3786,7 +3798,7 @@ if (roles.has("housekeeping")) cron.schedule("30 5 * * *", () => {
 
 
 // ─── Editor trend alerts — runs daily at 05:45 UTC ──────────────────────────
-// Evaluates editor queue/throughput alerts after creator-trend-alerts (05:30).
+// Evaluates editor queue/throughput alerts on its own daily cadence.
 
 if (roles.has("housekeeping")) cron.schedule("45 5 * * *", () => {
   void safeWithCronLock("editor-trend-alerts", 15 * 60 * 1000, async () => {

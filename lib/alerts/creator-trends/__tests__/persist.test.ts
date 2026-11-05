@@ -291,3 +291,34 @@ describe("executeTrendWritePlan", () => {
     expect(mockPrisma.creatorTrendAlert.updateMany).not.toHaveBeenCalled();
   });
 });
+
+describe("cadence recovery", () => {
+  it("clears both recovered rules only for successfully evaluated creators", () => {
+    const rows = [
+      row({ id: "cadence", alertType: "CADENCE_COLLAPSE" }),
+      row({ id: "dormant", alertType: "GOING_DORMANT", period: "30d" }),
+      row({ id: "failed", creatorId: "failed-creator", alertType: "CADENCE_COLLAPSE" }),
+      row({ id: "user-dismissed", alertType: "CADENCE_COLLAPSE", dismissedAt: NOW }),
+    ];
+    expect(planWrites(rows, [], NOW, new Set(["creator-1"])).autoDismissIds).toEqual(["cadence", "dormant"]);
+    expect(planWrites(rows, [], NOW).autoDismissIds).toEqual([]);
+  });
+
+  it("keeps an active cadence rule even when its candidate is cooldown-skipped", () => {
+    const active = row({ alertType: "CADENCE_COLLAPSE", cooldownUntil: new Date(NOW.getTime() + DAY_MS) });
+    const plan = planWrites([active], [cand({ alertType: "CADENCE_COLLAPSE" })], NOW, new Set(["creator-1"]));
+    expect(plan.autoDismissIds).toEqual([]);
+    expect(plan.skippedInCooldown).toBe(1);
+  });
+
+  it("does not overwrite a user dismiss racing the recovery write", async () => {
+    mockPrisma.creatorTrendAlert.updateMany.mockResolvedValue({ count: 0 });
+    const plan = planWrites([row({ alertType: "CADENCE_COLLAPSE" })], [], NOW, new Set(["creator-1"]));
+    const result = await executeTrendWritePlan("brand-1", plan, NOW);
+    expect(result.autoDismissed).toBe(0);
+    expect(mockPrisma.creatorTrendAlert.updateMany).toHaveBeenLastCalledWith({
+      where: { id: { in: ["row-1"] }, brandId: "brand-1", dismissedAt: null },
+      data: { dismissedAt: NOW },
+    });
+  });
+});

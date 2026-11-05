@@ -1,7 +1,6 @@
 /**
  * Weekly creator performance check-in emails (cron 06:15 UTC — registered in
- * worker/index.ts with the safeWithCronLock + heartbeat pattern, after the
- * 05:30 trend evaluation).
+ * worker/index.ts with the safeWithCronLock + heartbeat pattern).
  *
  * Scans ALL creators with at least one connected account (role CREATOR, no
  * org scoping) using the community-style lens: posts across all their
@@ -25,7 +24,12 @@
  * scan never blocks the rest; errors are counted, logged, and batch failures
  * are filed as SystemAlerts under cron/creator-performance-emails.
  *
- * Money-free by construction: the scan selects views/likes/comments/postedAt
+ * Inputs come from the trend alerts' shared loader
+ * (lib/alerts/creator-trends/load-inputs.ts), so the email and the coach
+ * page judge the same way: one input per video at its best platform, video
+ * media types only, momentum compared at equal ages.
+ *
+ * Money-free by construction: the loader selects metrics and video identity
  * only; the video-card lookup adds caption/mediaUrl/platform, never pay data.
  */
 import { prisma } from "@/lib/prisma";
@@ -45,13 +49,11 @@ import {
   evaluateCreatorTrends,
   utcDaysAgo,
 } from "@/lib/alerts/creator-trends/evaluate";
+import { loadCreatorTrendInputs } from "@/lib/alerts/creator-trends/load-inputs";
 import type {
   CandidateAlert,
   TrendPostInput,
 } from "@/lib/alerts/creator-trends/types";
-
-/** Same scan horizon as the trend cron — deepest window is utcDaysAgo(34). */
-const SCAN_DAYS_AGO = 34;
 
 /** Creators per batched post-scan, bounding each query's id list. */
 const CREATOR_BATCH_SIZE = 200;
@@ -172,70 +174,13 @@ async function processBatch(
 
   const sendableIds = sendable.map((c) => c.id);
 
-  // Account universe (community-style lens: every active account, no
-  // campaign scoping) — also the lifetime-groupBy id → creator map.
-  const accounts = await prisma.connectedAccount.findMany({
-    where: { userId: { in: sendableIds }, disconnectedAt: null },
-    select: { id: true, userId: true },
+  // Community-style lens: every active account, no campaign scope,
+  // marked-irrelevant KEPT (the creator's own all-content lens). The SAME
+  // loader as the trend alerts: one input per video, same-age prior views.
+  const { postsByCreator, lifetimeByCreator } = await loadCreatorTrendInputs({
+    accountWhere: { userId: { in: sendableIds }, disconnectedAt: null },
+    now,
   });
-  const creatorByAccount = new Map(accounts.map((a) => [a.id, a.userId]));
-
-  // ONE windowed scan per batch. Lean, MONEY-FREE select; marked-irrelevant
-  // posts are KEPT (this is the creator's own all-content lens).
-  const posts = await prisma.platformPost.findMany({
-    where: {
-      connectedAccount: { userId: { in: sendableIds }, disconnectedAt: null },
-      postedAt: { gte: utcDaysAgo(SCAN_DAYS_AGO, now) },
-    },
-    select: {
-      id: true,
-      viewCount: true,
-      likeCount: true,
-      commentCount: true,
-      postedAt: true,
-      connectedAccount: { select: { userId: true } },
-    },
-  });
-
-  // Lifetime stats (date-unbounded) for the dormancy/cadence guards.
-  const lifetimeRows = await prisma.platformPost.groupBy({
-    by: ["connectedAccountId"],
-    where: { connectedAccountId: { in: accounts.map((a) => a.id) } },
-    _count: { _all: true },
-    _max: { postedAt: true },
-  });
-  const lifetimeByCreator = new Map<
-    string,
-    { lifetimeVideos: number; lastPostedAt: Date | null }
-  >();
-  for (const row of lifetimeRows) {
-    const creatorId = creatorByAccount.get(row.connectedAccountId);
-    if (!creatorId) continue;
-    const acc = lifetimeByCreator.get(creatorId) ?? {
-      lifetimeVideos: 0,
-      lastPostedAt: null,
-    };
-    acc.lifetimeVideos += row._count._all;
-    const last = row._max.postedAt;
-    if (last && (!acc.lastPostedAt || last > acc.lastPostedAt)) {
-      acc.lastPostedAt = last;
-    }
-    lifetimeByCreator.set(creatorId, acc);
-  }
-
-  const postsByCreator = new Map<string, TrendPostInput[]>();
-  for (const p of posts) {
-    const creatorId = p.connectedAccount.userId;
-    const list = postsByCreator.get(creatorId) ?? [];
-    list.push({
-      postId: p.id,
-      viewCount: p.viewCount,
-      likeCount: p.likeCount,
-      commentCount: p.commentCount,
-      postedAt: p.postedAt,
-    });
-    postsByCreator.set(creatorId, list);
-  }
 
   // Per-creator: evaluate, split into wins + declines, email. Fail-soft per
   // creator. ONE email per week regardless of mix (wins lead in the body).
@@ -278,7 +223,8 @@ async function processBatch(
         declines,
         stats: {
           recentViews: agg.recentViews,
-          priorViews: agg.priorViews,
+          // Same-age figure when known, so the bars match the rule that fired.
+          priorViews: agg.priorViewsAtSameAge ?? agg.priorViews,
           recentVideos: agg.recentVideos,
           priorVideos: agg.priorVideos,
         },

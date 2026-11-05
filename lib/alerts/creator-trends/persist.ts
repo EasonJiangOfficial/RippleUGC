@@ -45,7 +45,7 @@ export interface PlannedUpsert {
 
 export interface TrendWritePlan {
   upserts: PlannedUpsert[];
-  /** Active inverse-pair rows to stamp `dismissedAt: now`. */
+  /** Active inverse-pair or recovered cadence rows to stamp `dismissedAt: now`. */
   autoDismissIds: string[];
   /** Candidates suppressed because their row is inside `cooldownUntil`. */
   skippedInCooldown: number;
@@ -104,6 +104,7 @@ export function planWrites(
   existingRows: readonly ExistingTrendAlertRow[],
   candidates: readonly CandidateAlert[],
   now: Date,
+  evaluatedCreatorIds: ReadonlySet<string> = new Set(),
 ): TrendWritePlan {
   const byKey = new Map<string, ExistingTrendAlertRow>();
   for (const r of existingRows) {
@@ -138,6 +139,15 @@ export function planWrites(
     });
   }
 
+  // Only a successful evaluation is evidence of recovery. Do not touch a
+  // user-dismissed row, or clear another creator after a partial failure.
+  for (const row of existingRows) {
+    if (evaluatedCreatorIds.has(row.creatorId) && row.dismissedAt === null &&
+        (row.alertType === "CADENCE_COLLAPSE" || row.alertType === "GOING_DORMANT") &&
+        !candidates.some(c => c.creatorId === row.creatorId && c.alertType === row.alertType)) {
+      autoDismissIds.push(row.id);
+    }
+  }
   return { upserts, autoDismissIds, skippedInCooldown };
 }
 
