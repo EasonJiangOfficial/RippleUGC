@@ -377,12 +377,28 @@ describe("withCronLock — invalid TTL", () => {
 
 
 describe("held locks and daily progress", () => {
+  const OPT_IN = { releaseOnShutdown: true };
+
+  it("at shutdown releases only opted-in locks; others stay held until their TTL", async () => {
+    setupHappyPath();
+    let finishMoney!: () => void;
+    let finishViews!: () => void;
+    const money = withCronLock("escrow-disburse", 30_000, () => new Promise<void>(resolve => { finishMoney = resolve; }));
+    const views = withCronLock("auto-refresh-views", 30_000, () => new Promise<void>(resolve => { finishViews = resolve; }), OPT_IN);
+    await Promise.resolve();
+    mockEval.mockClear();
+    expect(await releaseHeldCronLocks()).toBe(1);
+    expect(mockEval).toHaveBeenCalledTimes(1);
+    expect(mockEval.mock.calls[0][2]).toBe("lock:cron:auto-refresh-views");
+    finishMoney(); finishViews(); await Promise.all([money, views]);
+  });
+
   it.each([false, true])("clears the held map when the body throws=%s", async throws => {
     setupHappyPath();
     const run = withCronLock("held-map", 30_000, async () => {
       if (throws) throw new Error("body failed");
       return 1;
-    });
+    }, OPT_IN);
     if (throws) await expect(run).rejects.toThrow("body failed"); else await run;
     mockEval.mockClear();
     expect(await releaseHeldCronLocks()).toBe(0);
@@ -401,7 +417,7 @@ describe("held locks and daily progress", () => {
       return 1;
     });
     let finish!: () => void;
-    const run = withCronLock("held-map", 30_000, () => new Promise<void>(resolve => { finish = resolve; }));
+    const run = withCronLock("held-map", 30_000, () => new Promise<void>(resolve => { finish = resolve; }), OPT_IN);
     await Promise.resolve();
     const acquiredToken = storedToken;
     if (changed) storedToken = "another-owner";
@@ -418,8 +434,8 @@ describe("held locks and daily progress", () => {
     setupHappyPath();
     let finishA!: () => void;
     let finishB!: () => void;
-    const a = withCronLock("a", 30_000, () => new Promise<void>(resolve => { finishA = resolve; }));
-    const b = withCronLock("b", 30_000, () => new Promise<void>(resolve => { finishB = resolve; }));
+    const a = withCronLock("a", 30_000, () => new Promise<void>(resolve => { finishA = resolve; }), OPT_IN);
+    const b = withCronLock("b", 30_000, () => new Promise<void>(resolve => { finishB = resolve; }), OPT_IN);
     await Promise.resolve();
     mockEval.mockRejectedValueOnce(new Error("timeout")).mockResolvedValueOnce(1);
     await expect(releaseHeldCronLocks()).resolves.toBe(1);
@@ -431,9 +447,9 @@ describe("held locks and daily progress", () => {
     setupHappyPath();
     let finishA!: () => void;
     let finishB!: () => void;
-    const a = withCronLock("same", 30_000, () => new Promise<void>(resolve => { finishA = resolve; }));
+    const a = withCronLock("same", 30_000, () => new Promise<void>(resolve => { finishA = resolve; }), OPT_IN);
     await Promise.resolve();
-    const b = withCronLock("same", 30_000, () => new Promise<void>(resolve => { finishB = resolve; }));
+    const b = withCronLock("same", 30_000, () => new Promise<void>(resolve => { finishB = resolve; }), OPT_IN);
     await Promise.resolve();
     const tokenB = mockSet.mock.calls[1][1];
     finishA(); await a;
@@ -458,7 +474,11 @@ describe("held locks and daily progress", () => {
 
   it("fails open on progress read and write failures", async () => {
     mockSmembers.mockRejectedValueOnce(new Error("timeout"));
-    expect(await readDailyProgress("views", "2026-11-05")).toEqual(new Set());
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect(await readDailyProgress("views", "2026-11-05")).toEqual(new Set());
+      expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('readDailyProgress("views") failed'));
+    } finally { warn.mockRestore(); }
     mockEval.mockRejectedValueOnce(new Error("timeout"));
     await expect(addDailyProgress("views", "2026-11-05", "user-a")).resolves.toBeUndefined();
   });
@@ -466,7 +486,7 @@ describe("held locks and daily progress", () => {
   it("after shutdown starts, skips new locks without SET but still releases a lock held before", async () => {
     setupHappyPath();
     let finish!: () => void;
-    const held = withCronLock("before", 30_000, () => new Promise<void>(resolve => { finish = resolve; }));
+    const held = withCronLock("before", 30_000, () => new Promise<void>(resolve => { finish = resolve; }), OPT_IN);
     await Promise.resolve();
     const heldToken = mockSet.mock.calls[0][1];
     markCronLockShuttingDown();

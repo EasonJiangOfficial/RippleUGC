@@ -72,7 +72,7 @@ import { generateHashes } from "@/lib/matching/hash";
 import { matchByCaption } from "@/lib/matching/caption-match";
 import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
 import { sameRailWhere } from "@/lib/connected-account/rails";
-import { withCronLock, addDailyProgress, readDailyProgress } from "@/lib/cron-lock";
+import { withCronLock, addDailyProgress, readDailyProgress, isCronLockShuttingDown } from "@/lib/cron-lock";
 import { ensureFreshAccountToken } from "@/lib/token-refresh";
 import {
   getSiteSettings,
@@ -252,6 +252,8 @@ export interface AutoRefreshJobResult {
   usersAlreadyDone: number;
   totalSynced: number;
   totalErrors: number;
+  /** True when the process began shutting down; the day is NOT complete. */
+  stoppedForShutdown?: boolean;
   /** True when the deadline stopped the loop before every user was processed. */
   truncated: boolean;
   /** Users the deadline left unprocessed this run (0 when not truncated). */
@@ -381,6 +383,24 @@ async function runAutoRefreshViewsJob(
   const usersAlreadyDone = users.length - ordered.length;
 
   for (let i = 0; i < ordered.length; i++) {
+    // SHUTDOWN — this lane's lock is released at SIGTERM, so a new container
+    // may already be running. Start no new user; the progress set lets the
+    // next catch-up resume from here.
+    if (isCronLockShuttingDown()) {
+      console.log(
+        `[auto-refresh-views] Shutting down — stopping after ${totalUsers}/${ordered.length} user(s).`,
+      );
+      return {
+        totalUsers,
+        usersAlreadyDone,
+        totalSynced,
+        totalErrors,
+        stoppedForShutdown: true,
+        truncated: true,
+        usersRemaining: ordered.length - i,
+        deadlineMs,
+      };
+    }
     // DEADLINE — checked before STARTING a user, never mid-user: a half-synced
     // user would leave its hash/caption/link matching steps unrun. Bounding at
     // user granularity means the overrun is at most one user's sync, which is
@@ -992,6 +1012,10 @@ export async function runAutoRefreshViewsTick(options?: {
           sleep: options?.sleep,
         });
 
+        // No heartbeat: writing lastRunAt would mark the day done and block
+        // the catch-up that resumes the remaining users.
+        if (result.stoppedForShutdown) return;
+
         const base = `${result.totalUsers} users, ${result.totalSynced} posts synced, ${result.totalErrors} errors` +
           (result.usersAlreadyDone > 0 ? `; ${result.usersAlreadyDone} users already done today` : "");
         // Completion proves the pass finished, not that every account synced.
@@ -1052,6 +1076,9 @@ export async function runAutoRefreshViewsTick(options?: {
         autoRefreshViewsInFlight = false;
       }
     },
+    // Per-user idempotent and resumable (daily progress set), so a deploy
+    // may free it at SIGTERM. No other lock opts in.
+    { releaseOnShutdown: true },
   );
 
   if (!ran) {

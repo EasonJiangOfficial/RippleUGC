@@ -56,8 +56,9 @@ const {
   cronLockMock: {
     readDailyProgress: vi.fn(async (_name: string, _day: string) => new Set<string>()),
     addDailyProgress: vi.fn(async (_name: string, _day: string, _id: string) => undefined),
+    isCronLockShuttingDown: vi.fn(() => false),
     withCronLock: vi.fn(
-      async (_name: string, _ttl: number, fn: () => Promise<unknown>) => ({
+      async (_name: string, _ttl: number, fn: () => Promise<unknown>, _options?: { releaseOnShutdown?: boolean }) => ({
         ran: true,
         result: await fn(),
       }),
@@ -106,6 +107,7 @@ const {
 vi.mock("@/lib/token-refresh", () => ({ ensureFreshAccountToken: tokenRefreshMock }));
 vi.mock("@/lib/cron-lock", () => ({
   readDailyProgress: cronLockMock.readDailyProgress,
+  isCronLockShuttingDown: cronLockMock.isCronLockShuttingDown,
   addDailyProgress: cronLockMock.addDailyProgress,
   withCronLock: (...a: Parameters<typeof cronLockMock.withCronLock>) =>
     cronLockMock.withCronLock(...a),
@@ -231,6 +233,7 @@ beforeEach(() => {
     }),
   );
   cronLockMock.readDailyProgress.mockResolvedValue(new Set());
+  cronLockMock.isCronLockShuttingDown.mockReset().mockReturnValue(false);
   cronLockMock.addDailyProgress.mockResolvedValue(undefined);
   tokenRefreshMock.mockReset().mockImplementation(async account => account);
   heartbeatMock.writeHeartbeat.mockResolvedValue(undefined);
@@ -471,6 +474,9 @@ describe("view-sync lane — the tick cannot exceed its bound", () => {
     const views = calls.find((c) => c[0] === AUTO_REFRESH_VIEWS_LOCK_NAME);
     expect(rotation?.[1]).toBe(INSPIRATION_ROTATION_LOCK_TTL_MS);
     expect(views?.[1]).toBe(AUTO_REFRESH_VIEWS_LOCK_TTL_MS);
+    // Only the idempotent, resumable view sync is freed at SIGTERM.
+    expect(views?.[3]).toEqual({ releaseOnShutdown: true });
+    expect(rotation?.[3]).toBeUndefined();
   });
 });
 
@@ -895,6 +901,19 @@ describe("view-sync recovery", () => {
     expect(providersMock.syncPostsForAccount).toHaveBeenCalledTimes(1);
     await runAutoRefreshViewsTick({ sleep: noopSleep });
     expect(providersMock.syncPostsForAccount).toHaveBeenCalledTimes(2);
+  });
+
+  it("starts no new user once shutdown begins and leaves the day open for catch-up", async () => {
+    prismaMock.user.findMany.mockResolvedValue([user("a"), user("b"), user("c")]);
+    cronLockMock.isCronLockShuttingDown.mockReturnValueOnce(false).mockReturnValue(true);
+    await runAutoRefreshViewsTick({ sleep: noopSleep });
+    // Day rotation picks the first user; exactly one user runs, then it stops.
+    expect(providersMock.syncPostsForAccount).toHaveBeenCalledTimes(1);
+    expect(cronLockMock.addDailyProgress).toHaveBeenCalledTimes(1);
+    const firstUser = cronLockMock.addDailyProgress.mock.calls[0][2];
+    expect(providersMock.syncPostsForAccount.mock.calls[0][0]).toEqual(user(firstUser).connectedAccounts[0]);
+    // A heartbeat would set lastRunAt and block the same-day catch-up.
+    expect(writesFor("auto-refresh-views")).toHaveLength(0);
   });
 
   it("skips completed users on the same UTC day and reports only newly processed users", async () => {

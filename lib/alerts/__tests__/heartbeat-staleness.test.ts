@@ -479,7 +479,14 @@ describe("auto-refresh completed-with-errors alert and scoped recovery",()=>{
     expect(mockUpdateMany).toHaveBeenCalledWith({where:{source:ALERT_SOURCES.INTERNAL_ALERTS,code:ALERT_CODES.WORKER_UNHANDLED_ERROR,entityType:"ServiceHeartbeat",entityId:"auto-refresh-views",resolvedAt:null,lastSeenAt:{lt:new Date(runAt)},context:{path:["heartbeatFailure"],equals:"auto-refresh-views"}},data:{resolvedAt:expect.any(Date),resolvedBy:"auto/auto-refresh-clean-completion"}});
     expect(mockResolveAlert).not.toHaveBeenCalled();
   });
+  it("a clean same-day catch-up that resumed finished users also resolves",async()=>{
+    current("ok","40 users, 3100 posts synced, 0 errors; 36 users already done today");
+    await checkHeartbeatStaleness();
+    expect(mockUpdateMany).toHaveBeenCalledTimes(1);
+  });
   it.each([
+    ["ok","40 users, 3100 posts synced, 0 errors; 36 users already done today; extra",false],
+    ["ok","40 users, 3100 posts synced, 3 errors; 36 users already done today",false],
     ["ok","BOUNDED — 76 users, 7613 posts synced, 0 errors",false],
     ["ok","old arbitrary success",false],
     ["running","76 users, 7613 posts synced, 0 errors",false],

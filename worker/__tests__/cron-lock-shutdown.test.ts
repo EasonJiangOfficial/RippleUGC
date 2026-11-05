@@ -1,4 +1,7 @@
 import { EventEmitter } from "node:events";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import ts from "typescript";
 import { afterEach, expect, it, vi } from "vitest";
 
 const { releaseHeld, markShuttingDown } = vi.hoisted(() => ({
@@ -91,4 +94,17 @@ it.each(["reject", "throw"])("still exits when release %s", async mode => {
   }, host);
   host.emit("SIGTERM"); await Promise.resolve();
   expect(host.kill).toHaveBeenCalledExactlyOnceWith(123, "SIGTERM");
+});
+
+it("worker/index.ts installs the handler exactly once, as a top-level statement outside every role gate", () => {
+  const file = path.resolve(__dirname, "..", "index.ts");
+  const text = readFileSync(file, "utf8");
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  const topLevel = source.statements.filter(node =>
+    ts.isExpressionStatement(node) && ts.isCallExpression(node.expression) &&
+    node.expression.expression.getText(source) === "installCronLockShutdown" &&
+    node.expression.arguments.length === 0);
+  expect(topLevel).toHaveLength(1);
+  // Any call anywhere (including inside a role gate) counts; only one may exist.
+  expect(text.match(/\binstallCronLockShutdown\s*\(/g)).toHaveLength(1);
 });

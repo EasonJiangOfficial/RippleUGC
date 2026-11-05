@@ -175,13 +175,23 @@ export function markCronLockShuttingDown(): void {
   shuttingDown = true;
 }
 
+/** True once shutdown started — long cron bodies stop taking new work. */
+export function isCronLockShuttingDown(): boolean {
+  return shuttingDown;
+}
+
 /** Test-only — clear the shutdown flag between test cases. */
 export function __resetCronLockShutdownForTests(): void {
   shuttingDown = false;
   shutdownSkipLogged = false;
 }
 
-/** Best-effort shutdown release; all commands share the client's 5 s timeout. */
+/**
+ * Best-effort shutdown release of locks taken with `releaseOnShutdown`; all
+ * commands share the client's 5 s timeout. Other locks stay held until their
+ * TTL: their bodies may still be running (money crons, publish), and freeing
+ * them early would let a new container run the same work at the same time.
+ */
 export async function releaseHeldCronLocks(): Promise<number> {
   const released = await Promise.all(
     [...heldCronLocks].map(async ([key, token]) => {
@@ -229,7 +239,9 @@ export async function addDailyProgress(name: string, day: string, id: string): P
 export async function readDailyProgress(name: string, day: string): Promise<Set<string>> {
   try {
     return new Set(await getLockClient().smembers(`${DAILY_PROGRESS_KEY_PREFIX}${name}:${day}`));
-  } catch {
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "unknown";
+    console.warn(`[cron-lock] readDailyProgress("${name}") failed — full pass: ${msg}`);
     return new Set();
   }
 }
@@ -365,6 +377,8 @@ export async function withCronLock<T>(
   name: string,
   ttlMs: number,
   fn: () => Promise<T>,
+  /** releaseOnShutdown: free this lock at SIGTERM. Only for idempotent work. */
+  options: { releaseOnShutdown?: boolean } = {},
 ): Promise<{ ran: boolean; result?: T }> {
   const observe = observePrimaryCronLock();
   // Validate the TTL up front. An invalid value (NaN / zero / negative /
@@ -427,7 +441,7 @@ export async function withCronLock<T>(
     return { ran: false };
   }
 
-  heldCronLocks.set(key, token);
+  if (options.releaseOnShutdown) heldCronLocks.set(key, token);
 
   // Renew every ttlMs/3 so we extend well before expiry. Minimum 1 s to avoid
   // spamming Redis on very short TTLs (unit tests use tiny values).
