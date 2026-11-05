@@ -7,7 +7,7 @@
  */
 import { prisma } from "@/lib/prisma";
 import { findBrandLockGroupConflict } from "@/lib/override-source";
-import { pickKeeperBucket, type Bucket } from "./split-mixed-groups";
+import { fitsOneDeal, pickKeeperDeal } from "./deal-rule";
 
 interface LinkResult {
   groupsCreated: number;
@@ -163,30 +163,37 @@ export async function linkFromScheduledPosts(
       },
     });
 
-    // A UnifiedVideo only ever holds posts from ONE bucket: one deal
-    // (campaignId), or no deal (campaignId NULL). Group the legs by bucket
-    // and keep the largest cohort. Legs on different deals, or a deal and no
-    // deal, never land in the same group; legs that are ALL no deal do.
-    // A tie goes to a deal (pickKeeperBucket — the same rule the mixed-group
-    // repair uses), so allowing the no-deal bucket can never cost a deal the
-    // grouping it had before.
-    const byBucket = new Map<Bucket, (typeof allPlatformPosts)[number][]>();
+    // A UnifiedVideo never spans two DIFFERENT deals (deal-rule.ts). Legs on
+    // two deals keep the old behaviour: the deal with the most legs wins (a
+    // tie goes to the smaller campaignId — pickKeeperDeal, the same rule the
+    // multi-deal repair uses). Legs on no deal fit any deal, so they always
+    // join: they never reach pay, and leaving them out split one real video
+    // into extra tiles. The deal's legs come FIRST so that, when a deal leg
+    // and a no-deal leg share a platform, the deal's leg takes the slot.
+    const byDeal = new Map<string, (typeof allPlatformPosts)[number][]>();
+    const noDealPosts: (typeof allPlatformPosts)[number][] = [];
     for (const p of allPlatformPosts) {
-      const key = p.connectedAccount.campaignId;
-      const bucket = byBucket.get(key);
-      if (bucket) bucket.push(p);
-      else byBucket.set(key, [p]);
+      const deal = p.connectedAccount.campaignId;
+      if (deal === null) {
+        noDealPosts.push(p);
+        continue;
+      }
+      const list = byDeal.get(deal);
+      if (list) list.push(p);
+      else byDeal.set(deal, [p]);
     }
-    const keep = pickKeeperBucket(byBucket);
-    const sameBucketPosts =
-      keep === undefined ? [] : (byBucket.get(keep) ?? []);
+    const keep = pickKeeperDeal(byDeal);
+    const oneDealPosts = [
+      ...(keep === undefined ? [] : (byDeal.get(keep) ?? [])),
+      ...noDealPosts,
+    ];
 
     // Take at most one post per platform — a UnifiedVideo holds one
     // Instagram + one TikTok + one YouTube + one Facebook post (max 4).
     // A video the user published to ANY 2+ platforms (IG+TikTok, IG+FB,
     // TikTok+YouTube, … or all four) should be grouped.
     const byPlatform = new Map<string, (typeof allPlatformPosts)[number]>();
-    for (const p of sameBucketPosts) {
+    for (const p of oneDealPosts) {
       const platform = p.platform ?? p.connectedAccount.platform;
       if (!byPlatform.has(platform)) byPlatform.set(platform, p);
     }
@@ -239,8 +246,16 @@ export async function linkFromScheduledPosts(
       // stays where it is.
       const existingMemberFlags = await prisma.platformPost.findMany({
         where: { unifiedVideoLink: { unifiedVideoId: existingGroupId } },
-        select: BRAND_LOCK_FLAG_SELECT,
+        select: {
+          ...BRAND_LOCK_FLAG_SELECT,
+          // deal-rule.ts: the group may already hold another deal's post (a
+          // rebind, or a no-deal leg that joined a different deal's group).
+          connectedAccount: { select: { campaignId: true } },
+        },
       });
+      const memberDeals = existingMemberFlags.map(
+        (m) => m.connectedAccount.campaignId,
+      );
       const acceptedFlags: {
         manualEarningsOverride: unknown;
         overrideSource: string | null;
@@ -250,6 +265,14 @@ export async function linkFromScheduledPosts(
       }[] = [...existingMemberFlags];
       const safeCandidates: typeof candidates = [];
       for (const p of candidates) {
+        // Never two DIFFERENT deals in the group (deal-rule.ts).
+        if (!fitsOneDeal([...memberDeals, p.connectedAccount.campaignId])) {
+          console.log(
+            `[Matching] Skipped scheduled add of ${p.id} into group ` +
+              `${existingGroupId}: the group is on another deal`,
+          );
+          continue;
+        }
         if (findBrandLockGroupConflict([...acceptedFlags, p])) {
           console.log(
             `[Matching] Skipped brand-lock-unsafe scheduled add of ${p.id} ` +

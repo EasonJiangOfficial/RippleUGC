@@ -1,25 +1,23 @@
 /**
- * Keep every auto-matched UnifiedVideo inside ONE bucket.
+ * Keep every auto-matched UnifiedVideo on at most ONE deal (see deal-rule.ts).
  *
- * A bucket is a deal (the account's campaignId) or "no deal" (campaignId
- * NULL). Within one user the matchers only ever group posts that share a
- * bucket. But the bucket lives on the ConnectedAccount, not on the post, and
- * it changes AFTER grouping: the student or a coach assigns a deal, a join, an
- * admin bulk detach (2026-10-24). Then a group that was valid can span two
- * buckets, and nothing else ever splits it.
+ * The deal lives on the ConnectedAccount, not on the post, and it changes
+ * AFTER grouping: the student or a coach assigns a deal, a join, an admin bulk
+ * detach (2026-10-24). An account moving from deal A to deal B can leave a
+ * group holding posts of two different deals. In every earnings surface that
+ * group collapses to ONE video paid on the best copy's deal, so the other deal
+ * shows a video too few. Nothing else ever splits it.
  *
- * What a mixed group does to money today (read 2026-11-04):
- *   - deal + no deal: every pay engine loads only accounts that are ON a deal,
- *     so the no-deal copy is invisible to pay. The deal copies pay exactly as
- *     they would after a split. Not a pay risk; it breaks video counts.
- *   - deal A + deal B: both copies load, the group collapses to ONE video and
- *     pays ONCE, on the best copy's deal. The other deal is under-paid.
+ * A group whose only "mix" is a no-deal member is NOT split: a no-deal copy
+ * never reaches pay, and splitting it would turn one real video into
+ * duplicate tiles (production 2026-11-05: 1,148 deal + no-deal groups vs 94
+ * multi-deal ones).
  *
  * splitMixedBucketGroups runs at the start of matchByCaption, which the daily
- * view sync and every match job already call. It keeps the largest bucket and
- * unlinks the rest, so they regroup in their own bucket later in the same pass
- * (or the next). It writes NO MatchExclusion: this is not a user's unmatch,
- * and the posts must stay free to regroup.
+ * view sync and every match job already call. It keeps the largest deal's
+ * members plus every no-deal member, and unlinks the other deals' members so
+ * they regroup on their own deal later in the same pass (or the next). It
+ * writes NO MatchExclusion: this is not a user's unmatch.
  *
  * It never touches a group with a manualOverride link (a human curated it),
  * and never splits a group whose members carry a manual earnings override: the
@@ -29,43 +27,16 @@
  */
 import { prisma } from "@/lib/prisma";
 import { isBrandLockedOverride } from "@/lib/override-source";
-
-/** A deal's campaignId, or null for "no deal". */
-export type Bucket = string | null;
-
-/**
- * The bucket a group keeps: the one with the most posts. On a tie a deal
- * outranks no deal (a deal's grouping is the one pay reads), then the smaller
- * campaignId wins. Deterministic, so every pass and every matcher agrees.
- * Returns undefined for an empty map.
- */
-export function pickKeeperBucket(
-  byBucket: ReadonlyMap<Bucket, readonly unknown[]>,
-): Bucket | undefined {
-  let best: Bucket | undefined;
-  let bestSize = -1;
-  for (const [bucket, members] of byBucket) {
-    const size = members.length;
-    const winsTie =
-      size === bestSize &&
-      bucket !== null &&
-      (best === null || (best !== undefined && bucket < best));
-    if (size > bestSize || winsTie) {
-      best = bucket;
-      bestSize = size;
-    }
-  }
-  return best;
-}
+import { pickKeeperDeal } from "./deal-rule";
 
 export interface SplitResult {
-  /** Groups that kept ≥ 2 members and lost the rest. */
+  /** Groups that kept ≥ 2 members and lost the other deals' members. */
   groupsSplit: number;
-  /** Groups whose kept bucket had < 2 members, so the group was deleted. */
+  /** Groups whose kept side had < 2 members, so the group was deleted. */
   groupsDissolved: number;
   /** Links removed by splits and dissolves together. */
   linksRemoved: number;
-  /** Mixed groups left alone: a manual link or an earnings override. */
+  /** Multi-deal groups left alone: a manual link or an earnings override. */
   groupsSkipped: number;
 }
 
@@ -82,7 +53,7 @@ type Outcome =
   | { kind: "skipped" | "clean" };
 
 /**
- * Split every auto group of `userId` whose members no longer share one bucket.
+ * Split every auto group of `userId` whose members span two or more deals.
  * Idempotent: a second run finds nothing to do. One transaction per group, so
  * a crash mid-run leaves every group either fully split or untouched.
  */
@@ -100,7 +71,8 @@ export async function splitMixedBucketGroups(
   // lock below and every decision is made from that re-read. One SQL
   // statement on purpose — no Prisma relation round-trips, so an account
   // deleted mid-read cannot throw the "Inconsistent query result" race that
-  // match.ts documents. Buckets = distinct non-null campaignIds + 1 if any null.
+  // match.ts documents. COUNT(DISTINCT) ignores NULL: a no-deal member never
+  // makes a group "mixed".
   const mixed = await prisma.$queryRaw<{ id: string }[]>`
     SELECT l."unifiedVideoId" AS "id"
     FROM "UnifiedVideoLink" l
@@ -109,8 +81,7 @@ export async function splitMixedBucketGroups(
     JOIN "ConnectedAccount" a ON a."id" = p."connectedAccountId"
     WHERE u."userId" = ${userId}
     GROUP BY l."unifiedVideoId"
-    HAVING COUNT(DISTINCT a."campaignId")
-      + MAX(CASE WHEN a."campaignId" IS NULL THEN 1 ELSE 0 END) > 1
+    HAVING COUNT(DISTINCT a."campaignId") > 1
     ORDER BY l."unifiedVideoId"
   `;
 
@@ -127,13 +98,13 @@ export async function splitMixedBucketGroups(
       }
     } catch (err) {
       // One bad group must not block the rest; the next pass retries it.
-      console.error(`[Matching] Mixed-bucket split failed for group ${id}:`, err);
+      console.error(`[Matching] Multi-deal split failed for group ${id}:`, err);
     }
   }
 
   if (mixed.length > 0) {
     console.log(
-      `[Matching] Mixed-bucket repair for ${userId}: ${result.groupsSplit} split, ` +
+      `[Matching] Multi-deal repair for ${userId}: ${result.groupsSplit} split, ` +
         `${result.groupsDissolved} dissolved, ${result.linksRemoved} links removed, ` +
         `${result.groupsSkipped} skipped`,
     );
@@ -154,7 +125,7 @@ async function splitOneGroup(userId: string, groupId: string): Promise<Outcome> 
       return { kind: "clean" };
     }
 
-    // Re-read membership AND buckets under the lock. The scan above is stale.
+    // Re-read membership AND deals under the lock. The scan above is stale.
     const members = await tx.$queryRaw<MemberRow[]>`
       SELECT l."id", l."manualOverride", p."manualEarningsOverride",
              p."overrideSource", a."campaignId"
@@ -164,42 +135,43 @@ async function splitOneGroup(userId: string, groupId: string): Promise<Outcome> 
       WHERE l."unifiedVideoId" = ${groupId}
       ORDER BY l."id"
     `;
-    const byBucket = new Map<Bucket, MemberRow[]>();
+    const byDeal = new Map<string, MemberRow[]>();
     for (const m of members) {
-      const list = byBucket.get(m.campaignId);
+      if (m.campaignId === null) continue; // no deal fits with any deal
+      const list = byDeal.get(m.campaignId);
       if (list) list.push(m);
-      else byBucket.set(m.campaignId, [m]);
+      else byDeal.set(m.campaignId, [m]);
     }
-    // Already one bucket: a concurrent pass split it, or the rebind reverted.
-    if (byBucket.size < 2) return { kind: "clean" };
+    // At most one deal: a concurrent pass split it, or the rebind reverted.
+    if (byDeal.size < 2) return { kind: "clean" };
 
     if (members.some((m) => m.manualOverride)) {
       console.log(
-        `[Matching] Mixed-bucket group ${groupId} left alone: it has a manual link`,
+        `[Matching] Multi-deal group ${groupId} left alone: it has a manual link`,
       );
       return { kind: "skipped" };
     }
     if (members.some((m) => m.manualEarningsOverride != null)) {
       const brand = members.some((m) => isBrandLockedOverride(m));
       console.log(
-        `[Matching] Mixed-bucket group ${groupId} left alone: it carries a ` +
+        `[Matching] Multi-deal group ${groupId} left alone: it carries a ` +
           `${brand ? "brand-locked" : "manual"} earnings override`,
       );
       return { kind: "skipped" };
     }
 
-    const keep = pickKeeperBucket(byBucket);
-    const kept = byBucket.get(keep as Bucket) ?? [];
-    if (kept.length < 2) {
+    // Keep the largest deal; every no-deal member stays with it.
+    const keep = pickKeeperDeal(byDeal);
+    const removeIds = members
+      .filter((m) => m.campaignId !== null && m.campaignId !== keep)
+      .map((m) => m.id);
+    if (members.length - removeIds.length < 2) {
       // Nothing left to unify: delete the group (links cascade), exactly like
       // an unmatch that drops a group below 2. A 1-link group would pin its
       // last post as "already grouped" and keep it from ever regrouping.
       await tx.unifiedVideo.delete({ where: { id: groupId } });
       return { kind: "dissolved", removed: members.length };
     }
-    const removeIds = members
-      .filter((m) => m.campaignId !== keep)
-      .map((m) => m.id);
     await tx.unifiedVideoLink.deleteMany({
       where: { id: { in: removeIds }, unifiedVideoId: groupId },
     });

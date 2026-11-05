@@ -1,7 +1,7 @@
 /**
- * The no-deal bucket and the mixed-bucket repair against REAL Postgres: the
- * raw SQL, the FOR UPDATE row lock, the unique link constraint and the
- * cascades are production's, not a double's.
+ * The one-deal rule (lib/matching/deal-rule.ts) and the multi-deal repair
+ * against REAL Postgres: the raw SQL, the FOR UPDATE row lock, the unique
+ * link constraint and the cascades are production's, not a double's.
  *
  *   QA_LANE=<lane> scripts/qa/infra/qa.sh vitest -c vitest.integration.config.ts \
  *     integration/unified-video-buckets.integration.test.ts
@@ -10,8 +10,9 @@
  * Everything it writes hangs off one user keyed `uvb-<pid>-<time>` and is
  * removed in afterAll.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeTestPrisma } from "./db";
+import { prisma as appPrisma } from "@/lib/prisma";
 import { matchByCaption } from "@/lib/matching/caption-match";
 import { splitMixedBucketGroups } from "@/lib/matching/split-mixed-groups";
 
@@ -61,7 +62,7 @@ async function seedGroup(postIds: string[], manual = false): Promise<string> {
   });
   return g.id;
 }
-async function groups(): Promise<{ id: string; posts: string[]; buckets: (string | null)[] }[]> {
+async function groups(): Promise<{ id: string; posts: string[]; deals: string[] }[]> {
   const rows = await db.unifiedVideo.findMany({
     where: { userId: U },
     select: {
@@ -73,14 +74,16 @@ async function groups(): Promise<{ id: string; posts: string[]; buckets: (string
   return rows.map((g) => ({
     id: g.id,
     posts: g.links.map((l) => l.platformPostId).sort(),
-    buckets: [...new Set(g.links.map((l) => l.platformPost.connectedAccount.campaignId))],
+    deals: [...new Set(g.links.map((l) => l.platformPost.connectedAccount.campaignId))].filter(
+      (d): d is string => d !== null,
+    ),
   }));
 }
 /** The invariants every test ends on. */
 async function expectInvariants() {
   for (const g of await groups()) {
     expect(g.posts.length, `group ${g.id} has < 2 links`).toBeGreaterThanOrEqual(2);
-    expect(g.buckets.length, `group ${g.id} spans buckets`).toBe(1);
+    expect(g.deals.length, `group ${g.id} spans two deals`).toBeLessThanOrEqual(1);
   }
   expect(await db.matchExclusion.count({ where: { userId: U } })).toBe(0);
 }
@@ -121,7 +124,7 @@ afterAll(async () => {
   await db.$disconnect();
 });
 
-describe("the no-deal bucket", () => {
+describe("the one-deal rule", () => {
   it("groups a no-deal creator's copies: 3 videos -> 3 groups, each counted once", async () => {
     // Meer's shape: every account on no deal, each video on several platforms.
     const v0 = await Promise.all(PLATFORMS.map((p) => post(p, 0)));
@@ -137,79 +140,97 @@ describe("the no-deal bucket", () => {
     await expectInvariants();
   });
 
-  it("never groups a deal copy with a no-deal copy, nor deal A with deal B", async () => {
+  it("groups deal copies WITH no-deal copies, but never deal A with deal B", async () => {
     await bind("INSTAGRAM", DEAL_A);
     await bind("TIKTOK", DEAL_B);
     await Promise.all(PLATFORMS.map((p) => post(p, 0)));
 
     await matchByCaption(U);
 
-    // Only FACEBOOK + YOUTUBE share a bucket (no deal).
+    // One group: FACEBOOK + YOUTUBE (no deal) + exactly ONE of the two deals.
     const g = await groups();
     expect(g).toHaveLength(1);
-    expect(g[0].buckets).toEqual([null]);
-    expect(g[0].posts).toHaveLength(2);
+    expect(g[0].posts).toHaveLength(3);
+    expect(g[0].deals).toHaveLength(1);
     await expectInvariants();
   });
 });
 
 describe("splitMixedBucketGroups", () => {
-  it("a rebind after grouping: the next pass splits the group and regroups each bucket", async () => {
+  it("a rebind to ANOTHER deal splits on the next pass; a rebind to no deal does not", async () => {
+    for (const p of PLATFORMS) await bind(p, DEAL_A);
     const v0 = await Promise.all(PLATFORMS.map((p) => post(p, 0)));
     await matchByCaption(U);
-    expect(await groups()).toHaveLength(1);
+    expect((await groups())[0].posts).toEqual([...v0].sort());
 
-    // The coach puts IG + TikTok on deal A. The 4-post group is now 2 + 2.
-    await bind("INSTAGRAM", DEAL_A);
-    await bind("TIKTOK", DEAL_A);
+    // TikTok moves to deal B: the 4-post group now spans A and B.
+    await bind("TIKTOK", DEAL_B);
     await matchByCaption(U);
+    let g = await groups();
+    expect(g).toHaveLength(1);
+    expect(g[0].posts).toHaveLength(3);
+    expect(g[0].deals).toEqual([DEAL_A]);
 
-    const g = await groups();
-    expect(g).toHaveLength(2);
-    expect(g.map((x) => x.buckets[0]).sort()).toEqual([DEAL_A, null].sort());
-    expect(g.flatMap((x) => x.posts).sort()).toEqual([...v0].sort());
+    // YouTube is detached (no deal): one deal + no deal is NOT split.
+    await bind("YOUTUBE", null);
+    await matchByCaption(U);
+    g = await groups();
+    expect(g).toHaveLength(1);
+    expect(g[0].posts).toHaveLength(3);
     await expectInvariants();
   });
 
-  it("splits an auto deal-A + deal-B group, leaves manual and brand-locked groups alone, idempotently", async () => {
+  it("splits an auto A + B group (no-deal member kept), leaves deal + no deal, manual and brand-locked groups alone, idempotently", async () => {
     await bind("INSTAGRAM", DEAL_A);
     await bind("TIKTOK", DEAL_A);
     await bind("YOUTUBE", DEAL_B);
-    const auto = await Promise.all((["INSTAGRAM", "TIKTOK", "YOUTUBE"] as const).map((p) => post(p, 0)));
+    // FACEBOOK stays on no deal.
+    const ab = await Promise.all(PLATFORMS.map((p) => post(p, 0)));
+    const dealNull = await Promise.all((["INSTAGRAM", "FACEBOOK"] as const).map((p) => post(p, 1)));
     const manual = await Promise.all((["INSTAGRAM", "YOUTUBE"] as const).map((p) => post(p, 1)));
     const locked = await Promise.all((["INSTAGRAM", "YOUTUBE"] as const).map((p) => post(p, 2)));
     await db.platformPost.updateMany({
       where: { id: { in: locked } },
       data: { manualEarningsOverride: 40, overrideSource: "BRAND" },
     });
-    const gAuto = await seedGroup(auto);
+    const gAb = await seedGroup(ab);
+    const gDealNull = await seedGroup(dealNull);
     const gManual = await seedGroup(manual, true);
     const gLocked = await seedGroup(locked);
 
+    // The SQL scan must not even pick the deal + no-deal group: one locked
+    // transaction per two-deal group (A+B, manual, brand-locked) and no more.
+    const txSpy = vi.spyOn(appPrisma, "$transaction");
     const first = await splitMixedBucketGroups(U);
+    expect(txSpy).toHaveBeenCalledTimes(3);
+    txSpy.mockRestore();
     expect(first).toEqual({ groupsSplit: 1, groupsDissolved: 0, linksRemoved: 1, groupsSkipped: 2 });
 
     const byId = new Map((await groups()).map((g) => [g.id, g.posts]));
-    expect(byId.get(gAuto)).toEqual([auto[0], auto[1]].sort());
+    const youtube = ab[PLATFORMS.indexOf("YOUTUBE")];
+    expect(byId.get(gAb)).toEqual(ab.filter((id) => id !== youtube).sort()); // FB (no deal) kept
+    expect(byId.get(gDealNull)).toEqual([...dealNull].sort());
     expect(byId.get(gManual)).toEqual([...manual].sort());
     expect(byId.get(gLocked)).toEqual([...locked].sort());
-    expect(await db.unifiedVideoLink.count({ where: { platformPostId: auto[2] } })).toBe(0);
+    expect(await db.unifiedVideoLink.count({ where: { platformPostId: youtube } })).toBe(0);
     expect(await db.matchExclusion.count({ where: { userId: U } })).toBe(0);
 
     const second = await splitMixedBucketGroups(U);
     expect(second).toEqual({ groupsSplit: 0, groupsDissolved: 0, linksRemoved: 0, groupsSkipped: 2 });
   });
 
-  it("three concurrent passes (Promise.all) split each mixed group exactly once", async () => {
+  it("three concurrent passes (Promise.all) split each two-deal group exactly once", async () => {
     await bind("INSTAGRAM", DEAL_A);
+    await bind("TIKTOK", DEAL_B);
+    await bind("YOUTUBE", DEAL_B);
     const seeded: string[] = [];
     for (const video of [0, 1, 2]) {
-      // IG on deal A + TikTok/Facebook on no deal: keep no deal, unlink IG.
+      // IG on A + TikTok on B + Facebook on no deal: the 1-1 tie keeps the
+      // smaller deal id (A) and the no-deal Facebook, and unlinks the TikTok.
       seeded.push(await seedGroup(await Promise.all((["INSTAGRAM", "TIKTOK", "FACEBOOK"] as const).map((p) => post(p, video)))));
     }
-    // And one 1 + 1 group that must be dissolved exactly once.
-    await bind("YOUTUBE", DEAL_B);
-    seeded.push(await seedGroup([await post("YOUTUBE", 0), await post("TIKTOK", 0)]));
+    // And one 1 + 1 two-deal group that must be dissolved exactly once.
+    seeded.push(await seedGroup([await post("YOUTUBE", 0), await post("INSTAGRAM", 0)]));
 
     const results = await Promise.all([
       splitMixedBucketGroups(U),
@@ -228,6 +249,7 @@ describe("splitMixedBucketGroups", () => {
 
   it("decides under the row lock: a writer holding the lock fixes the group first, the split then does nothing", async () => {
     await bind("INSTAGRAM", DEAL_A);
+    await bind("TIKTOK", DEAL_B);
     const ids = await Promise.all((["INSTAGRAM", "TIKTOK"] as const).map((p) => post(p, 0)));
     const g = await seedGroup(ids);
 
@@ -240,12 +262,12 @@ describe("splitMixedBucketGroups", () => {
       await tx.$queryRaw`SELECT "id" FROM "UnifiedVideo" WHERE "id" = ${g} FOR UPDATE`;
       locked();
       await held;
-      // Meanwhile the coach also binds TikTok to deal A: one bucket again.
-      await tx.connectedAccount.update({ where: { id: acct("TIKTOK") }, data: { campaignId: DEAL_A } });
+      // Meanwhile the coach detaches the TikTok (no deal): one deal again.
+      await tx.connectedAccount.update({ where: { id: acct("TIKTOK") }, data: { campaignId: null } });
     });
     await lockTaken;
 
-    const split = splitMixedBucketGroups(U); // scans "mixed", then blocks on the lock
+    const split = splitMixedBucketGroups(U); // scans "two deals", then blocks on the lock
     await new Promise((r) => setTimeout(r, 300));
     release();
     await writer;
@@ -257,6 +279,8 @@ describe("splitMixedBucketGroups", () => {
   it("death between unlink and regroup: the state is valid, and the next pass regroups", async () => {
     await bind("INSTAGRAM", DEAL_A);
     await bind("TIKTOK", DEAL_A);
+    await bind("FACEBOOK", DEAL_B);
+    await bind("YOUTUBE", DEAL_B);
     const ids = await Promise.all(PLATFORMS.map((p) => post(p, 0)));
     const g = await seedGroup(ids);
 
@@ -265,10 +289,10 @@ describe("splitMixedBucketGroups", () => {
     let now = await groups();
     expect(now).toHaveLength(1);
     expect(now[0].id).toBe(g);
-    expect(now[0].buckets).toEqual([DEAL_A]);
+    expect(now[0].deals).toEqual([DEAL_A]); // 2 + 2 tie -> the smaller deal id
     await expectInvariants(); // no 1-link group, no exclusion
 
-    // The retry (next nightly pass) regroups the freed no-deal pair.
+    // The retry (next nightly pass) regroups the freed deal-B pair.
     await matchByCaption(U);
     now = await groups();
     expect(now).toHaveLength(2);

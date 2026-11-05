@@ -3,7 +3,7 @@
  * 2026-05-21 audit pass.
  *
  *   - cross-feature P0-2: manual unified-video link must enforce the
- *     same-campaign rule.
+ *     one-deal rule (never two different deals; no deal fits any deal).
  *   - scenarios P0-5: PFM webhook secret compare must be constant-time.
  *   - cross-feature P1-4: a PFM `disconnected` event must mark the local row.
  *   - architecture P1-5: the rate limiter must not count denied requests.
@@ -13,53 +13,39 @@
 import { describe, it, expect } from "vitest";
 import { timingSafeEqual } from "crypto";
 import { getClientIp } from "@/lib/rate-limit";
+import { fitsOneDeal } from "@/lib/matching/deal-rule";
 
-// ─── Same-campaign rule for manual link (cross-feature P0-2) ─────────────────
+// ─── One-deal rule for manual link (cross-feature P0-2) ───────────────────────
 
 /**
- * Mirrors the manual-link guard in
- * app/api/unified-videos/[id]/link/route.ts.
+ * The manual-link guard in app/api/unified-videos/[id]/link/route.ts (and the
+ * create route, and every auto-matcher) is `fitsOneDeal` over the group's
+ * members plus the incoming post. Tested on the REAL helper, not a mirror.
+ * 2026-11-05 rule: refuse only two DIFFERENT deals; no deal fits any deal.
  */
-function manualLinkAllowed(
-  groupCampaignId: string | null,
-  incomingCampaignId: string | null,
-  groupIsEmpty: boolean,
-): { allowed: boolean; reason?: string } {
-  if (groupIsEmpty) return { allowed: true }; // first post — nothing to match
-  if (incomingCampaignId === null || groupCampaignId === null) {
-    return { allowed: false, reason: "no-campaign" };
-  }
-  if (incomingCampaignId !== groupCampaignId) {
-    return { allowed: false, reason: "different-campaign" };
-  }
-  return { allowed: true };
-}
-
-describe("manual unified-video link — same-campaign rule (cross-feature P0-2)", () => {
-  it("allows linking a post from the same campaign", () => {
-    expect(manualLinkAllowed("camp-A", "camp-A", false).allowed).toBe(true);
+describe("manual unified-video link — one-deal rule (cross-feature P0-2)", () => {
+  it("allows linking a post from the same deal", () => {
+    expect(fitsOneDeal(["camp-A", "camp-A"])).toBe(true);
   });
 
-  it("rejects linking a post from a different campaign", () => {
-    const r = manualLinkAllowed("camp-A", "camp-B", false);
-    expect(r.allowed).toBe(false);
-    expect(r.reason).toBe("different-campaign");
+  it("rejects linking a post from a different deal", () => {
+    expect(fitsOneDeal(["camp-A", "camp-B"])).toBe(false);
   });
 
-  it("rejects linking a post with no campaign into a campaign group", () => {
-    const r = manualLinkAllowed("camp-A", null, false);
-    expect(r.allowed).toBe(false);
-    expect(r.reason).toBe("no-campaign");
+  it("allows linking a post with no deal into a deal group", () => {
+    expect(fitsOneDeal(["camp-A", null])).toBe(true);
   });
 
-  it("rejects linking into a group whose anchor post has no campaign", () => {
-    const r = manualLinkAllowed(null, "camp-A", false);
-    expect(r.allowed).toBe(false);
-    expect(r.reason).toBe("no-campaign");
+  it("allows linking a deal post into a group whose anchor post has no deal", () => {
+    expect(fitsOneDeal([null, "camp-A"])).toBe(true);
   });
 
-  it("allows the first post into an empty group regardless of campaign", () => {
-    expect(manualLinkAllowed(null, "camp-A", true).allowed).toBe(true);
+  it("rejects a deal-B post into a group holding a no-deal anchor AND a deal-A member", () => {
+    expect(fitsOneDeal([null, "camp-A", "camp-B"])).toBe(false);
+  });
+
+  it("allows the first post into an empty group regardless of deal", () => {
+    expect(fitsOneDeal(["camp-A"])).toBe(true);
   });
 });
 

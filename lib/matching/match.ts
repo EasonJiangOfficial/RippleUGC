@@ -6,7 +6,12 @@
  * are grouped into a UnifiedVideo.
  */
 import { prisma } from "@/lib/prisma";
-import { hammingDistance, MATCH_THRESHOLD } from "./utils";
+import {
+  hammingDistance,
+  isConcurrentLinkConflict,
+  MATCH_THRESHOLD,
+} from "./utils";
+import { fitsOneDeal } from "./deal-rule";
 import {
   findBrandLockGroupConflict,
   isBrandLockedOverride,
@@ -169,14 +174,12 @@ export async function matchByHash(userId: string): Promise<MatchResult> {
         continue;
       }
 
-      // Skip cross-bucket pairs. A UnifiedVideo only ever holds posts from
-      // ONE bucket: one deal, or no deal (campaignId NULL on both sides).
-      // Deal A vs deal B, and a deal vs no deal, never group, even if their
-      // thumbnail hashes collide. Two no-deal posts of this user DO group
-      // (see sameBucket in caption-match.ts for why).
+      // Skip pairs on two DIFFERENT deals, even if their thumbnail hashes
+      // collide (deal-rule.ts). No deal fits with any deal and with no deal:
+      // a no-deal copy never reaches pay.
       const campA = a.platformPost.connectedAccount.campaignId;
       const campB = b.platformPost.connectedAccount.campaignId;
-      if (campA !== campB) {
+      if (!fitsOneDeal([campA, campB])) {
         continue;
       }
 
@@ -276,7 +279,9 @@ export async function matchByHash(userId: string): Promise<MatchResult> {
           );
           continue;
         }
-        await addToGroup(linkA.unifiedVideoId, b.platformPostId);
+        if (!(await addToGroup(linkA.unifiedVideoId, b.platformPostId))) {
+          continue;
+        }
         b.platformPost.unifiedVideoLink = {
           id: "",
           unifiedVideoId: linkA.unifiedVideoId,
@@ -311,7 +316,9 @@ export async function matchByHash(userId: string): Promise<MatchResult> {
           );
           continue;
         }
-        await addToGroup(linkB.unifiedVideoId, a.platformPostId);
+        if (!(await addToGroup(linkB.unifiedVideoId, a.platformPostId))) {
+          continue;
+        }
         a.platformPost.unifiedVideoLink = {
           id: "",
           unifiedVideoId: linkB.unifiedVideoId,
@@ -332,18 +339,30 @@ export async function matchByHash(userId: string): Promise<MatchResult> {
       }
 
       // Neither in a group → create new UnifiedVideo
-      const group = await prisma.unifiedVideo.create({
-        data: {
-          userId,
-          links: {
-            create: [
-              { platformPostId: a.platformPostId },
-              { platformPostId: b.platformPostId },
-            ],
+      let group;
+      try {
+        group = await prisma.unifiedVideo.create({
+          data: {
+            userId,
+            links: {
+              create: [
+                { platformPostId: a.platformPostId },
+                { platformPostId: b.platformPostId },
+              ],
+            },
           },
-        },
-        include: { links: true },
-      });
+          include: { links: true },
+        });
+      } catch (err) {
+        // A concurrent pass linked a or b first; the atomic create wrote
+        // nothing. Skip this pair and keep scanning.
+        if (!isConcurrentLinkConflict(err)) throw err;
+        console.log(
+          `[Matching] Skipped hash pair, a concurrent pass linked it first: ` +
+            `${a.platformPostId} + ${b.platformPostId}`,
+        );
+        continue;
+      }
 
       a.platformPost.unifiedVideoLink = {
         id: group.links[0].id,
@@ -391,9 +410,9 @@ function pairKey(idA: string, idB: string): string {
  *     independent of which side happens to survive),
  *   - platform sets are disjoint and the union stays ≤ 4 (one post per
  *     IG / TikTok / YouTube / Facebook),
- *   - every member of BOTH groups shares ONE bucket: one deal, or all no
- *     deal (campaignId NULL). A deal and no deal never merge, nor two deals
- *     — the same rule as every matcher,
+ *   - the members of BOTH groups fit ONE deal: at most one distinct non-null
+ *     campaignId across the union (deal-rule.ts). No-deal members fit any
+ *     deal; two different deals never merge — the same rule as every matcher,
  *   - no manual-unmatch MatchExclusion exists between any cross-group pair
  *     (a merge co-groups every cross pair, including pairs never directly
  *     hash-compared — an unmatched pair must never silently reunite).
@@ -488,12 +507,10 @@ async function mergeGroupsUnderLock(params: {
     const platforms = new Set(links.map((l) => l.platformPost.platform));
     if (platforms.size !== links.length) return false;
 
-    // ONE bucket across EVERY member of both groups: a single deal, or all
-    // no deal (null). Any mix — deal + null, or two deals — never merges.
-    const campaignIds = new Set(
-      links.map((l) => l.platformPost.connectedAccount.campaignId)
-    );
-    if (campaignIds.size !== 1) return false;
+    // At most ONE deal across EVERY member of both groups; no deal fits any.
+    if (!fitsOneDeal(links.map((l) => l.platformPost.connectedAccount.campaignId))) {
+      return false;
+    }
 
     // Manual-unmatch veto across every cross-group pair.
     for (const keepLink of keepLinks) {
@@ -567,20 +584,21 @@ async function mergeGroupsUnderLock(params: {
 }
 
 /**
- * Whether a UnifiedVideo group can accept a new post of `platform` from
- * `bucket` (the post's campaignId, null = no deal).
+ * Whether a UnifiedVideo group can accept a new post of `platform` whose
+ * account is on `deal` (campaignId, null = no deal).
  *
  * A group holds at most 4 posts — one Instagram + one TikTok + one
  * YouTube + one Facebook. The group is full at 4 links, and a platform
- * that is already represented can never take a second post. Every member
- * must share the post's bucket: the matched pair already does, but a deal
- * rebind can leave OTHER members in another bucket, and adding to such a
- * group would grow a mixed group (splitMixedBucketGroups repairs those).
+ * that is already represented can never take a second post. The post plus
+ * EVERY member must fit one deal (deal-rule.ts): the matched pair already
+ * does, but another member can be on a different deal (an IG on deal A
+ * joined via a no-deal TikTok, or a deal rebind), and adding would make the
+ * group span two deals.
  */
 async function groupAcceptsPlatform(
   groupId: string,
   platform: string,
-  bucket: string | null
+  deal: string | null
 ): Promise<boolean> {
   const links = await prisma.unifiedVideoLink.findMany({
     where: { unifiedVideoId: groupId },
@@ -594,24 +612,37 @@ async function groupAcceptsPlatform(
     },
   });
   if (links.length >= 4) return false;
-  return !links.some(
-    (l) =>
-      l.platformPost.platform === platform ||
-      l.platformPost.connectedAccount.campaignId !== bucket
-  );
+  if (links.some((l) => l.platformPost.platform === platform)) return false;
+  return fitsOneDeal([
+    deal,
+    ...links.map((l) => l.platformPost.connectedAccount.campaignId),
+  ]);
 }
 
-/** Add a PlatformPost to an existing UnifiedVideo group. */
+/**
+ * Add a PlatformPost to an existing UnifiedVideo group. Returns false when a
+ * concurrent pass won the race (it linked the post, or the group is gone) —
+ * the caller skips the pair instead of aborting the whole scan.
+ */
 async function addToGroup(
   groupId: string,
   platformPostId: string
-): Promise<void> {
-  await prisma.unifiedVideoLink.create({
-    data: {
-      unifiedVideoId: groupId,
-      platformPostId,
-    },
-  });
+): Promise<boolean> {
+  try {
+    await prisma.unifiedVideoLink.create({
+      data: {
+        unifiedVideoId: groupId,
+        platformPostId,
+      },
+    });
+    return true;
+  } catch (err) {
+    if (!isConcurrentLinkConflict(err)) throw err;
+    console.log(
+      `[Matching] Skipped hash add of ${platformPostId} into ${groupId}: a concurrent pass got there first`,
+    );
+    return false;
+  }
 }
 
 /**

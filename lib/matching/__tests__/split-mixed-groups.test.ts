@@ -1,6 +1,7 @@
 /**
- * splitMixedBucketGroups — keep every auto UnifiedVideo inside ONE bucket
- * (one deal, or all no deal) after an account's deal changes.
+ * splitMixedBucketGroups — keep every auto UnifiedVideo on at most ONE deal
+ * after an account's deal changes. A no-deal member never makes a group
+ * "mixed" (lib/matching/deal-rule.ts); only two different deals do.
  *
  * An in-memory Prisma double: the three raw SQL statements are answered from
  * the store, and FOR UPDATE is a real per-row FIFO mutex held until the
@@ -39,11 +40,13 @@ const store = vi.hoisted(() => ({
 
 vi.mock("@/lib/prisma", () => {
   const sql = (strings: TemplateStringsArray) => strings.join("?");
-  const bucketsOf = (groupId: string) =>
+  // COUNT(DISTINCT campaignId) ignores NULL, exactly like the SQL.
+  const dealsOf = (groupId: string) =>
     new Set(
       store.links
         .filter((l) => l.groupId === groupId)
-        .map((l) => store.accounts[store.posts[l.postId].account]),
+        .map((l) => store.accounts[store.posts[l.postId].account])
+        .filter((d) => d !== null),
     );
 
   function makeClient(held: (() => void)[] | null): any {
@@ -53,7 +56,7 @@ vi.mock("@/lib/prisma", () => {
         if (text.includes("GROUP BY")) {
           const userId = values[0] as string;
           return store.groups
-            .filter((g) => g.userId === userId && bucketsOf(g.id).size > 1)
+            .filter((g) => g.userId === userId && dealsOf(g.id).size > 1)
             .map((g) => ({ id: g.id }))
             .sort((a, b) => a.id.localeCompare(b.id));
         }
@@ -127,10 +130,7 @@ vi.mock("@/lib/prisma", () => {
   return { prisma };
 });
 
-import {
-  pickKeeperBucket,
-  splitMixedBucketGroups,
-} from "@/lib/matching/split-mixed-groups";
+import { splitMixedBucketGroups } from "@/lib/matching/split-mixed-groups";
 
 const U = "user-1";
 // Accounts: one per platform per bucket.
@@ -142,6 +142,7 @@ const ACCOUNTS: Record<string, string | null> = {
   "ig-e": "deal-e",
   "tt-e": "deal-e",
   "yt-e": "deal-e",
+  "fb-e": "deal-e",
   "ig-n": null,
   "tt-n": null,
   "yt-n": null,
@@ -186,84 +187,26 @@ beforeEach(() => {
   linkSeq = 0;
 });
 
-describe("pickKeeperBucket", () => {
-  const m = (entries: [string | null, number][]) =>
-    new Map(entries.map(([k, n]) => [k, Array(n).fill(0)]));
-
-  it("keeps the bucket with the most posts", () => {
-    expect(pickKeeperBucket(m([["deal-d", 1], [null, 2]]))).toBeNull();
-    expect(pickKeeperBucket(m([[null, 1], ["deal-d", 2]]))).toBe("deal-d");
-  });
-  it("on a tie a deal beats no deal, whatever the order", () => {
-    expect(pickKeeperBucket(m([[null, 2], ["deal-d", 2]]))).toBe("deal-d");
-    expect(pickKeeperBucket(m([["deal-d", 2], [null, 2]]))).toBe("deal-d");
-  });
-  it("on a deal-vs-deal tie the smaller campaignId wins, whatever the order", () => {
-    expect(pickKeeperBucket(m([["deal-e", 1], ["deal-d", 1]]))).toBe("deal-d");
-    expect(pickKeeperBucket(m([["deal-d", 1], ["deal-e", 1]]))).toBe("deal-d");
-  });
-  it("returns undefined for no buckets", () => {
-    expect(pickKeeperBucket(new Map())).toBeUndefined();
-  });
-});
-
-describe("splitMixedBucketGroups — splits", () => {
-  it("deal + no deal: keeps the deal's 2 posts, unlinks the no-deal one", async () => {
+describe("splitMixedBucketGroups — what it leaves alone", () => {
+  it("a deal + no-deal group is LEFT UNTOUCHED (no deal fits any deal)", async () => {
     group("g1", [
       { post: "ig", account: "ig-d" },
       { post: "tt", account: "tt-d" },
       { post: "yt", account: "yt-n" },
     ]);
-    const r = await splitMixedBucketGroups(U);
-    expect(r).toEqual({ groupsSplit: 1, groupsDissolved: 0, linksRemoved: 1, groupsSkipped: 0 });
-    expect(membersOf("g1")).toEqual(["ig", "tt"]);
-    expect(linked("yt")).toBe(false);
-  });
-
-  it("deal A + deal B: unlinks the minority deal's post", async () => {
-    group("g1", [
-      { post: "ig", account: "ig-d" },
-      { post: "tt", account: "tt-d" },
-      { post: "yt", account: "yt-e" },
-    ]);
-    await splitMixedBucketGroups(U);
-    expect(membersOf("g1")).toEqual(["ig", "tt"]);
-    expect(linked("yt")).toBe(false);
-  });
-
-  it("no-deal majority wins: unlinks the deal's single post", async () => {
-    group("g1", [
-      { post: "ig", account: "ig-n" },
-      { post: "tt", account: "tt-n" },
-      { post: "yt", account: "yt-d" },
-    ]);
-    await splitMixedBucketGroups(U);
-    expect(membersOf("g1")).toEqual(["ig", "tt"]);
-  });
-
-  it("a 1 + 1 mixed group is DISSOLVED (no 1-link group is left behind)", async () => {
-    group("g1", [
-      { post: "ig", account: "ig-d" },
-      { post: "tt", account: "tt-n" },
+    group("g2", [
+      { post: "ig2", account: "ig-d" },
+      { post: "tt2", account: "tt-n" },
     ]);
     const r = await splitMixedBucketGroups(U);
-    expect(r).toEqual({ groupsSplit: 0, groupsDissolved: 1, linksRemoved: 2, groupsSkipped: 0 });
-    expect(store.groups).toHaveLength(0);
-    expect(store.links).toHaveLength(0);
+    expect(r).toEqual({ groupsSplit: 0, groupsDissolved: 0, linksRemoved: 0, groupsSkipped: 0 });
+    expect(store.writes).toBe(0);
+    expect(store.lockOrder).toEqual([]); // never even locked
+    expect(membersOf("g1")).toEqual(["ig", "tt", "yt"]);
+    expect(membersOf("g2")).toEqual(["ig2", "tt2"]);
   });
 
-  it("a 2 + 2 tie keeps the DEAL's pair", async () => {
-    group("g1", [
-      { post: "ig", account: "ig-n" },
-      { post: "tt", account: "tt-n" },
-      { post: "yt", account: "yt-d" },
-      { post: "fb", account: "fb-d" },
-    ]);
-    await splitMixedBucketGroups(U);
-    expect(membersOf("g1")).toEqual(["fb", "yt"]);
-  });
-
-  it("leaves single-bucket groups alone — one deal, or all no deal", async () => {
+  it("leaves one-deal and all-no-deal groups alone", async () => {
     group("g-deal", [
       { post: "ig", account: "ig-d" },
       { post: "tt", account: "tt-d" },
@@ -275,26 +218,83 @@ describe("splitMixedBucketGroups — splits", () => {
     const r = await splitMixedBucketGroups(U);
     expect(r.groupsSplit + r.groupsDissolved + r.groupsSkipped).toBe(0);
     expect(store.writes).toBe(0);
-    expect(membersOf("g-deal")).toEqual(["ig", "tt"]);
-    expect(membersOf("g-null")).toEqual(["ig2", "tt2"]);
   });
 
   it("only touches the given user's groups", async () => {
     group("g-other", [
       { post: "ig", account: "ig-d" },
-      { post: "tt", account: "tt-n" },
+      { post: "tt", account: "tt-e" },
     ], "user-2");
     await splitMixedBucketGroups(U);
     expect(membersOf("g-other")).toEqual(["ig", "tt"]);
   });
 });
 
+describe("splitMixedBucketGroups — splits two deals", () => {
+  it("deal A + deal B: unlinks the minority deal's post", async () => {
+    group("g1", [
+      { post: "ig", account: "ig-d" },
+      { post: "tt", account: "tt-d" },
+      { post: "yt", account: "yt-e" },
+    ]);
+    const r = await splitMixedBucketGroups(U);
+    expect(r).toEqual({ groupsSplit: 1, groupsDissolved: 0, linksRemoved: 1, groupsSkipped: 0 });
+    expect(membersOf("g1")).toEqual(["ig", "tt"]);
+    expect(linked("yt")).toBe(false);
+  });
+
+  it("A + B + no deal: the no-deal member STAYS with the keeper", async () => {
+    group("g1", [
+      { post: "ig", account: "ig-d" },
+      { post: "tt", account: "tt-d" },
+      { post: "yt", account: "yt-e" },
+      { post: "fb", account: "fb-n" },
+    ]);
+    await splitMixedBucketGroups(U);
+    expect(membersOf("g1")).toEqual(["fb", "ig", "tt"]);
+    expect(linked("yt")).toBe(false);
+  });
+
+  it("1 + 1 + no deal: the smaller deal id keeps the no-deal member, the group survives", async () => {
+    group("g1", [
+      { post: "ig", account: "ig-e" },
+      { post: "tt", account: "tt-d" },
+      { post: "yt", account: "yt-n" },
+    ]);
+    const r = await splitMixedBucketGroups(U);
+    expect(r.groupsSplit).toBe(1);
+    expect(membersOf("g1")).toEqual(["tt", "yt"]);
+  });
+
+  it("a 1 + 1 two-deal group is DISSOLVED (no 1-link group is left behind)", async () => {
+    group("g1", [
+      { post: "ig", account: "ig-d" },
+      { post: "tt", account: "tt-e" },
+    ]);
+    const r = await splitMixedBucketGroups(U);
+    expect(r).toEqual({ groupsSplit: 0, groupsDissolved: 1, linksRemoved: 2, groupsSkipped: 0 });
+    expect(store.groups).toHaveLength(0);
+    expect(store.links).toHaveLength(0);
+  });
+
+  it("a 2 + 2 deal tie keeps the smaller campaignId's pair", async () => {
+    group("g1", [
+      { post: "ig", account: "ig-e" },
+      { post: "tt", account: "tt-e" },
+      { post: "yt", account: "yt-d" },
+      { post: "fb", account: "fb-d" },
+    ]);
+    await splitMixedBucketGroups(U);
+    expect(membersOf("g1")).toEqual(["fb", "yt"]);
+  });
+});
+
 describe("splitMixedBucketGroups — vetoes (never touched, logged)", () => {
-  it("never touches a group with a manualOverride link", async () => {
+  it("never touches a two-deal group with a manualOverride link", async () => {
     group("g1", [
       { post: "ig", account: "ig-d", manual: true },
       { post: "tt", account: "tt-d" },
-      { post: "yt", account: "yt-n" },
+      { post: "yt", account: "yt-e" },
     ]);
     const r = await splitMixedBucketGroups(U);
     expect(r.groupsSkipped).toBe(1);
@@ -302,7 +302,7 @@ describe("splitMixedBucketGroups — vetoes (never touched, logged)", () => {
     expect(membersOf("g1")).toEqual(["ig", "tt", "yt"]);
   });
 
-  it("never splits a group carrying a BRAND-locked earnings override", async () => {
+  it("never splits a two-deal group carrying a BRAND-locked earnings override", async () => {
     const brand = { manualEarningsOverride: 40, overrideSource: "BRAND" };
     group("g1", [
       { post: "ig", account: "ig-d", post_: brand },
@@ -315,10 +315,10 @@ describe("splitMixedBucketGroups — vetoes (never touched, logged)", () => {
     expect(membersOf("g1")).toEqual(["ig", "tt", "yt"]);
   });
 
-  it("never splits a group carrying a SELF earnings override either", async () => {
+  it("never splits a two-deal group carrying a SELF earnings override either", async () => {
     group("g1", [
       { post: "ig", account: "ig-d", post_: { manualEarningsOverride: 5, overrideSource: "SELF" } },
-      { post: "tt", account: "tt-n" },
+      { post: "tt", account: "tt-e" },
     ]);
     const r = await splitMixedBucketGroups(U);
     expect(r.groupsSkipped).toBe(1);
@@ -331,7 +331,7 @@ describe("splitMixedBucketGroups — races", () => {
     group("g1", [
       { post: "ig", account: "ig-d" },
       { post: "tt", account: "tt-d" },
-      { post: "yt", account: "yt-n" },
+      { post: "yt", account: "yt-e" },
     ]);
     await splitMixedBucketGroups(U);
     const writes = store.writes;
@@ -344,11 +344,11 @@ describe("splitMixedBucketGroups — races", () => {
     group("g1", [
       { post: "ig", account: "ig-d" },
       { post: "tt", account: "tt-d" },
-      { post: "yt", account: "yt-n" },
+      { post: "yt", account: "yt-e" },
     ]);
     group("g2", [
       { post: "ig2", account: "ig-d" },
-      { post: "tt2", account: "tt-n" },
+      { post: "tt2", account: "tt-e" },
     ]);
     const [a, b] = await Promise.all([
       splitMixedBucketGroups(U),
@@ -368,11 +368,11 @@ describe("splitMixedBucketGroups — races", () => {
   it("decides from the re-read UNDER the lock: a rebind that fixed the group wins", async () => {
     group("g1", [
       { post: "ig", account: "ig-d" },
-      { post: "tt", account: "tt-n" },
+      { post: "tt", account: "tt-e" },
     ]);
-    // The coach binds the TikTok account to deal-d while we wait on the lock.
+    // The coach moves the TikTok account off deal-e while we wait on the lock.
     store.onLock = () => {
-      store.accounts["tt-n"] = "deal-d";
+      store.accounts["tt-e"] = null;
     };
     const r = await splitMixedBucketGroups(U);
     expect(r.groupsDissolved + r.groupsSplit).toBe(0);
@@ -399,7 +399,7 @@ describe("splitMixedBucketGroups — races", () => {
   it("a group dissolved by someone else while we waited is skipped cleanly", async () => {
     group("g1", [
       { post: "ig", account: "ig-d" },
-      { post: "tt", account: "tt-n" },
+      { post: "tt", account: "tt-e" },
     ]);
     store.onLock = (id) => {
       store.groups = store.groups.filter((g) => g.id !== id);
@@ -413,11 +413,11 @@ describe("splitMixedBucketGroups — races", () => {
   it("one failing group never blocks the rest; the next run retries it", async () => {
     group("g1", [
       { post: "ig", account: "ig-d" },
-      { post: "tt", account: "tt-n" },
+      { post: "tt", account: "tt-e" },
     ]);
     group("g2", [
       { post: "ig2", account: "ig-d" },
-      { post: "tt2", account: "tt-n" },
+      { post: "tt2", account: "tt-e" },
     ]);
     store.failGroup = "g1";
     const first = await splitMixedBucketGroups(U);

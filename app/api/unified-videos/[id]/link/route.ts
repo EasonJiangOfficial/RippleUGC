@@ -9,6 +9,7 @@ import {
   isMatchablePlatform,
   unsupportedMatchPlatformMessage,
 } from "@/lib/matching/platforms";
+import { fitsOneDeal } from "@/lib/matching/deal-rule";
 import {
   findBrandLockGroupConflict,
   BRAND_LOCKED_OVERRIDE_MESSAGE,
@@ -20,6 +21,9 @@ const schema = z.object({
 
 /** Thrown inside the link transaction to surface a 409 to the caller. */
 class LinkConflict extends Error {}
+
+const DIFFERENT_DEAL_MESSAGE =
+  "This post belongs to a different UGC deal than the group: a unified video can only hold posts from one UGC deal.";
 
 /** Thrown when the group vanished (dissolved) before the lock — a 404. */
 class GroupGone extends Error {}
@@ -58,7 +62,7 @@ export async function POST(
 
   // Verify the unified video belongs to the user and load its current
   // links (we need their platforms to enforce the one-per-platform cap,
-  // and their campaign to enforce the same-campaign rule).
+  // and their deal to enforce the one-deal rule).
   const uv = await prisma.unifiedVideo.findUnique({
     where: { id },
     include: {
@@ -103,34 +107,24 @@ export async function POST(
     );
   }
 
-  // Same-campaign rule (cross-feature P0-2). Every automatic matcher
-  // enforces that a UnifiedVideo only ever holds posts from the SAME
-  // campaign — finances/route.ts resolves the whole group's campaign from
-  // posts[0] and applies one campaign's pay rate to every member. The
-  // manual link path must mirror this or it corrupts cross-campaign
-  // earnings. A null campaignId never groups (matches link-scheduled.ts).
-  const groupCampaignId =
-    uv.links[0]?.platformPost.connectedAccount.campaignId ?? null;
+  // One-deal rule (cross-feature P0-2; lib/matching/deal-rule.ts, the same
+  // rule every auto-matcher uses). A group never spans two DIFFERENT UGC
+  // deals: every earnings surface pays a group once, on its best copy's deal,
+  // so a second deal would lose that video. A post on no deal fits any deal
+  // and no deal — a no-deal copy never reaches pay. Checked against EVERY
+  // member (a group's first link can be a no-deal post), and again under the
+  // group lock below.
   const incomingCampaignId = platformPost.connectedAccount.campaignId;
-  if (uv.links.length > 0) {
-    if (incomingCampaignId === null || groupCampaignId === null) {
-      return NextResponse.json(
-        {
-          error:
-            "Posts without a UGC deal can't be linked into a group. Assign the account to a UGC deal first.",
-        },
-        { status: 409 },
-      );
-    }
-    if (incomingCampaignId !== groupCampaignId) {
-      return NextResponse.json(
-        {
-          error:
-            "This post belongs to a different UGC deal than the group: a unified video can only hold posts from one UGC deal.",
-        },
-        { status: 409 },
-      );
-    }
+  if (
+    !fitsOneDeal([
+      incomingCampaignId,
+      ...uv.links.map((l) => l.platformPost.connectedAccount.campaignId),
+    ])
+  ) {
+    return NextResponse.json(
+      { error: DIFFERENT_DEAL_MESSAGE },
+      { status: 409 },
+    );
   }
 
   // Check if already linked somewhere
@@ -201,7 +195,12 @@ export async function POST(
         where: { unifiedVideoId: id },
         select: {
           platformPostId: true,
-          platformPost: { select: { platform: true } },
+          platformPost: {
+            select: {
+              platform: true,
+              connectedAccount: { select: { campaignId: true } },
+            },
+          },
         },
       });
       // Re-check: post not claimed elsewhere since the snapshot.
@@ -224,6 +223,18 @@ export async function POST(
       }
       if (currentLinks.length >= 4) {
         throw new LinkConflict("A unified video can hold at most 4 posts");
+      }
+      // Re-check the one-deal rule on the members AS THEY ARE under the lock:
+      // "no deal fits any deal" is not transitive, so two concurrent adds of
+      // a deal-A and a deal-B post into a no-deal group would each pass the
+      // pre-read above.
+      if (
+        !fitsOneDeal([
+          incomingCampaignId,
+          ...currentLinks.map((l) => l.platformPost.connectedAccount.campaignId),
+        ])
+      ) {
+        throw new LinkConflict(DIFFERENT_DEAL_MESSAGE);
       }
       // MONEY-SAFETY (override attribution round 4 + F3c): re-read the resulting
       // group's pay flags UNDER the locks and refuse to add a member if the group

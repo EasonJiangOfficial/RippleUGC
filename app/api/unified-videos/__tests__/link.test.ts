@@ -25,6 +25,8 @@ interface UvRow {
   // Post ids of the group's links, parallel to linkPlatforms. Lets a test
   // assert MatchExclusion lookups against concrete member ids.
   linkPostIds?: string[];
+  /** Deal of each link's account, parallel to linkPlatforms (default camp-1). */
+  linkCampaigns?: (string | null)[];
 }
 interface PostRow {
   id: string;
@@ -41,6 +43,8 @@ interface PostRow {
   overrideReason?: string | null;
   /** Creator "exclude from earnings" flag — a dirty-sibling lever. */
   excludeFromEarnings?: boolean;
+  /** Deal of the post's account (default camp-1; null = no deal). */
+  campaignId?: string | null;
 }
 
 const store = vi.hoisted(() => ({
@@ -56,7 +60,11 @@ const store = vi.hoisted(() => ({
   flagWrites: [] as { where: unknown; data: unknown }[],
   /** Simulates a concurrent unmatch dissolving the group before the lock. */
   dissolveAtLock: false,
+  /** Fires when the group lock is taken — a concurrent add committing first. */
+  onLock: null as (() => void) | null,
 }));
+
+const dealOf = (v: string | null | undefined) => (v === undefined ? "camp-1" : v);
 
 function keyOf(a: string, b: string): string {
   return a < b ? `${a}:${b}` : `${b}:${a}`;
@@ -91,12 +99,11 @@ vi.mock("@/lib/prisma", () => {
             // The manual-link + exclusion checks read each link's
             // platformPostId — default to a stable synthetic id.
             platformPostId: uv.linkPostIds?.[i] ?? `member-${uv.id}-${i}`,
-            // Audit P0-2: the manual-link route now reads the group's
-            // campaign from each link's connectedAccount. All test fixtures
-            // share campaign "camp-1" so the same-campaign rule passes.
+            // Audit P0-2: the manual-link route reads each link's deal from
+            // its connectedAccount. Fixtures default to deal "camp-1".
             platformPost: {
               platform: p,
-              connectedAccount: { campaignId: "camp-1" },
+              connectedAccount: { campaignId: dealOf(uv.linkCampaigns?.[i]) },
             },
           })),
         };
@@ -111,7 +118,7 @@ vi.mock("@/lib/prisma", () => {
               platform: p.platform,
               connectedAccount: {
                 userId: p.userId,
-                campaignId: "camp-1",
+                campaignId: dealOf(p.campaignId),
               },
             }
           : null;
@@ -128,7 +135,10 @@ vi.mock("@/lib/prisma", () => {
         if (!uv) return [];
         return uv.linkPlatforms.map((p, i) => ({
           platformPostId: uv.linkPostIds?.[i] ?? `member-${uv.id}-${i}`,
-          platformPost: { platform: p },
+          platformPost: {
+            platform: p,
+            connectedAccount: { campaignId: dealOf(uv.linkCampaigns?.[i]) },
+          },
         }));
       },
       create: async ({ data }: any) => {
@@ -163,10 +173,12 @@ vi.mock("@/lib/prisma", () => {
     fn({
       // The FOR UPDATE group lock — found unless the group vanished (or a
       // test simulates a concurrent dissolve via dissolveAtLock).
-      $queryRaw: async (_s: TemplateStringsArray, gid: string) =>
-        !store.dissolveAtLock && store.uvs.some((u) => u.id === gid)
+      $queryRaw: async (_s: TemplateStringsArray, gid: string) => {
+        if (store.uvs.some((u) => u.id === gid)) store.onLock?.();
+        return !store.dissolveAtLock && store.uvs.some((u) => u.id === gid)
           ? [{ id: gid }]
-          : [],
+          : [];
+      },
       unifiedVideoLink: {
         findMany: prisma.unifiedVideoLink.findMany,
         findUnique: prisma.unifiedVideoLink.findUnique,
@@ -235,6 +247,7 @@ function resetStore() {
   store.exclusions = [];
   store.flagWrites = [];
   store.dissolveAtLock = false;
+  store.onLock = null;
 }
 
 beforeEach(resetStore);
@@ -416,6 +429,55 @@ describe("POST /api/unified-videos/[id]/link", () => {
     ]);
     // other1↔other2 was untouched.
     expect(store.exclusions).toEqual([{ a: "other1", b: "other2" }]);
+  });
+});
+
+describe("POST /api/unified-videos/[id]/link — one-deal rule (lib/matching/deal-rule.ts)", () => {
+  // Refuse only two DIFFERENT deals. No deal fits any deal and no deal.
+  it("adds a NO-DEAL post into a deal group (201)", async () => {
+    store.uvs = [{ id: "uv1", userId: "user-1", linkPlatforms: ["INSTAGRAM"] }];
+    store.posts = [{ id: "tt", platform: "TIKTOK", userId: "user-1", linked: false, campaignId: null }];
+    const res = await POST(makeReq({ platformPostId: "tt" }), ctx("uv1"));
+    expect(res.status).toBe(201);
+    expect(store.createdLinks).toEqual([{ unifiedVideoId: "uv1", platformPostId: "tt" }]);
+  });
+
+  it("adds a deal post into an all-no-deal group (201)", async () => {
+    store.uvs = [{ id: "uv1", userId: "user-1", linkPlatforms: ["INSTAGRAM", "TIKTOK"], linkCampaigns: [null, null] }];
+    store.posts = [{ id: "yt", platform: "YOUTUBE", userId: "user-1", linked: false, campaignId: "camp-2" }];
+    const res = await POST(makeReq({ platformPostId: "yt" }), ctx("uv1"));
+    expect(res.status).toBe(201);
+  });
+
+  it("returns 409 for a post on a DIFFERENT deal than the group", async () => {
+    store.uvs = [{ id: "uv1", userId: "user-1", linkPlatforms: ["INSTAGRAM"] }];
+    store.posts = [{ id: "tt", platform: "TIKTOK", userId: "user-1", linked: false, campaignId: "camp-2" }];
+    const res = await POST(makeReq({ platformPostId: "tt" }), ctx("uv1"));
+    expect(res.status).toBe(409);
+    expect(store.createdLinks).toHaveLength(0);
+  });
+
+  it("returns 409 when the group's FIRST link is no deal but a later one is another deal", async () => {
+    // The old check read only links[0]; every member counts now.
+    store.uvs = [{ id: "uv1", userId: "user-1", linkPlatforms: ["INSTAGRAM", "TIKTOK"], linkCampaigns: [null, "camp-1"] }];
+    store.posts = [{ id: "yt", platform: "YOUTUBE", userId: "user-1", linked: false, campaignId: "camp-2" }];
+    const res = await POST(makeReq({ platformPostId: "yt" }), ctx("uv1"));
+    expect(res.status).toBe(409);
+    expect(store.createdLinks).toHaveLength(0);
+  });
+
+  it("returns 409 when a concurrent add put ANOTHER deal's post in the group before our lock", async () => {
+    // Pre-read: a no-deal group, so a camp-2 post looks fine. At the lock a
+    // camp-1 post has joined — the under-lock re-check must refuse.
+    store.uvs = [{ id: "uv1", userId: "user-1", linkPlatforms: ["INSTAGRAM"], linkCampaigns: [null] }];
+    store.posts = [{ id: "yt", platform: "YOUTUBE", userId: "user-1", linked: false, campaignId: "camp-2" }];
+    store.onLock = () => {
+      store.uvs[0].linkPlatforms = ["INSTAGRAM", "TIKTOK"];
+      store.uvs[0].linkCampaigns = [null, "camp-1"];
+    };
+    const res = await POST(makeReq({ platformPostId: "yt" }), ctx("uv1"));
+    expect(res.status).toBe(409);
+    expect(store.createdLinks).toHaveLength(0);
   });
 });
 
