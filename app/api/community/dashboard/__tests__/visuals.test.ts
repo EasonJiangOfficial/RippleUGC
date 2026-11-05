@@ -453,10 +453,15 @@ describe("GET /api/community/dashboard · 16 visuals (populated)", () => {
     // → $500 total — the same number the creators' own dashboards show.
     expect(body.hero.totalMembers).toBe(2);
     expect(body.hero.totalVideos).toBe(3);
-    // Total cross-platform reach (sum of every post): 10k IG + 4k TT (uv1) +
-    // 2k YT + 500 Bob = 16,500. De-duped video COUNT stays 3; pay stays once.
-    expect(body.hero.totalViews).toBe(16_500);
+    // Each video once at its best copy: uv1's IG 10k (not + TT 4k) + 2k YT +
+    // 500 Bob = 12,500. Pay stays once.
+    expect(body.hero.totalViews).toBe(12_500);
     expect(body.hero.totalEarnings).toBe(500);
+    // The hero IS the sum of the members table's rows (one counting rule).
+    const sum = (k: "totalViews" | "videoCount") =>
+      body.members.reduce((s: number, m: Record<string, number>) => s + m[k], 0);
+    expect(body.hero.totalViews).toBe(sum("totalViews"));
+    expect(body.hero.totalVideos).toBe(sum("videoCount"));
 
     // Members delta: Alice joined in the last 30d, Bob long ago.
     expect(body.hero.deltas.members).toMatchObject({

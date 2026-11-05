@@ -44,12 +44,14 @@ import { DealSectionHeader } from "@/components/campaigns/RevenueTrackingCard";
 import { PlatformMark } from "@/components/org/CreatorPostSlideout";
 import {
   accountLabel,
-  accountState,
+  entryState,
   LOCKED_REASON,
   notOnDealNote,
   TRACKING_CHIP,
   TRACKING_ON_BRAND_DEAL,
   TRACKING_TITLE,
+  twinEntries,
+  withTwins,
 } from "@/components/org/CreatorAccountsPanel";
 import { DAILY_MAX, DAILY_MIN, DEAL_NAME_MAX, FIELD_LABEL } from "@/components/org/CoachDealSheets";
 import {
@@ -588,7 +590,7 @@ function JoinPicked({ deal: j, ...p }: Shared & { deal: JoinableDeal }) {
         error={error}
         saving={p.saving}
         disabled={false}
-        onPrimary={() => void join(null, [...picked].filter((id) => usable.has(id)))}
+        onPrimary={() => void join(null, withTwins([...picked].filter((id) => usable.has(id)), p.accounts))}
         onCancel={p.onClose}
       />
     </div>
@@ -775,7 +777,7 @@ function DealForm({
           <PayStructureForm
             initial={pay}
             saving={p.saving}
-            onSubmit={(body) => onSubmit(draft, body, [...picked].filter((id) => usable.has(id)))}
+            onSubmit={(body) => onSubmit(draft, body, withTwins([...picked].filter((id) => usable.has(id)), p.accounts))}
             renderActions={({ submit, invalid }) =>
               footer &&
               createPortal(
@@ -856,13 +858,19 @@ function Footer({
 
 // ── Accounts ─────────────────────────────────────────────────────────────────
 
-/** The ids the coach may pick; a pick that became unusable (the deal changed) is dropped at send. */
+/**
+ * The ids the coach may pick: one per account (a twin pair is its shown row,
+ * judged on every row, and binds every row at send). A pick that became
+ * unusable (the deal changed) is dropped at send.
+ */
 function selectable(accounts: readonly StudentAccount[], sponsored: boolean, movable: ReadonlySet<string>): ReadonlySet<string> {
   return new Set(
-    accounts.filter((a) => {
-      const k = accountState(a, sponsored, movable).kind;
-      return k === "free" || k === "moves";
-    }).map((a) => a.id),
+    twinEntries(accounts)
+      .filter((e) => {
+        const k = entryState(e, sponsored, movable).kind;
+        return k === "free" || k === "moves";
+      })
+      .map((e) => e.primary.id),
   );
 }
 
@@ -890,6 +898,9 @@ function AccountsCard({
     onPickedChange(next);
   };
   const blockedTracking = sponsored && accounts.some((a) => a.kind === "TRACKING");
+  // One row per account: a twin pair is its shown row (see twinEntries).
+  const entries = twinEntries(accounts);
+  const shown = entries.map((e) => e.primary);
 
   return (
     <Card className="p-5" data-testid="add-deal-accounts">
@@ -904,11 +915,12 @@ function AccountsCard({
       )}
       {accounts.length > 0 && (
         <ul className="mt-3 divide-y divide-[var(--glass-border)]" aria-label="Their accounts">
-          {accounts.map((a) => {
-            const state = accountState(a, sponsored, movableDealIds, dealNames, archivedDealIds);
+          {entries.map((entry) => {
+            const a = entry.primary;
+            const state = entryState(entry, sponsored, movableDealIds, dealNames, archivedDealIds);
             const disabled = state.kind === "locked" || state.kind === "tracking-blocked";
             const checked = !disabled && picked.has(a.id);
-            const handle = accountLabel(a.platform, a.username, accounts);
+            const handle = accountLabel(a.platform, a.username, shown);
             const note =
               state.kind === "locked"
                 ? state.dealName

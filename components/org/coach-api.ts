@@ -62,8 +62,38 @@ export function readBindErrors(raw: unknown): BindError[] {
   });
 }
 
+/** Mirrors lib/sync/sync-health.ts (server-only: it imports prisma). */
+export type SyncErrorKind = "deferred" | "auth" | "provider" | "payload" | "not-found" | "unknown";
+
+/** One account's sync health, as GET /api/community/creators/[id] sends it (ISO strings). */
+export interface AccountSyncHealth {
+  /** The last good sync. */
+  lastSyncedAt: string | null;
+  /** Set while failing: the first failure of the current run. */
+  failingSince: string | null;
+  errorKind: SyncErrorKind | null;
+  failCount: number;
+}
+
+/** The payload's per-account sync facts. Absent on the brand twin and on a write's `account`. */
+export interface AccountSyncFacts {
+  sync?: AccountSyncHealth;
+  /** On the community's own program row: never a UGC deal, only the student moves it. */
+  onProgramRow?: boolean;
+  /** The same platform account connected twice: rows sharing this id are one account. */
+  twinGroup?: string | null;
+}
+
+/** A legacy boosted (PARTNER) account: listed read-only, it no longer syncs. */
+export interface PartnerAccount {
+  id: string;
+  platform: string;
+  username: string;
+  lastSyncedAt: string | null;
+}
+
 /** A live account of the student. TRACKING = added by username, it cannot post. */
-export interface StudentAccount {
+export interface StudentAccount extends AccountSyncFacts {
   id: string;
   platform: string;
   username: string;

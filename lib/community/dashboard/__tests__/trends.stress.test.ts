@@ -59,9 +59,16 @@ interface PostStub {
   unifiedVideoId?: string | null;
 }
 
+let postSeq = 0;
+
 function post(stub: PostStub) {
   const userId = stub.userId ?? "creator-a";
+  postSeq += 1;
   return {
+    // Same-video identity: every row is its own media unless a UnifiedVideo joins it.
+    id: `pp-${postSeq}`,
+    platformPostId: `media-${postSeq}`,
+    permalinkUrl: null,
     viewCount: stub.viewCount ?? null,
     platform: stub.platform ?? "INSTAGRAM",
     postedAt: stub.postedAt ?? null,
@@ -233,6 +240,25 @@ describe("aggregateHeroKpis · STRESS (300 members × 12,000 posts)", () => {
     const t0 = performance.now();
     const hero = await aggregateHeroKpis(memberIds, "community-1");
     const ms = performance.now() - t0;
+
+    // Real counts, worked out independently: a standalone row is one video at
+    // its own views; a UnifiedVideo (always one member's here) is one video at
+    // its best copy.
+    let standaloneVideos = 0;
+    let expectedViews = 0;
+    const bestByUv = new Map<string, number>();
+    for (const r of rows) {
+      const uv = r.unifiedVideoLink?.unifiedVideoId;
+      if (!uv) {
+        standaloneVideos += 1;
+        expectedViews += r.viewCount ?? 0;
+      } else {
+        bestByUv.set(uv, Math.max(bestByUv.get(uv) ?? 0, r.viewCount ?? 0));
+      }
+    }
+    for (const v of bestByUv.values()) expectedViews += v;
+    expect(hero.totalVideos).toBe(standaloneVideos + bestByUv.size);
+    expect(hero.totalViews).toBe(expectedViews);
 
     expect(hero.totalMembers).toBe(300);
     expect(Number.isFinite(hero.totalViews)).toBe(true);

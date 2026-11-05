@@ -169,6 +169,24 @@ describe("buildCreatorPerformanceEmail", () => {
   });
 });
 
+describe("buildCreatorPerformanceEmail · unknown same-age views", () => {
+  it("shows no views delta or bars, and claims neither a dip nor steady views", () => {
+    const { subject, html } = buildCreatorPerformanceEmail({
+      creatorName: "Sam",
+      wins: [],
+      declines: [{ alertType: "CADENCE_COLLAPSE" }],
+      stats: { recentViews: 4_700, priorViews: null, recentVideos: 1, priorVideos: 4 },
+      videoCard: null,
+    });
+    expect(html).not.toContain("views vs the week before");
+    expect(html).not.toMatch(/>Views<\/p>/);
+    expect(html).toContain("Posts published"); // the post-count bars stay
+    expect(html).not.toContain("dipped");
+    expect(html).not.toContain("holding steady");
+    expect(subject).toBe("Your weekly performance check-in: one thing to tighten up");
+  });
+});
+
 describe("buildCreatorPerformanceEmail · win weeks", () => {
   it("renders the celebratory subject, green delta, and keep-it-going copy", () => {
     const { subject, html } = buildCreatorPerformanceEmail(winInput());

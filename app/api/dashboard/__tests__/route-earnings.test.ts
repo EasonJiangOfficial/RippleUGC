@@ -64,6 +64,7 @@ vi.mock("@/lib/storage", () => ({
 vi.mock("@/lib/refresh-cap", () => ({ claimDailyRefresh: vi.fn() }));
 
 import { GET } from "@/app/api/dashboard/route";
+import { isStatsCall } from "./stats-row";
 
 const USER_ID = "user-1";
 
@@ -164,11 +165,18 @@ beforeEach(() => {
 
 
 /**
- * The earnings lane is no longer the only `platformPost.findMany`: the
- * ungrouped unique-video lane became one too, because a `count()` reads one
- * post synced under two providers as two videos
- * (lib/platform-post-identity.ts). Select by SELECT shape, never by position.
+ * The earnings lane is not the only `platformPost.findMany`: the stats lane
+ * (views/likes/comments/videos, SAME_VIDEO_SELECT) is one too. Select by
+ * SELECT shape, never by position.
  */
+/** Serve `rows` to the earnings lane only; the stats lane reads none. */
+function earningsRows(rows: unknown[]) {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  mocks.prisma.platformPost.findMany.mockImplementation((args: any) =>
+    Promise.resolve(isStatsCall(args) ? [] : rows),
+  );
+}
+
 function earningsLaneCall() {
   return mocks.prisma.platformPost.findMany.mock.calls.find(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -178,7 +186,7 @@ function earningsLaneCall() {
 
 describe("GET /api/dashboard — snapshot earnings survive campaign config changes", () => {
   it("keeps a snapshot-bearing post's earnings when the campaign deal was zeroed out AND archived", async () => {
-    mocks.prisma.platformPost.findMany.mockResolvedValue([snapshotPost()]);
+    earningsRows([snapshotPost()]);
 
     const res = await GET(req());
     const body = await res.json();
@@ -201,7 +209,7 @@ describe("GET /api/dashboard — snapshot earnings survive campaign config chang
   });
 
   it("legacy (never-snapshotted) posts under an unconfigured campaign contribute $0 (kept rule: legacy prices at CURRENT config)", async () => {
-    mocks.prisma.platformPost.findMany.mockResolvedValue([legacyPost()]);
+    earningsRows([legacyPost()]);
 
     const res = await GET(req());
     const body = await res.json();
@@ -226,7 +234,7 @@ describe("GET /api/dashboard — snapshot earnings survive campaign config chang
             : [],
         ),
     );
-    mocks.prisma.platformPost.findMany.mockResolvedValue([legacyPost()]);
+    earningsRows([legacyPost()]);
 
     const res = await GET(req());
     const body = await res.json();
@@ -288,7 +296,7 @@ describe("GET /api/dashboard — earnings exclusion is composed, never pre-filte
   });
 
   it("pays $0 for a group with ONE markedIrrelevantAt member — the ledger's answer", async () => {
-    mocks.prisma.platformPost.findMany.mockResolvedValue([
+    earningsRows([
       groupMember({ id: "pp-1", viewCount: 3000 }),
       groupMember({ id: "pp-2", viewCount: 2000 }),
       groupMember({
@@ -305,7 +313,7 @@ describe("GET /api/dashboard — earnings exclusion is composed, never pre-filte
   });
 
   it("still pays $20 for the same group with NO member flagged", async () => {
-    mocks.prisma.platformPost.findMany.mockResolvedValue([
+    earningsRows([
       groupMember({ id: "pp-1", viewCount: 3000 }),
       groupMember({ id: "pp-2", viewCount: 2000 }),
       groupMember({ id: "pp-3", viewCount: 1000 }),
@@ -316,7 +324,7 @@ describe("GET /api/dashboard — earnings exclusion is composed, never pre-filte
   });
 
   it("an excludeFromEarnings STANDALONE row still contributes $0 without the where-filter", async () => {
-    mocks.prisma.platformPost.findMany.mockResolvedValue([
+    earningsRows([
       { ...snapshotPost(), id: "pp-1", excludeFromEarnings: true, markedIrrelevantAt: null },
     ]);
 
