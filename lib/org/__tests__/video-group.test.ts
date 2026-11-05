@@ -39,6 +39,29 @@ function row(over: Partial<SameVideoInputRow> & { id: string }): SameVideoInputR
 }
 
 describe("groupSameVideo", () => {
+  it("keeps distinct Facebook watch videos on different accounts in separate groups", () => {
+    const groups = groupSameVideo([
+      row({ id: "fb-a", platform: "FACEBOOK", connectedAccountId: "account-a", permalinkUrl: "https://www.facebook.com/watch/?v=111", viewCount: 100 }),
+      row({ id: "fb-b", platform: "FACEBOOK", connectedAccountId: "account-b", permalinkUrl: "https://www.facebook.com/watch/?v=222", viewCount: 200 }),
+    ]);
+    expect(groups.map((g) => g.memberIds)).toEqual([["fb-a"], ["fb-b"]]);
+    expect(groups.map((g) => g.totals.views)).toEqual([100, 200]);
+  });
+
+  it.each([
+    ["https://www.facebook.com/watch/?v=111", "https://m.facebook.com/video.php?v=111"],
+    ["https://facebook.com/story.php?story_fbid=9&id=4", "https://m.facebook.com/permalink.php?id=4&story_fbid=9"],
+  ])("groups Facebook rail aliases of the same clip: %s", (first, second) => {
+    const groups = groupSameVideo([
+      row({ id: "fb-a", platform: "FACEBOOK", connectedAccountId: "account-a", permalinkUrl: first, viewCount: 100 }),
+      row({ id: "fb-b", platform: "FACEBOOK", connectedAccountId: "account-b", permalinkUrl: second, viewCount: 200 }),
+    ]);
+    expect(groups).toHaveLength(1);
+    expect(groups[0].memberIds).toEqual(["fb-a", "fb-b"]);
+    expect(groups[0].clips).toHaveLength(1);
+    expect(groups[0].totals.views).toBe(200);
+  });
+
   it("IG + TT + YT legs of one Ripple post, no UnifiedVideo, are ONE video with best-platform totals", () => {
     const groups = groupSameVideo([
       row({ id: "ig", platform: "INSTAGRAM", viewCount: 100, likeCount: 10, commentCount: 1, shareCount: 3, savedCount: 5, scheduledPostId: "sp-1" }),

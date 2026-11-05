@@ -55,6 +55,20 @@ export function clipKey(platform: string, permalink: string | null | undefined):
         : path.match(/^\/(?:shorts|embed|live|v)\/([^/]+)$/)?.[1]);
     if (yt) return `YOUTUBE:${yt}`;
   }
+  // These Facebook endpoints name the clip in the query, not the path.
+  // Leave reels, page posts and short links on their existing keys.
+  if (platform === "FACEBOOK") {
+    if (path === "/watch" || path === "/video.php") {
+      const video = url.searchParams.get("v");
+      if (video) return `FACEBOOK:video:${video}`;
+    } else if (path === "/story.php" || path === "/permalink.php") {
+      const story = url.searchParams.get("story_fbid");
+      if (story) return `FACEBOOK:story:${story}:${url.searchParams.get("id") ?? ""}`;
+    } else if (path === "/photo.php") {
+      const photo = url.searchParams.get("fbid");
+      if (photo) return `FACEBOOK:photo:${photo}`;
+    }
+  }
   // TikTok: the numeric video id is the clip; the @handle segment varies in
   // case (and is absent from login-sync permalinks).
   const tt = platform === "TIKTOK" ? path.match(/\/(?:video|photo)\/(\d+)$/) : null;
@@ -64,9 +78,9 @@ export function clipKey(platform: string, permalink: string | null | undefined):
 
 /**
  * A substring every permalink with the same {@link clipKey} contains (the
- * YouTube `v` id, else the last path segment), so a reader can find a clip's
- * other rail copies with one `contains` query and confirm each hit with
- * `clipKey`. Null when the permalink has no such segment.
+ * Facebook story/photo id, `v` id, else the last path segment), so a reader
+ * can find a clip's other rail copies with one `contains` query and confirm
+ * each hit with `clipKey`. Null when the permalink has no such segment.
  */
 export function clipSearchToken(permalink: string | null | undefined): string | null {
   if (!permalink) return null;
@@ -76,9 +90,20 @@ export function clipSearchToken(permalink: string | null | undefined): string | 
   } catch {
     return null;
   }
+  const path = url.pathname.replace(/\/+$/, "");
+  const host = url.hostname.toLowerCase().replace(/^(www|m)\./, "");
+  if (host === "facebook.com") {
+    if (path === "/story.php" || path === "/permalink.php") {
+      const story = url.searchParams.get("story_fbid");
+      if (story) return story;
+    } else if (path === "/photo.php") {
+      const photo = url.searchParams.get("fbid");
+      if (photo) return photo;
+    }
+  }
   const v = url.searchParams.get("v");
   if (v) return v;
-  const last = url.pathname.replace(/\/+$/, "").split("/").pop();
+  const last = path.split("/").pop();
   return last || null;
 }
 
