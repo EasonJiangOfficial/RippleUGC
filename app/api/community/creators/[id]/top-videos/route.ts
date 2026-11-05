@@ -4,8 +4,8 @@
  * page: one row per VIDEO, its counts totalled over every platform it went
  * out on (contract D, `perCreator`).
  *
- * `?campaignId=` rides the query: a video belongs to its most-viewed copy's
- * UGC deal, so the deal filter runs over whole videos, after grouping. The
+ * `?campaignId=` rides the query: a video belongs to every UGC deal with
+ * a member copy, so the deal filter runs over whole videos, after grouping. The
  * account lens itself is never narrowed by it.
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -16,8 +16,10 @@ import { getCommunityMemberIds } from "@/app/api/community/dashboard/aggregate";
 import {
   aggregateTopVideos,
   TOP_VIDEOS_DEFAULT_LIMIT,
+  parseRangeBound,
   TOP_VIDEOS_MAX_LIMIT,
 } from "@/lib/community/dashboard/content";
+import { resolveCreatorTimeZone } from "@/lib/org/daily-target-calendar";
 import { readCampaignIdParam } from "@/lib/community/dashboard/campaign-filter";
 import { orgVisibleAccountWhere } from "@/lib/brand/member-visibility";
 import type { TopVideosPage } from "@/lib/community/dashboard-types";
@@ -50,8 +52,8 @@ export async function GET(req: NextRequest, { params }: Params) {
   const campaignId = readCampaignIdParam(searchParams);
 
   if (range === "custom") {
-    const startMs = start ? Date.parse(start) : NaN;
-    const endMs = end ? Date.parse(end) : NaN;
+    const startMs = parseRangeBound(start)?.getTime() ?? NaN;
+    const endMs = parseRangeBound(end)?.getTime() ?? NaN;
     if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || startMs > endMs) {
       return NextResponse.json(
         {
@@ -76,10 +78,11 @@ export async function GET(req: NextRequest, { params }: Params) {
     select: { name: true },
   });
 
+  const timeZone = await resolveCreatorTimeZone(creatorId);
   const page: TopVideosPage = await aggregateTopVideos(
     [creatorId],
     [{ creatorId, name: user?.name ?? null }],
-    { range, start, end, offset, limit, sort, perCreator: true, campaignId },
+    { range, start, end, offset, limit, sort, perCreator: true, campaignId, timeZone },
     undefined,
     orgVisibleAccountWhere(creatorId, {
       id: communityId!,

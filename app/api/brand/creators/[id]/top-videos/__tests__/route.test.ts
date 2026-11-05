@@ -15,6 +15,11 @@ vi.mock("@/lib/brand-auth", () => ({
   requireBrandSession: () => mockRequireBrandSession(),
 }));
 
+const mockResolveCreatorTimeZone = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/org/daily-target-calendar", () => ({
+  resolveCreatorTimeZone: mockResolveCreatorTimeZone,
+}));
+
 const mockAggregateTopVideos = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/community/dashboard/content", async () => {
   const actual = await vi.importActual<typeof import("@/lib/community/dashboard/content")>(
@@ -44,6 +49,7 @@ const params = () => ({ params: Promise.resolve({ id: CREATOR_ID }) });
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockResolveCreatorTimeZone.mockResolvedValue("America/Toronto");
   mockRequireBrandSession.mockResolvedValue({ brandId: BRAND_ID, userId: BRAND_ID, error: null });
   mockMembership.mockResolvedValue({ id: "m1", creator: { name: "Ana", email: "ana@example.com" } });
   mockAggregateTopVideos.mockResolvedValue({ videos: [], nextOffset: null, total: 0, range: "all" });
@@ -73,4 +79,21 @@ describe("GET /api/brand/creators/[id]/top-videos", () => {
     expect(mockAggregateTopVideos.mock.calls[0][2].campaignId).toBeUndefined();
     expect(mockAggregateTopVideos.mock.calls[0][4]).toEqual(LENS);
   });
+});
+
+
+it("passes the creator's resolved zone for local-day ranges", async () => {
+  await GET(req("?range=week"), params());
+  expect(mockResolveCreatorTimeZone).toHaveBeenCalledWith(CREATOR_ID);
+  expect(mockAggregateTopVideos.mock.calls[0][2]).toMatchObject({
+    range: "week", perCreator: true, timeZone: "America/Toronto",
+  });
+});
+
+it("400s an impossible custom day instead of rolling it into March", async () => {
+  const res = await GET(req("?range=custom&start=2026-02-30&end=2026-03-05"), params());
+  expect(res.status).toBe(400);
+  expect(mockAggregateTopVideos).not.toHaveBeenCalled();
+  const ok = await GET(req("?range=custom&start=2026-02-28&end=2026-03-05"), params());
+  expect(ok.status).toBe(200);
 });
