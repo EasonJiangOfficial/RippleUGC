@@ -10,6 +10,7 @@ import { assertRealPublishAllowed } from "@/lib/publish-kill-switch";
 import { assertApiRail, hasApiRail } from "@/lib/connected-account/rails";
 import { getProvider } from "./registry";
 import { assertProviderSupportsPlatform } from "./platform-support";
+import { withSyncHealth } from "@/lib/sync/sync-health";
 import {
   isProviderName,
   isRetiredProvider,
@@ -151,6 +152,15 @@ export async function syncPostsForAccount(
   // touch a platform. The publish edges keep asserting the rail and keep
   // throwing (lib/__tests__/api-rail-guard.test.ts).
   if (!hasApiRail(account)) return { synced: 0, errors: 0 };
-  const provider = await getProviderForAccount(account);
-  return provider.syncPosts(account, options);
+  // SYNC HEALTH (lib/sync/sync-health.ts): recorded HERE, once per real sync,
+  // and nowhere else on this path. The manual branch above re-enters this
+  // function without `manualContext` (directly, or via the PFM bridge), so it
+  // is recorded by that inner call; the two early returns are not a sync.
+  // Best-effort: the helpers swallow their own write errors, so the sync's
+  // result or error is returned unchanged. A shutdown cancel, a recovery pause
+  // or a row changed under a retry is not a failure (isNotASyncFailure).
+  return withSyncHealth(account.id, async () => {
+    const provider = await getProviderForAccount(account);
+    return provider.syncPosts(account, options);
+  });
 }
