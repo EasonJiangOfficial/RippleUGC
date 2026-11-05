@@ -22,8 +22,31 @@
  */
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { TREND_ALERT_INVERSE } from "./catalog";
-import type { CandidateAlert } from "./types";
+import { DEFAULT_THRESHOLDS, TREND_ALERT_INVERSE } from "./catalog";
+import { utcDaysAgo } from "./evaluate";
+import type { CandidateAlert, CreatorTrendAggregates } from "./types";
+
+/** What a creator's run measured: the evidence a recovery dismiss needs. */
+export type RecoveryEvidence = Pick<CreatorTrendAggregates, "recentVideos" | "priorVideos" | "lastPostedAt">;
+
+/**
+ * Recovery means posting came back, never "the rule stopped firing" (its
+ * guard can fail while the creator is still silent):
+ *  - CADENCE_COLLAPSE: videos in the recent window, at a pace no longer
+ *    collapsed against the prior window;
+ *  - GOING_DORMANT: a post inside the rule's active window (every post after
+ *    the alert's creation is one; so is a post that synced late).
+ */
+function hasRecovered(alertType: string, e: RecoveryEvidence, now: Date): boolean {
+  const t = DEFAULT_THRESHOLDS;
+  if (alertType === "CADENCE_COLLAPSE") {
+    return e.recentVideos >= 1 && e.priorVideos / e.recentVideos <= t.cadenceCollapse.minDropMultiplier;
+  }
+  if (alertType === "GOING_DORMANT") {
+    return e.lastPostedAt !== null && e.lastPostedAt >= utcDaysAgo(t.goingDormant.activeWindowDays - 1, now);
+  }
+  return false;
+}
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -112,8 +135,8 @@ export function planWrites(
   existingRows: readonly ExistingTrendAlertRow[],
   candidates: readonly CandidateAlert[],
   now: Date,
-  /** Creators evaluated without error AND with a live account in the lens. */
-  recoveryCreatorIds: ReadonlySet<string> = new Set(),
+  /** Per creator evaluated without error AND with a live account in the lens. */
+  recoveryEvidence: ReadonlyMap<string, RecoveryEvidence> = new Map(),
   /** Every scanned PlatformPost id → its video's representative id. */
   representativeByPostId: ReadonlyMap<string, string> = new Map(),
 ): TrendWritePlan {
@@ -121,16 +144,19 @@ export function planWrites(
   for (const r of existingRows) {
     byKey.set(rowKey(r.creatorId, r.alertType, r.period), r);
   }
-  // Per-video alerts: a row keyed `<base>#<id>` on ANY copy of the video.
-  const findExisting = (c: CandidateAlert): ExistingTrendAlertRow | undefined => {
+  // Per-video alerts: every row keyed `<base>#<id>` on ANY copy of the
+  // video, the exact key first. After copies merge into one video, several
+  // rows can match: the first is the alert, open others are duplicates.
+  const findExisting = (c: CandidateAlert): ExistingTrendAlertRow[] => {
     const exact = byKey.get(rowKey(c.creatorId, c.alertType, c.period));
-    if (exact || !c.videoPostIds) return exact;
+    if (!c.videoPostIds) return exact ? [exact] : [];
     const base = c.period.split("#")[0];
     const ids = new Set(c.videoPostIds);
-    return existingRows.find((r) =>
+    const others = existingRows.filter((r) => r !== exact &&
       r.creatorId === c.creatorId && r.alertType === c.alertType &&
       r.period.split("#")[0] === base && ids.has(periodPostId(r.period) ?? ""),
     );
+    return exact ? [exact, ...others] : others;
   };
 
   const upserts: PlannedUpsert[] = [];
@@ -151,8 +177,12 @@ export function planWrites(
       }
     }
 
-    const existing = findExisting(c);
+    const [existing, ...duplicates] = findExisting(c);
     if (existing) matchedIds.add(existing.id);
+    for (const dup of duplicates) {
+      matchedIds.add(dup.id);
+      if (dup.dismissedAt === null) autoDismissIds.push(dup.id); // cooldown untouched
+    }
     if (existing && now < existing.cooldownUntil) {
       skippedInCooldown += 1;
       continue; // zero writes inside the cooldown / snooze window
@@ -165,12 +195,15 @@ export function planWrites(
     });
   }
 
-  // Only a successful evaluation of a creator with a live account in the lens
-  // is evidence of recovery. Never touch a user-dismissed row.
+  // Only a measured comeback (hasRecovered) on a successful evaluation of a
+  // creator with a live account in the lens clears a cadence alert. Never
+  // touch a user-dismissed row.
   for (const row of existingRows) {
-    if (recoveryCreatorIds.has(row.creatorId) && row.dismissedAt === null &&
+    const evidence = recoveryEvidence.get(row.creatorId);
+    if (evidence && row.dismissedAt === null &&
         (row.alertType === "CADENCE_COLLAPSE" || row.alertType === "GOING_DORMANT") &&
-        !candidates.some(c => c.creatorId === row.creatorId && c.alertType === row.alertType)) {
+        !candidates.some(c => c.creatorId === row.creatorId && c.alertType === row.alertType) &&
+        hasRecovered(row.alertType, evidence, now)) {
       recoveryDismissIds.push(row.id);
     }
   }

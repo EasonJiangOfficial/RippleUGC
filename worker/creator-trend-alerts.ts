@@ -54,6 +54,7 @@ import {
   executeTrendWritePlan,
   planWrites,
   type ExistingTrendAlertRow,
+  type RecoveryEvidence,
 } from "@/lib/alerts/creator-trends/persist";
 import { autoPingTrendWins } from "@/lib/alerts/creator-trends/discord-auto-ping";
 import type { CandidateAlert } from "@/lib/alerts/creator-trends/types";
@@ -235,7 +236,7 @@ async function evaluateOrg(
   let errors = 0;
   // Recovery evidence: evaluated without error AND has a live account in the
   // lens (a creator with none reads as "no posts", never as recovered).
-  const recoveryCreatorIds = new Set<string>();
+  const recoveryEvidence = new Map<string, RecoveryEvidence>();
   for (const creatorId of memberIds) {
     try {
       const agg = computeCreatorAggregates(
@@ -248,7 +249,7 @@ async function evaluateOrg(
         now,
       );
       candidates.push(...evaluateCreatorTrends(agg, undefined, now));
-      if (creatorsWithAccounts.has(creatorId)) recoveryCreatorIds.add(creatorId);
+      if (creatorsWithAccounts.has(creatorId)) recoveryEvidence.set(creatorId, agg);
     } catch (err) {
       errors += 1;
       console.error(
@@ -272,7 +273,7 @@ async function evaluateOrg(
         createdAt: true,
       },
     });
-  const plan = planWrites(existing, candidates, now, recoveryCreatorIds, representativeByPostId);
+  const plan = planWrites(existing, candidates, now, recoveryEvidence, representativeByPostId);
   const { upserted, autoDismissed, fired } = await executeTrendWritePlan(
     org.id,
     plan,

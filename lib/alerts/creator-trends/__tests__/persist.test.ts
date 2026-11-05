@@ -19,8 +19,13 @@ import {
   planWrites,
   executeTrendWritePlan,
   type ExistingTrendAlertRow,
+  type RecoveryEvidence,
 } from "@/lib/alerts/creator-trends/persist";
-import type { CandidateAlert } from "@/lib/alerts/creator-trends/types";
+import {
+  computeCreatorAggregates,
+  evaluateCreatorTrends,
+} from "@/lib/alerts/creator-trends/evaluate";
+import type { CandidateAlert, TrendPostInput } from "@/lib/alerts/creator-trends/types";
 
 const NOW = new Date("2026-06-10T05:30:00.000Z");
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -293,6 +298,10 @@ describe("executeTrendWritePlan", () => {
 });
 
 describe("cadence recovery", () => {
+  /** A creator posting again: 5 recent videos at the prior pace, posted today. */
+  const posting = (creatorId = "creator-1"): Map<string, RecoveryEvidence> =>
+    new Map([[creatorId, { recentVideos: 5, priorVideos: 5, lastPostedAt: NOW }]]);
+
   it("clears both recovered rules only for successfully evaluated creators", () => {
     const rows = [
       row({ id: "cadence", alertType: "CADENCE_COLLAPSE" }),
@@ -300,26 +309,65 @@ describe("cadence recovery", () => {
       row({ id: "failed", creatorId: "failed-creator", alertType: "CADENCE_COLLAPSE" }),
       row({ id: "user-dismissed", alertType: "CADENCE_COLLAPSE", dismissedAt: NOW }),
     ];
-    expect(planWrites(rows, [], NOW, new Set(["creator-1"])).recoveryDismissIds).toEqual(["cadence", "dormant"]);
+    expect(planWrites(rows, [], NOW, posting()).recoveryDismissIds).toEqual(["cadence", "dormant"]);
     expect(planWrites(rows, [], NOW).recoveryDismissIds).toEqual([]);
   });
 
   it("keeps an active cadence rule even when its candidate is cooldown-skipped", () => {
     const active = row({ alertType: "CADENCE_COLLAPSE", cooldownUntil: new Date(NOW.getTime() + DAY_MS) });
-    const plan = planWrites([active], [cand({ alertType: "CADENCE_COLLAPSE" })], NOW, new Set(["creator-1"]));
+    const plan = planWrites([active], [cand({ alertType: "CADENCE_COLLAPSE" })], NOW, posting());
     expect(plan.recoveryDismissIds).toEqual([]);
     expect(plan.skippedInCooldown).toBe(1);
   });
 
   it("does not overwrite a user dismiss racing the recovery write", async () => {
     mockPrisma.creatorTrendAlert.updateMany.mockResolvedValue({ count: 0 });
-    const plan = planWrites([row({ alertType: "CADENCE_COLLAPSE" })], [], NOW, new Set(["creator-1"]));
+    const plan = planWrites([row({ alertType: "CADENCE_COLLAPSE" })], [], NOW, posting());
     const result = await executeTrendWritePlan("brand-1", plan, NOW);
     expect(result.autoDismissed).toBe(0);
     expect(mockPrisma.creatorTrendAlert.updateMany).toHaveBeenLastCalledWith({
       where: { id: { in: ["row-1"] }, brandId: "brand-1", dismissedAt: null },
       data: { dismissedAt: NOW, cooldownUntil: NOW },
     });
+  });
+});
+
+describe("recovery means posting came back", () => {
+  it("never clears a full stop whose rule merely stopped firing (daily poster, days +7..+29)", () => {
+    // A daily poster stops on D0. CADENCE_COLLAPSE fires days +7..+12; from
+    // +13 its prior-window guard fails while recentVideos is still 0.
+    const D0 = new Date("2026-10-01T12:00:00Z");
+    const posts: TrendPostInput[] = Array.from({ length: 30 }, (_, i) => ({
+      postId: `p${i}`, viewCount: 1000, likeCount: 10, commentCount: 1,
+      postedAt: new Date(D0.getTime() - i * DAY_MS),
+    }));
+    const firedOn: number[] = [];
+    for (let k = 7; k <= 29; k++) {
+      const now = new Date(D0.getTime() + k * DAY_MS - 3 * 60 * 60 * 1000);
+      const agg = computeCreatorAggregates("c1", posts, { lifetimeVideos: 30, lastPostedAt: D0 }, now);
+      const candidates = evaluateCreatorTrends(agg, undefined, now);
+      if (candidates.some((c) => c.alertType === "CADENCE_COLLAPSE")) firedOn.push(k);
+      const open = [
+        row({ id: "cad", creatorId: "c1", alertType: "CADENCE_COLLAPSE", cooldownUntil: new Date(now.getTime() + DAY_MS) }),
+      ];
+      expect(planWrites(open, candidates, now, new Map([["c1", agg]])).recoveryDismissIds).toEqual([]);
+    }
+    expect(firedOn).toContain(7);
+    expect(firedOn).not.toContain(13); // the guard really did stop the rule
+  });
+
+  it("clears GOING_DORMANT only for a post inside the active window, not a lifetime-guard drop", () => {
+    const dormant = row({ id: "dorm", alertType: "GOING_DORMANT", period: "30d" });
+    const stale = { recentVideos: 0, priorVideos: 0, lastPostedAt: new Date(NOW.getTime() - 40 * DAY_MS) };
+    expect(planWrites([dormant], [], NOW, new Map([["creator-1", stale]])).recoveryDismissIds).toEqual([]);
+    const back = { recentVideos: 1, priorVideos: 0, lastPostedAt: new Date(NOW.getTime() - DAY_MS) };
+    expect(planWrites([dormant], [], NOW, new Map([["creator-1", back]])).recoveryDismissIds).toEqual(["dorm"]);
+  });
+
+  it("keeps CADENCE_COLLAPSE while the recent pace is still collapsed", () => {
+    const cadence = row({ id: "cad", alertType: "CADENCE_COLLAPSE" });
+    const trickle = { recentVideos: 1, priorVideos: 6, lastPostedAt: NOW }; // 6x slower
+    expect(planWrites([cadence], [], NOW, new Map([["creator-1", trickle]])).recoveryDismissIds).toEqual([]);
   });
 });
 
@@ -338,16 +386,44 @@ describe("per-video alert identity", () => {
     expect(planWrites([inCooldown], [breakout({ videoPostIds: undefined })], NOW).upserts).toHaveLength(1);
   });
 
+  it("dismisses the extra open row when two copies' rows merge into one video (cooldown untouched)", () => {
+    const rows = [
+      row({ id: "tt-row", alertType: "BREAKOUT_POST", period: "7d#tt" }),
+      row({ id: "ig-row", alertType: "BREAKOUT_POST", period: "7d#ig", cooldownUntil: new Date(NOW.getTime() + DAY_MS) }),
+    ];
+    const plan = planWrites(rows, [breakout()], NOW);
+    expect(plan.upserts).toHaveLength(1);
+    expect(plan.upserts[0].targetPeriod).toBeUndefined(); // the exact row
+    expect(plan.autoDismissIds).toEqual(["ig-row"]);
+  });
+
+  it("dedupes VIRAL_VELOCITY per video on a best-copy flip (evaluator carries the ids)", () => {
+    const now = new Date("2026-06-10T05:30:00.000Z");
+    const viral: TrendPostInput = {
+      postId: "tt", viewCount: 150_000, likeCount: 5_000, commentCount: 500,
+      postedAt: new Date(now.getTime() - 20 * 60 * 60 * 1000), videoPostIds: ["ig", "tt"],
+    };
+    const agg = computeCreatorAggregates("creator-1", [viral], { lifetimeVideos: 3, lastPostedAt: viral.postedAt }, now);
+    const candidates = evaluateCreatorTrends(agg, undefined, now);
+    expect(candidates.map((c) => c.alertType)).toContain("VIRAL_VELOCITY");
+    const igRow = row({ id: "ig-row", alertType: "VIRAL_VELOCITY", period: "14d#ig", cooldownUntil: new Date(now.getTime() + DAY_MS) });
+    const plan = planWrites([igRow], candidates, now);
+    expect(plan.upserts.filter((u) => u.candidate.alertType === "VIRAL_VELOCITY")).toEqual([]);
+  });
+
   it("dismisses a pre-cutover row on a non-representative copy, once, and keeps the rest", () => {
     const before = new Date("2026-11-05T11:59:00Z");
     const rows = [
       row({ id: "fb-copy", alertType: "BREAKOUT_POST", period: "7d#fb", createdAt: before }),
+      row({ id: "fb-viral", alertType: "VIRAL_VELOCITY", period: "7d#fb", createdAt: before }),
+      row({ id: "out-of-scan", alertType: "BREAKOUT_POST", period: "7d#old-post", createdAt: before }),
       row({ id: "rep", alertType: "VIRAL_VELOCITY", period: "7d#ig", createdAt: before }),
       row({ id: "new", alertType: "BREAKOUT_POST", period: "7d#fb2", createdAt: new Date("2026-11-05T12:00:00Z") }),
       row({ id: "matched", alertType: "BREAKOUT_POST", period: "7d#tt-old", createdAt: before }),
     ];
     const reps = new Map([["fb", "ig"], ["ig", "ig"], ["fb2", "ig"], ["tt-old", "ig"]]);
-    const plan = planWrites(rows, [breakout({ videoPostIds: ["ig", "tt-old"], period: "7d#ig" })], NOW, new Set(), reps);
-    expect(plan.autoDismissIds).toEqual(["fb-copy"]);
+    const plan = planWrites(rows, [breakout({ videoPostIds: ["ig", "tt-old"], period: "7d#ig" })], NOW, new Map(), reps);
+    // out-of-scan: its post has no representative here, so it is kept.
+    expect(plan.autoDismissIds).toEqual(["fb-copy", "fb-viral"]);
   });
 });
