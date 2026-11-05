@@ -12,12 +12,10 @@
  *   - ranking by views with the viewer flagged.
  *   - NO money field on any row.
  *
- * NOTE on the two `platformPost.findMany` reads: the aggregation issues its OWN
- * engagement scan AND (via the shared `aggregateMemberViewStats`) a de-dup scan,
- * both inside one `Promise.all`. Rather than depend on call ORDER (fragile under
- * Promise.all), the mock below dispatches on the `select` shape — the de-dup
- * scan selects `unifiedVideoLink`, the engagement scan selects `id`. This keeps
- * the tests robust regardless of which promise the runtime starts first.
+ * NOTE: `setPosts` takes a second (`dedup`) row set that only a separate stats
+ * read (selecting no `caption`) would receive. The aggregation now derives the
+ * stats from its ONE drill-down read; the one-read test feeds divergent rows
+ * there to prove it.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -60,14 +58,12 @@ interface EngagementPost {
   postedAt: Date | null;
   connectedAccount: { userId: string };
   unifiedVideoLink: { unifiedVideoId: string } | null;
+  /** Defaults to the row id; set it equal on two rows to make provider twins. */
+  platformPostId?: string;
 }
 
 /** A PlatformPost row as the DE-DUP (view-stats) scan selects it. */
-interface DedupPost {
-  viewCount: number;
-  connectedAccount: { userId: string };
-  unifiedVideoLink: { unifiedVideoId: string } | null;
-}
+type DedupPost = import("@/lib/org/same-video-rows").SameVideoPostRow;
 
 /**
  * Wire `platformPost.findMany` to return the engagement rows OR the de-dup rows
@@ -77,9 +73,9 @@ function setPosts(engagement: EngagementPost[], dedup: DedupPost[]): void {
   mockPrisma.platformPost.findMany.mockImplementation((args: {
     select?: Record<string, unknown>;
   }) => {
-    // Both scans now select unifiedVideoLink, so differentiate by a field unique
-    // to the engagement scan (likeCount); the view-stats de-dup scan omits it.
-    if (args?.select?.likeCount) return Promise.resolve(engagement);
+    // The shared stats read carries the scheduling edges; the engagement read does not.
+    // Only the drill-down scan selects caption; the shared stats read does not.
+    if (args?.select?.caption) return Promise.resolve(engagement);
     return Promise.resolve(dedup);
   });
 }
@@ -87,8 +83,12 @@ function setPosts(engagement: EngagementPost[], dedup: DedupPost[]): void {
 /** Shorthand: build a dedup row from an engagement row (+ optional UnifiedVideo). */
 function toDedup(p: EngagementPost, unifiedVideoId?: string): DedupPost {
   return {
+    id: p.id, platformPostId: p.platformPostId ?? p.id, platform: p.platform as DedupPost["platform"],
+    permalinkUrl: null, connectedAccountId: `account-${p.connectedAccount.userId}`,
+    postedAt: p.postedAt, likeCount: p.likeCount, commentCount: p.commentCount,
+    shareCount: null, savedCount: null, scheduledPostTarget: null, facebookCrosspostTarget: null,
     viewCount: p.viewCount,
-    connectedAccount: { userId: p.connectedAccount.userId },
+    connectedAccount: { userId: p.connectedAccount.userId, username: null, campaignId: null },
     unifiedVideoLink: unifiedVideoId ? { unifiedVideoId } : null,
   };
 }
@@ -139,6 +139,38 @@ describe("getCommunityMemberIds", () => {
 });
 
 describe("aggregateMemberLeaderboard — metric correctness", () => {
+  it("header stats and tiles come from ONE read, so a sync between reads cannot split them", async () => {
+    mockPrisma.user.findMany.mockResolvedValue([{ id: A, name: "Alice", image: null }]);
+    mockPrisma.connectedAccount.findMany.mockResolvedValue([]);
+    const a1 = post("a1", A, 100);
+    // A second read (the old separate stats query) would see a later sync.
+    setPosts([a1], [{ ...toDedup(a1), viewCount: 999 }]);
+    const [r] = await aggregateMemberLeaderboard([A], VIEWER);
+    expect(r.totalViews).toBe(100);
+    expect(r.videos.reduce((sum, v) => sum + v.views, 0)).toBe(r.totalViews);
+    expect(r.videoCount).toBe(r.videos.length);
+  });
+
+  it.each([false, true])("twin rows: drill-down tiles count the video once and sum to totalViews (reverse=%s)", async (reverse) => {
+    mockPrisma.user.findMany.mockResolvedValue([{ id: A, name: "Alice", image: null }]);
+    mockPrisma.connectedAccount.findMany.mockResolvedValue([]);
+    // One TikTok post synced on two live rows; only the LOWER-viewed copy
+    // carries the UnifiedVideo link that also joins the IG copy.
+    const engagement = [
+      post("tt-linked", A, 300, { platform: "TIKTOK", platformPostId: "tt-1", unifiedVideoLink: { unifiedVideoId: "uv-1" } }),
+      post("tt-twin", A, 350, { platform: "TIKTOK", platformPostId: "tt-1" }),
+      post("ig", A, 100, { unifiedVideoLink: { unifiedVideoId: "uv-1" } }),
+    ];
+    if (reverse) engagement.reverse();
+    setPosts(engagement, engagement.map((p) => toDedup(p, p.unifiedVideoLink?.unifiedVideoId)));
+    const [r] = await aggregateMemberLeaderboard([A], VIEWER);
+    expect(r.videoCount).toBe(1);
+    expect(r.totalViews).toBe(350);
+    expect(r.videos.map((v) => v.views)).toEqual([350]);
+    expect(r.videos.reduce((sum, v) => sum + v.views, 0)).toBe(r.totalViews);
+    expect(r.avgViews).toBe(350);
+  });
+
   it("returns [] for no members without querying", async () => {
     const rows = await aggregateMemberLeaderboard([], VIEWER);
     expect(rows).toEqual([]);
@@ -173,9 +205,9 @@ describe("aggregateMemberLeaderboard — metric correctness", () => {
     const rows = await aggregateMemberLeaderboard([A], VIEWER);
     expect(rows).toHaveLength(1);
     const r = rows[0];
-    expect(r.totalViews).toBe(600); // 300 + 200 + 100
+    expect(r.totalViews).toBe(400); // best cross-platform copy (300) + standalone (100)
     expect(r.videoCount).toBe(2); // uv-1 (cross-post) counts once + standalone
-    expect(r.avgViews).toBe(300); // 600 / 2
+    expect(r.avgViews).toBe(200); // 400 / 2
     expect(r.platforms).toEqual(["INSTAGRAM", "TIKTOK"]);
   });
 

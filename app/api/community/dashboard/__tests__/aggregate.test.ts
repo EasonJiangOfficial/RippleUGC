@@ -45,15 +45,21 @@ import type { CommunityMemberRow } from "@/lib/community/types";
 
 /**
  * A PlatformPost row as `aggregateMemberViewStats` (the all-posts view/video
- * source for the members table) selects it: viewCount + owning userId + optional
- * UnifiedVideo link for cross-platform de-dup.
+ * source for the members table) selects it: row id (groupSameVideo keys on it)
+ * + viewCount + owning userId + optional UnifiedVideo link for cross-platform
+ * grouping.
  */
+let ppostSeq = 0;
 function ppost(opts: {
   userId: string;
   views: number | null;
   uvId?: string | null;
 }) {
+  const id = `pp-${++ppostSeq}`;
   return {
+    id,
+    platform: "TIKTOK",
+    platformPostId: id,
     viewCount: opts.views,
     connectedAccount: { userId: opts.userId },
     unifiedVideoLink: opts.uvId ? { unifiedVideoId: opts.uvId } : null,
@@ -198,7 +204,7 @@ describe("aggregateMembers · all-posts view/video rollup", () => {
     ]);
   });
 
-  it("sums total cross-platform reach per member and counts each post as a video", async () => {
+  it("sums each standalone video's views per member and counts each post as a video", async () => {
     mocks.prisma.platformPost.findMany.mockResolvedValue([
       ppost({ userId: "A", views: 1000 }),
       ppost({ userId: "A", views: 500 }),
@@ -213,7 +219,7 @@ describe("aggregateMembers · all-posts view/video rollup", () => {
     expect(byId.B.videoCount).toBe(1);
   });
 
-  it("counts a cross-posted UnifiedVideo once but sums all platforms' views (total reach)", async () => {
+  it("counts a cross-posted UnifiedVideo once at its best platform's views", async () => {
     mocks.prisma.platformPost.findMany.mockResolvedValue([
       ppost({ userId: "A", views: 700, uvId: "uv-1" }),
       ppost({ userId: "A", views: 300, uvId: "uv-1" }), // same video, other platform
@@ -221,7 +227,7 @@ describe("aggregateMembers · all-posts view/video rollup", () => {
     const out = await aggregateMembers(["A", "B"], "all");
     const a = out.find((m) => m.creatorId === "A")!;
     expect(a.videoCount).toBe(1); // de-duped video count
-    expect(a.totalViews).toBe(1000); // total reach across both platforms
+    expect(a.totalViews).toBe(700); // best copy, never 700 + 300
   });
 
   it("coalesces null views to 0 (never NaN) and still counts the post as a video", async () => {
