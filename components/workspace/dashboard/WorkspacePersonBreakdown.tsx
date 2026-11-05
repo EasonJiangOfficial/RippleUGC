@@ -161,7 +161,7 @@ export function WorkspacePersonBreakdown({
                 {row.metrics?.map((m) => (
                   <span
                     key={m.label}
-                    className="hidden shrink-0 font-mono text-micro uppercase text-themed-muted sm:inline"
+                    className="hidden shrink-0 nums text-micro uppercase text-themed-muted sm:inline"
                   >
                     {m.label === "avg" || m.label === "avg edit"
                       ? formatDurationMs(typeof m.value === "number" ? m.value : null)
@@ -171,7 +171,7 @@ export function WorkspacePersonBreakdown({
                       : ` ${t("dashboard.person.avg")}`}
                   </span>
                 ))}
-                <span className="shrink-0 font-mono text-mono-data font-medium tabular-nums text-themed">
+                <span className="shrink-0 text-mono-data font-medium tabular-nums text-themed">
                   {row.count}
                 </span>
               </div>

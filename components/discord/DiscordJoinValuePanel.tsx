@@ -45,7 +45,7 @@
  * ═══ DESIGN (docs/design/ripple-v2-visual-spec.md) ═════════════════════════
  * Radius 0. Depth is structural: a 1px hairline frame plus a 2px inset edge in
  * the status colour, never a shadow and never a filled pill. Status is
- * typographic — a 7px square dot plus a micro mono caps label — so the state is
+ * typographic — a 7px square dot plus a micro caps label — so the state is
  * legible without colour vision, and the label carries the meaning on its own.
  * Semantic tokens only, so both themes are correct by construction.
  */
@@ -54,7 +54,7 @@ import { DISCORD_LINK_START_PATH } from "@/lib/discord/link-status";
 import type { CreatorDiscordJoinGateView } from "@/lib/creator/onboarding-roadmap-shared";
 
 /**
- * The resolved status line: a colour token, a mono caps word, and a sentence.
+ * The resolved status line: a colour token, a caps word, and a sentence.
  *
  * ⚠️ THE WORD IS NOT DECORATION. Every state is distinguishable from the label
  * alone, so "never colour alone" holds. The dot repeats the state in colour for
@@ -215,12 +215,12 @@ export function DiscordJoinValuePanel({
     >
       {/* ── Header: the feature, and its state, on one line ── */}
       <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-[var(--hairline)] p-3.5">
-        <span className="inline-flex items-center gap-2 font-mono text-micro uppercase text-themed-muted">
+        <span className="inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
           <DiscordIcon className="h-3.5 w-3.5" />
           Ripple Discord
         </span>
         <span
-          className="inline-flex items-center gap-1.5 font-mono text-micro uppercase"
+          className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em]"
           style={{ color }}
         >
           <span

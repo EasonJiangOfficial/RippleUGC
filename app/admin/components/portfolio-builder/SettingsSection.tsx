@@ -209,7 +209,7 @@ function NumberField({
           const n = Number(e.target.value);
           if (!Number.isNaN(n)) onChange(n);
         }}
-        className="h-10 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed font-mono tabular-nums"
+        className="h-10 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed nums"
       />
     </div>
   );

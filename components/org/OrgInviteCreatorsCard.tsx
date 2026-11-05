@@ -59,8 +59,8 @@ import { safeJson } from "@/lib/safe-json";
 import { useUnmountSafeTimeout } from "@/lib/hooks/useUnmountSafeTimeout";
 import { cn } from "@/lib/utils";
 
-/** Field label voice — micro caps mono, the spec's label idiom. */
-const LABEL_CLASS = "mb-1.5 block font-mono text-micro uppercase text-themed-muted";
+/** Field label voice — the Inter micro-caps eyebrow, the spec's label idiom. */
+const LABEL_CLASS = "mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted";
 
 /** Which org's invite API this card talks to. */
 export type OrgInviteKind = "brand" | "community";
@@ -193,7 +193,7 @@ export function inviteStatusBadge(invite: OrgInvite): StatusBadge {
 
 /** Shared shell for the two typographic status tags above. */
 export const INVITE_STATUS_TAG_CLASS =
-  "inline-flex shrink-0 items-center gap-1.5 rounded-sm border px-2 py-0.5 font-mono text-micro uppercase";
+  "inline-flex shrink-0 items-center gap-1.5 rounded-sm border px-2 py-0.5 text-[11px] font-semibold uppercase tracking-[0.14em]";
 
 interface OrgInviteCreatorsCardProps {
   orgKind: OrgInviteKind;
@@ -495,7 +495,7 @@ export function OrgInviteCreatorsCard({
                     <p className="truncate text-body-sm font-medium text-themed">
                       {invite.email}
                     </p>
-                    <p className="font-mono text-mono-data tabular-nums text-themed-muted">
+                    <p className="text-mono-data tabular-nums text-themed-muted">
                       Invited{" "}
                       {new Date(invite.createdAt).toLocaleDateString(undefined, {
                         month: "short",

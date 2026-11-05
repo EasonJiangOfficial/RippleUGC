@@ -6,7 +6,7 @@
  * V2.1: flat `surface-card` frame instead of shadcn's shadowed Card, the
  * shared `Avatar` primitive instead of a twelfth local `getInitials` +
  * blue-tinted circle, `glass-input` for the composer, and names/timestamps in
- * the mono data voice.
+ * Inter, counts with tabular numerals.
  */
 import { useEffect, useState, useCallback } from "react";
 import { Button } from "@/components/ui/Button";
@@ -101,7 +101,7 @@ export function PostCommentThread({ scheduledPostId }: PostCommentThreadProps) {
       <MessageCircle className="h-4 w-4 shrink-0 text-themed-dim" />
       Comments
       {comments.length > 0 && (
-        <span className="font-mono text-mono-data tabular-nums text-themed-dim">
+        <span className="text-mono-data tabular-nums text-themed-dim">
           {comments.length}
         </span>
       )}
@@ -147,7 +147,7 @@ export function PostCommentThread({ scheduledPostId }: PostCommentThreadProps) {
                     <span className="text-xs font-medium text-themed">
                       {comment.author.name ?? comment.author.email}
                     </span>
-                    <span className="font-mono text-micro uppercase text-themed-dim">
+                    <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim">
                       {timeAgo(comment.createdAt)}
                     </span>
                   </div>

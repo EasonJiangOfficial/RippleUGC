@@ -69,10 +69,10 @@ export function DaysOfMonthPicker({
           dense ? "mb-2" : "mb-3",
         )}
       >
-        <span className="font-mono text-micro uppercase text-themed-muted">
+        <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
           Pay days of the month
         </span>
-        <span className="font-mono text-micro tabular-nums text-themed-muted">
+        <span className="text-micro tabular-nums text-themed-muted">
           {value.length} selected
         </span>
       </div>
@@ -94,7 +94,7 @@ export function DaysOfMonthPicker({
                 // Klein = selection. Both states carry a 1px border so the grid
                 // never shifts by a pixel when a day is picked; in Night the
                 // accent fill NEEDS that border (1.86:1 against the ground).
-                "h-8 border font-mono text-mono-data tabular-nums transition-colors duration-state ease-state",
+                "h-8 border text-mono-data tabular-nums transition-colors duration-state ease-state",
                 active
                   ? "bg-[var(--color-primary)] text-[var(--color-primary-foreground)] shadow-sm"
                   : "surface-secondary text-themed-muted hover:text-themed",

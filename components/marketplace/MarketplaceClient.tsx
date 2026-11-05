@@ -379,7 +379,7 @@ export function MarketplaceClient({ initial, initialParams }: MarketplaceClientP
           >
             ← Prev
           </button>
-          <span className="px-3 font-mono text-sm tabular-nums text-themed-muted">
+          <span className="px-3 text-sm tabular-nums text-themed-muted">
             {data.page} / {totalPages}
           </span>
           <button

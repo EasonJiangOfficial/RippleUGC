@@ -11,7 +11,8 @@
  *      are functional, not decorative: `tabular-nums` on every figure column so
  *      a mis-typed magnitude is visible, an explicit +/- sign so direction is
  *      never carried by colour alone, and the status recipe as a 7px square dot
- *      plus a micro mono caps label rather than a filled pill.
+ *      plus a micro caps label rather than a filled pill. Inter, never mono
+ *      (owner 2026-11-04: DESIGN.md § Type, Mono rule).
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
@@ -109,14 +110,14 @@ describe("the shared ledger table", () => {
     expect(screen.getByText("+8.00")).toBeInTheDocument();
   });
 
-  it("⚠️ STATUS IS TYPOGRAPHIC: a 7px square dot plus a micro mono caps word, never a filled pill", () => {
+  it("⚠️ STATUS IS TYPOGRAPHIC: a 7px square dot plus a micro caps word in Inter, never a filled pill", () => {
     const marks = screen.getAllByText(/^(In|Out)$/);
     expect(marks.length).toBe(3);
     for (const mark of marks) {
       // The spec's tag variant: 1px current-colour border, 2px radius,
-      // transparent fill, micro mono caps.
+      // transparent fill, micro caps, Inter (the 2026-11-04 Mono rule).
       expect(mark.className).toContain("text-micro");
-      expect(mark.className).toContain("font-mono");
+      expect(mark.className).not.toContain("font-mono");
       expect(mark.className).toContain("uppercase");
       expect(mark.className).toContain("rounded-sm");
       // A pill is banned outright.
@@ -136,8 +137,9 @@ describe("the shared ledger table", () => {
     const numeric = cells.filter((c) => c.className.includes("tabular-nums"));
     // When, Credits, Balance on each of three rows.
     expect(numeric.length).toBe(9);
+    // Inter with tabular numerals, never mono for alignment (2026-11-04).
     for (const cell of numeric) {
-      expect(cell.className).toContain("font-mono");
+      expect(cell.className).not.toContain("font-mono");
     }
   });
 });

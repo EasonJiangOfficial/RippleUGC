@@ -52,7 +52,7 @@ export function PlatformGlyph({ platform }: { readonly platform: string }) {
     case "YOUTUBE":
       return <YouTubeIcon className="w-4 h-4" />;
     default:
-      return <span className="font-mono text-micro uppercase text-themed-dim">{platform}</span>;
+      return <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim">{platform}</span>;
   }
 }
 
@@ -163,7 +163,7 @@ export function ApprovalCardShell({
         ) : (
           <div className="flex aspect-[9/16] w-full flex-col items-center justify-center gap-2 border border-[var(--hairline)] bg-[var(--surface-secondary)] text-themed-dim sm:w-44">
             <Film className="h-6 w-6" />
-            <span className="font-mono text-micro uppercase">No preview</span>
+            <span className="text-[11px] font-semibold uppercase tracking-[0.14em]">No preview</span>
           </div>
         )}
       </div>
@@ -176,11 +176,11 @@ export function ApprovalCardShell({
             {creator}
           </span>
           {tag && (
-            <span className="inline-flex items-center rounded-sm border border-current px-2 py-0.5 font-mono text-micro uppercase text-themed-muted">
+            <span className="inline-flex items-center rounded-sm border border-current px-2 py-0.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
               {tag}
             </span>
           )}
-          <span className="inline-flex items-center gap-1.5 font-mono text-mono-data tabular-nums text-themed-muted">
+          <span className="inline-flex items-center gap-1.5 text-mono-data tabular-nums text-themed-muted">
             <CalendarClock className="h-3.5 w-3.5 text-themed-dim" />
             {safeDate(scheduledAt)}
           </span>
@@ -191,7 +191,7 @@ export function ApprovalCardShell({
             {platforms.map((p) => (
               <span
                 key={`${p.platform}:${p.username ?? ""}`}
-                className="inline-flex items-center gap-1.5 font-mono text-mono-data text-themed-muted"
+                className="inline-flex items-center gap-1.5 text-mono-data text-themed-muted"
               >
                 <PlatformGlyph platform={p.platform} />
                 {p.username ? formatHandle(p.username) : null}
@@ -249,7 +249,7 @@ export function ApprovalCardShell({
         ) : (
           <div className="mt-auto flex flex-col gap-2 pt-1">
             <label
-              className="font-mono text-micro uppercase text-themed-muted"
+              className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted"
               htmlFor={`${testIds.note}-${postId}`}
             >
               {reject.noteLabel}

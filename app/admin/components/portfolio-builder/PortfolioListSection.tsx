@@ -106,8 +106,8 @@ export default function PortfolioListSection() {
                     {p.slug}
                   </p>
                   <p className="truncate text-xs text-themed-muted">
-                    {p.email} · <span className="font-mono tabular-nums">{p._count.assets}</span> assets · regen{" "}
-                    <span className="font-mono tabular-nums">{p.regenerationCount}/{p.regenLimit}</span>
+                    {p.email} · <span className="nums">{p._count.assets}</span> assets · regen{" "}
+                    <span className="nums">{p.regenerationCount}/{p.regenLimit}</span>
                   </p>
                 </div>
                 <div className="flex items-center gap-3">

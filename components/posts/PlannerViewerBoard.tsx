@@ -225,7 +225,7 @@ function ReferenceChip({ post }: { post: ViewerPlannerPost }) {
   if (!isLinked) {
     return (
       <span
-        className="font-mono text-micro uppercase text-themed-dim"
+        className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim"
         data-testid="viewer-reference-empty"
       >
         {t("planner.reference.none")}
@@ -360,7 +360,7 @@ function ViewerRow({
             NOT shown on the row anymore (requirement A); it lives in the
             read-only detail opened by clicking the row. */}
         <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
-          <span className="inline-flex items-center gap-1.5 font-mono text-mono-data nums text-themed-muted">
+          <span className="inline-flex items-center gap-1.5 text-mono-data nums text-themed-muted">
             <CalendarDays className="h-3.5 w-3.5" aria-hidden="true" />
             {formatScheduled(post.scheduledAt)}
           </span>
@@ -369,7 +369,7 @@ function ViewerRow({
           </span>
           {editTime && (
             <span
-              className="inline-flex items-center gap-1.5 font-mono text-mono-data nums text-themed-muted"
+              className="inline-flex items-center gap-1.5 text-mono-data nums text-themed-muted"
               data-testid="viewer-edit-time"
             >
               <Clock className="h-3.5 w-3.5" aria-hidden="true" />
@@ -460,7 +460,7 @@ function ViewerRow({
               <span
                 role="status"
                 data-testid="viewer-action-error"
-                className="w-full font-mono text-mono-data text-[var(--color-danger)]"
+                className="w-full text-mono-data text-[var(--color-danger)]"
               >
                 {actionError}
               </span>
@@ -633,7 +633,7 @@ function PhaseSection({
                 {/* The brand dot keeps its campaign colour — that is DATA, and
                     a dot is a circle, not an edge-scale step. The tinted plate
                     behind it is gone: depth is structural in V2.1. */}
-                <span className="inline-flex items-center gap-1.5 font-mono text-micro uppercase text-themed-muted">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
                   <span
                     className="h-1.5 w-1.5 shrink-0 rounded-full"
                     style={{ backgroundColor: brand.color }}
@@ -641,7 +641,7 @@ function PhaseSection({
                   />
                   {label}
                 </span>
-                <span className="font-mono text-micro nums text-themed-dim">
+                <span className="text-micro nums text-themed-dim">
                   {brand.posts.length}
                 </span>
                 </button>
@@ -1106,7 +1106,7 @@ export function PlannerViewerBoard({
     <div className="space-y-4">
       <div className="flex items-center gap-2">
         <Clock className="h-4 w-4 text-themed-dim" aria-hidden />
-        <span className="font-mono text-micro nums uppercase text-themed-muted">
+        <span className="text-[11px] font-semibold uppercase tracking-[0.14em] nums text-themed-muted">
           {t("planner.total", { count: totalPosts })}
         </span>
       </div>

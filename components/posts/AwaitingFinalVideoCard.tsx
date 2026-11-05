@@ -110,7 +110,7 @@ export function AwaitingFinalVideoCard({
          product that already means "someone else is doing this, there is
          nothing for you to press". Radius 0, a 3px left edge, and a 5% ground,
          so it does not read as another box you are supposed to fill in. Three
-         redundant channels, colour LAST: the square edge and the mono status
+         redundant channels, colour LAST: the square edge and the caps status
          label survive greyscale, the words say it outright, and the tint only
          reinforces. The edge takes the state's own colour, so waiting quiet and
          work-in-progress pigment are told apart before a word is read. */
@@ -121,7 +121,7 @@ export function AwaitingFinalVideoCard({
       }`}
     >
       {/* Typographic status, not a filled pill: a 7px square in the state
-          colour plus a micro-caps mono label. Identical to the marker
+          colour plus a micro-caps label. Identical to the marker
           `PostEditRequestPanel` uses, so one editing vocabulary covers both. */}
       <div className="mb-1.5 flex items-center gap-2">
         <div
@@ -130,7 +130,7 @@ export function AwaitingFinalVideoCard({
           }`}
         />
         <span
-          className={`font-mono text-micro uppercase ${
+          className={`text-[11px] font-semibold uppercase tracking-[0.14em] ${
             claimed ? "text-[var(--color-primary)]" : "text-themed-muted"
           }`}
         >

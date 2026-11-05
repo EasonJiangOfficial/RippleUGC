@@ -74,7 +74,7 @@ export function PayoutStatementsSection({
             {statements.map((s) => (
               <TableRow key={s.id}>
                 <TableCell>{s.periodLabel}</TableCell>
-                <TableCell className="text-right font-mono tabular-nums">
+                <TableCell className="text-right tabular-nums">
                   {fmtMoney(s.totalAmount)}
                 </TableCell>
                 <TableCell className="text-right">

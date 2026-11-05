@@ -256,13 +256,13 @@ export function PaymentControlModal({
           )}
 
           {/* Set custom payment amount */}
-          <label className="mb-1.5 block font-mono text-micro uppercase text-themed-muted">
+          <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
             {isBulkMode
               ? `Set the same amount for all ${bulkCount} post${bulkCount === 1 ? "" : "s"}`
               : "Set payment amount"}
           </label>
           <div className="flex items-center gap-1.5 mb-1">
-            <span className="font-mono text-body-sm text-themed-muted">$</span>
+            <span className="text-body-sm text-themed-muted">$</span>
             <Input
               ref={inputRef}
               type="number"

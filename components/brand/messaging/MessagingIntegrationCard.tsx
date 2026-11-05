@@ -84,7 +84,7 @@ const META: Record<
 };
 
 /** Section label — micro caps mono, the spec's label voice. */
-const SECTION_LABEL = "mb-3 font-mono text-micro uppercase text-themed-muted";
+const SECTION_LABEL = "mb-3 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted";
 
 export function MessagingIntegrationCard({
   platform,

@@ -10,8 +10,8 @@ import Link from "next/link";
 import { Map as MapIcon, AlertCircle } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
 
-/** Labels, statuses, figures — the mono data voice (Ripple V2.1). */
-const MICRO = "font-mono text-micro uppercase text-themed-muted";
+/** Labels and statuses: the Inter eyebrow (DESIGN.md § Type). Figures are tabular, never mono. */
+const MICRO = "text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted";
 
 interface BehindMember {
   memberId: string;
@@ -75,7 +75,7 @@ export function CommunityRoadmapOverview() {
             {overview.memberCount !== 1 ? "s" : ""} · {overview.stepCount} step
             {overview.stepCount !== 1 ? "s" : ""}
           </span>
-          <span className="font-mono text-mono-data tabular-nums text-themed">
+          <span className="text-mono-data tabular-nums text-themed">
             {overview.overallPct}%
           </span>
         </div>
@@ -91,7 +91,7 @@ export function CommunityRoadmapOverview() {
       {overview.behind.length > 0 ? (
         <div>
           <p className={`mb-2 ${MICRO}`}>Behind</p>
-          {/* One framed list with hairline rules — no zebra, figures in mono,
+          {/* One framed list with hairline rules — no zebra, figures tabular,
               hover is the spec's low-percentage row tint. */}
           <ul className="border border-[var(--hairline)] divide-y divide-[var(--hairline)]">
             {overview.behind.map((m) => (
@@ -104,10 +104,10 @@ export function CommunityRoadmapOverview() {
                   <span className="min-w-0 flex-1 truncate text-body-sm text-themed">
                     {m.name ?? "Member"}
                   </span>
-                  <span className="font-mono text-mono-data tabular-nums text-themed-muted">
+                  <span className="text-mono-data tabular-nums text-themed-muted">
                     {m.pct}%
                   </span>
-                  <span className="shrink-0 font-mono text-micro uppercase text-[var(--color-danger)]">
+                  <span className="shrink-0 nums text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--color-danger)]">
                     {m.overdue} overdue
                   </span>
                 </Link>

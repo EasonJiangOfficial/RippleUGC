@@ -111,7 +111,7 @@ export function TextAreaField({
         )}
       />
       {maxLength && (
-        <p className="mt-1 text-right font-mono text-mono-data tabular-nums text-themed-dim">
+        <p className="mt-1 text-right text-mono-data tabular-nums text-themed-dim">
           {value.length}/{maxLength}
         </p>
       )}
@@ -199,7 +199,7 @@ export function TagInput({
         )}
       </div>
       <p className="mt-1.5 text-body-sm text-themed-dim">
-        <span className="font-mono tabular-nums">
+        <span className="tabular-nums">
           {values.length}/{max}
         </span>{" "}
         · Press Enter or comma to add

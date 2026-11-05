@@ -16,7 +16,7 @@
  * sideways at 390px.
  *
  * DIRECTION IS TYPOGRAPHIC, NOT A PILL. Each row carries a 7px square dot plus
- * a micro mono caps label ("IN" / "OUT"), the spec's status recipe, matching
+ * a micro caps label ("IN" / "OUT"), the spec's status recipe, matching
  * `components/posts/BoostedMark.tsx`. Radius 0 everywhere except the 2px the
  * spec allows on marks under 24px tall. No filled pill anywhere.
  *
@@ -80,7 +80,7 @@ function shortDate(iso: string): string {
 }
 
 /**
- * The direction mark — the spec's status recipe. 7px square dot + micro mono
+ * The direction mark — the spec's status recipe. 7px square dot + micro
  * caps label, 1px current-colour border, 2px radius, transparent fill.
  * NEVER a filled pill.
  */
@@ -88,7 +88,7 @@ function DirectionMark({ incoming }: { incoming: boolean }) {
   const color = incoming ? "var(--chart-positive)" : "var(--chart-negative)";
   return (
     <span
-      className="inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 text-micro font-mono uppercase"
+      className="inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 text-micro uppercase"
       style={{ borderColor: color, color }}
     >
       <span
@@ -147,7 +147,7 @@ export function CreditLedgerTable({
           {
             key: "when",
             header: "When",
-            className: "font-mono tabular-nums whitespace-nowrap text-themed-muted",
+            className: "tabular-nums whitespace-nowrap text-themed-muted",
             render: (row) => shortDate(row.createdAt),
           },
           {
@@ -176,7 +176,7 @@ export function CreditLedgerTable({
             key: "amount",
             header: "Credits",
             align: "right",
-            className: "font-mono tabular-nums whitespace-nowrap",
+            className: "tabular-nums whitespace-nowrap",
             render: (row) => (
               <span
                 style={{
@@ -197,7 +197,7 @@ export function CreditLedgerTable({
             key: "balance",
             header: "Balance",
             align: "right",
-            className: "font-mono tabular-nums whitespace-nowrap text-themed-muted",
+            className: "tabular-nums whitespace-nowrap text-themed-muted",
             render: (row) => formatLedgerCredits(row.balanceAfterCredits),
           },
         ]}

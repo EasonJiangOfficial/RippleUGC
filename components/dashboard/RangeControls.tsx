@@ -23,7 +23,7 @@ import { DateField } from "@/components/ui/DateField";
  * hardcodes `role="tablist"`/`aria-selected`, and these are `role="group"`
  * + `aria-pressed` toggle groups asserted as such by the creator dashboard
  * and both leader dashboards. Inputs move onto `.glass-input`, the canonical
- * flat field, and their labels onto the spec's micro-caps mono.
+ * flat field, and their labels onto the spec's micro-caps eyebrow (Inter).
  */
 
 import { useId } from "react";
@@ -270,7 +270,7 @@ export function CustomRangePicker({
   endAriaLabel = "Custom range end",
 }: CustomRangePickerProps) {
   const labelCls =
-    "flex items-center gap-1.5 font-mono text-micro uppercase text-themed-muted";
+    "flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted";
   return (
     <div className="flex flex-wrap items-center gap-2">
       <label className={labelCls}>

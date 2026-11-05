@@ -105,7 +105,7 @@ export function CycleFundsCheck({ cycleTotalDollars }: CycleFundsCheckProps) {
 
   if (state.kind === "loading") {
     return (
-      <div className="flex items-center gap-2.5 border border-[var(--hairline)] px-4 py-3.5 font-mono text-micro uppercase text-themed-muted">
+      <div className="flex items-center gap-2.5 border border-[var(--hairline)] px-4 py-3.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
         <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />
         Checking bank balance…
       </div>
@@ -150,7 +150,7 @@ export function CycleFundsCheck({ cycleTotalDollars }: CycleFundsCheckProps) {
     >
       {/* Eyebrow + refresh */}
       <div className="flex items-center justify-between gap-3">
-        <span className="inline-flex items-center gap-1.5 font-mono text-micro uppercase text-themed-muted">
+        <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
           <Landmark className="h-3 w-3" />
           Funds check
         </span>
@@ -171,14 +171,14 @@ export function CycleFundsCheck({ cycleTotalDollars }: CycleFundsCheckProps) {
 
       {/* Hero: balance figure + verdict. Big number / small everything-else is
           the whole hierarchy. The verdict word is emphasised typographically
-          (micro-caps mono in the status colour) — the old display-italic serif
+          (Inter micro-caps in the status colour) — the old display-italic serif
           voice is on the V2 kill list. */}
       <div className="mt-2.5 flex items-end justify-between gap-3">
         <div>
-          <div className="font-mono text-[32px] font-semibold leading-none tracking-tight tabular-nums text-themed">
+          <div className="text-[32px] font-semibold leading-none tracking-tight tabular-nums text-themed">
             {money(balanceDollars, currency)}
           </div>
-          <div className="mt-1.5 font-mono text-micro text-themed-muted">
+          <div className="mt-1.5 text-micro text-themed-muted">
             available
             {asOf
               ? ` · as of ${formatDistanceToNow(asOf, { addSuffix: true })}`
@@ -193,18 +193,18 @@ export function CycleFundsCheck({ cycleTotalDollars }: CycleFundsCheckProps) {
             {tier === "comfortable" && (
               <>
                 comfortably{" "}
-                <span className="font-mono text-micro uppercase">covered</span>
+                <span className="text-[11px] font-semibold uppercase tracking-[0.14em]">covered</span>
               </>
             )}
             {tier === "tight" && (
               <>
-                just <span className="font-mono text-micro uppercase">covers</span>{" "}
+                just <span className="text-[11px] font-semibold uppercase tracking-[0.14em]">covers</span>{" "}
                 it
               </>
             )}
             {tier === "short" && (
               <>
-                <span className="font-mono text-micro uppercase">short</span> of
+                <span className="text-[11px] font-semibold uppercase tracking-[0.14em]">short</span> of
                 total
               </>
             )}
@@ -227,7 +227,7 @@ export function CycleFundsCheck({ cycleTotalDollars }: CycleFundsCheckProps) {
           className={`h-full ${accent.bar}`}
         />
       </div>
-      <div className="mt-1.5 flex items-center justify-between font-mono text-micro tabular-nums text-themed-muted">
+      <div className="mt-1.5 flex items-center justify-between text-micro tabular-nums text-themed-muted">
         <span>{Math.round(fillPct)}% of cycle</span>
         <span>cycle pays {money(cycleTotalDollars, currency)}</span>
       </div>

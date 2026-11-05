@@ -3,8 +3,9 @@
  * StatCard (plan unit 0.1) — the contract the four hand-rolled tiles it
  * replaces each depend on, and the two V2.1 rules it must not lose:
  *
- *   • the figure is ALWAYS mono + tabular-nums (numbers must not jitter as
- *     they tick — the whole reason the data voice is monospace);
+ *   • the figure is ALWAYS tabular-nums (numbers must not jitter as they
+ *     tick) and set in Inter, never mono (owner 2026-11-04: "This mono font
+ *     just doesn't look good on this page for the cards.");
  *   • the loading placeholder is STATIC. `animate-pulse` is an infinite
  *     animation, which the design-language audit fails on ("motion is an
  *     event, never an ambience") — the original WorkspaceOverviewTiles
@@ -38,12 +39,14 @@ describe("statToneClass", () => {
 });
 
 describe("StatCard", () => {
-  it("renders the label and the value, with the figure in the mono data voice", () => {
+  it("renders the label and the value, with the figure in Inter tabular numerals", () => {
     render(<StatCard label="Total posts" value={1284} />);
     const figure = screen.getByText("1284");
-    expect(figure.className).toContain("font-mono");
+    expect(figure.className).not.toContain("font-mono");
     expect(figure.className).toContain("tabular-nums");
-    expect(screen.getByText("Total posts")).toBeTruthy();
+    const label = screen.getByText("Total posts");
+    expect(label.className).not.toContain("font-mono");
+    expect(label.className).toContain("tracking-[0.14em]");
   });
 
   it("tints the icon by tone and hides it from assistive tech", () => {

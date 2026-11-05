@@ -465,7 +465,7 @@ export function StepAccounts({
               <h3 className="text-heading-3 text-themed">{title}</h3>
             </div>
             {linked.length > 0 && (
-              <span className="flex items-center gap-1.5 font-mono text-micro uppercase text-[var(--color-success)]">
+              <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--color-success)]">
                 <span
                   className={cn(STATUS_DOT_CLASS, "bg-[var(--color-success)]")}
                   aria-hidden="true"

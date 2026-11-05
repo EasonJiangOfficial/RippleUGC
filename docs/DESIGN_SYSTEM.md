@@ -412,8 +412,16 @@ The app uses a **surface hierarchy** instead of glass-everywhere:
 |---|---|---|---|---|
 | sans | Inter | --font-inter | `font-sans` (default) | All body text, UI, labels |
 | display | Libre Caslon Display | --font-display | `font-display` | Emphasis words in headlines |
+| mono | JetBrains Mono | --font-mono | `font-mono` | Technical strings only: raw IDs, keys, code, keyboard shortcuts, file paths. Never metric values, timestamps, handles, labels or card stats; those are Inter, with numbers in `.nums` |
 
-Both loaded via `next/font/google` in `app/layout.tsx`. Body is antialiased.
+> Mono rule, owner 2026-11-04: *"For the UI, I'm not really sure why, but there's this weird mono font in some of the places. Look at the design doc and standardize the fonts when they are used throughout the UI elements. This mono font just doesn't look good on this page for the cards."* Stats, money, counts, dates,
+> @handles and small caps labels are Inter. Numbers that must align (stat
+> rows, tables, counters, timers, money columns) take `.nums` (tabular lining
+> numerals), never `font-mono`. Small caps labels use the eyebrow style
+> `text-[11px] font-semibold uppercase tracking-[0.14em]`. The canonical type
+> table is `DESIGN.md` § Type.
+
+All loaded in `app/layout.tsx`. Body is antialiased.
 
 ### Display Font Usage
 Key words in headlines use `font-display italic text-blue-600` to create visual emphasis. Applied sparingly — one word per heading maximum:

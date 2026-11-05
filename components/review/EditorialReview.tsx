@@ -33,8 +33,9 @@
  * here is a pattern for product UI.
  *
  * ── Fonts ──────────────────────────────────────────────────────────────────
- * No new dependency. `font-display` is Libre Caslon Display and `font-mono` is
- * JetBrains Mono, both already loaded by `app/layout.tsx`. The serif is what
+ * No new dependency. `font-display` is Libre Caslon Display, already loaded by
+ * `app/layout.tsx`; every label, figure and button is Inter (no mono, owner
+ * 2026-11-04: "This mono font just doesn't look good"). The serif is what
  * makes this surface unmistakably not the app, which runs Inter everywhere.
  *
  * ── Motion ─────────────────────────────────────────────────────────────────
@@ -105,10 +106,10 @@ function SectionMark({ n, label }: { n: string; label: string }) {
       {/* Ripple blue at 11px measures 3.85:1 on the dark ground, which fails
           AA. The ACTION colour stays #0a66ed (white on it is 5.10:1); only
           small blue TEXT lightens on dark. */}
-      <span className="font-mono text-[11px] font-medium tabular-nums text-[#0a66ed] dark:text-[#7fb0ff]">
+      <span className="text-[11px] font-medium tabular-nums text-[#0a66ed] dark:text-[#7fb0ff]">
         {n}
       </span>
-      <span className="font-mono text-[11px] uppercase tracking-[0.22em] text-themed-muted">
+      <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
         {label}
       </span>
     </div>
@@ -124,10 +125,10 @@ function SectionMark({ n, label }: { n: string; label: string }) {
 function Stat({ value, label }: { value: string; label: string }) {
   return (
     <div>
-      <div className="font-mono text-xl tabular-nums text-themed">
+      <div className="text-xl tabular-nums text-themed">
         {value}
       </div>
-      <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-themed-muted">
+      <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
         {label}
       </div>
     </div>
@@ -173,7 +174,7 @@ function ReferencePlate({ reference }: { reference: EditorialReference }) {
               {reference.title}
             </p>
           ) : null}
-          <p className="mt-1 font-mono text-[11px] uppercase tracking-[0.14em] text-themed-muted">
+          <p className="mt-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
             {[
               reference.creatorHandle ? `@${reference.creatorHandle}` : null,
               reference.platform ? platformLabel(reference.platform) : null,
@@ -186,7 +187,7 @@ function ReferencePlate({ reference }: { reference: EditorialReference }) {
               href={reference.postUrl}
               target="_blank"
               rel="noopener noreferrer nofollow"
-              className="mt-2 inline-block font-mono text-micro text-[#0a66ed] underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a66ed] dark:text-[#7fb0ff]"
+              className="mt-2 inline-block text-micro text-[#0a66ed] underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a66ed] dark:text-[#7fb0ff]"
             >
               Open original
             </a>
@@ -255,13 +256,13 @@ export function EditorialReview({ data }: { data: EditorialReviewData }) {
           </Link>
           <div className="flex items-center gap-5">
             {expiry ? (
-              <span className="hidden font-mono text-[11px] uppercase tracking-[0.18em] text-themed-muted sm:inline">
+              <span className="hidden text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted sm:inline">
                 Link expires {expiry}
               </span>
             ) : null}
             <Link
               href="/register/brand"
-              className="font-mono text-micro text-themed-muted underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a66ed]"
+              className="text-micro text-themed-muted underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a66ed]"
             >
               For brands
             </Link>
@@ -270,7 +271,7 @@ export function EditorialReview({ data }: { data: EditorialReviewData }) {
 
         {/* ── STATEMENT MOMENT 1: the masthead ───────────────────────── */}
         <header className="pb-8 pt-10 sm:pt-14">
-          <p className="masthead-1 font-mono text-[11px] uppercase tracking-[0.34em] text-[#0a66ed] dark:text-[#7fb0ff]">
+          <p className="masthead-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#0a66ed] dark:text-[#7fb0ff]">
             For your approval
           </p>
 
@@ -303,7 +304,7 @@ export function EditorialReview({ data }: { data: EditorialReviewData }) {
                   <p className="font-display text-2xl text-[var(--loud-text)]">
                     This video will not load
                   </p>
-                  <p className="mt-3 font-mono text-[11px] uppercase leading-relaxed tracking-[0.14em] text-[var(--loud-muted)]">
+                  <p className="mt-3 text-[11px] uppercase leading-relaxed tracking-[0.14em] text-[var(--loud-muted)]">
                     Do not decide on a video you cannot watch. Ask whoever sent
                     you this link to send it again.
                   </p>
@@ -311,7 +312,7 @@ export function EditorialReview({ data }: { data: EditorialReviewData }) {
               )}
             </div>
 
-            <p className="mt-3 text-center font-mono text-[11px] uppercase tracking-[0.18em] text-themed-muted lg:text-left">
+            <p className="mt-3 text-center text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted lg:text-left">
               The cut, exactly as it will publish
             </p>
           </div>
@@ -339,7 +340,7 @@ export function EditorialReview({ data }: { data: EditorialReviewData }) {
                   </span>
                 </p>
               </div>
-              <dl className="mt-4 grid grid-cols-[auto_1fr] gap-x-5 gap-y-1.5 border-t border-themed pt-4 font-mono text-[11px] uppercase tracking-[0.16em]">
+              <dl className="mt-4 grid grid-cols-[auto_1fr] gap-x-5 gap-y-1.5 border-t border-themed pt-4 text-[11px] font-semibold uppercase tracking-[0.14em]">
                 {platforms.length > 0 ? (
                   <>
                     <dt className="text-themed-muted">Goes to</dt>
@@ -383,7 +384,7 @@ export function EditorialReview({ data }: { data: EditorialReviewData }) {
                     {data.hashtags.map((tag) => (
                       <li
                         key={tag}
-                        className="rounded-sm bg-[var(--surface-tertiary)] px-2 py-1 font-mono text-[13px] text-themed"
+                        className="rounded-sm bg-[var(--surface-tertiary)] px-2 py-1 text-[13px] text-themed"
                       >
                         {tag}
                       </li>
@@ -427,7 +428,7 @@ export function EditorialReview({ data }: { data: EditorialReviewData }) {
                   Your call.
                 </h2>
                 <details className="group mt-2">
-                  <summary className="inline-flex cursor-pointer list-none font-mono text-micro text-[#a3a3a3] underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#0a66ed] dark:text-[#525252]">
+                  <summary className="inline-flex cursor-pointer list-none text-micro text-[#a3a3a3] underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#0a66ed] dark:text-[#525252]">
                     Add a note for the creator (optional)
                   </summary>
                   <textarea
@@ -448,14 +449,14 @@ export function EditorialReview({ data }: { data: EditorialReviewData }) {
                 <button
                   type="button"
                   onClick={() => setDecided("DENIED")}
-                  className="flex-none rounded-sm border border-[#737373] px-6 py-3.5 font-mono text-control transition-opacity hover:opacity-70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a66ed]"
+                  className="flex-none rounded-sm border border-[#737373] px-6 py-3.5 text-control transition-opacity hover:opacity-70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a66ed]"
                 >
                   Deny
                 </button>
                 <button
                   type="button"
                   onClick={() => setDecided("APPROVED")}
-                  className="flex-1 rounded-sm bg-[#0a66ed] px-7 py-3.5 font-mono text-control text-[var(--color-primary-foreground)] transition-transform hover:scale-[1.015] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a66ed] lg:flex-none"
+                  className="flex-1 rounded-sm bg-[#0a66ed] px-7 py-3.5 text-control text-[var(--color-primary-foreground)] transition-transform hover:scale-[1.015] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a66ed] lg:flex-none"
                 >
                   Approve for publishing
                 </button>

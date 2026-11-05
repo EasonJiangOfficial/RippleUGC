@@ -73,7 +73,7 @@ export function RankBadge({ rank }: { rank: number }) {
       data-testid="lb-rank-badge"
       data-medal={medal}
       aria-label={medal ? `Rank ${rank}, ${medal} medal` : `Rank ${rank}`}
-      className={`flex h-7 w-7 shrink-0 items-center justify-center border font-mono text-mono-data font-medium tabular-nums ${rankBadgeClass(
+      className={`flex h-7 w-7 shrink-0 items-center justify-center border text-mono-data font-medium tabular-nums ${rankBadgeClass(
         rank,
       )}`}
     >

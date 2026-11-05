@@ -99,7 +99,7 @@ export function CampaignViewsChart({ campaigns, data }: CampaignViewsChartProps)
               className="inline-block h-[7px] w-[7px] shrink-0"
               style={{ backgroundColor: campaign.color }}
             />
-            <span className="font-mono text-micro uppercase text-themed-muted">
+            <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
               {campaign.name}
             </span>
           </div>
