@@ -14,6 +14,7 @@
 import { prisma } from "@/lib/prisma";
 import { hammingDistance, MATCH_THRESHOLD } from "./utils";
 import { findBrandLockGroupConflict } from "@/lib/override-source";
+import { splitMixedBucketGroups } from "./split-mixed-groups";
 
 /**
  * Pay-relevant flags the matcher must read to enforce the brand-lock rule
@@ -45,6 +46,21 @@ const TIME_WINDOW_MINUTES = 10;
 interface MatchResult {
   groupsCreated: number;
   linksCreated: number;
+}
+
+/**
+ * A link write lost a race with a CONCURRENT pass:
+ *   - P2002: UnifiedVideoLink.platformPostId is unique, so the other pass
+ *     linked that post first;
+ *   - P2003: the target group is gone (the other pass's mixed-bucket repair
+ *     dissolved it, or the user unmatched it).
+ * Both writes below are atomic (a nested create is one transaction), so the
+ * loser wrote nothing — it skips that group instead of aborting the pass.
+ */
+function isConcurrentLinkConflict(err: unknown): boolean {
+  if (typeof err !== "object" || err === null) return false;
+  const code = (err as { code?: unknown }).code;
+  return code === "P2002" || code === "P2003";
 }
 
 /** Normalize a caption for comparison: lowercase, strip whitespace/emoji/hashtags. */
@@ -104,19 +120,27 @@ function captionsMatch(a: string, b: string): boolean {
 }
 
 /**
- * Whether two posts may be grouped at all, based on their owning campaign.
+ * Whether two posts may be grouped at all, based on their account's bucket.
  *
- * Posts only ever belong to the same UnifiedVideo when they were posted
- * under the SAME campaign. Two posts from different campaigns (or with a
- * null campaignId on either side) must NEVER group — otherwise a liftoff
- * campaign's YouTube video can be matched into a Phrasly campaign's group
- * purely on a time/caption coincidence.
+ * A bucket is ONE deal (campaignId) or "no deal" (campaignId NULL). Posts
+ * group only within one bucket:
+ *   - deal A vs deal B never groups — otherwise a liftoff campaign's YouTube
+ *     video can be matched into a Phrasly campaign's group purely on a
+ *     time/caption coincidence, and pay collapses the two deals' videos;
+ *   - a deal vs no deal never groups — the deal's group must hold only posts
+ *     that deal pays for;
+ *   - two no-deal posts DO group. A creator with no deal (about 190 accounts
+ *     since the 2026-10-24 detach) still posts one video to several
+ *     platforms; refusing null left every copy ungrouped, so the coach's
+ *     calendar counted each video once per platform. Pay is unaffected: no
+ *     pay engine loads a no-deal account's posts.
+ * All callers are scoped to ONE user, so the bucket never crosses users.
  */
-function sameCampaign(
+function sameBucket(
   a: { campaignId: string | null },
   b: { campaignId: string | null },
 ): boolean {
-  return a.campaignId !== null && a.campaignId === b.campaignId;
+  return a.campaignId === b.campaignId;
 }
 
 /**
@@ -185,6 +209,16 @@ function scoreSignals(
  * already matched still joins that pair.
  */
 export async function matchByCaption(userId: string): Promise<MatchResult> {
+  // Keep the one-bucket invariant FIRST: split any auto group a deal rebind
+  // left spanning two buckets, so its unlinked members regroup in their own
+  // bucket in the phases below. Best-effort — a failed repair must not stop
+  // matching; the next pass retries it.
+  try {
+    await splitMixedBucketGroups(userId);
+  } catch (err) {
+    console.error(`[Matching] Mixed-bucket repair failed for ${userId}:`, err);
+  }
+
   // Load all un-grouped video PlatformPosts
   const posts = await prisma.platformPost.findMany({
     where: {
@@ -277,10 +311,9 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
       if (a.connectedAccountId === b.connectedAccountId) continue;
       if ((a.platform ?? a.connectedAccount.platform) === (b.platform ?? b.connectedAccount.platform)) continue;
 
-      // Must belong to the SAME campaign. Posts from different campaigns
-      // (or with a null campaignId) are never the same unified video — a
-      // time/caption coincidence must not cross campaign boundaries.
-      if (!sameCampaign(a.connectedAccount, b.connectedAccount)) continue;
+      // Must share ONE bucket: the same deal, or both no deal. A
+      // time/caption coincidence must never cross a deal boundary.
+      if (!sameBucket(a.connectedAccount, b.connectedAccount)) continue;
 
       // Respect manual unmatch decisions.
       const pairKey =
@@ -498,14 +531,22 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
         `[${Array.from(group.platforms).join(", ")}]: ${postIds.join(", ")}`,
     );
 
-    await prisma.unifiedVideo.create({
-      data: {
-        userId,
-        links: {
-          create: postIds.map((platformPostId) => ({ platformPostId })),
+    try {
+      await prisma.unifiedVideo.create({
+        data: {
+          userId,
+          links: {
+            create: postIds.map((platformPostId) => ({ platformPostId })),
+          },
         },
-      },
-    });
+      });
+    } catch (err) {
+      if (!isConcurrentLinkConflict(err)) throw err;
+      console.log(
+        `[Matching] Skipped caption group, a concurrent pass linked a member first: ${postIds.join(", ")}`,
+      );
+      continue;
+    }
     groupsCreated++;
     linksCreated += postIds.length;
   }
@@ -580,7 +621,7 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
         }
 
         let bestScore = 0;
-        let excluded = false;
+        let vetoed = false;
         for (const link of group.links) {
           const member = link.platformPost;
           // A manual unmatch against ANY member vetoes the whole group.
@@ -589,13 +630,14 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
               ? `${post.id}:${member.id}`
               : `${member.id}:${post.id}`;
           if (excludedPairs.has(pairKey)) {
-            excluded = true;
+            vetoed = true;
             break;
           }
-          // The post must belong to the SAME campaign as the group member.
-          // Different campaigns (or a null campaignId) can never group.
-          if (!sameCampaign(post.connectedAccount, member.connectedAccount)) {
-            continue;
+          // The post must share the bucket of EVERY member — a group never
+          // spans two buckets, so one member in another bucket vetoes it.
+          if (!sameBucket(post.connectedAccount, member.connectedAccount)) {
+            vetoed = true;
+            break;
           }
           const memberHash =
             member.hash?.hashFailed === false
@@ -615,7 +657,7 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
             bestScore = signals.score;
           }
         }
-        if (excluded || bestScore === 0) continue;
+        if (vetoed || bestScore === 0) continue;
         backfillCandidates.push({
           post,
           groupId: group.id,
@@ -636,12 +678,18 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
       const slotKey = `${cand.groupId}:${cand.platform}`;
       if (filledSlots.has(slotKey)) continue;
 
-      await prisma.unifiedVideoLink.create({
-        data: {
-          unifiedVideoId: cand.groupId,
-          platformPostId: cand.post.id,
-        },
-      });
+      try {
+        await prisma.unifiedVideoLink.create({
+          data: {
+            unifiedVideoId: cand.groupId,
+            platformPostId: cand.post.id,
+          },
+        });
+      } catch (err) {
+        if (!isConcurrentLinkConflict(err)) throw err;
+        // A concurrent pass linked this post or removed the group first.
+        continue;
+      }
       assignedPosts.add(cand.post.id);
       filledSlots.add(slotKey);
       linksCreated++;

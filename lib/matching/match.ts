@@ -169,13 +169,14 @@ export async function matchByHash(userId: string): Promise<MatchResult> {
         continue;
       }
 
-      // Skip cross-campaign pairs. A UnifiedVideo only ever holds posts
-      // from the SAME campaign — posts from different campaigns (or with
-      // a null campaignId on either side) must never group, even if their
-      // thumbnail hashes happen to collide.
+      // Skip cross-bucket pairs. A UnifiedVideo only ever holds posts from
+      // ONE bucket: one deal, or no deal (campaignId NULL on both sides).
+      // Deal A vs deal B, and a deal vs no deal, never group, even if their
+      // thumbnail hashes collide. Two no-deal posts of this user DO group
+      // (see sameBucket in caption-match.ts for why).
       const campA = a.platformPost.connectedAccount.campaignId;
       const campB = b.platformPost.connectedAccount.campaignId;
-      if (campA === null || campA !== campB) {
+      if (campA !== campB) {
         continue;
       }
 
@@ -252,6 +253,7 @@ export async function matchByHash(userId: string): Promise<MatchResult> {
         const canAdd = await groupAcceptsPlatform(
           linkA.unifiedVideoId,
           b.platformPost.platform,
+          campB,
         );
         if (!canAdd) continue;
         const blocked = await groupHasExclusion(
@@ -288,6 +290,7 @@ export async function matchByHash(userId: string): Promise<MatchResult> {
         const canAdd = await groupAcceptsPlatform(
           linkB.unifiedVideoId,
           a.platformPost.platform,
+          campA,
         );
         if (!canAdd) continue;
         const blocked = await groupHasExclusion(
@@ -388,8 +391,9 @@ function pairKey(idA: string, idB: string): string {
  *     independent of which side happens to survive),
  *   - platform sets are disjoint and the union stays ≤ 4 (one post per
  *     IG / TikTok / YouTube / Facebook),
- *   - every member of BOTH groups shares ONE non-null campaign (a null
- *     campaignId never merges — same rule as every matcher),
+ *   - every member of BOTH groups shares ONE bucket: one deal, or all no
+ *     deal (campaignId NULL). A deal and no deal never merge, nor two deals
+ *     — the same rule as every matcher,
  *   - no manual-unmatch MatchExclusion exists between any cross-group pair
  *     (a merge co-groups every cross pair, including pairs never directly
  *     hash-compared — an unmatched pair must never silently reunite).
@@ -484,11 +488,12 @@ async function mergeGroupsUnderLock(params: {
     const platforms = new Set(links.map((l) => l.platformPost.platform));
     if (platforms.size !== links.length) return false;
 
-    // Same campaign across EVERY member of both groups; null never merges.
+    // ONE bucket across EVERY member of both groups: a single deal, or all
+    // no deal (null). Any mix — deal + null, or two deals — never merges.
     const campaignIds = new Set(
       links.map((l) => l.platformPost.connectedAccount.campaignId)
     );
-    if (campaignIds.size !== 1 || campaignIds.has(null)) return false;
+    if (campaignIds.size !== 1) return false;
 
     // Manual-unmatch veto across every cross-group pair.
     for (const keepLink of keepLinks) {
@@ -562,22 +567,38 @@ async function mergeGroupsUnderLock(params: {
 }
 
 /**
- * Whether a UnifiedVideo group can accept a new post of `platform`.
+ * Whether a UnifiedVideo group can accept a new post of `platform` from
+ * `bucket` (the post's campaignId, null = no deal).
  *
  * A group holds at most 4 posts — one Instagram + one TikTok + one
  * YouTube + one Facebook. The group is full at 4 links, and a platform
- * that is already represented can never take a second post.
+ * that is already represented can never take a second post. Every member
+ * must share the post's bucket: the matched pair already does, but a deal
+ * rebind can leave OTHER members in another bucket, and adding to such a
+ * group would grow a mixed group (splitMixedBucketGroups repairs those).
  */
 async function groupAcceptsPlatform(
   groupId: string,
-  platform: string
+  platform: string,
+  bucket: string | null
 ): Promise<boolean> {
   const links = await prisma.unifiedVideoLink.findMany({
     where: { unifiedVideoId: groupId },
-    select: { platformPost: { select: { platform: true } } },
+    select: {
+      platformPost: {
+        select: {
+          platform: true,
+          connectedAccount: { select: { campaignId: true } },
+        },
+      },
+    },
   });
   if (links.length >= 4) return false;
-  return !links.some((l) => l.platformPost.platform === platform);
+  return !links.some(
+    (l) =>
+      l.platformPost.platform === platform ||
+      l.platformPost.connectedAccount.campaignId !== bucket
+  );
 }
 
 /** Add a PlatformPost to an existing UnifiedVideo group. */

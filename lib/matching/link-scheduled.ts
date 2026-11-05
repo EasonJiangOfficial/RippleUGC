@@ -7,6 +7,7 @@
  */
 import { prisma } from "@/lib/prisma";
 import { findBrandLockGroupConflict } from "@/lib/override-source";
+import { pickKeeperBucket, type Bucket } from "./split-mixed-groups";
 
 interface LinkResult {
   groupsCreated: number;
@@ -162,29 +163,30 @@ export async function linkFromScheduledPosts(
       },
     });
 
-    // A UnifiedVideo only ever holds posts from the SAME campaign. Drop
-    // posts whose account has a null campaignId, then group by campaignId
-    // and keep the largest single-campaign cohort. Posts published under
-    // different campaigns must never land in the same group.
-    const byCampaign = new Map<string, (typeof allPlatformPosts)[number][]>();
+    // A UnifiedVideo only ever holds posts from ONE bucket: one deal
+    // (campaignId), or no deal (campaignId NULL). Group the legs by bucket
+    // and keep the largest cohort. Legs on different deals, or a deal and no
+    // deal, never land in the same group; legs that are ALL no deal do.
+    // A tie goes to a deal (pickKeeperBucket — the same rule the mixed-group
+    // repair uses), so allowing the no-deal bucket can never cost a deal the
+    // grouping it had before.
+    const byBucket = new Map<Bucket, (typeof allPlatformPosts)[number][]>();
     for (const p of allPlatformPosts) {
-      const campaignId = p.connectedAccount.campaignId;
-      if (campaignId === null) continue;
-      const bucket = byCampaign.get(campaignId);
+      const key = p.connectedAccount.campaignId;
+      const bucket = byBucket.get(key);
       if (bucket) bucket.push(p);
-      else byCampaign.set(campaignId, [p]);
+      else byBucket.set(key, [p]);
     }
-    let sameCampaignPosts: (typeof allPlatformPosts)[number][] = [];
-    for (const bucket of byCampaign.values()) {
-      if (bucket.length > sameCampaignPosts.length) sameCampaignPosts = bucket;
-    }
+    const keep = pickKeeperBucket(byBucket);
+    const sameBucketPosts =
+      keep === undefined ? [] : (byBucket.get(keep) ?? []);
 
     // Take at most one post per platform — a UnifiedVideo holds one
     // Instagram + one TikTok + one YouTube + one Facebook post (max 4).
     // A video the user published to ANY 2+ platforms (IG+TikTok, IG+FB,
     // TikTok+YouTube, … or all four) should be grouped.
     const byPlatform = new Map<string, (typeof allPlatformPosts)[number]>();
-    for (const p of sameCampaignPosts) {
+    for (const p of sameBucketPosts) {
       const platform = p.platform ?? p.connectedAccount.platform;
       if (!byPlatform.has(platform)) byPlatform.set(platform, p);
     }
