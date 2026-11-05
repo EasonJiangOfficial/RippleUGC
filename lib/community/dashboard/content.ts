@@ -959,7 +959,11 @@ export async function aggregateTopVideos(
     //  - `groupSameVideo` and the calendar's `listDoneVideos` group copies by
     //    different twin rules (clip keys, rail copies, Ripple-post unions), so a
     //    pair can be one video here and two there, or the reverse;
-    //  - the brand lens hides marked-irrelevant posts here; the calendar does not.
+    //  - the brand lens hides marked-irrelevant posts here; the calendar does not;
+    //  - for one clip on two rails, this card's representative is the most-viewed
+    //    copy (`groupSameVideo`), while the calendar keeps the copy
+    //    `dropCrossRailCopies` ranks first (a decision, then a UnifiedVideo link,
+    //    then a rate snapshot, then views), so the two can date it differently.
     const groups = groupSameVideo(rows).filter((g) => {
       if (deal && !g.memberIds.some((id) => dealMemberIds.has(id))) return false;
       if (!query.timeZone) return postedInWindow(g, creatorWindow);

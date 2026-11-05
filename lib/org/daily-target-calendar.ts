@@ -68,6 +68,7 @@ import { orgVisibleAccountWhere } from "@/lib/brand/member-visibility";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
+import { clipKey, clipSearchToken } from "@/lib/finances/cross-rail-dedupe";
 import {
   PUBLISHED_POST_STATUSES,
   RIPPLE_SELECT,
@@ -299,15 +300,31 @@ async function readCalendarScope(
   };
 }
 
+/** The calendar's PlatformPost columns: the synced row, its thumbnail, and its Ripple edges. */
+const CALENDAR_ROW_SELECT = {
+  ...SYNCED_SELECT,
+  mediaUrl: true,
+  scheduledPostTarget: { select: { scheduledPostId: true } },
+  facebookCrosspostTarget: { select: { scheduledPostId: true } },
+} as const;
+
+/** Rounds of {@link readDaysDone}'s closure before it stops and warns. */
+const CLOSURE_ROUNDS = 4;
+
 /**
- * The done list for the requested local days. One read over those days padded
- * by three days on each side, then EVERY lens row of each UnifiedVideo that
- * read touched, so a video's best copy (and so its date) is taken over its
- * whole group, never over the rows one window happened to return. Any two
- * reads (the 7d count, each month's cells) therefore date a video the same
- * way: no month double count and no header/cells drift, however far apart its
- * copies sit. A video is kept only when that date is a requested day.
- * Exported for tests.
+ * The done list for the requested local days, each video dated independently
+ * of the read window. One read over those days padded by three days on each
+ * side, then a CLOSURE over every edge `listDoneVideos` joins rows on:
+ *  - a shared UnifiedVideo;
+ *  - one Ripple post (the rows minted by its targets, by relation, by row id
+ *    or by account + platform id, and the PUBLISHED post itself);
+ *  - one clip on two rails (the same `clipKey`, found with `clipSearchToken`).
+ * Each round asks only for keys not asked before, one batched query per edge
+ * type, until a round adds nothing (at most {@link CLOSURE_ROUNDS}; past that
+ * it warns and stops). So a video's best copy (and so its date) is taken over
+ * its whole group, never over the rows one window happened to return: any two
+ * reads (the 7d count, each month's cells) date a video the same way. A video
+ * is kept only when that date is a requested day. Exported for tests.
  */
 export async function readDaysDone(
   scope: CalendarScope,
@@ -324,50 +341,116 @@ export async function readDaysDone(
   // and after it syncs. Only lens targets are read, so a target synced on an
   // account outside the lens can never hide or add a video.
   const lensTarget = { connectedAccount: lens } satisfies Prisma.PostTargetWhereInput;
+  const rowWhere = (w: Prisma.PlatformPostWhereInput): Prisma.PlatformPostWhereInput => ({
+    mediaType: { in: VIDEO_MEDIA_TYPES },
+    // Every lens account, bound to a deal or not (owner 2026-11-04).
+    connectedAccount: lens,
+    ...w,
+  });
+  const postWhere = (w: Prisma.ScheduledPostWhereInput): Prisma.ScheduledPostWhereInput => ({
+    videoId: { not: null },
+    status: { in: PUBLISHED_POST_STATUSES },
+    targets: { some: lensTarget },
+    ...w,
+  });
+  const postSelect = {
+    id: true,
+    ...RIPPLE_SELECT,
+    targets: { where: lensTarget, select: RIPPLE_SELECT.targets.select },
+  } as const;
+  const readRows = (w: Prisma.PlatformPostWhereInput) =>
+    prisma.platformPost.findMany({ where: rowWhere(w), select: CALENDAR_ROW_SELECT });
 
   const [synced, ripple] = await Promise.all([
-    prisma.platformPost.findMany({
-      where: {
-        mediaType: { in: VIDEO_MEDIA_TYPES },
-        postedAt: { gte: from, lt: to },
-        // Every lens account, bound to a deal or not (owner 2026-11-04).
-        connectedAccount: lens,
-      },
-      select: { ...SYNCED_SELECT, mediaUrl: true },
-    }),
+    readRows({ postedAt: { gte: from, lt: to } }),
     prisma.scheduledPost.findMany({
-      where: {
-        videoId: { not: null },
-        status: { in: PUBLISHED_POST_STATUSES },
-        targets: { some: lensTarget },
+      where: postWhere({
         OR: [
           { scheduledAt: { gte: from, lt: to } },
           { targets: { some: { ...lensTarget, publishedAt: { gte: from, lt: to } } } },
         ],
-      },
-      select: { ...RIPPLE_SELECT, targets: { where: lensTarget, select: RIPPLE_SELECT.targets.select } },
+      }),
+      select: postSelect,
     }),
   ]);
-  // The rest of each touched group, same lens and media types: its copies
-  // outside the padded window still decide which copy is best.
-  const groupIds = [
-    ...new Set(synced.flatMap((r) => (r.unifiedVideoLink ? [r.unifiedVideoLink.unifiedVideoId] : []))),
-  ];
-  const members =
-    groupIds.length === 0
-      ? []
-      : await prisma.platformPost.findMany({
-          where: {
-            mediaType: { in: VIDEO_MEDIA_TYPES },
-            connectedAccount: lens,
-            unifiedVideoLink: { unifiedVideoId: { in: groupIds } },
-          },
-          select: { ...SYNCED_SELECT, mediaUrl: true },
-        });
-  const rows = new Map(synced.map((r) => [r.id, r]));
-  for (const r of members) rows.set(r.id, r);
+
+  type Row = (typeof synced)[number];
+  type Post = (typeof ripple)[number];
+  const rows = new Map<string, Row>();
+  const posts = new Map<string, Post>(ripple.map((p) => [p.id, p]));
+  const asked = {
+    uv: new Set<string>(),
+    post: new Set<string>(posts.keys()),
+    row: new Set<string>(),
+    pair: new Set<string>(),
+    clip: new Set<string>(),
+  };
+  const addRow = (r: Row) => {
+    rows.set(r.id, r);
+    asked.row.add(r.id);
+    asked.pair.add(`${r.connectedAccountId}|${r.platformPostId}`);
+  };
+  synced.forEach(addRow);
+  /** The keys in `keys` not asked before, now marked asked. */
+  const fresh = (seen: Set<string>, keys: Iterable<string | null | undefined>): string[] => {
+    const out: string[] = [];
+    for (const k of keys) if (k && !seen.has(k)) seen.add(k), out.push(k);
+    return out;
+  };
+
+  for (let round = 0; ; round++) {
+    const held = [...rows.values()];
+    const targets = [...posts.values()].flatMap((p) => p.targets);
+    const uv = fresh(asked.uv, held.map((r) => r.unifiedVideoLink?.unifiedVideoId));
+    const postIds = fresh(
+      asked.post,
+      held.flatMap((r) => [r.scheduledPostTarget?.scheduledPostId, r.facebookCrosspostTarget?.scheduledPostId]),
+    );
+    const rowIds = fresh(asked.row, targets.flatMap((t) => [t.platformPost?.id, t.facebookCrosspostPlatformPost?.id]));
+    const pairs = fresh(
+      asked.pair,
+      targets.map((t) => (t.platformPostId ? `${t.connectedAccountId}|${t.platformPostId}` : null)),
+    );
+    const clipped = held.filter((r) => fresh(asked.clip, [clipKey(r.platform, r.permalinkUrl)]).length > 0);
+    const tokens = [...new Set(clipped.map((r) => clipSearchToken(r.permalinkUrl)).filter((t): t is string => !!t))];
+    if (uv.length + postIds.length + rowIds.length + pairs.length + tokens.length === 0) break;
+    if (round === CLOSURE_ROUNDS) {
+      console.warn(`[daily-target-calendar] video closure still growing after ${CLOSURE_ROUNDS} rounds; dates may depend on the window`);
+      break;
+    }
+    const rippleEdges: Prisma.PlatformPostWhereInput[] = [
+      ...(postIds.length > 0
+        ? [
+            { scheduledPostTarget: { scheduledPostId: { in: postIds } } },
+            { facebookCrosspostTarget: { scheduledPostId: { in: postIds } } },
+          ]
+        : []),
+      ...(rowIds.length > 0 ? [{ id: { in: rowIds } }] : []),
+      ...pairs.map((k) => {
+        const i = k.indexOf("|");
+        return { connectedAccountId: k.slice(0, i), platformPostId: k.slice(i + 1) };
+      }),
+    ];
+    const none = Promise.resolve([] as Row[]);
+    const [byUv, byRipple, byClip, morePosts] = await Promise.all([
+      uv.length > 0 ? readRows({ unifiedVideoLink: { unifiedVideoId: { in: uv } } }) : none,
+      rippleEdges.length > 0 ? readRows({ OR: rippleEdges }) : none,
+      tokens.length > 0 ? readRows({ OR: tokens.map((t) => ({ permalinkUrl: { contains: t } })) }) : none,
+      postIds.length > 0
+        ? prisma.scheduledPost.findMany({ where: postWhere({ id: { in: postIds } }), select: postSelect })
+        : Promise.resolve([] as Post[]),
+    ]);
+    // A `contains` hit is a rail copy only when its clip key matches.
+    const rail = byClip.filter((r) => {
+      const k = clipKey(r.platform, r.permalinkUrl);
+      return k !== null && asked.clip.has(k);
+    });
+    for (const r of [...byUv, ...byRipple, ...rail]) if (!rows.has(r.id)) addRow(r);
+    for (const p of morePosts) posts.set(p.id, p);
+  }
+
   const requested = new Set(days);
-  return listDoneVideos([...rows.values()], ripple, now).filter((video) =>
+  return listDoneVideos([...rows.values()], [...posts.values()], now).filter((video) =>
     requested.has(zonedClock(video.at, timeZone).day),
   );
 }

@@ -61,18 +61,28 @@ function row(over: Partial<Row> & { deal?: string } = {}): Row {
     ...rest,
   };
 }
+type RowWhere = {
+  OR?: RowWhere[];
+  postedAt?: { gte: Date; lt: Date };
+  unifiedVideoLink?: { unifiedVideoId: { in: string[] } };
+  permalinkUrl?: { contains: string };
+  id?: { in: string[] };
+};
+function rowMatches(r: Row, w: RowWhere): boolean {
+  if (w.OR && !w.OR.some((o) => rowMatches(r, o))) return false;
+  if (w.postedAt && !(r.postedAt >= w.postedAt.gte && r.postedAt < w.postedAt.lt)) return false;
+  const uv = w.unifiedVideoLink?.unifiedVideoId.in;
+  if (uv && !(r.unifiedVideoLink && uv.includes(r.unifiedVideoLink.unifiedVideoId))) return false;
+  if (w.permalinkUrl && !(r.permalinkUrl ?? "").includes(w.permalinkUrl.contains)) return false;
+  if (w.id && !w.id.in.includes(r.id)) return false;
+  return true;
+}
 /**
- * The DB's filters, applied for real: the padded date window, and the
- * whole-group read by UnifiedVideo id that follows it.
+ * The DB's filters, applied for real: the padded date window, then the
+ * closure's reads (by UnifiedVideo id, by rail permalink token, by row id).
  */
 function serveRows(get: () => Row[]) {
-  return async ({ where }: { where: { postedAt?: { gte: Date; lt: Date }; unifiedVideoLink?: { unifiedVideoId: { in: string[] } } } }) =>
-    get().filter((r) => {
-      if (where.postedAt && !(r.postedAt >= where.postedAt.gte && r.postedAt < where.postedAt.lt)) return false;
-      const uv = where.unifiedVideoLink?.unifiedVideoId.in;
-      if (uv && !(r.unifiedVideoLink && uv.includes(r.unifiedVideoLink.unifiedVideoId))) return false;
-      return true;
-    });
+  return async ({ where }: { where: RowWhere }) => get().filter((r) => rowMatches(r, where));
 }
 function ripple(over: Partial<RipplePostRow> = {}): RipplePostRow {
   return {
@@ -624,14 +634,21 @@ describe("loadPostedInLastDays — the identity block's 7-day count is the cells
 
   it("reads the requested days once, padded across the month and DST boundary", async () => {
     await loadPostedInLastDays(COMMUNITY, "creator-1", NOV3);
-    const [dated, group, ...rest] = mockPrisma.platformPost.findMany.mock.calls.map((c) => c[0].where);
+    const [dated, ...closure] = mockPrisma.platformPost.findMany.mock.calls.map((c) => c[0].where);
     expect(dated.postedAt).toEqual({ gte: new Date("2026-10-25T07:00:00Z"), lt: new Date("2026-11-07T08:00:00Z") });
-    // Then the rest of every UnifiedVideo the window touched, undated.
-    expect(group.postedAt).toBeUndefined();
+    // Then one undated round of the closure: the rest of every UnifiedVideo
+    // the window touched, and the other rail copies of each permalink. The
+    // second round finds nothing new, so it sends nothing.
+    expect(closure).toHaveLength(2);
+    for (const w of closure) {
+      expect(w.postedAt).toBeUndefined();
+      expect(w.mediaType).toEqual(dated.mediaType);
+      expect(w.connectedAccount).toEqual(dated.connectedAccount);
+    }
+    const group = closure.find((w) => w.unifiedVideoLink);
     expect(group.unifiedVideoLink.unifiedVideoId.in.sort()).toEqual(["uv-1", "uv-2"]);
-    expect(group.mediaType).toEqual(dated.mediaType);
-    expect(group.connectedAccount).toEqual(dated.connectedAccount);
-    expect(rest).toEqual([]);
+    const rail = closure.find((w) => w.OR);
+    expect(rail.OR).toEqual([{ permalinkUrl: { contains: "RAIL1" } }]);
   });
 
   it("counts every lens account with no deal at all (Meer), the cells' way", async () => {
