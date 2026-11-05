@@ -908,10 +908,9 @@ describe("view-sync recovery", () => {
     cronLockMock.isCronLockShuttingDown.mockReturnValueOnce(false).mockReturnValue(true);
     await runAutoRefreshViewsTick({ sleep: noopSleep });
     // Day rotation picks the first user; exactly one user runs, then it stops.
-    expect(providersMock.syncPostsForAccount).toHaveBeenCalledTimes(1);
     expect(cronLockMock.addDailyProgress).toHaveBeenCalledTimes(1);
     const firstUser = cronLockMock.addDailyProgress.mock.calls[0][2];
-    expect(providersMock.syncPostsForAccount.mock.calls[0][0]).toEqual(user(firstUser).connectedAccounts[0]);
+    expect(providersMock.syncPostsForAccount).toHaveBeenCalledExactlyOnceWith(user(firstUser).connectedAccounts[0], { viewFreezeDays: 30 });
     // A heartbeat would set lastRunAt and block the same-day catch-up.
     expect(writesFor("auto-refresh-views")).toHaveLength(0);
   });
