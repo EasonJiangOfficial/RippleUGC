@@ -262,7 +262,7 @@ describe("aggregateMemberHeroKpis + leaderboard — null-postedAt inclusion", ()
 });
 
 describe("aggregateMemberHeroKpis + leaderboard — a collab media shared by two members", () => {
-  it("credits each member, so the hero equals the sum of the per-creator rows (2 videos)", async () => {
+  it("credits each member, so the hero equals the sum of the leaderboard rows (2 videos)", async () => {
     mockPrisma.platformPost.findMany.mockResolvedValue([
       { ...post({ userId: A, viewCount: 5000, postedAt: daysAgo(3), id: "collab-a" }), platformPostId: "ig-collab" },
       { ...post({ userId: B, viewCount: 4800, postedAt: daysAgo(3), id: "collab-b" }), platformPostId: "ig-collab" },
@@ -285,11 +285,9 @@ describe("aggregateMemberHeroKpis + leaderboard — a collab media shared by two
     const rows = [...perCreator.byCreator.values()];
     expect(hero.totalVideos).toBe(rows.reduce((s, r) => s + r.videosPosted, 0));
     expect(hero.totalViews).toBe(rows.reduce((s, r) => s + r.totalViews, 0));
-    // The leaderboard's Views column reads the same per-creator figures.
+    // And the leaderboard rows themselves (#1892 groups the drill-down per member).
     expect(hero.totalViews).toBe(leaderboard.reduce((s, r) => s + r.totalViews, 0));
-    // NOT asserted: leaderboard videoCount. It is the drill-down list length,
-    // built from dedupePlatformPosts across ALL members, so a collab lands on
-    // one member only (lib/community/member-view/aggregate.ts, #1892's file).
+    expect(hero.totalVideos).toBe(leaderboard.reduce((s, r) => s + r.videoCount, 0));
     // The org-wide `totals` would read 1 video / 5,000: the hero must not.
     expect(hero.totalVideos).toBe(2);
     expect(hero.totalViews).toBe(9800);

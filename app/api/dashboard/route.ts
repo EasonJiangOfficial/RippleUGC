@@ -659,8 +659,14 @@ export async function GET(_req: NextRequest) {
   // Views + Videos: each video once, at its best platform copy; videos are
   // same-video groups (the coach page's rule, countMemberViewStats). Likes
   // and comments follow the same rule: each group's best copy.
-  const viewStats = countMemberViewStats(statsPosts);
-  const uniqueVideoCount = viewStats.totalVideos;
+  // Every row is this one creator's: the byCreator pass is the total, so the
+  // org-wide regroup is skipped.
+  const viewStats = { videos: 0, views: 0 };
+  for (const c of countMemberViewStats(statsPosts, { orgWide: false }).byCreator.values()) {
+    viewStats.videos += c.videosPosted;
+    viewStats.views += c.totalViews;
+  }
+  const uniqueVideoCount = viewStats.videos;
   // Views by platform: every platform's own clip, once. A clip is the same
   // grouping the Views tile uses (post id OR permalink across rails/providers),
   // read at its most-viewed copy.
@@ -716,7 +722,7 @@ export async function GET(_req: NextRequest) {
     publishedThisWeek,
     failedTotal,
     totalPosted: uniqueVideoCount, // unique videos across all synced accounts (deduplicated)
-    totalViews: viewStats.totalViews,
+    totalViews: viewStats.views,
     totalLikes,
     totalComments,
     platformPostCount: uniqueVideoCount, // unique videos, not per-platform duplicates

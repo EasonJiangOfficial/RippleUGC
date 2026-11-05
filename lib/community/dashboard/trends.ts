@@ -914,7 +914,7 @@ function heroViewTotals(
       : posts;
   let videos = 0;
   let views = 0;
-  for (const s of countMemberViewStats(rows).byCreator.values()) {
+  for (const s of countMemberViewStats(rows, { orgWide: false }).byCreator.values()) {
     videos += s.videosPosted;
     views += s.totalViews;
   }
