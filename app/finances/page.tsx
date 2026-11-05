@@ -710,12 +710,17 @@ export default function FinancesPage() {
   const savePaymentControl = async (
     earningId: string,
     next: PaymentControlState,
+    // The deal this row is paid under (its best copy's deal). For a
+    // cross-platform group the server writes ONLY that deal's copies; without
+    // it a group spanning two deals is refused with a 409.
+    campaignId?: string | null,
   ): Promise<void> => {
     const res = await fetch("/api/finances/post-payment", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         earningId,
+        ...(campaignId ? { campaignId } : {}),
         ignorePayment: next.ignorePayment,
         paymentOverride: next.paymentOverride,
       }),
@@ -780,7 +785,16 @@ export default function FinancesPage() {
             : "Setting price on";
     toast.info(`${verb} ${ids.length} post${ids.length === 1 ? "" : "s"}…`);
     try {
-      const result = await applyBulkAction({ earningIds: ids, action, amount });
+      // Each earning carries its OWN row's deal into its own PATCH.
+      const campaignIdByEarning = new Map(
+        (data?.earnings ?? []).map((e) => [e.id, e.campaignId] as const),
+      );
+      const result = await applyBulkAction({
+        earningIds: ids,
+        action,
+        amount,
+        campaignIdByEarning,
+      });
       if (result.failed.length === 0) {
         toast.success(
           `Updated ${result.succeeded.length} post${
@@ -1765,7 +1779,9 @@ export default function FinancesPage() {
             // any override change OR exclude on it, so the modal disables its
             // controls to match (see components/finances/PaymentControlModal).
             brandLocked={editingRow.overrideSource === "BRAND"}
-            onSave={(next) => savePaymentControl(editingRow.id, next)}
+            onSave={(next) =>
+              savePaymentControl(editingRow.id, next, editingRow.campaignId)
+            }
             onClose={() => setEditingRow(null)}
           />
         )}

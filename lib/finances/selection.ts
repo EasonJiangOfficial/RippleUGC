@@ -154,6 +154,12 @@ export function getMasterCheckboxState(
  */
 export interface BulkActionRequestBody {
   earningId: string;
+  /**
+   * The deal the row is paid under (the finances row's campaignId). For a
+   * cross-platform group the server writes ONLY that deal's copies, and a
+   * group spanning two deals is refused (409) without it.
+   */
+  campaignId?: string;
   ignorePayment?: boolean;
   paymentOverride?: number | null;
 }
@@ -162,20 +168,25 @@ export function buildBulkActionBody(
   action: FinancesBulkAction,
   earningId: string,
   amount?: number,
+  campaignId?: string | null,
 ): BulkActionRequestBody {
+  // Every verb carries the row's OWN deal when it has one (never omitted
+  // into a shared value; null/undefined is simply left out).
+  const deal = campaignId ? { campaignId } : {};
   switch (action) {
     case "default":
       // Mirror PaymentControlModal "Reset to default" — un-ignore + clear
       // any custom override. The server interprets `null` as "clear".
       return {
         earningId,
+        ...deal,
         ignorePayment: false,
         paymentOverride: null,
       };
     case "ignore":
-      return { earningId, ignorePayment: true };
+      return { earningId, ...deal, ignorePayment: true };
     case "unignore":
-      return { earningId, ignorePayment: false };
+      return { earningId, ...deal, ignorePayment: false };
     case "setCustomPrice": {
       // Mirror PaymentControlModal "Save" with a typed amount — stamp the
       // custom override and un-ignore (setting a price implies you want
@@ -188,6 +199,7 @@ export function buildBulkActionBody(
       }
       return {
         earningId,
+        ...deal,
         ignorePayment: false,
         paymentOverride: Math.round(amount * 100) / 100,
       };

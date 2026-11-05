@@ -152,3 +152,17 @@ describe("finances selection — labels", () => {
     expect(bulkActionLabel("setCustomPrice")).toBe("Set custom price");
   });
 });
+
+describe("buildBulkActionBody — the row's OWN deal (campaignId)", () => {
+  it("every verb carries the campaignId it is given", () => {
+    for (const action of ["default", "ignore", "unignore", "setCustomPrice"] as const) {
+      const body = buildBulkActionBody(action, "uv-1", 12, "deal-a");
+      expect(body).toMatchObject({ earningId: "uv-1", campaignId: "deal-a" });
+    }
+  });
+
+  it("a row with no deal (null / undefined) sends no campaignId at all", () => {
+    expect("campaignId" in buildBulkActionBody("ignore", "uv-1", undefined, null)).toBe(false);
+    expect("campaignId" in buildBulkActionBody("ignore", "uv-1")).toBe(false);
+  });
+});

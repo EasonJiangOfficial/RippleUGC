@@ -395,6 +395,21 @@ describe("PATCH /api/finances/post-payment", () => {
     expect(writtenIds()).toEqual(["pp-tt"]);
   });
 
+  it("bulk = one PATCH per earning: each request's OWN campaignId scopes ITS write", async () => {
+    // Two requests on the same two-deal group, as the bulk bar sends them
+    // when two rows point at it with different deals.
+    authed();
+    preRead(["pp-ig", "pp-tt"]);
+    lockedGroup([
+      { id: "pp-ig", campaignId: "camp-a" },
+      { id: "pp-tt", campaignId: "camp-b" },
+    ]);
+    await PATCH(patchRequest({ earningId: "uv-1", campaignId: "camp-a", paymentOverride: 20 }));
+    expect(writtenIds()).toEqual(["pp-ig"]);
+    await PATCH(patchRequest({ earningId: "uv-1", campaignId: "camp-b", paymentOverride: 20 }));
+    expect(writtenIds()).toEqual(["pp-tt"]);
+  });
+
   it("refuses (400) a campaignId that is not a deal of the group", async () => {
     authed();
     preRead(["pp-ig"]);

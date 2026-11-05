@@ -262,3 +262,25 @@ describe("applyBulkAction — setCustomPrice partial failure rollback", () => {
     }
   });
 });
+
+describe("applyBulkAction — each earning's OWN deal", () => {
+  it("every PATCH carries its own row's campaignId, never one shared value", async () => {
+    const fetchImpl = vi.fn(async () => okJson()) as unknown as FetchLike;
+    await applyBulkAction({
+      earningIds: ["uv-1", "uv-2", "uv-3"],
+      action: "setCustomPrice",
+      amount: 20,
+      campaignIdByEarning: new Map([
+        ["uv-1", "deal-a"],
+        ["uv-2", "deal-b"],
+        ["uv-3", null],
+      ]),
+      fetchImpl,
+    });
+    const bodies = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls.map(
+      ([, init]) => JSON.parse((init as { body: string }).body) as Record<string, unknown>,
+    );
+    const byEarning = Object.fromEntries(bodies.map((b) => [b.earningId, b.campaignId]));
+    expect(byEarning).toEqual({ "uv-1": "deal-a", "uv-2": "deal-b", "uv-3": undefined });
+  });
+});
