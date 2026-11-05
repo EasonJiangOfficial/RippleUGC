@@ -189,6 +189,8 @@ export interface SyncOptions {
 export interface SyncResult {
   synced: number;
   errors: number;
+  /** The provider never contacted the platform (nothing to sync with): not a sync, so no health record. */
+  skipped?: true;
   feedCoverage?: {
     complete: boolean;
     observedAt: string;

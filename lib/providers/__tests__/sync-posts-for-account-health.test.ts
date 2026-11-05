@@ -173,6 +173,26 @@ describe("syncPostsForAccount records each sync's outcome", () => {
     expect(executeRaw).not.toHaveBeenCalled();
   });
 
+  it("a skipped sync (the provider never contacted the platform) records nothing", async () => {
+    mocks.syncPosts.mockResolvedValue({ synced: 0, errors: 0, skipped: true });
+    await expect(syncPostsForAccount(account())).resolves.toEqual({ synced: 0, errors: 0, skipped: true });
+    expect(updateMany).not.toHaveBeenCalled();
+    expect(executeRaw).not.toHaveBeenCalled();
+  });
+
+  it("synced 0 with errors is a failure (provider); some synced with errors stays ok", async () => {
+    mocks.row.syncFailingSince = null;
+    mocks.syncPosts.mockResolvedValueOnce({ synced: 0, errors: 3 });
+    await expect(syncPostsForAccount(account())).resolves.toEqual({ synced: 0, errors: 3 });
+    expect(health()).toMatchObject({ syncFailCount: 1, syncErrorKind: "provider", syncOkAt: null });
+    expect(health().syncFailingSince).toBeInstanceOf(Date);
+
+    mocks.syncPosts.mockResolvedValueOnce({ synced: 5, errors: 1 });
+    await syncPostsForAccount(account());
+    expect(health()).toMatchObject({ syncFailCount: 0, syncErrorKind: null, syncFailingSince: null });
+    expect(health().syncOkAt).toBeInstanceOf(Date);
+  });
+
   it("the health write never carries a token", async () => {
     await syncPostsForAccount(account());
     expect(JSON.stringify(updateMany.mock.calls)).not.toContain("enc:token");

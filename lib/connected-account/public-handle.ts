@@ -202,7 +202,17 @@ export async function upsertPublicHandleAccount(
   const account = await tx.connectedAccount.upsert({
     where: key,
     create: { userId: input.userId, platform, platformUserId, ...fields },
-    update: { ...fields, disconnectedAt: null },
+    // A revive starts a new run for this handle: the old run's failures (and
+    // the tick's 24 h back-off on them, lib/sync/sync-health.ts) do not carry
+    // over. A new handle is a new row (the handle is the key), so starts clean.
+    update: {
+      ...fields,
+      disconnectedAt: null,
+      syncFailCount: 0,
+      syncErrorAt: null,
+      syncErrorKind: null,
+      syncFailingSince: null,
+    },
     select: ACCOUNT_SELECT,
   });
   return { kind: "ok", account, revived: existing !== null };

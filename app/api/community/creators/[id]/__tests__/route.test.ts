@@ -776,21 +776,32 @@ describe("GET /api/community/creators/[id] · sync health, program row, twins", 
 
   it("creator.accounts chip: a failing twin wins, a partner row never lends health, profileUrl is the last row's", async () => {
     mockPrisma.connectedAccount.findMany.mockResolvedValueOnce([
-      acct("acc-1", { username: "quadri", syncOkAt: T("2026-11-05T06:00:00Z") }),
-      acct("acc-2", { username: "quadri", syncErrorKind: "auth", syncFailingSince: T("2026-11-03T06:00:00Z"), syncFailCount: 4 }),
+      // Two live rows of one YouTube handle with DIFFERENT profile links: the
+      // FIRST is failing, the LAST is healthy. Health = the failing one;
+      // profileUrl = the last row's (unchanged rule).
+      acct("acc-1", { platform: "YOUTUBE", username: "quadri", platformUserId: "UC_one_aaaaaaaaaaaaaaaaa", syncErrorKind: "auth", syncFailingSince: T("2026-11-03T06:00:00Z"), syncFailCount: 4 }),
+      acct("acc-2", { platform: "YOUTUBE", username: "quadri", platformUserId: "UC_two_bbbbbbbbbbbbbbbbb", syncOkAt: T("2026-11-05T06:00:00Z") }),
+      // A live row plus a PARTNER row on the same handle: the partner row has a
+      // newer post refresh and no failures, and still never lends health.
+      acct("acc-h", { username: "alice", syncOkAt: T("2026-11-01T06:00:00Z") }),
+      acct("acc-pp", { username: "alice", provider: "PARTNER" }),
+      // A handle held only by a partner row reports no sync.
       acct("acc-p", { platform: "INSTAGRAM", username: "boosted", provider: "PARTNER", syncOkAt: T("2026-11-05T06:00:00Z") }),
     ]);
     mockPrisma.platformPost.findMany.mockResolvedValue([
-      pp("t1", "TIKTOK", 1, { accountId: "acc-1", platformPostId: "v-1" }),
-      pp("t2", "TIKTOK", 1, { accountId: "acc-2", platformPostId: "v-1" }),
+      pp("t1", "YOUTUBE", 1, { accountId: "acc-1", platformPostId: "v-1" }),
+      pp("t2", "YOUTUBE", 1, { accountId: "acc-2", platformPostId: "v-1" }),
+      pp("t3", "TIKTOK", 1, { accountId: "acc-pp", platformPostId: "p-1", viewsSyncedAt: T("2026-11-05T09:00:00Z") }),
     ]);
     const body = await (await GET(req(), params("creator-a"))).json();
     const chips = Object.fromEntries(body.creator.accounts.map((a: { username: string }) => [a.username, a]));
+    expect(chips.quadri.profileUrl).toContain("UC_two_bbbbbbbbbbbbbbbbb");
+    expect(chips.quadri.profileUrl).not.toContain("UC_one_aaaaaaaaaaaaaaaaa");
     expect(chips.quadri).toMatchObject({
-      profileUrl: "https://www.tiktok.com/@quadri",
       sync: { failingSince: "2026-11-03T06:00:00.000Z", errorKind: "auth", failCount: 4 },
       twinGroup: "acc-1",
     });
+    expect(chips.alice.sync).toEqual({ lastSyncedAt: "2026-11-01T06:00:00.000Z", failingSince: null, errorKind: null, failCount: 0 });
     expect(chips.boosted.sync).toEqual({ lastSyncedAt: null, failingSince: null, errorKind: null, failCount: 0 });
     expect(chips.boosted.profileUrl).toBe("https://www.instagram.com/boosted/");
   });

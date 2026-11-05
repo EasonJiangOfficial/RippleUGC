@@ -23,6 +23,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { PfmFeedRetryDeferred } from "@/lib/providers/pfm-feed-retry";
+import type { SyncResult } from "@/lib/providers/types";
 import { SyncCancelledBeforeMetrics } from "@/lib/providers/sync-cancellation";
 
 export const SYNC_ERROR_KINDS = ["deferred", "auth", "provider", "payload", "not-found", "unknown"] as const;
@@ -94,8 +95,13 @@ export function isNotASyncFailure(err: unknown): boolean {
 /**
  * Run one real feed sync and record its outcome exactly once. The result or
  * error passes through unchanged; the write never throws.
+ *
+ * - A throw is a failure (unless {@link isNotASyncFailure}).
+ * - `skipped` (the provider never contacted the platform) records nothing.
+ * - `synced 0` with `errors > 0` is a failure ("provider"): every item's write
+ *   failed, so nothing was brought up to date. Some synced + some errors is ok.
  */
-export async function withSyncHealth<T>(accountId: string, run: () => Promise<T>): Promise<T> {
+export async function withSyncHealth<T extends SyncResult>(accountId: string, run: () => Promise<T>): Promise<T> {
   let result: T;
   try {
     result = await run();
@@ -103,7 +109,9 @@ export async function withSyncHealth<T>(accountId: string, run: () => Promise<T>
     if (!isNotASyncFailure(err)) await recordSyncFailure(accountId, classifySyncError(err));
     throw err;
   }
-  await recordSyncOk(accountId);
+  if (result.skipped) return result;
+  if (result.synced === 0 && result.errors > 0) await recordSyncFailure(accountId, "provider");
+  else await recordSyncOk(accountId);
   return result;
 }
 
