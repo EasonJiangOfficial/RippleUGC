@@ -3,12 +3,7 @@
  * group routes (oneBucket), and the multi-deal repair's helpers.
  */
 import { describe, it, expect } from "vitest";
-import {
-  dealsOf,
-  oneBucket,
-  pickKeeperBucket,
-  pickKeeperDeal,
-} from "@/lib/matching/deal-rule";
+import { dealsOf, oneBucket, pickKeeperDeal } from "@/lib/matching/deal-rule";
 
 describe("oneBucket", () => {
   it("no deal + no deal is one bucket; one deal is one bucket", () => {
@@ -27,27 +22,6 @@ describe("oneBucket", () => {
 describe("dealsOf (the repair's view)", () => {
   it("ignores no deal", () => {
     expect([...dealsOf(["deal-a", null, "deal-a"])]).toEqual(["deal-a"]);
-  });
-});
-
-describe("pickKeeperBucket", () => {
-  const m = (entries: [string | null, number][]) =>
-    new Map(entries.map(([k, n]) => [k, Array(n).fill(0)]));
-
-  it("keeps the bucket with the most posts", () => {
-    expect(pickKeeperBucket(m([["deal-a", 1], [null, 2]]))).toBeNull();
-    expect(pickKeeperBucket(m([[null, 1], ["deal-a", 2]]))).toBe("deal-a");
-  });
-  it("on a tie a deal beats no deal, whatever the order", () => {
-    expect(pickKeeperBucket(m([[null, 2], ["deal-a", 2]]))).toBe("deal-a");
-    expect(pickKeeperBucket(m([["deal-a", 2], [null, 2]]))).toBe("deal-a");
-  });
-  it("on a deal-vs-deal tie the smaller campaignId wins, whatever the order", () => {
-    expect(pickKeeperBucket(m([["deal-b", 1], ["deal-a", 1]]))).toBe("deal-a");
-    expect(pickKeeperBucket(m([["deal-a", 1], ["deal-b", 1]]))).toBe("deal-a");
-  });
-  it("returns undefined for no buckets", () => {
-    expect(pickKeeperBucket(new Map())).toBeUndefined();
   });
 });
 

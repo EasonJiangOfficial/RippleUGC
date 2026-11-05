@@ -115,9 +115,18 @@ export async function splitMixedBucketGroups(
 
 async function splitOneGroup(userId: string, groupId: string): Promise<Outcome> {
   return prisma.$transaction(async (tx) => {
-    // The lock every group writer takes: the merge path, the manual link and
-    // unlink routes, and the brand-override write. While we hold it no link
-    // can join or leave, and no override can land group-wide.
+    // The UnifiedVideo row lock. Taken by: the hash merge, the creator link
+    // and unlink routes, the brand add-link route, and every override and
+    // flag writer (the creator post-payment route, the brand override /
+    // exclude / irrelevant / match routes via _group-lock.ts, the creator
+    // irrelevant route). While we hold it none of those can land an override
+    // or a flag on this group, so the override veto below is reliable.
+    // NOT taken by the auto-matchers' plain link inserts (caption / hash add /
+    // scheduled linker) or by the brand unmatch / unlink routes, which delete
+    // one link by id in their own transaction. Neither can make us wrong: our
+    // delete targets explicit link ids (a link added meanwhile is never
+    // removed; one already removed is a no-op), and the next pass re-reads
+    // the group.
     const locked = await tx.$queryRaw<{ userId: string }[]>`
       SELECT "userId" FROM "UnifiedVideo" WHERE "id" = ${groupId} FOR UPDATE
     `;

@@ -17,6 +17,12 @@
  * The member sweep is scoped to THIS brand's campaigns: a (corrupt/legacy)
  * cross-brand group must never let one brand write another brand's posts
  * — same fail-closed posture as guardBrandPost's pre-read.
+ *
+ * `scope.campaignId` narrows the sweep further to ONE deal. The override
+ * route passes it: a group can span two deals of the SAME brand after a deal
+ * rebind (until the nightly multi-deal repair splits it, and the repair skips
+ * groups that carry an override), and pay reads each copy under its own deal,
+ * so an override written to both deals' copies was paid once per deal.
  */
 import { prisma } from "@/lib/prisma";
 
@@ -27,6 +33,7 @@ export async function updateGroupUnderLock(
     tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0],
     memberIds: string[],
   ) => Promise<{ count: number }>,
+  scope: { campaignId?: string } = {},
 ): Promise<{ count: number }> {
   return prisma.$transaction(async (tx) => {
     await tx.$queryRaw`
@@ -45,7 +52,10 @@ export async function updateGroupUnderLock(
         where: {
           unifiedVideoId: link.unifiedVideoId,
           platformPost: {
-            connectedAccount: { campaign: { brandId } },
+            connectedAccount: {
+              campaign: { brandId },
+              ...(scope.campaignId ? { campaignId: scope.campaignId } : {}),
+            },
           },
         },
         select: { platformPostId: true },

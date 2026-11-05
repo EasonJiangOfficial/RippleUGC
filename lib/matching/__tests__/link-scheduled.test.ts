@@ -746,9 +746,8 @@ describe("linkFromScheduledPosts — same-campaign constraint", () => {
     expect(result.linksCreated).toBe(0);
   });
 
-  it("a deal-vs-no-deal TIE keeps the DEAL's legs grouped, whatever the row order", async () => {
-    // Before this PR the null legs were dropped, so the deal's legs always
-    // grouped. The no-deal bucket must never cost a deal that.
+  it("deal legs and no-deal legs each form their OWN group, whatever the row order", async () => {
+    // Each bucket is its own video group; the deal never loses its legs.
     for (const order of ["null-first", "deal-first"] as const) {
       resetStore();
       store.scheduled = [
@@ -774,12 +773,15 @@ describe("linkFromScheduledPosts — same-campaign constraint", () => {
       store.platformPosts = order === "null-first" ? [...nullLegs, ...dealLegs] : [...dealLegs, ...nullLegs];
 
       const result = await linkFromScheduledPosts(store.userId);
-      expect(result.groupsCreated).toBe(1);
-      expect(store.createdGroups[0].postIds.sort()).toEqual(["pp-ig", "pp-tt"]);
+      expect(result.groupsCreated).toBe(2);
+      expect(store.createdGroups.map((g) => g.postIds.sort()).sort()).toEqual([
+        ["pp-fb", "pp-yt"],
+        ["pp-ig", "pp-tt"],
+      ]);
     }
   });
 
-  it("keeps the no-deal legs when they OUTNUMBER the deal's (one bucket per cohort)", async () => {
+  it("a bucket with ONE leg forms no group; the 2-leg bucket still does", async () => {
     store.scheduled = [
       {
         id: "sp1",
@@ -802,7 +804,7 @@ describe("linkFromScheduledPosts — same-campaign constraint", () => {
     expect(store.createdGroups[0].postIds.sort()).toEqual(["pp-tt", "pp-yt"]);
   });
 
-  it("legs on two deals + no deal: only the larger deal's legs group", async () => {
+  it("legs on two deals + no deal: each bucket groups on its own; 1-leg buckets form none", async () => {
     store.scheduled = [
       {
         id: "sp1",
@@ -827,7 +829,7 @@ describe("linkFromScheduledPosts — same-campaign constraint", () => {
     expect(store.createdGroups[0].postIds.sort()).toEqual(["pp-ig", "pp-tt"]);
   });
 
-  it("a deal-vs-deal TIE keeps the smaller campaignId, whatever the row order", async () => {
+  it("two deals with 2 legs each form TWO groups, whatever the row order", async () => {
     for (const order of ["b-first", "a-first"] as const) {
       resetStore();
       store.scheduled = [
@@ -853,11 +855,15 @@ describe("linkFromScheduledPosts — same-campaign constraint", () => {
       store.platformPosts = order === "b-first" ? [...b, ...a] : [...a, ...b];
 
       await linkFromScheduledPosts(store.userId);
-      expect(store.createdGroups[0].postIds.sort()).toEqual(["pp-fb", "pp-tt"]);
+      // Fixed order: deals by id, so camp-a's group is created first.
+      expect(store.createdGroups.map((g) => g.postIds.sort())).toEqual([
+        ["pp-fb", "pp-tt"],
+        ["pp-ig", "pp-yt"],
+      ]);
     }
   });
 
-  it("a no-deal leg never joins the deal's cohort, even on a platform the deal leaves free", async () => {
+  it("a deal leg and a no-deal leg on the SAME platform land in their own buckets' groups", async () => {
     store.scheduled = [
       {
         id: "sp1",
@@ -878,8 +884,43 @@ describe("linkFromScheduledPosts — same-campaign constraint", () => {
     ];
 
     await linkFromScheduledPosts(store.userId);
-    // 2-2 tie → the deal; the no-deal YouTube never rides along.
-    expect(store.createdGroups[0].postIds.sort()).toEqual(["pp-ig-d", "pp-tt"]);
+    expect(store.createdGroups.map((g) => g.postIds.sort())).toEqual([
+      ["pp-ig-d", "pp-tt"],
+      ["pp-ig-n", "pp-yt-n"],
+    ]);
+  });
+
+  it("legs the multi-deal repair split off REGROUP in their own bucket (the only path for Ripple posts)", async () => {
+    // g1 kept deal A's IG + TikTok; the repair unlinked deal B's YouTube +
+    // Facebook. The fuzzy matchers skip Ripple-published posts, so the
+    // linker must group B's legs itself.
+    store.scheduled = [
+      {
+        id: "sp1",
+        videoId: "v1",
+        targets: [
+          { connectedAccountId: "acc-ig", platformPostId: "ig-media" },
+          { connectedAccountId: "acc-tt", platformPostId: "tt-media" },
+          { connectedAccountId: "acc-yt", platformPostId: "yt-media" },
+          { connectedAccountId: "acc-fb", platformPostId: "fb-media" },
+        ],
+      },
+    ];
+    store.platformPosts = [
+      { id: "pp-ig", connectedAccountId: "acc-ig", platformPostId: "ig-media", platform: "INSTAGRAM", linkedGroupId: "g1", campaignId: "camp-a" },
+      { id: "pp-tt", connectedAccountId: "acc-tt", platformPostId: "tt-media", platform: "TIKTOK", linkedGroupId: "g1", campaignId: "camp-a" },
+      { id: "pp-yt", connectedAccountId: "acc-yt", platformPostId: "yt-media", platform: "YOUTUBE", linkedGroupId: null, campaignId: "camp-b" },
+      { id: "pp-fb", connectedAccountId: "acc-fb", platformPostId: "fb-media", platform: "FACEBOOK", linkedGroupId: null, campaignId: "camp-b" },
+    ];
+    store.existingLinks = [
+      { unifiedVideoId: "g1", platformPostId: "pp-ig" },
+      { unifiedVideoId: "g1", platformPostId: "pp-tt" },
+    ];
+
+    const result = await linkFromScheduledPosts(store.userId);
+    expect(result.groupsCreated).toBe(1);
+    expect(store.createdGroups[0].postIds.sort()).toEqual(["pp-fb", "pp-yt"]);
+    expect(store.addedLinks).toHaveLength(0);
   });
 
   it("never adds a leg into an existing group that holds a member of ANOTHER bucket", async () => {

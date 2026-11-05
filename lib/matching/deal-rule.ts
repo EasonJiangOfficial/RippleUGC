@@ -40,31 +40,6 @@ export function dealsOf(campaignIds: Iterable<Bucket>): Set<string> {
 }
 
 /**
- * The bucket a set of same-video legs keeps: the one with the most posts. On a
- * tie a deal outranks no deal (a deal's grouping is the one pay reads), then
- * the smaller campaignId wins. Deterministic, so every pass agrees. Returns
- * undefined for an empty map.
- */
-export function pickKeeperBucket(
-  byBucket: ReadonlyMap<Bucket, readonly unknown[]>,
-): Bucket | undefined {
-  let best: Bucket | undefined;
-  let bestSize = -1;
-  for (const [bucket, members] of byBucket) {
-    const size = members.length;
-    const winsTie =
-      size === bestSize &&
-      bucket !== null &&
-      (best === null || (best !== undefined && bucket < best));
-    if (size > bestSize || winsTie) {
-      best = bucket;
-      bestSize = size;
-    }
-  }
-  return best;
-}
-
-/**
  * The deal a multi-deal group keeps (the repair): the one with the most posts;
  * on a tie the smaller campaignId. Returns undefined for an empty map.
  */

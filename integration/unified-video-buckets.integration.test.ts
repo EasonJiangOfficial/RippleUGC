@@ -11,10 +11,31 @@
  * removed in afterAll.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
 import { makeTestPrisma } from "./db";
 import { prisma as appPrisma } from "@/lib/prisma";
 import { matchByCaption } from "@/lib/matching/caption-match";
 import { splitMixedBucketGroups } from "@/lib/matching/split-mixed-groups";
+
+// The two money routes below run for real against this database; only the
+// session / impersonation lookups are stubbed to "the test user, no View-as".
+const session = vi.hoisted(() => ({ userId: "" }));
+vi.mock("@/lib/session", () => ({
+  requireSession: async () => ({ userId: session.userId, error: null }),
+}));
+vi.mock("@/lib/admin/impersonation", () => ({ guardAdminImpersonation: async () => null }));
+vi.mock("@/lib/community", () => ({
+  resolveActingUserId: async () => ({
+    actingUserId: session.userId,
+    sessionUserId: session.userId,
+    scopeOrgId: null,
+    impersonating: false,
+    error: null,
+  }),
+}));
+vi.mock("@/lib/community/session-scope", () => ({ sessionControlsCampaign: async () => true }));
+import { PATCH as postPayment } from "@/app/api/finances/post-payment/route";
+import { GET as campaignEarnings } from "@/app/api/campaigns/[id]/videos/earnings/route";
 
 const db = makeTestPrisma();
 const prefix = `uvb-${process.pid}-${Date.now()}`;
@@ -89,6 +110,7 @@ async function expectInvariants() {
 }
 
 beforeAll(async () => {
+  session.userId = U;
   await db.user.create({ data: { id: U, email: `${prefix}@ripple.test`, role: "CREATOR" } });
   await db.campaign.createMany({
     data: [DEAL_A, DEAL_B].map((id) => ({ id, userId: U, name: id })),
@@ -329,5 +351,79 @@ describe("splitMixedBucketGroups", () => {
     const g = await groups();
     expect(g.map((x) => x.posts).sort()).toEqual([[...v0].sort(), [...v1].sort()].sort());
     await expectInvariants();
+  });
+});
+
+describe("the creator override writer (post-payment) on a mixed group", () => {
+  const patch = (body: unknown) =>
+    postPayment(
+      new NextRequest("http://test/api/finances/post-payment", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+    );
+  const earnings = async (deal: string) =>
+    (await (
+      await campaignEarnings(new NextRequest(`http://test/api/campaigns/${deal}/videos/earnings`), {
+        params: Promise.resolve({ id: deal }),
+      })
+    ).json()) as { totalEarnings: number };
+  const overrideOf = async (id: string) =>
+    (await db.platformPost.findUniqueOrThrow({ where: { id } })).manualEarningsOverride?.toNumber() ?? null;
+
+  it("a SELF override on {A-IG, null-TT} writes ONLY the A copy; after TT joins deal B, B pays nothing extra", async () => {
+    await bind("INSTAGRAM", DEAL_A);
+    const [ig, tt] = await Promise.all((["INSTAGRAM", "TIKTOK"] as const).map((p) => post(p, 0)));
+    const g = await seedGroup([ig, tt]); // a no-deal group after IG was bound to A
+
+    const res = await patch({ earningId: g, paymentOverride: 50 });
+    expect(res.status).toBe(200);
+    expect((await res.json()).updatedRows).toBe(1);
+    expect(await overrideOf(ig)).toBe(50);
+    expect(await overrideOf(tt)).toBeNull();
+
+    await bind("TIKTOK", DEAL_B);
+    expect((await earnings(DEAL_A)).totalEarnings).toBe(50);
+    expect((await earnings(DEAL_B)).totalEarnings).toBe(0);
+  });
+
+  it("refuses (409) a group on no deal — nothing written", async () => {
+    const ids = await Promise.all((["INSTAGRAM", "TIKTOK"] as const).map((p) => post(p, 0)));
+    const g = await seedGroup(ids);
+    const res = await patch({ earningId: g, paymentOverride: 50 });
+    expect(res.status).toBe(409);
+    for (const id of ids) expect(await overrideOf(id)).toBeNull();
+  });
+
+  it("RACE: a member removed by a writer holding the UnifiedVideo lock is never written (members re-read under the lock)", async () => {
+    await bind("INSTAGRAM", DEAL_A);
+    await bind("TIKTOK", DEAL_A);
+    const [ig, tt] = await Promise.all((["INSTAGRAM", "TIKTOK"] as const).map((p) => post(p, 0)));
+    const g = await seedGroup([ig, tt]);
+
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let locked!: () => void;
+    const lockTaken = new Promise<void>((r) => (locked = r));
+    // A concurrent group writer (an unlink, the repair) holds the lock and
+    // removes TT's link while the override request is in flight.
+    const writer = db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "UnifiedVideo" WHERE "id" = ${g} FOR UPDATE`;
+      locked();
+      await held;
+      await tx.unifiedVideoLink.deleteMany({ where: { platformPostId: tt } });
+    });
+    await lockTaken;
+
+    const req = patch({ earningId: g, paymentOverride: 50 }); // pre-read sees IG + TT, then blocks
+    await new Promise((r) => setTimeout(r, 300));
+    release();
+    await writer;
+
+    const res = await req;
+    expect(res.status).toBe(200);
+    expect(await overrideOf(ig)).toBe(50);
+    expect(await overrideOf(tt)).toBeNull();
   });
 });

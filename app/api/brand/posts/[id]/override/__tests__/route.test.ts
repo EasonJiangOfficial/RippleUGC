@@ -366,6 +366,28 @@ describe("PATCH /api/brand/posts/[id]/override — set / clear", () => {
     });
   });
 
+  it("scopes the override sweep to the post's OWN deal (never another deal of the same brand)", async () => {
+    mocks.prisma.platformPost.findUnique.mockResolvedValue({
+      id: "pp-1",
+      connectedAccount: {
+        userId: CREATOR_ID,
+        campaignId: CAMPAIGN_ID,
+        campaign: { brandId: BRAND_ID },
+      },
+      unifiedVideoLink: { unifiedVideoId: "uv-1" },
+    });
+    mocks.prisma.unifiedVideoLink.findUnique.mockResolvedValue({
+      unifiedVideoId: "uv-1",
+    });
+    mocks.prisma.unifiedVideoLink.findMany.mockResolvedValue([
+      { platformPostId: "pp-1" },
+    ]);
+    await PATCH(req({ override: 10 }), params());
+    const txWhere = mocks.prisma.unifiedVideoLink.findMany.mock.calls.at(-1)![0]
+      .where;
+    expect(txWhere.platformPost.connectedAccount.campaignId).toBe(CAMPAIGN_ID);
+  });
+
   it("runs the write inside the locked transaction (race guard)", async () => {
     await PATCH(req({ override: 10 }), params());
     expect(mocks.prisma.$transaction).toHaveBeenCalledTimes(1);

@@ -180,8 +180,10 @@ export async function PATCH(req: NextRequest, { params }: Params) {
           select: campaignRateSelect,
         })) as VideoEarningsCampaign | null);
 
-  // Group-wide write under the shared locks (see _group-lock.ts): every
-  // member row carries the same override / clear, exactly like /irrelevant.
+  // Group-wide write under the shared locks (see _group-lock.ts): every member
+  // row ON THIS POST'S DEAL carries the same override / clear. Scoped to the
+  // deal, not just the brand: a group spanning two deals of one brand must
+  // not have the override paid by both deals.
   // Attribution (source / standard-original / reason) is stamped in lockstep so
   // the creator can see "Adjusted by your brand: $orig → $new".
   let result: { count: number };
@@ -243,6 +245,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
           },
         });
       },
+      { campaignId: guard.campaignId },
     );
   } catch (err) {
     if (err instanceof SuppressedRowConflict) {
