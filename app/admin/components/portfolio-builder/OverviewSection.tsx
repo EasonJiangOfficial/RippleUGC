@@ -119,7 +119,7 @@ export default function OverviewSection() {
                 className="flex items-center justify-between text-sm"
               >
                 <span className="text-themed-muted">{status}</span>
-                <span className="font-mono tabular-nums font-semibold text-themed">{count}</span>
+                <span className="nums font-semibold text-themed">{count}</span>
               </div>
             ))}
           </div>
@@ -201,7 +201,7 @@ function Row({ label, value }: { label: string; value: number }) {
   return (
     <div className="flex items-center justify-between">
       <span className="text-themed-muted">{label}</span>
-      <span className="font-mono tabular-nums font-semibold text-themed">{value}</span>
+      <span className="nums font-semibold text-themed">{value}</span>
     </div>
   );
 }

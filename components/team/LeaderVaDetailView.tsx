@@ -148,13 +148,13 @@ export function LeaderVaDetailView({
                       {creator.name ?? creator.email}
                     </p>
                     {creator.name && (
-                      <p className="truncate font-mono text-mono-data text-themed-muted">
+                      <p className="truncate text-mono-data text-themed-muted">
                         {creator.email}
                       </p>
                     )}
                   </div>
                 </div>
-                <ul className="space-y-1.5 font-mono text-mono-data nums text-themed-muted">
+                <ul className="space-y-1.5 text-mono-data nums text-themed-muted">
                   <li className="flex items-center gap-2">
                     <Link2 className="h-4 w-4 shrink-0" aria-hidden="true" />
                     {creator.connectedAccounts} connected accounts

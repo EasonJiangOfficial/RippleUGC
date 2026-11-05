@@ -99,7 +99,7 @@ const rows: RowDef[] = [
 
 /**
  * One cell. Booleans render as a mark; everything else is a figure, so it
- * takes the mono data voice.
+ * takes tabular numerals (Inter + `.nums`).
  */
 function cellFor(row: RowDef, comp: Competitor) {
   const raw = comp[row.key];
@@ -113,7 +113,7 @@ function cellFor(row: RowDef, comp: Competitor) {
       <X aria-label="No" className="mx-auto h-4 w-4 text-themed-dim" />
     );
   }
-  return <span className="nums font-mono text-mono-data">{String(raw)}</span>;
+  return <span className="nums text-mono-data">{String(raw)}</span>;
 }
 
 export function CompetitorComparisonTable() {
@@ -159,7 +159,7 @@ export function CompetitorComparisonTable() {
         className="min-w-[700px]"
       />
 
-      <p className="mt-4 text-center font-mono text-micro uppercase text-themed-dim">
+      <p className="mt-4 text-center text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim">
         Pricing as of July 2026. Subject to change by respective providers.
       </p>
     </div>

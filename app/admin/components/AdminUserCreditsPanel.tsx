@@ -34,8 +34,8 @@
  *
  * ═══ DESIGN (docs/design/ripple-v2-visual-spec.md) ═════════════════════════
  * Radius 0 (2px only on the sub-24px marks), structural depth via borders and
- * an inset accent edge, never a lift or a glass blur. Figures are mono with
- * `tabular-nums`. The confirmation is an inline bordered step rather than the
+ * an inset accent edge, never a lift or a glass blur. Figures are Inter with
+ * `nums` (tabular numerals); mono is for technical strings only. The confirmation is an inline bordered step rather than the
  * shared `Modal`, which still carries the old rounded/blur idiom. Both themes,
  * and it reflows at 390px. `animate-spin` is banned; `RippleLoader` instead.
  */
@@ -86,9 +86,9 @@ function Figure({
 }) {
   return (
     <div className="min-w-0">
-      <p className="font-mono text-micro uppercase text-themed-dim">{label}</p>
+      <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim">{label}</p>
       <p
-        className="mt-1 font-mono text-lg leading-none tabular-nums text-themed"
+        className="mt-1 text-lg leading-none nums text-themed"
         data-testid={testId}
       >
         {value}
@@ -306,7 +306,7 @@ export function AdminUserCreditsPanel({ userId }: { userId: string }) {
         />
         <Figure label="Spent" value={formatLedgerCredits(data.lifetimeSpentCredits)} />
         <div className="min-w-0">
-          <p className="font-mono text-micro uppercase text-themed-dim">Plan</p>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim">Plan</p>
           <p className="mt-1 text-sm text-themed">{data.plan ?? "unknown"}</p>
           <p className="mt-1 text-xs text-themed-muted">
             {data.status === "FROZEN" ? "Account frozen" : "Account active"}
@@ -343,7 +343,7 @@ export function AdminUserCreditsPanel({ userId }: { userId: string }) {
           data-testid="admin-credits-stranded"
         >
           STRANDED: this account holds{" "}
-          <span className="font-mono tabular-nums">
+          <span className="nums">
             {formatLedgerCredits(data.balanceCredits)}
           </span>{" "}
           credits ({formatLedgerDollars(data.balanceCredits)}) that it cannot
@@ -394,7 +394,7 @@ export function AdminUserCreditsPanel({ userId }: { userId: string }) {
         </div>
       ) : (
         <div className="space-y-2.5">
-          <p className="font-mono text-micro uppercase text-themed-dim">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim">
             Post an adjustment
           </p>
           <div className="flex flex-col gap-2.5 sm:flex-row">
@@ -416,7 +416,7 @@ export function AdminUserCreditsPanel({ userId }: { userId: string }) {
                 placeholder="e.g. 25 or -4"
                 aria-label="Credits to add or deduct"
                 data-testid="admin-credits-amount"
-                className={`${FIELD_CLASS} font-mono tabular-nums`}
+                className={`${FIELD_CLASS} nums`}
               />
             </label>
             <label className="flex-1">
@@ -436,11 +436,11 @@ export function AdminUserCreditsPanel({ userId }: { userId: string }) {
           {amountValid ? (
             <p className="text-xs text-themed-muted">
               {amount > 0 ? "Adds" : "Deducts"}{" "}
-              <span className="font-mono tabular-nums">
+              <span className="nums">
                 {formatLedgerCredits(amount)}
               </span>{" "}
               credits, which is{" "}
-              <span className="font-mono tabular-nums">
+              <span className="nums">
                 {formatLedgerDollars(amount)}
               </span>
               .
@@ -454,11 +454,11 @@ export function AdminUserCreditsPanel({ userId }: { userId: string }) {
             >
               <p className="text-sm text-themed">
                 Confirm: {amount > 0 ? "add" : "deduct"}{" "}
-                <span className="font-mono tabular-nums">
+                <span className="nums">
                   {formatLedgerCredits(amount)}
                 </span>{" "}
                 credits, which is{" "}
-                <span className="font-mono tabular-nums">
+                <span className="nums">
                   {formatLedgerDollars(amount)}
                 </span>{" "}
                 of real value, to {data.user.email}.
@@ -535,7 +535,7 @@ export function AdminUserCreditsPanel({ userId }: { userId: string }) {
 
       {/* ── The ledger ──────────────────────────────────────────────── */}
       <div>
-        <p className="mb-2 font-mono text-micro uppercase text-themed-dim">
+        <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim">
           Ledger
         </p>
         <CreditLedgerTable

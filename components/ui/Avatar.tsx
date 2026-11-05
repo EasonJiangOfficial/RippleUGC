@@ -15,7 +15,7 @@
  * and an avatar is one of the few places where the old `rounded-full` was a
  * deliberate carve-out in the token pass — the carve-out was for the ~633
  * un-owned call sites, not for the primitive that replaces them. Initials are
- * set in the mono data voice, like every other identifier in the system.
+ * set in Inter, like every other name in the system.
  *
  * ACCESSIBILITY: decorative by default. Every call site in the codebase puts
  * the person's name in adjacent text, so the plate is `aria-hidden` and the
@@ -64,7 +64,7 @@ export function Avatar({ name, fallback, src, size = 36, className }: AvatarProp
       className={cn(
         "inline-flex shrink-0 select-none items-center justify-center overflow-hidden",
         "border border-[var(--hairline)] bg-[var(--surface-secondary)]",
-        "font-mono font-medium uppercase leading-none text-themed",
+        "font-medium uppercase leading-none text-themed",
         className,
       )}
       style={{ width: size, height: size, fontSize: Math.round(size * 0.36) }}

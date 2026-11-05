@@ -233,17 +233,17 @@ export function AlertCard({
             </span>
             {chip && (
               // Tag variant: 1px current-colour border, 2px radius,
-              // transparent fill, mono figures (visual spec § Status).
+              // transparent fill, tabular figures (visual spec § Status).
               <span
                 className={cn(
-                  "nums inline-flex shrink-0 items-center rounded-sm border border-current px-2 py-0.5 font-mono text-micro",
+                  "nums inline-flex shrink-0 items-center rounded-sm border border-current px-2 py-0.5 text-micro",
                   toneText,
                 )}
               >
                 {chip}
               </span>
             )}
-            <span className="ml-auto shrink-0 font-mono text-micro text-themed-dim">
+            <span className="nums ml-auto shrink-0 text-micro text-themed-dim">
               {timeAgo(alert.lastTriggeredAt)}
             </span>
           </div>

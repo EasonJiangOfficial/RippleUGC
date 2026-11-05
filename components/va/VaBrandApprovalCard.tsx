@@ -97,7 +97,7 @@ function SendToBrandBlock({
           {copied ? "Copied link!" : "Send to brand"}
         </Button>
         {post.vaSentToBrandAt ? (
-          <span className="inline-flex items-center gap-1.5 font-mono text-micro uppercase text-[var(--color-success)]">
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--color-success)]">
             <Check className="h-3.5 w-3.5" />
             Sent
             {waitingHours !== null && waitingHours > 0 && (

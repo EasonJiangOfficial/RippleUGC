@@ -73,10 +73,10 @@ const REQUIRED_PERMISSIONS =
  * solved the disabled-state contrast problem. Controls use the app's standard
  * dropdown and input (owner 2026-10-29: "the ui need to match").
  */
-const FIELD_LABEL = "font-mono text-micro uppercase text-themed-muted";
+const FIELD_LABEL = "text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted";
 
 /** The app's standard input, so the number boxes match the dropdowns above them. */
-const NUMBER_CONTROL = cn(inputBaseClass, "w-20 font-mono tabular-nums");
+const NUMBER_CONTROL = cn(inputBaseClass, "w-20 tabular-nums");
 /** Channel + cadence use the app's standard dropdown; only its width is set here. */
 const SELECT_TRIGGER = "w-auto min-w-[180px] max-w-[260px]";
 
@@ -333,9 +333,9 @@ export function DiscordTrendingFeedSettings({
 
           {config?.blockedAt || (config?.blockedDeliveryCount ?? 0) > 0 ? (
             <div className="space-y-2 border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] p-3">
-              {/* Status is TYPOGRAPHIC — a 7px square dot plus a micro mono
+              {/* Status is TYPOGRAPHIC — a 7px square dot plus a micro Inter
                   caps label, never a filled pill, and never colour alone. */}
-              <p className="flex items-center gap-2 font-mono text-micro uppercase text-[var(--color-danger)]">
+              <p className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--color-danger)]">
                 <span
                   className="inline-block h-[7px] w-[7px] bg-[var(--color-danger)]"
                   aria-hidden

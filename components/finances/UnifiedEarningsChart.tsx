@@ -106,7 +106,7 @@ export function UnifiedTooltip({
   if (!entries.length) return null;
   return (
     <div className="border border-[var(--border-strong)] bg-[var(--surface)] p-3 text-body-sm">
-      <p className="mb-2 font-mono text-micro uppercase text-themed-muted">{label}</p>
+      <p className="mb-2 text-micro uppercase text-themed-muted">{label}</p>
       {entries.map((entry) => (
         <div key={entry.dataKey} className="flex items-center gap-2">
           {/* 7px SQUARE series mark — the round dot was the pill-era tell. */}
@@ -117,7 +117,7 @@ export function UnifiedTooltip({
           <span className="text-themed">
             {SERIES_LABELS[entry.dataKey] ?? entry.dataKey}
           </span>
-          <span className="ml-1 font-mono font-semibold tabular-nums text-themed">
+          <span className="ml-1 font-semibold tabular-nums text-themed">
             ${entry.value.toFixed(2)}
           </span>
         </div>

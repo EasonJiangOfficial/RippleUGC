@@ -77,7 +77,7 @@ export function CampaignPayEditor({
     return (
       <div className="mt-2 flex items-center justify-between gap-2 border-t border-[var(--hairline)] pt-2 text-body-sm text-themed-dim">
         <span>{paySummary(info)}</span>
-        <span className="shrink-0 rounded-sm border border-current px-2 py-0.5 font-mono text-micro uppercase">
+        <span className="shrink-0 rounded-sm border border-current px-2 py-0.5 text-micro uppercase">
           Set by {info.brandName}
         </span>
       </div>

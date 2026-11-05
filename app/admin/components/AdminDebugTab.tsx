@@ -185,7 +185,7 @@ export default function AdminDebugTab({
                                   <span className={`px-1.5 py-0.5 rounded text-micro font-bold uppercase ${typeColors[log.type] ?? "text-themed-muted bg-[var(--surface-hover)]"}`}>
                                     {log.type}
                                   </span>
-                                  {log.status && <span className="text-[var(--color-warning)] font-mono">{log.status}</span>}
+                                  {log.status && <span className="text-[var(--color-warning)]">{log.status}</span>}
                                   {log.url && <span className="text-themed-dim font-mono truncate">{log.url}</span>}
                                   <span className="text-themed-dim ml-auto shrink-0">{new Date(log.timestamp).toLocaleTimeString()}</span>
                                 </div>
@@ -252,7 +252,7 @@ export default function AdminDebugTab({
                 Previous
               </button>
               <span className="text-xs text-themed-dim">
-                Page <span className="font-mono tabular-nums">{debugData.page}</span> of <span className="font-mono tabular-nums">{Math.ceil(debugData.total / debugData.limit)}</span>
+                Page <span className="nums">{debugData.page}</span> of <span className="nums">{Math.ceil(debugData.total / debugData.limit)}</span>
               </span>
               <button
                 disabled={debugData.page >= Math.ceil(debugData.total / debugData.limit)}

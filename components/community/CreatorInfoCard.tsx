@@ -51,8 +51,8 @@ const DAYS = [
 // focus state that is an accent border plus a 1px accent ring. This used to be
 // a hand-rolled copy of all four, repeated verbatim in three sibling editors.
 export const inputCls = "glass-input w-full px-3 py-2 text-body-sm";
-// Labels are micro-caps mono in `muted` (visual spec § Inputs).
-const labelCls = "mb-1 block font-mono text-micro uppercase text-themed-muted";
+// Labels are the Inter micro-caps eyebrow in `muted` (visual spec § Inputs).
+const labelCls = "mb-1 block text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted";
 
 /** The weekly-meeting slot as one static line (read-only "View as"). */
 function meetingSummary(day: string, time: string): string {

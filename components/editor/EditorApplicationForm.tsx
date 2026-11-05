@@ -56,7 +56,7 @@ type ErrorKeys = Partial<Record<keyof EditorApplicationAnswers, MessageKey<"work
 const MAX_LINKS = 5;
 
 /**
- * A question block: the mono index, the label, the optional tag, the help line.
+ * A question block: the numbered index, the label, the optional tag, the help line.
  * V2.1 is a technical drawing — nine questions in one column need a rule and a
  * number, or the reader loses their place halfway down.
  */
@@ -83,7 +83,7 @@ function Question({
   return (
     <div className="border-t border-[var(--hairline)] pt-4 first:border-t-0 first:pt-0">
       <div className="mb-1.5 flex items-baseline gap-2.5">
-        <span aria-hidden className="font-mono text-micro text-themed-dim">
+        <span aria-hidden className="nums text-micro text-themed-dim">
           {index}
         </span>
         <label
@@ -93,7 +93,7 @@ function Question({
           {label}
         </label>
         {optional ? (
-          <span className="font-mono text-micro uppercase text-themed-dim">
+          <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim">
             {optionalLabel}
           </span>
         ) : null}
@@ -283,7 +283,7 @@ export function EditorApplicationForm({
         <Mail size={15} aria-hidden className="mt-0.5 shrink-0 text-themed-muted" />
         <p className="text-xs leading-relaxed text-themed-muted">
           {emailBefore}
-          <span className="break-all font-mono text-themed">
+          <span className="break-all text-themed">
             {accountEmail ?? t("application.email.fallback")}
           </span>
           {emailAfter}
@@ -381,8 +381,8 @@ export function EditorApplicationForm({
               // ⚠️ NOT uppercase. `__tests__/design/typography-hierarchy.test.ts`
               // refuses caps on an interactive control: caps read as a label,
               // and a label that turns out to be a button is a control people
-              // do not find. The mono/micro pairing stays; the caps do not.
-              className="inline-flex items-center gap-1.5 font-mono text-micro text-themed-muted transition-colors hover:text-themed"
+              // do not find. The micro size stays; the caps do not.
+              className="inline-flex items-center gap-1.5 text-micro text-themed-muted transition-colors hover:text-themed"
             >
               <Plus size={13} aria-hidden />
               {t("application.portfolio.addLink")}
@@ -580,7 +580,7 @@ export function EditorApplicationForm({
           onChange={(e) => setNotes(e.target.value)}
           className="glass-input w-full resize-y px-3 py-2.5 text-sm"
         />
-        <p className="mt-1 text-end font-mono text-micro text-themed-dim">
+        <p className="mt-1 text-end nums text-micro text-themed-dim">
           {notes.length}/1000
         </p>
       </Question>

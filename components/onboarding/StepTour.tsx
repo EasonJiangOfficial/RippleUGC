@@ -300,7 +300,7 @@ export function StepTour({ campaign, onFinish, finishing, onBack }: StepTourProp
             )}
           />
         ))}
-        <span className="ml-2 font-mono text-micro uppercase text-themed-muted">
+        <span className="ml-2 nums text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
           {panel + 1} of {PANELS.length}
         </span>
       </motion.div>

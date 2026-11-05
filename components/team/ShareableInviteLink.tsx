@@ -180,7 +180,7 @@ export function ShareableInviteLink({ apiBase }: { apiBase: string }) {
                 className="glass-input h-9 min-w-0 flex-1 px-2 font-mono text-mono-data text-themed"
               />
               <div className="flex items-center gap-2">
-                <span className="nums whitespace-nowrap font-mono text-mono-data text-themed-muted">
+                <span className="nums whitespace-nowrap text-mono-data text-themed-muted">
                   {link.useCount}
                   {link.maxUses != null ? `/${link.maxUses}` : ""} used
                 </span>
@@ -209,7 +209,7 @@ export function ShareableInviteLink({ apiBase }: { apiBase: string }) {
                 </button>
               </div>
               {link.expiresAt && (
-                <span className="nums font-mono text-mono-data text-themed-dim">
+                <span className="nums text-mono-data text-themed-dim">
                   Expires{" "}
                   {new Date(link.expiresAt).toLocaleDateString("en-US", {
                     month: "short",

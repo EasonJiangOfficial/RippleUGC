@@ -87,7 +87,7 @@ export function CompletedVideosSection({ posts, onSelect }: CompletedVideosSecti
                     {rounds > 1 ? ` · ${rounds} rounds` : ""}
                   </p>
                 </div>
-                <div className="flex shrink-0 items-center gap-1.5 font-mono text-mono-data nums text-themed-muted">
+                <div className="flex shrink-0 items-center gap-1.5 text-mono-data nums text-themed-muted">
                   <Timer className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>{timeLabel ?? "—"}</span>
                 </div>

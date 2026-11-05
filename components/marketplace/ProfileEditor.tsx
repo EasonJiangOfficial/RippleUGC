@@ -791,7 +791,7 @@ function formatEngagementRate(rate: number): string {
 function PreviewStat({ label, value }: { label: string; value: string }) {
   return (
     <div>
-      <div className="font-mono text-2xl tabular-nums text-themed">{value}</div>
+      <div className="text-2xl tabular-nums text-themed">{value}</div>
       <div className="text-xs uppercase tracking-wide text-themed-dim">{label}</div>
     </div>
   );

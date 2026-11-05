@@ -238,7 +238,7 @@ export function EditorOnboardingView() {
           </div>
           <span
             data-testid="editor-onboarding-pct"
-            className="shrink-0 font-mono text-body-sm font-semibold tabular-nums text-themed"
+            className="shrink-0 text-body-sm font-semibold tabular-nums text-themed"
           >
             {roadmap.pct}%
           </span>

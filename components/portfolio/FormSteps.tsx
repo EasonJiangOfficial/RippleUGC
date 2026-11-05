@@ -65,8 +65,8 @@ export interface StepProps {
  */
 const INPUT = "glass-input min-w-0 px-3 py-2 text-sm";
 
-/** Section label — micro-caps mono in muted, per the spec's label style. */
-const SECTION_LABEL = "font-mono text-micro uppercase text-themed-muted";
+/** Section label — Inter micro-caps in muted, per the spec's label style. */
+const SECTION_LABEL = "text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted";
 
 /** Icon-only destructive control (remove a row). Never compresses. */
 const ROW_ACTION =
@@ -266,7 +266,7 @@ export function HandlesStep({ draft, update, errors }: StepProps) {
               onChange={(e) => setHandle(idx, { handle: e.target.value })}
               placeholder="@handle"
               aria-label={`Handle ${idx + 1}`}
-              className={`flex-1 font-mono ${INPUT}`}
+              className={`flex-1 ${INPUT}`}
             />
             <button
               type="button"
@@ -291,7 +291,7 @@ export function HandlesStep({ draft, update, errors }: StepProps) {
             placeholder="Follower count (optional)"
             aria-label={`Follower count for handle ${idx + 1}`}
             inputMode="numeric"
-            className={`mt-2 w-full font-mono tabular-nums ${INPUT}`}
+            className={`mt-2 w-full tabular-nums ${INPUT}`}
           />
         </div>
       ))}
@@ -349,7 +349,7 @@ export function MetricsStep({ draft, update }: StepProps) {
               }
               placeholder="12.4M"
               aria-label={`Metric ${idx + 1} value`}
-              className={`w-28 font-mono tabular-nums ${INPUT}`}
+              className={`w-28 tabular-nums ${INPUT}`}
             />
             <button
               type="button"
@@ -557,7 +557,7 @@ export function ViralStep({ draft, update }: StepProps) {
                     placeholder="Views, e.g. 880k+"
                     aria-label={`View count for screenshot ${idx + 1}`}
                     maxLength={32}
-                    className={`w-full font-mono tabular-nums sm:w-36 ${INPUT}`}
+                    className={`w-full tabular-nums sm:w-36 ${INPUT}`}
                   />
                 </div>
                 <CategorySelect
@@ -617,7 +617,7 @@ export function ViralStep({ draft, update }: StepProps) {
                     placeholder="Views, e.g. 880k+"
                     aria-label={`View count for video ${idx + 1}`}
                     maxLength={32}
-                    className={`w-full font-mono tabular-nums sm:w-36 ${INPUT}`}
+                    className={`w-full tabular-nums sm:w-36 ${INPUT}`}
                   />
                 </div>
                 <CategorySelect
@@ -912,7 +912,7 @@ export function BrandsStep({ draft, update }: StepProps) {
                       <p className="truncate text-body-sm font-medium text-themed">
                         {brand.name}
                       </p>
-                      <p className="flex items-center gap-1.5 font-mono text-micro uppercase text-[var(--color-success)]">
+                      <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--color-success)]">
                         <Check className="h-3 w-3" /> Logo from library
                       </p>
                     </div>

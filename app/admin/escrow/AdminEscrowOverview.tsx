@@ -156,7 +156,7 @@ export function AdminEscrowOverview({ embedded = false }: { embedded?: boolean }
             </h2>
             <div className="overflow-x-auto rounded-xl border border-themed">
               <table className="w-full text-left text-sm">
-                <thead className="border-b border-[var(--border-strong)] font-mono text-micro uppercase text-themed-muted">
+                <thead className="border-b border-[var(--border-strong)] text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
                   <tr>
                     <th className="px-4 py-3">Brand</th>
                     <th className="px-4 py-3">Escrow</th>
@@ -267,7 +267,7 @@ export function AdminEscrowOverview({ embedded = false }: { embedded?: boolean }
             </h2>
             <div className="overflow-x-auto rounded-xl border border-themed">
               <table className="w-full text-left text-sm">
-                <thead className="border-b border-[var(--border-strong)] font-mono text-micro uppercase text-themed-muted">
+                <thead className="border-b border-[var(--border-strong)] text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
                   <tr>
                     <th className="px-4 py-3">Brand</th>
                     <th className="px-4 py-3">Type</th>

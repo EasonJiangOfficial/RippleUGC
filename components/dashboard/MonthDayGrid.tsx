@@ -23,11 +23,48 @@ const WEEKDAY_HEADERS = ["S", "M", "T", "W", "T", "F", "S"] as const;
 
 export type MonthDayMetric = "posts" | "views";
 
+/** Percent of the metric token mixed into --surface-secondary for a bucket. */
+export function cellMix(bucket: number): number {
+  if (bucket <= 0) return 0;
+  return bucket <= 1 ? 22 : bucket <= 3 ? 40 : bucket <= 4 ? 58 : 78;
+}
+
+export function cellFillToken(metric: MonthDayMetric): string {
+  return metric === "posts" ? "--chart-videos" : "--chart-views";
+}
+
 function cellFill(metric: MonthDayMetric, bucket: number): string {
-  if (bucket <= 0) return "var(--surface-secondary)";
-  const token = metric === "posts" ? "var(--chart-videos)" : "var(--chart-views)";
-  const mix = bucket <= 1 ? 22 : bucket <= 3 ? 40 : bucket <= 4 ? 58 : 78;
-  return `color-mix(in srgb, ${token} ${mix}%, var(--surface-secondary))`;
+  const mix = cellMix(bucket);
+  if (mix === 0) return "var(--surface-secondary)";
+  return `color-mix(in srgb, var(${cellFillToken(metric)}) ${mix}%, var(--surface-secondary))`;
+}
+
+export type CellInkToken = "--glass-text" | "--glass-text-muted" | "--background";
+
+/**
+ * Text ink for a cell's day number and value, per theme. Every pair clears
+ * WCAG AA 4.5:1 on its fill; the fills are color-mix() of theme tokens, so the
+ * choice is a table and __tests__/components/month-day-grid-contrast.test.tsx
+ * recomputes every fill from app/globals.css to hold it there.
+ *
+ * Measured 2026-11-04 (the old day ink, --glass-text-dim, was 1.07-3.11:1):
+ * - empty: muted, 5.55:1 day / 5.52:1 night.
+ * - filled: --glass-text, lowest 4.61:1 (day, posts, 78%). White there is
+ *   only 4.32:1, so a light ink would fail on the darkest day cell.
+ * - night, views, 78%: white is 4.26:1, so it takes the canvas ink
+ *   --background (#08090a), 4.68:1.
+ */
+export function cellInk(
+  metric: MonthDayMetric,
+  bucket: number,
+): { light: CellInkToken; dark: CellInkToken } {
+  if (cellMix(bucket) === 0) {
+    return { light: "--glass-text-muted", dark: "--glass-text-muted" };
+  }
+  if (metric === "views" && cellMix(bucket) >= 78) {
+    return { light: "--glass-text", dark: "--background" };
+  }
+  return { light: "--glass-text", dark: "--glass-text" };
 }
 
 export function MonthPager({
@@ -88,7 +125,7 @@ export function MonthDayGrid({
         {WEEKDAY_HEADERS.map((d, i) => (
           <div
             key={`${d}-${i}`}
-            className="text-center text-[10px] font-medium uppercase tracking-wide text-themed-dim"
+            className="text-center text-[10px] font-medium uppercase tracking-wide text-themed-muted"
           >
             {d}
           </div>
@@ -108,6 +145,7 @@ export function MonthDayGrid({
             : empty
               ? ""
               : fmtCompact(cell.value ?? 0);
+          const ink = cellInk(metric, bucket);
           return (
             <div
               key={cell.date}
@@ -117,8 +155,11 @@ export function MonthDayGrid({
                   ? `${cell.date}, no reading`
                   : `${cell.date}, ${cell.value ?? 0} ${metric}`
               }
-              className="flex min-h-[52px] flex-col items-center justify-center rounded-md border px-0.5 py-1"
+              data-bucket={bucket}
+              className="flex min-h-[52px] flex-col items-center justify-center rounded-md border px-0.5 py-1 text-[var(--cell-ink)] dark:text-[var(--cell-ink-dark)]"
               style={{
+                ["--cell-ink" as string]: `var(${ink.light})`,
+                ["--cell-ink-dark" as string]: `var(${ink.dark})`,
                 background: cellFill(metric, bucket),
                 borderColor: cell.isToday
                   ? "var(--color-primary)"
@@ -128,15 +169,11 @@ export function MonthDayGrid({
                   : undefined,
               }}
             >
-              <span className="text-[10px] leading-none text-themed-dim">
+              <span className="nums text-[10px] leading-none">
                 {cell.dayOfMonth}
               </span>
               {label !== "" && (
-                <span
-                  className={`mt-1 text-[11px] font-semibold tabular-nums leading-none ${
-                    unknown ? "text-themed-muted" : "text-themed"
-                  }`}
-                >
+                <span className="nums mt-1 text-[11px] font-semibold leading-none">
                   {label}
                 </span>
               )}

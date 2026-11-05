@@ -454,7 +454,7 @@ export function DeltaPill({ direction, deltaPct, size = "sm" }: DeltaPillProps) 
   // 2px radius, transparent fill." So the tone drives the TEXT colour and the
   // border inherits it via `border-current`.
   const pad = size === "md" ? "px-2 py-0.5 text-body-sm" : "px-1.5 py-px text-micro";
-  const base = `inline-flex items-center gap-1 rounded-sm border border-current bg-transparent font-mono uppercase tabular-nums ${pad}`;
+  const base = `inline-flex items-center gap-1 rounded-sm border border-current bg-transparent uppercase tabular-nums ${pad}`;
 
   if (deltaPct === null) {
     return (

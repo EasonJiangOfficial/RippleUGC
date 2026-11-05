@@ -543,7 +543,7 @@ function CreatorRow({
           second line and made that one row taller than its neighbours. */}
       <div className="flex shrink-0 items-center gap-3 text-xs">
         <span className="w-16 whitespace-nowrap text-right text-themed-muted">
-          <span className="font-mono tabular-nums">{creator.videoCount}</span>{" "}
+          <span className="tabular-nums">{creator.videoCount}</span>{" "}
           videos
         </span>
         <span

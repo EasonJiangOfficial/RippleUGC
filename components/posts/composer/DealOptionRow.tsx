@@ -157,7 +157,7 @@ export function DealOptionRow({
           element: "0 accounts" on a deal we simply were not told about is
           worse than saying nothing. */}
       {compact && accountCount != null && (
-        <span className="shrink-0 font-mono text-[11px] tabular-nums text-themed-dim">
+        <span className="shrink-0 text-[11px] tabular-nums text-themed-dim">
           {accountCount}
         </span>
       )}

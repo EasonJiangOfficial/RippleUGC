@@ -2802,8 +2802,8 @@ export function PostPlannerTable({
             onSortModeChange={handleSortModeChange}
           />
         </div>
-        {/* Figure readout — the data voice: mono, micro caps, tabular. */}
-        <div className="text-micro font-mono uppercase nums text-themed-dim whitespace-nowrap">
+        {/* Figure readout — micro caps, tabular numerals. */}
+        <div className="text-[11px] font-semibold uppercase tracking-[0.14em] nums text-themed-dim whitespace-nowrap">
           {totalVisiblePosts} posts
           {hiddenPostCount > 0 && (
             <span
@@ -3001,10 +3001,10 @@ export function PostPlannerTable({
             {/* Holds the 3.5 chevron's width so the label sits on the same
                 x-position it will once there are rows to collapse. */}
             <span className="w-3.5 shrink-0" aria-hidden />
-            <span className="text-micro font-mono uppercase text-themed-muted">
+            <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
               {PLANNER_DATE_SECTION_LABELS.upNext}
             </span>
-            <span className="text-micro font-mono nums text-themed-dim">0</span>
+            <span className="text-micro nums text-themed-dim">0</span>
             <div className="flex-1 h-px bg-[var(--hairline)] ml-1" />
           </div>
 
@@ -3318,12 +3318,12 @@ function DateSection({
         <span className="text-[11px] font-medium uppercase tracking-wider text-themed-muted">
           {section.label}
         </span>
-        <span className="text-micro font-mono nums text-themed-dim">
+        <span className="text-micro nums text-themed-dim">
           {section.totalPosts}
         </span>
         <div className="flex-1 h-px bg-[var(--glass-border)] ml-1" />
         {!expanded && (
-          <span className="text-micro font-mono uppercase text-themed-dim group-hover:text-themed-muted">
+          <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim group-hover:text-themed-muted">
             Expand
           </span>
         )}
@@ -3473,9 +3473,9 @@ function BrandTable({
           <ChevronRight className="w-3.5 h-3.5" />
         </motion.span>
         {/* Brand identity keeps its own colour (data, not palette): a 7px
-            square mark in the brand hue plus a micro-caps mono label. */}
+            square mark in the brand hue plus a micro-caps label. */}
         <span
-          className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-sm text-micro font-mono uppercase text-themed-muted"
+          className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-sm text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted"
           style={{ backgroundColor: `${brand.color}1A` }}
         >
           <span
@@ -3484,7 +3484,7 @@ function BrandTable({
           />
           {brand.label}
         </span>
-        <span className="text-micro font-mono nums text-themed-dim">{brand.posts.length}</span>
+        <span className="text-micro nums text-themed-dim">{brand.posts.length}</span>
       </button>
       </div>
 
@@ -4008,7 +4008,7 @@ function Row({
             filling a planned slot. */}
         {filledFromDrive && (
           <span
-            className="mt-0.5 inline-flex items-center gap-1 text-micro font-mono uppercase text-themed-dim"
+            className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim"
             title="This video was added automatically from your Drive folder"
             data-testid="filled-from-drive-marker"
           >
@@ -4190,7 +4190,7 @@ function Row({
              publishing, cancelled, a tutorial row, or a synthetic placeholder).
              It renders as plain text with no affordance — a calendar that
              opened and then 409'd would be the "Assign Staff" defect again. */
-          <span className="whitespace-nowrap px-1 text-mono-data font-mono nums text-themed-muted">
+          <span className="whitespace-nowrap px-1 text-mono-data nums text-themed-muted">
             {scheduledLabel}
           </span>
         ))}

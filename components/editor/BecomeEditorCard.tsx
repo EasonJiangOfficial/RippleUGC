@@ -193,7 +193,7 @@ export function BecomeEditorCard({
               <>
                 {answers && (
                   <div className="border-t border-[var(--hairline)] pt-4">
-                    <p className="mb-3 font-mono text-micro uppercase text-themed-dim">
+                    <p className="mb-3 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim">
                       {t("become.pending.sentLabel")}
                     </p>
                     <EditorApplicationSummary

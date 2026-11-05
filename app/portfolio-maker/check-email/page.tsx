@@ -48,7 +48,7 @@ export default function CheckEmailPage() {
       </p>
 
       <div className="surface-card mt-8 w-full p-6 text-left">
-        <p className="font-mono text-micro uppercase text-themed-muted">
+        <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
           Didn&apos;t get it?
         </p>
         {state === "sent" ? (

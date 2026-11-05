@@ -131,7 +131,7 @@ function formatScheduled(iso: string): string {
 
 function SectionLabel({ children }: { children: React.ReactNode }) {
   return (
-    <p className="mb-1.5 font-mono text-micro uppercase text-themed-muted">
+    <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
       {children}
     </p>
   );
@@ -214,7 +214,7 @@ export function ReadOnlyPostDetail({
             ) : (
               <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-[var(--loud-muted)]">
                 <Film className="h-9 w-9" />
-                <span className="font-mono text-micro uppercase">
+                <span className="text-[11px] font-semibold uppercase tracking-[0.14em]">
                   No video uploaded yet
                 </span>
               </div>
@@ -270,7 +270,7 @@ export function ReadOnlyPostDetail({
             {rendered.providerTimes?.length ? "Requested: " : ""}{formatScheduled(rendered.scheduledAt)}
           </span>
           {editTime && (
-            <span className="inline-flex items-center gap-1.5 font-mono text-mono-data nums text-themed-muted">
+            <span className="inline-flex items-center gap-1.5 text-mono-data nums text-themed-muted">
               <Clock className="h-3.5 w-3.5" aria-hidden="true" />
               {editTime}
             </span>

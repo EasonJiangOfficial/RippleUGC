@@ -278,9 +278,9 @@ export function FormStepper({ edit }: FormStepperProps = {}) {
   return (
     <div className="mx-auto max-w-xl px-6 py-12">
       {/* Progress — a readout, not a pill: hairline track, hard-edged Klein
-          fill, mono tabular figures. */}
+          fill, tabular figures. */}
       <div className="mb-8">
-        <div className="mb-2 flex items-center justify-between font-mono text-micro uppercase tabular-nums text-themed-muted">
+        <div className="mb-2 flex items-center justify-between text-[11px] font-semibold uppercase tracking-[0.14em] tabular-nums text-themed-muted">
           <span>
             Step {stepIndex + 1} of {STEPS.length}
           </span>

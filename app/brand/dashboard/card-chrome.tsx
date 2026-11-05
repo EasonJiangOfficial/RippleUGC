@@ -127,7 +127,7 @@ export function CardPager({
       </button>
       <span
         aria-label={ariaLabel}
-        className="nums inline-flex items-center gap-1.5 font-mono text-mono-data text-themed-muted"
+        className="nums inline-flex items-center gap-1.5 text-mono-data text-themed-muted"
       >
         {isLoading && (
           <RippleLoader
