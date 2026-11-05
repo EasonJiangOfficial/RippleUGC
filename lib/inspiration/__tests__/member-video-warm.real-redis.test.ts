@@ -11,6 +11,7 @@ import { afterAll, expect, it } from "vitest";
 import {
   MEMBER_VIDEO_WARM_COOLDOWN_SEC,
   MEMBER_VIDEO_WARM_FAILED_TTL_SEC,
+  RESERVE_DAY_SLOT,
   markClaimFailed,
   memberVideoWarmClaimKey,
   memberVideoWarmDayKey,
@@ -53,4 +54,17 @@ it.skipIf(!enabled)("an expired claim is never re-created, and no day counter is
   expect(await markClaimFailed(redis, "pp-3", `p:${randomUUID()}`)).toBe(0);
   expect(await client!.exists(memberVideoWarmClaimKey("pp-3"))).toBe(0);
   expect(await client!.exists(memberVideoWarmDayKey("2026-11-04"))).toBe(0);
+});
+
+it.skipIf(!enabled)("RESERVE_DAY_SLOT: INCR only while under the cap, so the counter never passes it; the TTL is set", async () => {
+  const day = memberVideoWarmDayKey("2099-01-01");
+  await client!.set(day, "2");
+  expect(await client!.eval(RESERVE_DAY_SLOT, 1, day, 3, 48 * 60 * 60)).toBe(3);
+  expect(await client!.eval(RESERVE_DAY_SLOT, 1, day, 3, 48 * 60 * 60)).toBe(0);
+  expect(await client!.eval(RESERVE_DAY_SLOT, 1, day, 3, 48 * 60 * 60)).toBe(0);
+  expect(await client!.get(day)).toBe("3");
+  expect(await client!.ttl(day)).toBeGreaterThan(48 * 60 * 60 - 10);
+  const fresh = memberVideoWarmDayKey("2099-01-02");
+  expect(await client!.eval(RESERVE_DAY_SLOT, 1, fresh, 3, 60)).toBe(1);
+  expect(await client!.ttl(fresh)).toBeGreaterThan(50);
 });

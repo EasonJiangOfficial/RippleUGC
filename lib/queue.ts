@@ -807,6 +807,12 @@ export interface VideoMirrorJobData {
    */
   readonly memberWarmToken?: string;
   /**
+   * Set only by the member-video warm cron: the failed-mark TTL the TICK
+   * computed (max(7 days, its backfill window)), so the mark is right even
+   * when the consuming worker's env differs. Older jobs fall back to the env.
+   */
+  readonly memberWarmFailedTtlSec?: number;
+  /**
    * Direct CDN URL (Instagram). Present iff strategy is "direct-fetch".
    *
    * The URL the route JUST resolved and verified as alive. Passed in

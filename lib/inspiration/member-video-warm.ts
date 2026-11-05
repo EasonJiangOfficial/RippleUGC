@@ -41,7 +41,7 @@
  *     single-post call on the BULK tier, then a direct-fetch mirror). A
  *     refused TikTok tier falls back to the Instagram copy, and the reverse.
  *     A copy whose paid warm FAILED is passed over for
- *     {@link MEMBER_VIDEO_WARM_FAILED_TTL_SEC} (the whole window), so a failing
+ *     {@link memberVideoWarmFailedTtlSec} (max(7 days, the backfill window)), so a failing
  *     TikTok copy falls back to its Instagram sibling and is tried at most
  *     once per window. Facebook and YouTube have no bytes path.
  *  5. RIPPLE-PUBLISHED videos play from their live clip until the clip
@@ -51,17 +51,21 @@
  *     {@link CLIP_COPY_AFTER_DAYS} days ago (the sweep's clock), the clip
  *     object is copied server side (S3 CopyObject, zero provider calls) to the
  *     PLATFORM_POST mirror key and recorded as that copy's `mirroredVideoKey`.
- *     Any platform's copy can own the clip, Facebook and YouTube included. A
- *     failed copy holds that owner for 24h.
+ *     Any platform's copy can own the clip, Facebook and YouTube included,
+ *     even one whose paid warm failed. A failed copy holds the CLIP for 24h
+ *     ({@link memberVideoWarmClipFailedKey}), whichever copy would own it.
  *  6. Each paid pick goes on the WARM pool (`enqueueVideoMirrorWarm`: warm
  *     queue, `warm: true`, tiktok-api23 "warm" tier, deterministic
  *     `videoMirrorJobId`). Once one copy is mirrored, the playback sibling
  *     fallback plays it for every copy of that video.
  *
  * THE CLAIM: one Redis key per post, {@link memberVideoWarmClaimKey}, which
- * the click path never reads. Three values: a per-enqueue token `p:<uuid>`
- * (an attempt in flight, 24h), "failed" (a paid warm: the whole 7-day window;
- * a clip copy: 24h), "settled" (nothing to do, up to 24h). The warm worker
+ * the click path never reads. Its values: a per-enqueue token `p:<uuid>`
+ * (an attempt in flight, 24h), "failed" (a paid warm: max(7 days, the backfill
+ * window)), "settled" (nothing to do: 24h; a video waiting on a sibling's
+ * attempt, or on a paid pick it cannot get now (a refused tier, the spent cap,
+ * the stopped queue): at most 1h), and `settled:<ms>` (a failed seed
+ * held off re-reading until `<ms>`; the key keeps its failed TTL). The warm worker
  * turns ITS token into "failed" when its job fails, by an
  * atomic compare-and-set ({@link MARK_FAILED_IF_TOKEN}); a stale or re-run job
  * whose token is gone changes nothing. A warm failure never stamps
@@ -69,8 +73,10 @@
  * schema change.
  *
  * SPEND. `MEMBER_VIDEO_WARM_DAILY_MAX` (default 300) paid warms per UTC day,
- * fleet-wide: an atomic Redis INCR on a per-day key, reserved BEFORE the
- * claim, never refunded. FAILS CLOSED: any Redis error or timeout
+ * fleet-wide: a per-day counter, reserved BEFORE the claim by an atomic
+ * check-and-INCR ({@link RESERVE_DAY_SLOT}) that never passes the cap, never
+ * refunded. A spent cap stops PAID picks only: the tick still does every free
+ * decision. FAILS CLOSED: any Redis error or timeout
  * ({@link REDIS_TIMEOUT_MS}) ends the tick. An enqueue Redis did not confirm
  * may still land, so its slot and claim are kept.
  *  - TikTok: up to TIKTOK_RESOLVE_ATTEMPTS = 5 resolve calls per warm (the
@@ -88,6 +94,52 @@
  *  - Instagram: one Looter2 call per warm on the bulk tier (stops at 80%), at
  *    most 300/day and {@link MAX_LOOTER2_PER_TICK} per tick.
  *  - Clip copies cost no provider call and are not counted.
+ *
+ * BACKFILL (owner, 2026-11-05: "raise the cap"). `MEMBER_VIDEO_WARM_BACKFILL_DAYS`
+ * (default 0 = off) adds OLDER seeds: TikTok and Instagram copies only,
+ * posted within that many days ({@link loadMemberVideoSeeds}). Old Facebook
+ * and YouTube copies are never seeds: they have no bytes path, their clips are
+ * long swept, and there are thousands of them. The backlog at launch was
+ * 5,125 distinct TikTok/Instagram member videos (43 already mirrored).
+ *  - The math, with the cap raised to 800: ~800 x 3.2 = ~2,560 tiktok-api23
+ *    calls/day expected (hard ceiling 800 x 5 = 4,000 per enqueue day). That
+ *    sits just under the warm tier's ~2,700/day gate (45% of 6,000, a gate on
+ *    the day's TOTAL spend), so on a busy day the gate defers the rest; a
+ *    deferred job spends nothing and the post is picked again after its
+ *    claim lapses. ~5,125 videos drain in roughly a week. Looter2 stays at
+ *    most 800/day on the bulk tier and 40 per tick; group reads stay at 120
+ *    per tick; Redis still fails closed.
+ *  - Draining: the seed read is keyset-paged newest-first
+ *    ({@link SEED_PAGE_SIZE} rows a page, up to {@link MAX_SEED_PAGES}), and a
+ *    seed held by a pending or settled claim is skipped before any group read,
+ *    so rows that can never be warmed (dead, private, no URL, no lens) cannot
+ *    fill a fixed window and hide the oldest videos. A video already satisfied
+ *    by a mirror in every lens is settled for only a DAY: a lens can lose the
+ *    mirror (its account disconnected, moved to one brand's deal, or the mirror
+ *    marked irrelevant), and the repeat costs one free group read a day,
+ *    inside the per-tick read cap. Every seed is decided from playback's full
+ *    grouping, which is scoped to the creator's own accounts; there is no SQL
+ *    shortcut that could trust a cross-user link.
+ *  - A seed whose own platform's provider tier is refused (at paging, or once
+ *    its per-tick bound is reached) does not count toward the
+ *    {@link MAX_UNDECIDED_SEEDS} page bound, and is decided AFTER every
+ *    allowed-tier seed, within the reads left, for FREE decisions only (a due
+ *    clip copy, a settle, a hold): a refused tier can neither starve the other
+ *    platform nor block a free clip copy, and is never paid for.
+ *  - A seed waiting on a sibling's pending attempt, or on a refused tier, is
+ *    held for {@link HOLD_SEC} (1h), so it does not cost a read every tick.
+ *  - "Paid for once": a FAILED paid warm holds its copy for
+ *    {@link memberVideoWarmFailedTtlSec} = max(7 days, the backfill window),
+ *    at least as long as any seed stays a seed. When a failed seed has nothing
+ *    left to try it is settled until a re-check time stored in the value
+ *    (`settled:<ms>`, {@link MARK_FAILED_SEED_SETTLED}) while the key keeps its
+ *    failed TTL: never re-paid, re-read at most at that time, and still
+ *    passed over as a paid candidate. Raising the backfill
+ *    window later does not lengthen marks already written. The tick carries
+ *    its failed TTL in the job (`memberWarmFailedTtlSec`), so a worker whose
+ *    env differs still marks for the tick's window. ACCEPTED: a transient
+ *    first-attempt failure also takes the long mark (a dead or blocked copy is
+ *    the common case), and a mark lost to a Redis error is underspend.
  *
  * RETENTION: a member mirror lives at
  * `inspiration/videos/PLATFORM_POST/<postId><ext>` and is never deleted (the
@@ -133,13 +185,22 @@ export const MEMBER_VIDEO_WARM_DEFAULT_DAILY_MAX = 300;
 /** A pending or settled claim, and a failed clip copy, live at most this long. */
 export const MEMBER_VIDEO_WARM_COOLDOWN_SEC = 24 * 60 * 60;
 
-/**
- * A FAILED paid warm holds its copy for the whole seed window. That is at
- * least the time until any seed that existed at the failure leaves the window
- * (and more than 24h), so a dead copy is paid for at most once per window.
- * Longer than strictly needed for an older seed: underspend only.
- */
+/** The floor of {@link memberVideoWarmFailedTtlSec}: the 7-day seed window. */
 export const MEMBER_VIDEO_WARM_FAILED_TTL_SEC = MEMBER_VIDEO_WARM_WINDOW_DAYS * 24 * 60 * 60;
+
+/** `MEMBER_VIDEO_WARM_BACKFILL_DAYS` is clamped to this (ten years): a huge value must not make an Invalid Date. */
+export const MAX_BACKFILL_DAYS = 3650;
+
+/**
+ * How long a FAILED paid warm holds its copy (a settle is never longer than a day):
+ * max(7 days, the backfill window). That is at least the time until any seed
+ * that existed at the failure leaves the seed window, so a dead copy is paid
+ * for at most once while it can be a seed. Longer than needed for an older
+ * seed: underspend only.
+ */
+export function memberVideoWarmFailedTtlSec(backfillDays: number = memberVideoWarmBackfillDays()): number {
+  return Math.max(MEMBER_VIDEO_WARM_FAILED_TTL_SEC, Math.min(Math.max(0, backfillDays), MAX_BACKFILL_DAYS) * 24 * 60 * 60);
+}
 
 /** Backstop on one Instagram warm scrape (its budget read can hang on Redis): past it, the scrape counts as refused. */
 export const SCRAPE_TIMEOUT_MS = 60_000;
@@ -167,14 +228,44 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** The day counter outlives the UTC day it counts. */
 const DAY_KEY_TTL_SEC = 48 * 60 * 60;
 
-/** ponytail: a fixed read ceiling; ~2k seed rows a week fleet-wide today. Page it if it binds. */
-const MAX_SEEDS = 5_000;
+/** Seed rows per keyset page. */
+export const SEED_PAGE_SIZE = 1_000;
+
+/**
+ * ponytail: pages per tick. The extra DB cost is bounded at MAX_SEED_PAGES page
+ * reads (<= 20,000 rows) plus as many Redis MGETs per tick; a 60-day backfill
+ * window is ~12k rows today, so one tick can page the whole window. If the
+ * window outgrows it, persist the keyset cursor across ticks.
+ */
+export const MAX_SEED_PAGES = 20;
+
+/** Paging stops once a tick holds this many undecided ALLOWED-tier seeds (it can read at most 120 groups anyway). */
+export const MAX_UNDECIDED_SEEDS = 500;
+
+/** A seed waiting on a sibling's pending attempt, or on a paid pick it cannot get now, is held at most this long. */
+export const HOLD_SEC = 60 * 60;
 
 export const memberVideoWarmDayKey = (day: string) => `member-video-warm:day:${day}`;
 export const memberVideoWarmClaimKey = (postId: string) => `member-video-warm:claim:${postId}`;
+/** A clip whose server-side copy failed, held for a day (one key per clip, whichever copy owns it). */
+export const memberVideoWarmClipFailedKey = (clipPath: string) => `member-video-warm:clip-failed:${clipPath}`;
 
-/** A claim as the decision reads it. A token `p:<uuid>` reads as "pending". */
+/**
+ * A claim as the decision reads it. A token `p:<uuid>` reads as "pending". A
+ * failed seed held off re-reading (`settled:<ms>`) reads as "settled" until
+ * `<ms>`, then as "failed" again (the key itself keeps the failed TTL).
+ */
 export type MemberVideoWarmClaim = "pending" | "failed" | "settled";
+
+/**
+ * Settle a FAILED (or already held) seed without shortening its exclusion: the
+ * value becomes `settled:<re-check ms>` and the key keeps its remaining TTL.
+ * Works on any Redis (PTTL + PX, no KEEPTTL). ARGV[1] = the re-check time.
+ */
+export const MARK_FAILED_SEED_SETTLED =
+  'local v = redis.call("GET", KEYS[1]) if v ~= "failed" and (not v or string.sub(v, 1, 8) ~= "settled:") then return 0 end ' +
+  'local t = redis.call("PTTL", KEYS[1]) if t <= 0 then return 0 end ' +
+  'redis.call("SET", KEYS[1], "settled:" .. ARGV[1], "PX", t) return 1';
 
 /**
  * Turn a claim that still holds THIS job's token into "failed" (the failed TTL). Atomic,
@@ -199,17 +290,54 @@ export const MEMBER_VIDEO_SEED_SELECT = {
 
 export type MemberVideoSeed = Prisma.PlatformPostGetPayload<{ select: typeof MEMBER_VIDEO_SEED_SELECT }>;
 
-/** The seeds: unmirrored video rows (any platform) of roster members' live accounts, newest first. */
-export function loadMemberVideoSeeds(now: Date): Promise<MemberVideoSeed[]> {
+/** `MEMBER_VIDEO_WARM_BACKFILL_DAYS`: a non-negative integer clamped to {@link MAX_BACKFILL_DAYS}, else 0 (off). */
+export function memberVideoWarmBackfillDays(raw: string | undefined = process.env.MEMBER_VIDEO_WARM_BACKFILL_DAYS): number {
+  const n = Number(raw?.trim() || NaN);
+  return Number.isInteger(n) && n >= 0 ? Math.min(n, MAX_BACKFILL_DAYS) : 0;
+}
+
+/** A keyset position in the seed order (postedAt desc, id asc). */
+export interface SeedCursor {
+  readonly postedAt: Date;
+  readonly id: string;
+}
+
+/**
+ * One page of seeds: unmirrored video rows of roster members' live accounts,
+ * newest first. Always every platform from the last 7 days; with the backfill
+ * on, also TikTok/Instagram copies from the last `backfillDays`. `after` pages
+ * on from a previous page's last row. With the backfill off and no `after`,
+ * the query is exactly the pre-backfill one.
+ */
+export function loadMemberVideoSeeds(
+  now: Date,
+  opts: { readonly backfillDays?: number; readonly take?: number; readonly after?: SeedCursor } = {},
+): Promise<MemberVideoSeed[]> {
+  const backfillDays = Math.min(Math.max(0, opts.backfillDays ?? memberVideoWarmBackfillDays()), MAX_BACKFILL_DAYS);
+  const since = (days: number) => new Date(now.getTime() - days * DAY_MS);
+  const base = {
+    mediaType: { in: VIDEO_MEDIA_TYPES },
+    mirroredVideoKey: null,
+    connectedAccount: { disconnectedAt: null, user: { creatorMemberships: { some: {} } } },
+  } satisfies Prisma.PlatformPostWhereInput;
+  const window: Prisma.PlatformPostWhereInput =
+    backfillDays > 0
+      ? {
+          ...base,
+          OR: [
+            { postedAt: { gte: since(MEMBER_VIDEO_WARM_WINDOW_DAYS) } },
+            { postedAt: { gte: since(backfillDays) }, platform: { in: ["TIKTOK", "INSTAGRAM"] } },
+          ],
+        }
+      : { postedAt: { gte: since(MEMBER_VIDEO_WARM_WINDOW_DAYS) }, ...base };
+  const after = opts.after;
+  const where: Prisma.PlatformPostWhereInput = after
+    ? { AND: [window, { OR: [{ postedAt: { lt: after.postedAt } }, { postedAt: after.postedAt, id: { gt: after.id } }] }] }
+    : window;
   return prisma.platformPost.findMany({
-    where: {
-      postedAt: { gte: new Date(now.getTime() - MEMBER_VIDEO_WARM_WINDOW_DAYS * DAY_MS) },
-      mediaType: { in: VIDEO_MEDIA_TYPES },
-      mirroredVideoKey: null,
-      connectedAccount: { disconnectedAt: null, user: { creatorMemberships: { some: {} } } },
-    },
+    where,
     orderBy: [{ postedAt: "desc" }, { id: "asc" }],
-    take: MAX_SEEDS,
+    take: opts.take ?? SEED_PAGE_SIZE,
     select: MEMBER_VIDEO_SEED_SELECT,
   });
 }
@@ -273,8 +401,13 @@ export type WarmDecision =
   | { readonly kind: "pending" }
   /** A warmable copy exists but its provider tier is refused right now: do nothing, mark nothing. */
   | { readonly kind: "deferred" }
-  /** Nothing to do: hold the seed for a day. */
+  /** Nothing to do: hold the seed for a day (a lens's reach can change, so never longer). */
   | { readonly kind: "settle" };
+
+type PaidDecision = Extract<WarmDecision, { readonly kind: "tiktok" | "instagram" }>;
+const isPaid = (d: WarmDecision): d is PaidDecision => d.kind === "tiktok" || d.kind === "instagram";
+/** Both paid tiers disallowed: what a free-only decision passes to {@link decideVideo}. */
+const NO_PAID = { tiktok: false, instagram: false } as const;
 
 /**
  * PURE. What to do for one video, given each lens's copies, every copy's
@@ -333,15 +466,18 @@ export function decideVideo(
       : { kind: "instagram", post: best.post, postUrl: best.url };
   }
 
-  // The copy whose live clip the most clip-only lenses see; a copy whose clip copy failed sits out a day.
+  // The copy whose live clip the most clip-only lenses see. A claim does not sit it out: the copy is
+  // free and a paid failure says nothing about the clip. A broken CLIP sits out a day instead
+  // ({@link memberVideoWarmClipFailedKey}, checked by the tick).
   const owner = clipOnly
     .flatMap((l) => l.copies.map((c) => c.post))
-    .filter((p) => liveClipPath(p) && claims.get(p.id) !== "failed")
+    .filter((p) => liveClipPath(p))
     .sort((a, b) => seenBy(b.id, clipOnly) - seenBy(a.id, clipOnly))[0];
   if (owner) return { kind: "clip", post: owner, clipPath: liveClipPath(owner)! };
 
   if (candidates.length > 0) return { kind: "deferred" };
-  return pending ? { kind: "pending" } : { kind: "settle" };
+  if (pending) return { kind: "pending" };
+  return { kind: "settle" };
 }
 
 /** Counts only, for the tick's one log line. */
@@ -357,11 +493,11 @@ export interface MemberVideoWarmSummary {
   readonly cooldown: number;
   readonly settled: number;
   readonly pending: number;
-  /** Seeds the daily cap left for tomorrow. */
+  /** Seeds whose paid pick the daily cap left for tomorrow (free work after the cap is counted as usual). */
   readonly droppedByCap: number;
-  /** A provider tier was refused: nothing reserved or claimed, retried next tick. */
+  /** A provider tier was refused, or the queue stopped paid picks: nothing reserved or claimed; decided free-only once its group is read. */
   readonly deferredBudget: number;
-  /** Over MAX_LOOTER2_PER_TICK: nothing reserved or claimed, retried next tick. */
+  /** Over MAX_LOOTER2_PER_TICK: nothing reserved or claimed; decided free-only once its group is read. */
   readonly deferredPerTickCap: number;
   /** Over MAX_GROUP_READS_PER_TICK: retried next tick. */
   readonly deferredReadCap: number;
@@ -384,7 +520,6 @@ export interface MemberVideoWarmRedis {
   set(key: string, value: string, ex: "EX", ttl: number, mode?: "NX"): Promise<unknown>;
   mget(...keys: string[]): Promise<(string | null)[]>;
   eval(script: string, numKeys: number, ...args: (string | number)[]): Promise<unknown>;
-  multi(): { incr(key: string): unknown; expire(key: string, ttl: number): unknown; exec(): Promise<unknown> };
 }
 
 const defaultRedis = () => sharedRedis() as unknown as MemberVideoWarmRedis;
@@ -400,17 +535,21 @@ function timed<T>(p: Promise<T>, ms: number): Promise<T> {
   return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
 }
 
-/** INCR the day counter (with its TTL) atomically; the post-increment count. Never decremented. */
-async function reserve(redis: MemberVideoWarmRedis, day: string, ms: number): Promise<number> {
-  const key = memberVideoWarmDayKey(day);
-  const m = redis.multi();
-  m.incr(key);
-  m.expire(key, DAY_KEY_TTL_SEC);
-  const res = (await timed(m.exec(), ms)) as [Error | null, unknown][] | null;
-  const [err, count] = res?.[0] ?? [new Error("multi aborted"), null];
-  if (err) throw err;
-  return Number(count);
+/** {@link RESERVE_DAY_SLOT}: true = a slot is reserved, false = the cap is spent. Throws on a Redis error. */
+async function reserve(redis: MemberVideoWarmRedis, day: string, cap: number, ms: number): Promise<boolean> {
+  const n = Number(await timed(redis.eval(RESERVE_DAY_SLOT, 1, memberVideoWarmDayKey(day), cap, DAY_KEY_TTL_SEC), ms));
+  if (!Number.isInteger(n) || n < 0) throw new Error(`unexpected reserve reply: ${n}`);
+  return n > 0;
 }
+
+/**
+ * Reserve one paid slot for the day: INCR (and refresh the TTL) only while the
+ * count is under the cap, so the counter never passes it. 0 = the cap is spent;
+ * else the count after this slot. ARGV[1] = the cap, ARGV[2] = the TTL. Never decrements.
+ */
+export const RESERVE_DAY_SLOT =
+  'local n = tonumber(redis.call("GET", KEYS[1]) or "0") if n >= tonumber(ARGV[1]) then return 0 end ' +
+  'n = redis.call("INCR", KEYS[1]) redis.call("EXPIRE", KEYS[1], tonumber(ARGV[2])) return n';
 
 /** {@link MARK_FAILED_IF_TOKEN} for one post: 1 when it acted, 0 when the claim no longer holds the token. */
 export async function markClaimFailed(
@@ -418,10 +557,9 @@ export async function markClaimFailed(
   postId: string,
   token: string,
   ms: number = REDIS_TIMEOUT_MS,
+  ttlSec: number = memberVideoWarmFailedTtlSec(),
 ): Promise<number> {
-  return Number(
-    await timed(redis.eval(MARK_FAILED_IF_TOKEN, 1, memberVideoWarmClaimKey(postId), token, MEMBER_VIDEO_WARM_FAILED_TTL_SEC), ms),
-  );
+  return Number(await timed(redis.eval(MARK_FAILED_IF_TOKEN, 1, memberVideoWarmClaimKey(postId), token, ttlSec), ms));
 }
 
 /** Instagram single post on the BULK tier: the fresh CDN url, a real failure, or a refusal. */
@@ -452,7 +590,12 @@ export interface MemberVideoWarmDeps {
   readonly redis?: MemberVideoWarmRedis;
   readonly redisTimeoutMs?: number;
   readonly scrapeTimeoutMs?: number;
-  readonly loadSeeds?: (now: Date) => Promise<readonly MemberVideoSeed[]>;
+  /** One keyset page of seeds (default {@link loadMemberVideoSeeds} with the tick's backfill window). */
+  readonly loadSeeds?: (now: Date, page: { readonly take: number; readonly after?: SeedCursor }) => Promise<readonly MemberVideoSeed[]>;
+  readonly backfillDays?: number;
+  readonly seedPageSize?: number;
+  readonly maxUndecidedSeeds?: number;
+  readonly maxSeedPages?: number;
   readonly loadGates?: (creatorIds: readonly string[]) => Promise<Map<string, OrgMemberGate[]>>;
   readonly seedsInLens?: (gate: OrgMemberGate, creatorId: string, ids: readonly string[]) => Promise<Set<string>>;
   readonly siblings?: typeof findSiblingCopiesForPlayback;
@@ -543,34 +686,70 @@ export async function runMemberVideoWarmTick(deps: MemberVideoWarmDeps = {}): Pr
   };
   if (cap === 0) return s;
 
-  const allSeeds = (await (deps.loadSeeds ?? loadMemberVideoSeeds)(new Date(clock()))).filter((p) =>
-    shouldEnqueueVideoMirror(p, clock()),
-  );
-  s.seeds = allSeeds.length;
-  if (allSeeds.length === 0) return s;
+  const backfillDays = Math.min(Math.max(0, deps.backfillDays ?? memberVideoWarmBackfillDays()), MAX_BACKFILL_DAYS);
+  const failedTtl = memberVideoWarmFailedTtlSec(backfillDays);
+  const loadPage =
+    deps.loadSeeds ??
+    ((now: Date, page: { readonly take: number; readonly after?: SeedCursor }) => loadMemberVideoSeeds(now, { backfillDays, ...page }));
+  const pageSize = deps.seedPageSize ?? SEED_PAGE_SIZE;
+  const maxPages = deps.maxSeedPages ?? MAX_SEED_PAGES;
 
   /** Claim values for these ids. Throws on a Redis error or timeout (the caller fails closed). */
   const readClaims = async (ids: readonly string[]) => {
-    const values = await timed(redis.mget(...ids.map(memberVideoWarmClaimKey)), ms);
     const out = new Map<string, MemberVideoWarmClaim>();
+    if (ids.length === 0) return out;
+    const values = await timed(redis.mget(...ids.map(memberVideoWarmClaimKey)), ms);
     ids.forEach((id, i) => {
       const v = values[i];
       if (v?.startsWith("p:")) out.set(id, "pending");
       else if (v === "failed" || v === "settled") out.set(id, v);
+      // A failed seed held off re-reading: "settled" until its re-check time, then "failed" again.
+      else if (v?.startsWith("settled:")) out.set(id, Number(v.slice(8)) > clock() ? "settled" : "failed");
     });
     return out;
   };
 
-  let seedClaims: Map<string, MemberVideoWarmClaim>;
-  try {
-    seedClaims = await readClaims(allSeeds.map((p) => p.id));
-  } catch {
-    s.redisDown = true;
-    return s;
+  // The provider tiers, once per tick (each gate fails open on its own).
+  // A gate that throws or hangs counts as REFUSED for that platform this tick (fail closed).
+  const tiktokOk = await timed((deps.tiktokBudgetOk ?? (async () => (await checkTikTokApi23Budget("warm")).allowed))(), ms).catch(() => false);
+  const instagramOk = await timed((deps.instagramBudgetOk ?? (async () => (await checkLooter2Budget("bulk")).allowed))(), ms).catch(() => false);
+  /** A seed whose own platform's tier is refused for this tick (a free decision is all it can get). */
+  const tierRefused = (p: MemberVideoSeed) =>
+    (p.platform === "TIKTOK" && !tiktokOk) || (p.platform === "INSTAGRAM" && !instagramOk);
+
+  // Keyset-page the seeds, newest first, skipping any held by a pending or settled claim, until the
+  // tick holds enough undecided ALLOWED-tier seeds (refused-tier seeds are kept but never counted).
+  // A failed seed stays: its decision can reach a sibling.
+  const seeds: MemberVideoSeed[] = [];
+  const seedClaims = new Map<string, MemberVideoWarmClaim>();
+  const maxUndecided = deps.maxUndecidedSeeds ?? MAX_UNDECIDED_SEEDS;
+  let allowedCount = 0;
+  let after: SeedCursor | undefined;
+  for (let page = 0; page < maxPages && allowedCount < maxUndecided; page++) {
+    const rows = await loadPage(new Date(clock()), { take: pageSize, after });
+    const fresh = rows.filter((p) => shouldEnqueueVideoMirror(p, clock()));
+    s.seeds += fresh.length;
+    let claims: Map<string, MemberVideoWarmClaim>;
+    try {
+      claims = await readClaims(fresh.map((p) => p.id));
+    } catch {
+      s.redisDown = true;
+      return s;
+    }
+    for (const p of fresh) {
+      const c = claims.get(p.id);
+      if (c === "pending" || c === "settled") {
+        s.cooldown++;
+        continue;
+      }
+      if (c) seedClaims.set(p.id, c);
+      seeds.push(p);
+      if (!tierRefused(p)) allowedCount++;
+    }
+    if (rows.length < pageSize) break;
+    const last = rows[rows.length - 1];
+    after = { postedAt: last.postedAt, id: last.id };
   }
-  // A failed seed stays: its decision passes the failed copy over and can reach a sibling.
-  const seeds = allSeeds.filter((p) => seedClaims.get(p.id) !== "pending" && seedClaims.get(p.id) !== "settled");
-  s.cooldown = allSeeds.length - seeds.length;
   if (seeds.length === 0) return s;
 
   const gates = await (deps.loadGates ?? loadRosterGates)([...new Set(seeds.map((p) => p.connectedAccount.userId))]);
@@ -584,19 +763,92 @@ export async function runMemberVideoWarmTick(deps: MemberVideoWarmDeps = {}): Pr
     }
     return visible.get(key)!.has(seed.id);
   };
-  // The provider tiers, once per tick (each gate fails open on its own).
-  // A gate that throws or hangs counts as REFUSED for that platform this tick (fail closed).
-  const tiktokOk = await timed((deps.tiktokBudgetOk ?? (async () => (await checkTikTokApi23Budget("warm")).allowed))(), ms).catch(() => false);
-  const instagramOk = await timed((deps.instagramBudgetOk ?? (async () => (await checkLooter2Budget("bulk")).allowed))(), ms).catch(() => false);
 
   const covered = new Set<string>(); // `${orgId}:${postId}`: that org already decided that video this tick
   let instagramStopped = false;
   let clipCopies = 0;
   let enqueueFailStreak = 0;
 
-  for (let i = 0; i < seeds.length; i++) {
-    const seed = seeds[i];
+  /** Why a seed is decided free-only: its tier is refused, or the cap / the queue stopped paid picks. */
+  type FreeOnly = false | "refused" | "cap" | "queue";
+  /** What made decide() stop: Redis (ends the tick), or the cap / the queue (ends PAID picks only). */
+  type Stop = "redis" | "cap" | "queue" | undefined;
+  /** A paid pick whose slot is already reserved: claim the post, then (Instagram) scrape, then enqueue. */
+  const pay = async (decision: PaidDecision): Promise<Stop> => {
+    const id = decision.post.id;
+    const token = `p:${randomUUID()}`;
+    try {
+      const claimed = await timed(redis.set(memberVideoWarmClaimKey(id), token, "EX", MEMBER_VIDEO_WARM_COOLDOWN_SEC, "NX"), ms);
+      if (claimed !== "OK") {
+        s.cooldown++; // lost a race for the post: the slot is underspend
+        return undefined;
+      }
+    } catch {
+      s.redisDown = true;
+      return "redis";
+    }
+
+    let accepted: boolean;
+    if (decision.kind === "tiktok") {
+      accepted = await enqueueWarm({
+        videoId: id,
+        source: "PLATFORM_POST",
+        pageUrl: decision.pageUrl,
+        strategy: "yt-dlp",
+        memberWarmToken: token,
+        memberWarmFailedTtlSec: failedTtl,
+      });
+      if (accepted) {
+        s.enqueuedTikTok++;
+        s.tiktokCallsMax = s.enqueuedTikTok * TIKTOK_RESOLVE_ATTEMPTS;
+      }
+    } else {
+      // The seed read is minutes old: a click may have mirrored (or locked out) this copy since.
+      const state = await readState(id).catch(() => null);
+      if (!state || !shouldEnqueueVideoMirror(state, clock())) {
+        s.changedUnderUs++;
+        return undefined;
+      }
+      s.looter2Calls++;
+      const scrape: InstagramWarmScrape = await timed(scrapeInstagram(decision.postUrl), deps.scrapeTimeoutMs ?? SCRAPE_TIMEOUT_MS).catch(
+        () => ({ kind: "refused" }) as const,
+      );
+      if (scrape.kind === "refused") {
+        // Nothing learned about the post. Stop Instagram for the tick so a refusing
+        // provider cannot burn the day's slots; the TikTok side carries on.
+        s.looter2Refused++;
+        instagramStopped = true;
+        return undefined;
+      }
+      if (scrape.kind === "failed") {
+        // A real answer: this copy has nothing mirrorable. A sibling may be tried next.
+        await markClaimFailed(redis, id, token, ms, failedTtl).catch(() => 0);
+        s.scrapeFailed++;
+        return undefined;
+      }
+      accepted = await enqueueWarm({
+        videoId: id,
+        source: "PLATFORM_POST",
+        sourceUrl: scrape.mediaUrl,
+        strategy: "direct-fetch",
+        memberWarmToken: token,
+        memberWarmFailedTtlSec: failedTtl,
+      });
+      if (accepted) s.enqueuedInstagram++;
+    }
+    if (accepted) {
+      enqueueFailStreak = 0;
+      return undefined;
+    }
+    // Not confirmed is not "not enqueued": the add may still land, so its slot and claim stay.
+    s.enqueueFailed++;
+    return ++enqueueFailStreak >= MAX_CONSECUTIVE_ENQUEUE_FAILURES ? "queue" : undefined;
+  };
+
+  /** Decide one seed. Returns why it stopped: "redis" ends the tick; "cap" / "queue" end PAID picks only. */
+  const decide = async (seed: MemberVideoSeed, freeOnly: FreeOnly): Promise<Stop> => {
     const creatorId = seed.connectedAccount.userId;
+    const instagramAllowed = instagramOk && !instagramStopped && s.looter2Calls < MAX_LOOTER2_PER_TICK;
 
     // Every org lens that can open this seed and has not decided this video yet this tick.
     const seeing: OrgMemberGate[] = [];
@@ -604,10 +856,10 @@ export async function runMemberVideoWarmTick(deps: MemberVideoWarmDeps = {}): Pr
       if (await visibleTo(gate, seed)) seeing.push(gate);
     }
     const todo = seeing.filter((g) => !covered.has(`${g.orgId}:${seed.id}`));
-    if (seeing.length > 0 && todo.length === 0) continue;
+    if (seeing.length > 0 && todo.length === 0) return undefined;
     if (s.groupReads + todo.length > MAX_GROUP_READS_PER_TICK) {
       s.deferredReadCap++;
-      continue;
+      return undefined;
     }
     const lenses: LensView[] = [];
     for (const gate of todo) {
@@ -625,52 +877,97 @@ export async function runMemberVideoWarmTick(deps: MemberVideoWarmDeps = {}): Pr
       claims = await readClaims([...new Set([seed.id, ...lenses.flatMap((l) => l.copies.map((c) => c.post.id))])]);
     } catch {
       s.redisDown = true;
-      break;
+      return "redis";
     }
-    const instagramAllowed = instagramOk && !instagramStopped && s.looter2Calls < MAX_LOOTER2_PER_TICK;
+    const now = clock();
     // No roster lens can open this seed: there is nobody to warm it for.
-    const decision: WarmDecision = lenses.length
-      ? decideVideo(lenses, claims, clock(), { tiktok: tiktokOk, instagram: instagramAllowed })
+    let decision: WarmDecision = lenses.length
+      ? decideVideo(lenses, claims, now, freeOnly ? NO_PAID : { tiktok: tiktokOk, instagram: instagramAllowed })
       : { kind: "settle" };
-
-    /** Hold the seed, but only when EVERY lens that can see it decided it here. False = Redis is down. */
-    const settle = async (ttlSec: number) => {
-      // A failed seed keeps its failed mark (and runs again next tick); only an unclaimed seed is settled.
-      if (todo.length < seeing.length || seedClaims.has(seed.id)) return true;
+    let stop: "cap" | undefined;
+    if (!freeOnly && isPaid(decision)) {
+      // A paid pick: reserve the slot first. It never passes the cap, and it is never given back.
+      let reserved: boolean;
       try {
-        await timed(redis.set(memberVideoWarmClaimKey(seed.id), "settled", "EX", ttlSec, "NX"), ms);
+        reserved = await reserve(redis, utcDateKey(new Date(now)), cap, ms);
+      } catch {
+        s.redisDown = true;
+        return "redis";
+      }
+      if (reserved) return pay(decision);
+      // The cap is spent: no paid pick until tomorrow, but this seed's FREE work still happens now.
+      stop = "cap";
+      decision = decideVideo(lenses, claims, now, NO_PAID);
+    }
+    const mode: FreeOnly = stop ?? freeOnly;
+    // A lens still waits on a paid pick this tick cannot make (a refused tier, the cap, the queue):
+    // count the seed once, and never hold it past HOLD_SEC, so that pick is tried again within the hour.
+    const paidWaiting = lenses.length > 0 && isPaid(decideVideo(lenses, claims, now));
+    if (paidWaiting && mode === "cap") s.droppedByCap++;
+    else if (paidWaiting && mode === "queue") s.deferredBudget++;
+    const hold = (ttlSec: number) => (paidWaiting ? Math.min(HOLD_SEC, ttlSec) : ttlSec);
+
+    /** Hold the seed for `ttlSec`, but only when EVERY lens that can see it decided it here. False = Redis is down. */
+    const settle = async (ttlSec: number, count = true) => {
+      if (todo.length < seeing.length) return true;
+      try {
+        if (seedClaims.has(seed.id)) {
+          // A FAILED seed: re-read no sooner than `ttlSec` from now, while its key keeps the failed TTL,
+          // so it is never re-paid (it stays passed over as a paid candidate; it can still own a free clip copy).
+          await timed(redis.eval(MARK_FAILED_SEED_SETTLED, 1, memberVideoWarmClaimKey(seed.id), clock() + ttlSec * 1000), ms);
+        } else {
+          await timed(redis.set(memberVideoWarmClaimKey(seed.id), "settled", "EX", ttlSec, "NX"), ms);
+        }
       } catch {
         s.redisDown = true;
         return false;
       }
-      s.settled++;
+      if (count) s.settled++;
       return true;
     };
 
     if (decision.kind === "pending") {
+      // A sibling's attempt is in flight: hold an hour rather than re-read every tick.
       s.pending++;
-      continue;
+      return (await settle(HOLD_SEC, false)) ? stop : "redis";
     }
     if (decision.kind === "deferred") {
-      if (s.looter2Calls >= MAX_LOOTER2_PER_TICK) s.deferredPerTickCap++;
-      else s.deferredBudget++;
-      continue;
+      // A paid pick is not possible right now: hold an hour. A free-only seed is counted once: above
+      // (the cap, the queue), or when it was set aside (a refused tier).
+      if (!mode) {
+        if (s.looter2Calls >= MAX_LOOTER2_PER_TICK) s.deferredPerTickCap++;
+        else s.deferredBudget++;
+      }
+      return (await settle(HOLD_SEC, false)) ? stop : "redis";
     }
     if (decision.kind === "settle") {
-      if (!(await settle(MEMBER_VIDEO_WARM_COOLDOWN_SEC))) break;
-      continue;
+      // A day, even for a video every lens plays from a mirror: an account can be disconnected or
+      // moved to one brand's deal, or the mirror marked irrelevant, and the lens loses the mirror.
+      return (await settle(MEMBER_VIDEO_WARM_COOLDOWN_SEC)) ? stop : "redis";
     }
     if (decision.kind === "clip") {
       // The sweep's clock: due CLIP_COPY_AFTER_DAYS after this copy's target was published.
       const publishedAt = await clipPublishedAt(decision.post.id).catch(() => null);
       const dueAt = publishedAt ? publishedAt.getTime() + CLIP_COPY_AFTER_DAYS * DAY_MS : null;
-      if (dueAt === null || clock() < dueAt) {
+      if (dueAt === null || now < dueAt) {
         // Not published: the sweep never deletes it. Not due: look again exactly when it is, never later.
-        const ttl = dueAt === null ? MEMBER_VIDEO_WARM_COOLDOWN_SEC : Math.ceil((dueAt - clock()) / 1000);
-        if (!(await settle(Math.min(MEMBER_VIDEO_WARM_COOLDOWN_SEC, Math.max(60, ttl))))) break;
-        continue;
+        const ttl = dueAt === null ? MEMBER_VIDEO_WARM_COOLDOWN_SEC : Math.ceil((dueAt - now) / 1000);
+        return (await settle(hold(Math.min(MEMBER_VIDEO_WARM_COOLDOWN_SEC, Math.max(60, ttl))))) ? stop : "redis";
       }
-      if (clipCopies >= MAX_CLIP_COPIES_PER_TICK) continue;
+      // A broken clip sits out a day, whichever copy would own it (the copy itself is free).
+      let broken: (string | null)[];
+      try {
+        broken = await timed(redis.mget(memberVideoWarmClipFailedKey(decision.clipPath)), ms);
+      } catch {
+        s.redisDown = true;
+        return "redis";
+      }
+      if (broken[0]) {
+        // Hold the seed exactly until the clip's own hold ends (its value is that time).
+        const until = Number(broken[0]) || now + MEMBER_VIDEO_WARM_COOLDOWN_SEC * 1000;
+        return (await settle(hold(Math.max(60, Math.ceil((until - now) / 1000))))) ? stop : "redis";
+      }
+      if (clipCopies >= MAX_CLIP_COPIES_PER_TICK) return stop;
       clipCopies++;
       const key = clipMirrorKey(decision.post.id, decision.clipPath);
       try {
@@ -679,91 +976,46 @@ export async function runMemberVideoWarmTick(deps: MemberVideoWarmDeps = {}): Pr
         Object.assign(decision.post, { mirroredVideoKey: key }); // the next lens this tick sees it
         s.clipCopied++;
       } catch {
-        // A broken clip sits out a day instead of eating every tick's copy budget.
         s.clipCopyFailed++;
-        await timed(redis.set(memberVideoWarmClaimKey(decision.post.id), "failed", "EX", MEMBER_VIDEO_WARM_COOLDOWN_SEC), ms).catch(
+        const until = String(clock() + MEMBER_VIDEO_WARM_COOLDOWN_SEC * 1000);
+        await timed(redis.set(memberVideoWarmClipFailedKey(decision.clipPath), until, "EX", MEMBER_VIDEO_WARM_COOLDOWN_SEC), ms).catch(
           () => {},
         );
       }
+      // The clip-only lenses are done; a lens still waiting on a paid pick is held an hour, not re-read
+      // next tick (where the cap seed would only hit the spent cap again).
+      if (paidWaiting && !(await settle(HOLD_SEC, false))) return "redis";
+      return stop;
+    }
+    // A paid decision in free-only mode: unreachable with both tiers disallowed; kept as the rule.
+    return stop;
+  };
+
+  // Allowed-tier seeds first, newest first. A seed whose tier is refused (at paging, or once its
+  // per-tick bound is reached) waits for the second pass, which takes only FREE decisions within the
+  // reads left, so a refused tier cannot starve the other platform and still gets its clip copies.
+  // Once the daily cap (or the queue) stops PAID picks, every remaining seed is still decided, free-only,
+  // within the reads left: a spent cap must never block a free clip copy. Only Redis ends the tick.
+  const later: MemberVideoSeed[] = [];
+  let paidStop: "cap" | "queue" | null = null;
+  let redisStop = false;
+  for (const seed of [...seeds.filter((p) => !tierRefused(p)), ...seeds.filter(tierRefused)]) {
+    const instagramAllowed = instagramOk && !instagramStopped && s.looter2Calls < MAX_LOOTER2_PER_TICK;
+    if ((seed.platform === "TIKTOK" && !tiktokOk) || (seed.platform === "INSTAGRAM" && !instagramAllowed)) {
+      if (seed.platform === "INSTAGRAM" && instagramOk && !instagramStopped) s.deferredPerTickCap++;
+      else s.deferredBudget++;
+      later.push(seed);
       continue;
     }
-
-    // A paid pick: reserve the slot, then claim the post. Neither is ever given back.
-    const id = decision.post.id;
-    try {
-      if ((await reserve(redis, utcDateKey(new Date(clock())), ms)) > cap) {
-        s.droppedByCap = seeds.length - i;
-        break;
-      }
-    } catch {
-      s.redisDown = true;
+    const stop = await decide(seed, paidStop ?? false);
+    if (stop === "redis") {
+      redisStop = true;
       break;
     }
-    const token = `p:${randomUUID()}`;
-    try {
-      const claimed = await timed(redis.set(memberVideoWarmClaimKey(id), token, "EX", MEMBER_VIDEO_WARM_COOLDOWN_SEC, "NX"), ms);
-      if (claimed !== "OK") {
-        s.cooldown++; // lost a race for the post: the slot is underspend
-        continue;
-      }
-    } catch {
-      s.redisDown = true;
-      break;
-    }
-
-    let accepted: boolean;
-    if (decision.kind === "tiktok") {
-      accepted = await enqueueWarm({
-        videoId: id,
-        source: "PLATFORM_POST",
-        pageUrl: decision.pageUrl,
-        strategy: "yt-dlp",
-        memberWarmToken: token,
-      });
-      if (accepted) {
-        s.enqueuedTikTok++;
-        s.tiktokCallsMax = s.enqueuedTikTok * TIKTOK_RESOLVE_ATTEMPTS;
-      }
-    } else {
-      // The seed read is minutes old: a click may have mirrored (or locked out) this copy since.
-      const state = await readState(id).catch(() => null);
-      if (!state || !shouldEnqueueVideoMirror(state, clock())) {
-        s.changedUnderUs++;
-        continue;
-      }
-      s.looter2Calls++;
-      const scrape: InstagramWarmScrape = await timed(scrapeInstagram(decision.postUrl), deps.scrapeTimeoutMs ?? SCRAPE_TIMEOUT_MS).catch(
-        () => ({ kind: "refused" }) as const,
-      );
-      if (scrape.kind === "refused") {
-        // Nothing learned about the post. Stop Instagram for the tick so a refusing
-        // provider cannot burn the day's slots; the TikTok side carries on.
-        s.looter2Refused++;
-        instagramStopped = true;
-        continue;
-      }
-      if (scrape.kind === "failed") {
-        // A real answer: this copy has nothing mirrorable. A sibling may be tried next.
-        await markClaimFailed(redis, id, token, ms).catch(() => 0);
-        s.scrapeFailed++;
-        continue;
-      }
-      accepted = await enqueueWarm({
-        videoId: id,
-        source: "PLATFORM_POST",
-        sourceUrl: scrape.mediaUrl,
-        strategy: "direct-fetch",
-        memberWarmToken: token,
-      });
-      if (accepted) s.enqueuedInstagram++;
-    }
-    if (accepted) {
-      enqueueFailStreak = 0;
-      continue;
-    }
-    // Not confirmed is not "not enqueued": the add may still land, so its slot and claim stay.
-    s.enqueueFailed++;
-    if (++enqueueFailStreak >= MAX_CONSECUTIVE_ENQUEUE_FAILURES) break;
+    if (stop) paidStop = stop;
+  }
+  if (!redisStop) {
+    for (const seed of later) if ((await decide(seed, "refused")) === "redis") break;
   }
   return s;
 }
@@ -778,7 +1030,7 @@ export async function runMemberVideoWarmTick(deps: MemberVideoWarmDeps = {}): Pr
  * expire (underspend).
  */
 export async function runWarmVideoMirrorJobSettled(
-  data: VideoMirrorJobPayload & { readonly memberWarmToken?: string },
+  data: VideoMirrorJobPayload & { readonly memberWarmToken?: string; readonly memberWarmFailedTtlSec?: number },
   attempt: { attemptsMade: number; configuredAttempts?: number },
   deps: RunWarmVideoMirrorJobDeps,
   redis: () => MemberVideoWarmRedis = defaultRedis,
@@ -786,7 +1038,13 @@ export async function runWarmVideoMirrorJobSettled(
 ): Promise<WarmVideoMirrorJobOutcome> {
   const token = data.memberWarmToken;
   if (data.source !== "PLATFORM_POST" || !token?.startsWith("p:")) return runWarmVideoMirrorJob(data, attempt, deps);
-  const failed = () => markClaimFailed(redis(), data.videoId, token, ms).catch(() => 0);
+  // The TICK's failed TTL rides the job; the worker's own env is only a fallback for older jobs.
+  const carried = data.memberWarmFailedTtlSec;
+  const ttlSec =
+    Number.isInteger(carried) && carried! > 0
+      ? Math.min(Math.max(carried!, MEMBER_VIDEO_WARM_FAILED_TTL_SEC), MAX_BACKFILL_DAYS * 24 * 60 * 60)
+      : memberVideoWarmFailedTtlSec();
+  const failed = () => markClaimFailed(redis(), data.videoId, token, ms, ttlSec).catch(() => 0);
   let out: WarmVideoMirrorJobOutcome;
   try {
     out = await runWarmVideoMirrorJob(data, attempt, deps);
