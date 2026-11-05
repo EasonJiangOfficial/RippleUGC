@@ -80,6 +80,8 @@ import {
   parseRetryAfterMs,
 } from "./pfm-backoff";
 import { PfmPublishPendingError } from "./pfm-errors";
+import { extractTikTokHandle } from "@/lib/platform-display";
+import { applyObservedHandle } from "@/lib/connected-account/observed-handle";
 import {
   legacyFacebookPlatformPostId,
   normalizeFacebookPlatformPostId,
@@ -1596,6 +1598,36 @@ export const postForMeProvider: PostingProvider = {
             );
           }
         }
+      }
+    }
+
+    // Keep the stored TikTok @handle current. PFM never sends one, so the
+    // newest post's permalink (`tiktok.com/@handle/video/…`) is the only
+    // source, and it costs no extra call. Best effort: never fails the sync.
+    if (account.platform === "TIKTOK") {
+      try {
+        let newest: { at: number; handle: string } | null = null;
+        for (const item of feed) {
+          const handle = extractTikTokHandle(item.platform_url);
+          const at = item.posted_at ? Date.parse(item.posted_at) : NaN;
+          if (handle && Number.isFinite(at) && (!newest || at > newest.at)) {
+            newest = { at, handle };
+          }
+        }
+        if (newest) {
+          await applyObservedHandle({
+            accountId: account.id,
+            userId: account.userId,
+            platform: "TIKTOK",
+            observed: newest.handle,
+            source: "tiktok-permalink",
+          });
+        }
+      } catch (err) {
+        console.warn(
+          `[POST_FOR_ME sync] account=${account.id} observed handle failed:`,
+          err instanceof Error ? err.message : err,
+        );
       }
     }
 

@@ -202,7 +202,37 @@ describe("classifyLooter2PostFetch — the richer outcome fetchLooter2Post is a 
     expect(outcome).toEqual({
       kind: "ok",
       payload: { id: "123", display_url: "https://cdn/x.jpg" },
+      ownerUsername: null,
     });
+  });
+
+  it("surfaces the post author's handle as ownerUsername when the payload carries owner.username", async () => {
+    setSpend(0);
+    const payload = { id: "123", owner: { id: "9", username: "  new.handle_1  ", full_name: "N" } };
+    mockAxiosGet.mockResolvedValueOnce({ status: 200, data: payload, headers: {} });
+
+    const outcome = await classifyLooter2PostFetch(
+      "https://www.instagram.com/reel/abc/",
+    );
+
+    expect(outcome).toEqual({ kind: "ok", payload, ownerUsername: "new.handle_1" });
+  });
+
+  it.each([
+    ["no owner key", { id: "1" }],
+    ["owner without username", { id: "1", owner: { id: "9" } }],
+    ["a blank username", { id: "1", owner: { username: "   " } }],
+    ["a non-string username", { id: "1", owner: { username: 42 } }],
+    ["a null owner", { id: "1", owner: null }],
+  ])("ownerUsername is null with %s", async (_label, payload) => {
+    setSpend(0);
+    mockAxiosGet.mockResolvedValueOnce({ status: 200, data: payload, headers: {} });
+
+    const outcome = await classifyLooter2PostFetch(
+      "https://www.instagram.com/reel/abc/",
+    );
+
+    expect(outcome).toMatchObject({ kind: "ok", ownerUsername: null });
   });
 
   it("still THROWS Looter2BudgetExhaustedError on exhaustion — not folded into indeterminate", async () => {
