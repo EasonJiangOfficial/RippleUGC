@@ -41,9 +41,16 @@ interface PostStub {
   userId?: string;
   uv?: string | null;
   postedAt?: Date | null;
+  platform?: string;
+  platformPostId?: string;
 }
+let postSeq = 0;
 function post(stub: PostStub) {
+  const id = `pp-${++postSeq}`;
   return {
+    id,
+    platform: stub.platform ?? "INSTAGRAM",
+    platformPostId: stub.platformPostId ?? id,
     viewCount: stub.views ?? null,
     postedAt: stub.postedAt ?? new Date("2026-01-01T00:00:00Z"),
     connectedAccount: { userId: stub.userId ?? "creator-a" },
@@ -62,6 +69,34 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockPrisma.platformPost.findMany.mockResolvedValue([]);
   mockPrisma.connectedAccount.findMany.mockResolvedValue([]);
+});
+
+describe("aggregateTopCreators · the shared creator rule", () => {
+  it.each([false, true])("a twin-connected account counts its video once in either row order (reverse=%s)", async (reverse) => {
+    // Quadri's case: one TikTok post synced on two live rows; only one row
+    // carries the UnifiedVideo link that also joins the IG copy.
+    const rows = [
+      post({ userId: "alice", views: 300, platform: "TIKTOK", platformPostId: "tt-1", uv: "uv-1" }),
+      post({ userId: "alice", views: 300, platform: "TIKTOK", platformPostId: "tt-1" }),
+      post({ userId: "alice", views: 100, platform: "INSTAGRAM", uv: "uv-1" }),
+    ];
+    if (reverse) rows.reverse();
+    mockPrisma.platformPost.findMany.mockResolvedValue(rows);
+    const page = await aggregateTopCreators(["alice"], IDENTS, { range: "all" });
+    expect(page.creators[0]).toMatchObject({ creatorId: "alice", views: 300, videos: 1 });
+  });
+
+  it("a collab media id on two creators' accounts counts for EACH creator", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      post({ userId: "alice", views: 900, platformPostId: "ig-collab" }),
+      post({ userId: "bob", views: 900, platformPostId: "ig-collab" }),
+    ]);
+    const page = await aggregateTopCreators(["alice", "bob"], IDENTS, { range: "all" });
+    expect(page.creators.map((c) => [c.creatorId, c.views, c.videos])).toEqual([
+      ["alice", 900, 1],
+      ["bob", 900, 1],
+    ]);
+  });
 });
 
 describe("aggregateTopCreators · query shape + scoping", () => {

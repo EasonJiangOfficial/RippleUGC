@@ -70,6 +70,24 @@ function seedBrand(brandId = "brand-1") {
   });
 }
 
+/**
+ * Seed the platformPost read. The real select (SAME_VIDEO_SELECT) always
+ * carries `connectedAccount.userId`; every post here is creator-A's.
+ */
+function mockPosts(rows: Array<Record<string, unknown>>) {
+  mocks.prisma.platformPost.findMany.mockResolvedValue(
+    rows.map((r) => ({
+      ...r,
+      connectedAccount: {
+        userId: "creator-A",
+        username: null,
+        campaignId: null,
+        ...(r.connectedAccount as Record<string, unknown> | undefined),
+      },
+    })),
+  );
+}
+
 function seedBaseline() {
   mocks.prisma.connectedAccount.findMany.mockResolvedValue([]);
   mocks.prisma.scheduledPost.findMany.mockResolvedValue([]);
@@ -220,7 +238,7 @@ describe("GET /api/brand/creators/[id]", () => {
     const now = new Date();
     mocks.prisma.connectedAccount.findMany.mockResolvedValue([]);
     mocks.prisma.scheduledPost.findMany.mockResolvedValue([]);
-    mocks.prisma.platformPost.findMany.mockResolvedValue([
+    mockPosts([
       {
         id: "pp1",
         platform: "INSTAGRAM",
@@ -272,7 +290,7 @@ describe("GET /api/brand/creators/[id]", () => {
     });
     mocks.prisma.connectedAccount.findMany.mockResolvedValue([]);
     mocks.prisma.scheduledPost.findMany.mockResolvedValue([]);
-    mocks.prisma.platformPost.findMany.mockResolvedValue([
+    mockPosts([
       {
         id: "pp-with-thumb",
         platform: "INSTAGRAM",
@@ -321,7 +339,7 @@ describe("GET /api/brand/creators/[id]", () => {
     // Two feed-synced posts with NO Ripple linkage; one is older than 90
     // days — the old route windowed PlatformPosts to 90 days and fell back
     // to Ripple-only ScheduledPosts, so this creator showed 0 videos.
-    mocks.prisma.platformPost.findMany.mockResolvedValue([
+    mockPosts([
       {
         id: "pp-recent",
         platform: "TIKTOK",
@@ -413,7 +431,7 @@ describe("GET /api/brand/creators/[id]", () => {
     });
     seedBaseline();
     const now = new Date();
-    mocks.prisma.platformPost.findMany.mockResolvedValue([
+    mockPosts([
       {
         id: "pp-personal",
         platform: "TIKTOK",
@@ -440,7 +458,7 @@ describe("GET /api/brand/creators/[id]", () => {
     expect(body.topVideos).toHaveLength(1);
   });
 
-  it("de-dupes a cross-platform group to ONE video while views stay total reach", async () => {
+  it("de-dupes a cross-platform group to ONE video at its best copy's views", async () => {
     seedBrand();
     mocks.prisma.brandMembership.findUnique.mockResolvedValue({
       brandId: "brand-1",
@@ -450,7 +468,7 @@ describe("GET /api/brand/creators/[id]", () => {
     });
     seedBaseline();
     const now = new Date();
-    mocks.prisma.platformPost.findMany.mockResolvedValue([
+    mockPosts([
       {
         id: "pp-ig",
         platform: "INSTAGRAM",
@@ -482,8 +500,33 @@ describe("GET /api/brand/creators/[id]", () => {
 
     // The IG+TT group counts ONCE; the standalone post counts once.
     expect(body.creator.videoCount).toBe(2);
-    // Views are TOTAL REACH — every platform copy counts.
-    expect(body.creator.totalViews).toBe(10500);
+    // Each video counts once at its best copy: 8000 (TT) + 500, never 2000 + 8000 + 500.
+    expect(body.creator.totalViews).toBe(8500);
+  });
+
+  it.each([false, true])("hero counts a twin-connected post once, keeping the twin's UnifiedVideo edge (reverse=%s)", async (reverse) => {
+    seedBrand();
+    mocks.prisma.brandMembership.findUnique.mockResolvedValue({
+      brandId: "brand-1",
+      creatorId: "creator-A",
+      joinedAt: new Date(),
+      creator: { id: "creator-A", name: "A", email: "a@x", image: null },
+    });
+    seedBaseline();
+    const now = new Date();
+    // One TikTok post synced on two live rows (same platformPostId); only the
+    // LOWER-viewed copy carries the UnifiedVideo link that joins the IG copy.
+    const rows = [
+      { id: "tt-linked", platformPostId: "tt-1", platform: "TIKTOK", viewCount: 300, mediaUrl: null, postedAt: now, unifiedVideoLink: { unifiedVideoId: "uv-1" } },
+      { id: "tt-twin", platformPostId: "tt-1", platform: "TIKTOK", viewCount: 350, mediaUrl: null, postedAt: now, unifiedVideoLink: null },
+      { id: "ig", platformPostId: "ig-1", platform: "INSTAGRAM", viewCount: 100, mediaUrl: null, postedAt: now, unifiedVideoLink: { unifiedVideoId: "uv-1" } },
+    ];
+    if (reverse) rows.reverse();
+    mockPosts(rows);
+
+    const body = await (await GET(req(), params("creator-A"))).json();
+    expect(body.creator.videoCount).toBe(1);
+    expect(body.creator.totalViews).toBe(350);
   });
 
   it("includes YOUTUBE in creator.platforms when a YouTube account is connected", async () => {
@@ -520,7 +563,7 @@ describe("GET /api/brand/creators/[id]", () => {
     const now = new Date();
     mocks.prisma.connectedAccount.findMany.mockResolvedValue([]);
     mocks.prisma.scheduledPost.findMany.mockResolvedValue([]);
-    mocks.prisma.platformPost.findMany.mockResolvedValue([
+    mockPosts([
       { id: "1", platform: "YOUTUBE", viewCount: 300, mediaUrl: null, postedAt: now },
       { id: "2", platform: "FACEBOOK", viewCount: 40, mediaUrl: null, postedAt: now },
       { id: "3", platform: "INSTAGRAM", viewCount: 100, mediaUrl: null, postedAt: now },
@@ -561,7 +604,7 @@ describe("GET /api/brand/creators/[id]", () => {
     const now = new Date();
     mocks.prisma.connectedAccount.findMany.mockResolvedValue([]);
     mocks.prisma.scheduledPost.findMany.mockResolvedValue([]);
-    mocks.prisma.platformPost.findMany.mockResolvedValue([
+    mockPosts([
       { id: "1", platform: "INSTAGRAM", viewCount: 100, mediaUrl: null, postedAt: now },
       { id: "2", platform: "TIKTOK", viewCount: 200, mediaUrl: null, postedAt: now },
       { id: "3", platform: "INSTAGRAM", viewCount: 50, mediaUrl: null, postedAt: now },
@@ -616,7 +659,7 @@ describe("GET /api/brand/creators/[id] · now facts + needsReauth (parity)", () 
       { id: "a1", platform: "INSTAGRAM", username: "alice", platformUserId: null, needsReauthAt: new Date() },
       { id: "a2", platform: "TIKTOK", username: "alicetok", platformUserId: null, needsReauthAt: null },
     ]);
-    mocks.prisma.platformPost.findMany.mockResolvedValue([
+    mockPosts([
       { id: "p1", platformPostId: "ig-1", platform: "INSTAGRAM", mediaType: "REEL", viewCount: 1, mediaUrl: null, postedAt: ago(1), unifiedVideoLink: { unifiedVideoId: "uv-1" } },
       { id: "p2", platformPostId: "tt-1", platform: "TIKTOK", mediaType: "VIDEO", viewCount: 1, mediaUrl: null, postedAt: ago(1), unifiedVideoLink: { unifiedVideoId: "uv-1" } },
       { id: "p3", platformPostId: "tt-2", platform: "TIKTOK", mediaType: "VIDEO", viewCount: 1, mediaUrl: null, postedAt: ago(30), unifiedVideoLink: null },

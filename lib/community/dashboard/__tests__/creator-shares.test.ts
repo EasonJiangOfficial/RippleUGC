@@ -4,7 +4,7 @@
  * donut band.
  *
  * Pinned:
- *  - MIXED dedup convention: `videos` + `totalViews` de-dupe per UnifiedVideo
+ *  - MIXED dedup convention: `videos` + `totalViews` use same-video groups
  *    (cross-post = ONE video, reach counted once on its best-viewed copy)
  *    while `viewsByPlatform` is the RAW per-platform sum and `engagement`
  *    sums likes+comments over EVERY row.
@@ -31,6 +31,7 @@ import {
 } from "@/lib/community/dashboard/creator-shares";
 import type { CreatorSharePlatform } from "@/lib/community/dashboard-types";
 
+let fixtureId = 0;
 function row(p: {
   creatorId: string;
   platform: CreatorSharePlatform;
@@ -40,12 +41,16 @@ function row(p: {
   uv?: string | null;
 }): CreatorSharePostRow {
   return {
+    id: `row-${++fixtureId}`, platformPostId: `post-${fixtureId}`,
+    permalinkUrl: null, connectedAccountId: `account-${p.creatorId}`, postedAt: null,
+    shareCount: null, savedCount: null,
+    scheduledPostTarget: null, facebookCrosspostTarget: null,
     platform: p.platform,
     viewCount: p.views ?? 0,
     likeCount: p.likes ?? 0,
     commentCount: p.comments ?? 0,
-    creatorId: p.creatorId,
-    unifiedVideoId: p.uv ?? null,
+    connectedAccount: { userId: p.creatorId, username: null, campaignId: null },
+    unifiedVideoLink: p.uv ? { unifiedVideoId: p.uv } : null,
   };
 }
 
@@ -55,6 +60,50 @@ const NAMES = new Map<string, string | null>([
 ]);
 
 describe("rollupCreatorShares · dedup vs raw math", () => {
+  it.each([false, true])("retains twins' links and scheduled edges (reverse=%s)", (reverse) => {
+    const linked = row({ creatorId: "alice", platform: "TIKTOK", views: 300, uv: "uv" });
+    const twin = { ...row({ creatorId: "alice", platform: "TIKTOK", views: 350 }), platformPostId: linked.platformPostId };
+    const rows = [
+      linked, twin,
+      row({ creatorId: "alice", platform: "INSTAGRAM", views: 100, uv: "uv" }),
+      { ...row({ creatorId: "alice", platform: "INSTAGRAM", views: 80 }), scheduledPostTarget: { scheduledPostId: "scheduled" } },
+      { ...row({ creatorId: "alice", platform: "FACEBOOK", views: 50 }), facebookCrosspostTarget: { scheduledPostId: "scheduled" } },
+    ];
+    if (reverse) rows.reverse();
+    const { creators } = rollupCreatorShares(rows, NAMES);
+    expect(creators[0]).toMatchObject({ videos: 2, totalViews: 430,
+      viewsByPlatform: { INSTAGRAM: 180, TIKTOK: 350, FACEBOOK: 50, YOUTUBE: 0 } });
+  });
+
+  it.each([false, true])("a same-permalink rail pair with different platformPostIds counts once in the breakdown, like the total (reverse=%s)", (reverse) => {
+    const rail = { ...row({ creatorId: "alice", platform: "TIKTOK", views: 1000, likes: 4 }),
+      permalinkUrl: "https://www.tiktok.com/@alice/video/123" };
+    const twin = { ...row({ creatorId: "alice", platform: "TIKTOK", views: 1000, likes: 4 }),
+      permalinkUrl: "https://www.tiktok.com/@alice/video/123" };
+    const rows = reverse ? [twin, rail] : [rail, twin];
+    const { creators, postsByPlatform } = rollupCreatorShares(rows, NAMES);
+    expect(creators[0]).toMatchObject({ videos: 1, totalViews: 1000, engagement: 4,
+      viewsByPlatform: { INSTAGRAM: 0, TIKTOK: 1000, YOUTUBE: 0, FACEBOOK: 0 } });
+    expect(postsByPlatform.TIKTOK).toBe(1);
+  });
+
+  it.each([false, true])("collapses a provider twin pair in per-platform views, posts and engagement (reverse=%s)", (reverse) => {
+    const a = row({ creatorId: "alice", platform: "TIKTOK", views: 300, likes: 10, comments: 1 });
+    const twin = { ...row({ creatorId: "alice", platform: "TIKTOK", views: 350, likes: 12, comments: 2 }), platformPostId: a.platformPostId };
+    // An IG collab: one media id on two creators' accounts.
+    const collabA = row({ creatorId: "alice", platform: "INSTAGRAM", views: 90 });
+    const collabB = { ...row({ creatorId: "bob", platform: "INSTAGRAM", views: 90 }), platformPostId: collabA.platformPostId };
+    const rows = [a, twin, collabA, collabB];
+    if (reverse) rows.reverse();
+    const { creators, postsByPlatform } = rollupCreatorShares(rows, NAMES);
+    const alice = creators.find((c) => c.creatorId === "alice")!;
+    const bob = creators.find((c) => c.creatorId === "bob")!;
+    expect(alice.viewsByPlatform).toEqual({ INSTAGRAM: 90, TIKTOK: 350, YOUTUBE: 0, FACEBOOK: 0 });
+    expect(alice.engagement).toBe(12 + 2); // the twin's best copy only
+    expect(bob.viewsByPlatform.INSTAGRAM).toBe(90); // the collab still counts for each creator
+    expect(postsByPlatform).toEqual({ INSTAGRAM: 1, TIKTOK: 1, YOUTUBE: 0, FACEBOOK: 0 });
+  });
+
   it("de-dupes a cross-posted video: ONE video, reach = best copy; per-platform views stay RAW", () => {
     const { creators } = rollupCreatorShares(
       [
@@ -212,6 +261,7 @@ describe("aggregateCreatorShares · prisma read", () => {
   it("rolls mocked prisma rows end-to-end (null counts coalesce to 0)", async () => {
     mockPrisma.platformPost.findMany.mockResolvedValue([
       {
+        ...row({ creatorId: "alice", platform: "INSTAGRAM" }),
         platform: "INSTAGRAM",
         viewCount: null,
         likeCount: null,
@@ -220,6 +270,7 @@ describe("aggregateCreatorShares · prisma read", () => {
         unifiedVideoLink: null,
       },
       {
+        ...row({ creatorId: "alice", platform: "TIKTOK" }),
         platform: "TIKTOK",
         viewCount: 500,
         likeCount: 9,
@@ -249,7 +300,7 @@ describe("aggregateCreatorShares · prisma read", () => {
 });
 
 describe("rollupCreatorShares · a platform with no slot (Snapchat)", () => {
-  it("skips the row whole: no NaN in counts, views or totals", () => {
+  it("skips the row in the per-platform breakdown only; totals still count it (no NaN)", () => {
     const { creators, postsByPlatform } = rollupCreatorShares(
       [
         row({ creatorId: "alice", platform: "INSTAGRAM", views: 100 }),
@@ -258,7 +309,22 @@ describe("rollupCreatorShares · a platform with no slot (Snapchat)", () => {
       NAMES,
     );
     expect(postsByPlatform).toEqual({ INSTAGRAM: 1, TIKTOK: 0, YOUTUBE: 0, FACEBOOK: 0 });
-    expect(creators[0]).toMatchObject({ totalViews: 100, videos: 1, viewsByPlatform: { INSTAGRAM: 100, TIKTOK: 0, YOUTUBE: 0, FACEBOOK: 0 } });
+    expect(creators[0]).toMatchObject({ totalViews: 1099, videos: 2, engagement: 0,
+      viewsByPlatform: { INSTAGRAM: 100, TIKTOK: 0, YOUTUBE: 0, FACEBOOK: 0 } });
     expect(JSON.stringify({ creators, postsByPlatform })).not.toContain("null");
+  });
+
+  it("a video whose best copy is Snapchat counts at that copy, and a Snapchat-only creator still appears", () => {
+    const { creators } = rollupCreatorShares(
+      [
+        row({ creatorId: "alice", platform: "INSTAGRAM", views: 100, uv: "uv" }),
+        row({ creatorId: "alice", platform: "SNAPCHAT" as CreatorSharePlatform, views: 999, uv: "uv" }),
+        row({ creatorId: "bob", platform: "SNAPCHAT" as CreatorSharePlatform, views: 40 }),
+      ],
+      NAMES,
+    );
+    expect(creators.find((c) => c.creatorId === "alice")).toMatchObject({ videos: 1, totalViews: 999 });
+    expect(creators.find((c) => c.creatorId === "bob")).toMatchObject({ videos: 1, totalViews: 40,
+      viewsByPlatform: { INSTAGRAM: 0, TIKTOK: 0, YOUTUBE: 0, FACEBOOK: 0 } });
   });
 });

@@ -11,17 +11,17 @@
  * Brand scope (#244 leak guard): every post is sourced ONLY from accounts on
  * THIS brand's campaigns (`connectedAccount.campaign.brandId === scopeBrandId`),
  * so a creator shared with another brand never exposes that brand's views here.
- * Views are de-duped per UnifiedVideo (a cross-posted video's reach counts once
- * per creator, on its best-performing platform) so a creator who cross-posts
- * isn't double-credited.
+ * Views follow the shared creator rule (`countMemberViewStats`): a video
+ * counts once per creator, at its best platform copy, so a creator who
+ * cross-posts or has a twin-connected account isn't double-credited.
  *
  * Ranking: views desc; ties broken by de-duped video count desc, then creatorId
  * asc — a TOTAL, deterministic order so offset pagination can't skip/repeat a
  * creator across "Show more" boundaries.
  */
-import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { dedupePlatformPosts } from "@/lib/platform-post-identity";
+import { countMemberViewStats, type MemberViewStats } from "@/lib/brand-view-stats";
+import { SAME_VIDEO_SELECT } from "@/lib/org/same-video-rows";
 import { resolveDisplayImage } from "@/lib/resolve-image";
 import { resolveRangeWindow } from "@/lib/community/dashboard/content";
 import { buildProfileUrlMap } from "@/lib/account-profile-url";
@@ -37,42 +37,6 @@ export const TOP_CREATORS_MAX_LIMIT = 48;
 /** Default batch size when the caller doesn't specify a `limit`. */
 export const TOP_CREATORS_DEFAULT_LIMIT = 12;
 
-/** Columns every Top-Creators read selects — the view/dedup/identity fields. */
-const TOP_CREATORS_SELECT = {
-  viewCount: true,
-  postedAt: true,
-  // Cross-provider identity (lib/platform-post-identity.ts) — one social
-  // account connected through both Outstand and Post for Me syncs the SAME
-  // media twice, and nothing here filters on provider.
-  platform: true,
-  platformPostId: true,
-  connectedAccount: { select: { userId: true } },
-  unifiedVideoLink: { select: { unifiedVideoId: true } },
-} satisfies Prisma.PlatformPostSelect;
-
-type RawRow = Prisma.PlatformPostGetPayload<{
-  select: typeof TOP_CREATORS_SELECT;
-}>;
-
-/** Normalized post row for the creator rollup. */
-interface PostRow {
-  viewCount: number;
-  creatorId: string;
-  unifiedVideoId: string | null;
-  platform: string;
-  platformPostId: string;
-}
-
-function toPostRow(p: RawRow): PostRow {
-  return {
-    viewCount: p.viewCount ?? 0,
-    creatorId: p.connectedAccount.userId,
-    unifiedVideoId: p.unifiedVideoLink?.unifiedVideoId ?? null,
-    platform: p.platform,
-    platformPostId: p.platformPostId,
-  };
-}
-
 /** Inputs for {@link aggregateTopCreators}. */
 export interface TopCreatorsQuery {
   range: TopVideosRange;
@@ -87,66 +51,17 @@ export interface TopCreatorsQuery {
   now?: Date;
 }
 
-/** Per-creator accumulator during the rollup. */
-interface CreatorAgg {
-  creatorId: string;
-  views: number;
-  /** De-duped video count: distinct UnifiedVideo ids + standalone posts. */
-  unified: Set<string>;
-  standaloneVideos: number;
-  /** Best (max) views seen for each UnifiedVideo, so a cross-post counts once. */
-  bestViewsByVideo: Map<string, number>;
-}
-
-/**
- * Roll posts up per creator, de-duping cross-platform copies of one video by
- * UnifiedVideo (the video's reach counts ONCE per creator, on its best-viewed
- * platform). Standalone posts each contribute their own views + one video.
- */
-function rollupByCreator(rows: readonly PostRow[]): Map<string, CreatorAgg> {
-  const byCreator = new Map<string, CreatorAgg>();
-  for (const r of rows) {
-    let agg = byCreator.get(r.creatorId);
-    if (!agg) {
-      agg = {
-        creatorId: r.creatorId,
-        views: 0,
-        unified: new Set<string>(),
-        standaloneVideos: 0,
-        bestViewsByVideo: new Map<string, number>(),
-      };
-      byCreator.set(r.creatorId, agg);
-    }
-    if (r.unifiedVideoId) {
-      agg.unified.add(r.unifiedVideoId);
-      const prev = agg.bestViewsByVideo.get(r.unifiedVideoId);
-      // Keep only the best-viewed copy's views for this video (dedup reach).
-      if (prev === undefined || r.viewCount > prev) {
-        agg.bestViewsByVideo.set(r.unifiedVideoId, r.viewCount);
-      }
-    } else {
-      agg.standaloneVideos += 1;
-      agg.views += r.viewCount;
-    }
-  }
-  // Fold each video's best-viewed copy into the creator's view total.
-  for (const agg of byCreator.values()) {
-    for (const v of agg.bestViewsByVideo.values()) agg.views += v;
-  }
-  return byCreator;
-}
-
 /**
  * Rank creators by views desc; ties broken by de-duped video count desc, then
  * creatorId asc — a TOTAL order so paging is stable across "Show more".
  */
 function rankCreators(
-  byCreator: Map<string, CreatorAgg>,
+  byCreator: ReadonlyMap<string, MemberViewStats>,
 ): Array<{ creatorId: string; views: number; videos: number }> {
-  const rows = [...byCreator.values()].map((a) => ({
-    creatorId: a.creatorId,
-    views: a.views,
-    videos: a.unified.size + a.standaloneVideos,
+  const rows = [...byCreator].map(([creatorId, s]) => ({
+    creatorId,
+    views: s.totalViews,
+    videos: s.videosPosted,
   }));
   rows.sort((a, b) => {
     if (b.views !== a.views) return b.views - a.views;
@@ -206,8 +121,7 @@ export async function aggregateTopCreators(
         }
       : {};
 
-  const rows: PostRow[] = (
-    await prisma.platformPost.findMany({
+  const rows = await prisma.platformPost.findMany({
       where: {
         connectedAccount: {
           userId: { in: [...memberIds] },
@@ -220,14 +134,13 @@ export async function aggregateTopCreators(
         // the brand's Top Creators ranking. No-scope readers keep it.
         ...(scopeBrandId ? { markedIrrelevantAt: null } : {}),
       },
-      select: TOP_CREATORS_SELECT,
-    })
-  ).map(toPostRow);
+      select: SAME_VIDEO_SELECT,
+    });
 
-  // Collapse the same real-world post fetched under two providers BEFORE the
-  // rollup: an un-unified duplicate would otherwise add a whole video AND its
-  // views to the creator's ranking.
-  const ranked = rankCreators(rollupByCreator(dedupePlatformPosts(rows)));
+  // The shared creator rule: per creator, every row is grouped into videos
+  // (provider twins, UnifiedVideo and scheduled-post edges) and each video
+  // counts once at its best copy. A collab counts for each creator.
+  const ranked = rankCreators(countMemberViewStats(rows, { orgWide: false }).byCreator);
   const total = ranked.length;
   const slice = ranked.slice(offset, offset + limit);
   const nextOffset =

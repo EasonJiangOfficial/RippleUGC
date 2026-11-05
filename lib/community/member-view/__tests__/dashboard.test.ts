@@ -212,12 +212,11 @@ describe("aggregateMemberHeroKpis — money-free hero", () => {
  * Regression for the Bugbot finding: the hero Views/Videos headline used a
  * windowed total that SKIPPED null-`postedAt` posts, while the leaderboard
  * (`aggregateMemberViewStats` + the per-member scan) COUNTS them for all-time
- * totals. So a member could show a lower hero Views/Videos than their own
- * leaderboard row. The all-time hero totals must equal the leaderboard sum for
- * the SAME member set, INCLUDING posts with a null `postedAt`.
+ * totals. Both reads must include null-dated rows. The hero remains a raw
+ * reach read, while the creator leaderboard now uses best-copy video views.
  */
-describe("aggregateMemberHeroKpis ⇄ leaderboard — null-postedAt reconciliation", () => {
-  it("hero Views/Videos equals the leaderboard sum incl. null-postedAt posts", async () => {
+describe("aggregateMemberHeroKpis + leaderboard — null-postedAt inclusion", () => {
+  it("includes null-postedAt posts in raw hero reach and best-copy leaderboard views", async () => {
     // A mix of dated AND null-`postedAt` posts. The prisma mock returns the
     // SAME rows for every findMany, so the hero (all-time, no `since`) and the
     // leaderboard (aggregateMemberViewStats all-time + engagement scan) read
@@ -227,7 +226,7 @@ describe("aggregateMemberHeroKpis ⇄ leaderboard — null-postedAt reconciliati
       post({ userId: A, viewCount: 4000, postedAt: null }), // undated — must count
       post({ userId: B, viewCount: 1000, postedAt: daysAgo(4) }),
       post({ userId: B, viewCount: 2500, postedAt: null }), // undated — must count
-      // cross-platform copy of an undated video → de-dups to ONE video, BOTH reach.
+      // Cross-platform copy: one video, best views on the leaderboard.
       post({ userId: A, viewCount: 800, postedAt: null, unifiedVideoId: "uv-x" }),
       post({ userId: A, viewCount: 700, postedAt: daysAgo(9), unifiedVideoId: "uv-x" }),
     ];
@@ -250,8 +249,9 @@ describe("aggregateMemberHeroKpis ⇄ leaderboard — null-postedAt reconciliati
     const lbViews = leaderboard.reduce((s, r) => s + r.totalViews, 0);
     const lbVideos = leaderboard.reduce((s, r) => s + r.videoCount, 0);
 
-    // The headline MUST match the leaderboard, not silently undercount.
-    expect(hero.totalViews).toBe(lbViews);
+    // Both counts include undated videos; creator views use the best copy.
+    expect(lbViews).toBe(14300);
+    expect(lbVideos).toBe(5);
     expect(hero.totalVideos).toBe(lbVideos);
 
     // And concretely: every post's reach counts (6000+4000+1000+2500+800+700),
