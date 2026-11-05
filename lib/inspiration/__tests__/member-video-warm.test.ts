@@ -186,6 +186,7 @@ vi.mock("@/lib/rate-limit", () => ({
 import {
   MARK_FAILED_IF_TOKEN,
   MARK_FAILED_SEED_SETTLED,
+  RESERVE_DAY_SLOT,
   memberVideoWarmClipFailedKey,
   memberVideoWarmFailedTtlSec,
   MAX_LOOTER2_PER_TICK,
@@ -275,8 +276,9 @@ const asPost = (r: Row) =>
 const byId = (id: string) => world.rows.find((r) => r.id === id)!;
 
 /**
- * A Redis double with real SET NX, MGET and INCR semantics, MARK_FAILED_IF_TOKEN
- * emulated, an outage and a hang switch. It has NO decrement: nothing may refund.
+ * A Redis double with real SET NX and MGET semantics, RESERVE_DAY_SLOT,
+ * MARK_FAILED_IF_TOKEN and MARK_FAILED_SEED_SETTLED emulated, an outage and a
+ * hang switch. It has NO decrement: nothing may refund.
  */
 function fakeRedis(now: () => number = () => NOW) {
   const store = new Map<string, string | number>();
@@ -312,6 +314,14 @@ function fakeRedis(now: () => number = () => NOW) {
     },
     async eval(script, _n, key, token, seconds) {
       await check();
+      if (script === RESERVE_DAY_SLOT) {
+        // ARGV[1] = the cap, ARGV[2] = the TTL: INCR only while under the cap.
+        const n = Number(store.get(String(key)) ?? 0);
+        if (n >= Number(token)) return 0;
+        store.set(String(key), n + 1);
+        expire(String(key), Number(seconds));
+        return n + 1;
+      }
       if (script === MARK_FAILED_SEED_SETTLED) {
         const v = store.get(String(key));
         const at = expiresAt.get(String(key));
@@ -327,28 +337,6 @@ function fakeRedis(now: () => number = () => NOW) {
       }
       evals.push(acted);
       return acted;
-    },
-    multi() {
-      const ops: (() => [null, unknown])[] = [];
-      return {
-        incr(key: string) {
-          ops.push(() => {
-            const n = Number(store.get(key) ?? 0) + 1;
-            store.set(key, n);
-            return [null, n];
-          });
-        },
-        expire(key: string, seconds: number) {
-          ops.push(() => {
-            ttl.set(key, seconds);
-            return [null, 1];
-          });
-        },
-        async exec() {
-          await check();
-          return ops.map((op) => op());
-        },
-      };
     },
   };
   /** Seed a key the way the code would (value + TTL). */
@@ -588,10 +576,15 @@ describe("the daily cap", () => {
     const t = tick({ cap: 3 });
     expect(await t.run()).toMatchObject({ cap: 3, enqueuedTikTok: 3, droppedByCap: 2, redisDown: false });
     expect(t.ids()).toEqual(["tt-a", "tt-b", "tt-c"]);
-    expect(t.claim("tt-d")).toBeUndefined(); // the over-cap pick never claimed anything
-    expect(t.claim("tt-e")).toBe("settled"); // decided free-only after the cap: held an hour, never reserved
+    // The over-cap pick never claimed with a token: re-decided free-only and held an hour, like tt-e.
+    for (const x of ["d", "e"]) {
+      expect(t.claim(`tt-${x}`)).toBe("settled");
+      expect(t.ttl.get(memberVideoWarmClaimKey(`tt-${x}`))).toBe(HOLD_SEC);
+    }
+    expect(t.day()).toBe(3); // the counter never passes the cap
     expect(t.ttl.get(memberVideoWarmDayKey("2026-11-04"))).toBe(48 * 60 * 60);
-    expect(await t.run()).toMatchObject({ enqueuedTikTok: 0, cooldown: 4, droppedByCap: 1 });
+    expect(await t.run()).toMatchObject({ enqueuedTikTok: 0, cooldown: 5, droppedByCap: 0 });
+    expect(t.day()).toBe(3);
     expect(t.enqueueWarm).toHaveBeenCalledTimes(3);
   });
 
@@ -1118,11 +1111,14 @@ describe("MEMBER_VIDEO_WARM_BACKFILL_DAYS (owner 2026-11-05: raise the cap)", ()
       for (let i = 0; i < 2; i++) {
         t.clock.now = NOW + i * 15 * 60 * 1000;
         const out = await t.run();
-        expect(out).toMatchObject({ enqueuedInstagram: 0, droppedByCap: 1, redisDown: false });
+        // The cap seed is held an hour after it hits the cap, so the next tick does not hit it again.
+        expect(out).toMatchObject({ enqueuedInstagram: 0, droppedByCap: i === 0 ? 1 : 0, redisDown: false });
         if (i === 0) expect(out.clipCopied).toBe(1);
       }
       expect(byId("clip-tt").mirroredVideoKey).toBe("inspiration/videos/PLATFORM_POST/clip-tt.mp4");
+      expect(t.claim("paid-ig")).toBe("settled");
       expect(t.claim("solo-tt")).toBe("settled");
+      expect(Number(t.day())).toBe(300);
     });
 
     it("P1c: an older clip-only ALLOWED seed behind the first paid pick still gets its free clip copy", async () => {
@@ -1132,6 +1128,58 @@ describe("MEMBER_VIDEO_WARM_BACKFILL_DAYS (owner 2026-11-05: raise the cap)", ()
       t.put(memberVideoWarmDayKey("2026-11-04"), "300", 48 * 60 * 60);
       expect(await t.run()).toMatchObject({ clipCopied: 1, enqueuedTikTok: 0, droppedByCap: 1 });
       expect(byId("clip-tt").mirroredVideoKey).toBe("inspiration/videos/PLATFORM_POST/clip-tt.mp4");
+    });
+  });
+
+  describe("round 5: the seed that stops paid picks still does its free work, and is held at most an hour", () => {
+    const clipOf = (sp: string, daysAgo: number | null) =>
+      via(sp, { storagePath: `videos/creator-1/${sp}.mp4`, clipsDeletedAt: null }, daysAgo === null ? null : new Date(NOW - daysAgo * DAY));
+    // A seed seen by brand org-b (needing a paid pick) and community org-c (clip-only, via a sibling on another deal).
+    const twoLensVideo = (seedId: string, clipId: string, clipDaysAgo: number | null, seedAge = 60_000) => {
+      world.rows.push(
+        row(seedId, { postedAt: new Date(NOW - seedAge), ...uv(`u-${seedId}`) }),
+        row(clipId, {
+          postedAt: new Date(NOW - 6 * DAY),
+          account: acct({ username: "francis2", campaign: { brandId: "org-other" } }),
+          ...uv(`u-${seedId}`),
+          scheduledPostTarget: clipOf(`sp-${clipId}`, clipDaysAgo),
+        }),
+      );
+    };
+
+    it("A: the seed that hits a spent cap still copies its clip-only lens's due clip, is held an hour, and the counter stays at the cap", async () => {
+      community("creator-1", "org-c");
+      brand("creator-1", "org-b");
+      twoLensVideo("seed", "clipcopy", 5.5);
+      const t = tick();
+      t.put(memberVideoWarmDayKey("2026-11-04"), "300", 48 * 60 * 60);
+      const outs = [];
+      for (let i = 0; i < 4; i++) {
+        t.clock.now = NOW + i * 15 * 60 * 1000;
+        outs.push(await t.run());
+      }
+      expect(outs[0]).toMatchObject({ clipCopied: 1, droppedByCap: 1, redisDown: false });
+      expect(byId("clipcopy").mirroredVideoKey).toBe("inspiration/videos/PLATFORM_POST/clipcopy.mp4");
+      expect(t.claim("seed")).toBe("settled");
+      expect(t.ttl.get(memberVideoWarmClaimKey("seed"))).toBe(HOLD_SEC);
+      // Held: the next ticks never re-read it, so they never hit the spent cap again.
+      for (const out of outs.slice(1)) expect(out).toMatchObject({ droppedByCap: 0, groupReads: 0 });
+      expect(Number(t.day())).toBe(300);
+      expect(t.enqueueWarm).not.toHaveBeenCalled();
+      expect(t.scrapeInstagram).not.toHaveBeenCalled();
+    });
+
+    it("B: after a queue stop, a seed whose paid pick waits and whose clip is unpublished is held an hour, not a day", async () => {
+      community("creator-1", "org-c");
+      brand("creator-1", "org-b");
+      world.rows.push(...["a", "b", "c"].map((x, i) => row(`q-${x}`, { postedAt: new Date(NOW - (i + 1) * 1000) })));
+      twoLensVideo("seed", "clipcopy", null, HOUR);
+      const t = tick();
+      t.enqueueWarm.mockResolvedValue(false);
+      const out = await t.run();
+      expect(t.claim("seed")).toBe("settled");
+      expect(t.ttl.get(memberVideoWarmClaimKey("seed"))).toBe(HOLD_SEC);
+      expect(out).toMatchObject({ enqueueFailed: 3, clipCopied: 0, deferredBudget: 1 });
     });
   });
 
