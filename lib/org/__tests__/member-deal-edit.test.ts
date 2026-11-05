@@ -62,7 +62,8 @@ beforeEach(() => vi.clearAllMocks());
 describe("coachEditableDealWhere", () => {
   // Changed 2026-11-03 (D2): the bound-account requirement is gone, because a
   // deal the coach just created has no account yet. The calendar's own set
-  // (orgDealSetWhere) keeps it, untouched.
+  // (orgDealSetWhere) no longer needs one either since 2026-11-04, but it
+  // differs: it keeps brand deals that are not community-owned.
   it("is the student's live non-master deals with no brand, no account needed", () => {
     expect(coachEditableDealWhere(COMMUNITY, "creator-1")).toEqual({
       userId: "creator-1",
@@ -74,7 +75,7 @@ describe("coachEditableDealWhere", () => {
     expect(orgDealSetWhere(COMMUNITY, "creator-1")).toEqual({
       userId: "creator-1",
       isMaster: false,
-      connectedAccounts: { some: { userId: "creator-1", disconnectedAt: null } },
+      OR: [{ brandId: null }, { brand: { orgType: { not: "COMMUNITY" } } }],
     });
   });
 
