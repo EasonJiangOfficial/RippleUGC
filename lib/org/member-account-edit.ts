@@ -10,12 +10,15 @@
  * WHAT A COACH MAY DO:
  *  - add an Instagram, TikTok or YouTube account by username
  *    (lib/connected-account/public-handle.ts writes the row);
- *  - assign or unassign ANY live account of the student to and from the
- *    student's coach-editable deals (lib/org/member-deal-edit.ts), and put
- *    picked accounts on a deal made or joined for the student
- *    (lib/org/member-deal-join.ts; a tracking-only account never goes on a
- *    brand-sponsored deal);
+ *  - link or unlink ANY live account of the student to and from ANY of the
+ *    student's active UGC deals ({@link coachLinkableDealWhere}: personal,
+ *    joined and brand-sponsored alike, never a community's own program row),
+ *    and put picked accounts on a deal made or joined for the student
+ *    (lib/org/member-deal-join.ts). A tracking-only account never goes on a
+ *    brand-sponsored deal (refusesTrackingOnlyOnBrandDeal);
  *  - remove a tracking-only account (soft disconnect, history kept).
+ * Owner, 2026-11-04: "I should be able to connect social media accounts to
+ * campaigns ... from my side".
  * A coach can NEVER disconnect a logged-in account: only the student can.
  *
  * Legacy PARTNER (retired boosted) rows are not shown and not touched here.
@@ -48,8 +51,11 @@ import { platformLabel } from "@/lib/community/platform-labels";
 import { campaignPlatformTakenMessage } from "@/lib/accounts/campaign-slot-conflict";
 import { triggerMatchIfCampaignCrossPlatform } from "@/lib/matching/trigger";
 import {
+  COACH_DEAL_SELECT,
   coachArchivedDealWhere,
   coachEditableDealWhere,
+  toDealTerms,
+  type CoachDealTerms,
   type DealGate,
 } from "@/lib/org/member-deal-edit";
 import {
@@ -113,25 +119,72 @@ function log(what: string, gate: ActorGate, creatorId: string, extra: string) {
   );
 }
 
-async function isCoachEditableDeal(gate: DealGate, creatorId: string, campaignId: string): Promise<boolean> {
+/**
+ * The deals a coach may link a student's account to, or move one off: every
+ * ACTIVE deal of the student that is not a master. Personal deals, joined
+ * replicas and brand-sponsored deals alike. NEVER a community's own program
+ * row (a deal whose brand org is a COMMUNITY): that row is the community's,
+ * not one of the student's UGC deals. Only a COMMUNITY gate matches anything.
+ *
+ * A superset of coachEditableDealWhere (lib/org/member-deal-edit.ts): linking
+ * an account is not editing the deal's terms, and the brand still sets those.
+ * Every bind still runs the student's own guards (moveStudentAccount).
+ */
+export function coachLinkableDealWhere(gate: DealGate, creatorId: string): Prisma.CampaignWhereInput {
+  // Keyed on userId, never id: callers spread this and then set `id`.
+  if (gate.orgKind !== "COMMUNITY") return { userId: { in: [] } };
+  return {
+    userId: creatorId,
+    isMaster: false,
+    archivedAt: null,
+    NOT: [{ brand: { is: { orgType: "COMMUNITY" } } }],
+  };
+}
+
+/** One of the student's active UGC deals, as the coach's deal panel shows it. */
+export type CoachActiveDeal = CoachDealTerms & {
+  /** The coach edits its terms (coachEditableDealWhere): a personal deal or a standalone replica. */
+  editable: boolean;
+  /** A brand's deal: read-only terms, and no tracking-only account goes on it. */
+  brandSponsored: boolean;
+};
+
+/** Every deal a coach may link accounts to ({@link coachLinkableDealWhere}), by name. */
+export async function coachActiveDeals(gate: DealGate, creatorId: string): Promise<CoachActiveDeal[]> {
+  if (gate.orgKind !== "COMMUNITY") return [];
+  const rows = await prisma.campaign.findMany({
+    where: coachLinkableDealWhere(gate, creatorId),
+    select: { ...COACH_DEAL_SELECT, brandId: true },
+    orderBy: { name: "asc" },
+  });
+  // A community's row is excluded by the where, so any brandId left is a
+  // brand's (refusesTrackingOnlyOnBrandDeal reads it the same way, fail closed).
+  return rows.map(({ brandId, ...row }) => ({
+    ...toDealTerms(row),
+    editable: brandId === null,
+    brandSponsored: brandId !== null,
+  }));
+}
+
+async function isCoachLinkableDeal(gate: DealGate, creatorId: string, campaignId: string): Promise<boolean> {
   const deal = await prisma.campaign.findFirst({
-    where: { ...coachEditableDealWhere(gate, creatorId), id: campaignId },
+    where: { ...coachLinkableDealWhere(gate, creatorId), id: campaignId },
     select: { id: true },
   });
   return deal !== null;
 }
 
 /**
- * The deal an account may be moved OFF (or removed from) by a coach: a
- * coach-editable deal, or the same personal deal once archived. Archiving does
- * not unbind accounts, so without the archived half an account left on an
- * archived personal deal could never be moved again.
+ * The deal an account may be moved OFF (or removed from) by a coach: any deal
+ * it may be linked to, or the student's personal deal once archived.
+ * Archiving does not unbind accounts, so without the archived half an account
+ * left on an archived personal deal could never be moved again.
  */
 async function isCoachOwnedOrigin(gate: DealGate, creatorId: string, campaignId: string): Promise<boolean> {
   const deal = await prisma.campaign.findFirst({
     where: {
       id: campaignId,
-      OR: [coachEditableDealWhere(gate, creatorId), coachArchivedDealWhere(gate, creatorId)],
+      OR: [coachLinkableDealWhere(gate, creatorId), coachArchivedDealWhere(gate, creatorId)],
     },
     select: { id: true },
   });
@@ -192,7 +245,9 @@ export async function addStudentAccountByHandle(args: {
   const platform = parsed.data.platform as Platform;
   const campaignId = parsed.data.campaignId ?? null;
 
-  if (campaignId && !(await isCoachEditableDeal(gate, creatorId, campaignId))) {
+  // Any deal it may be linked to. A brand-sponsored one is then refused by
+  // upsertPublicHandleAccount's own refusesTrackingOnlyOnBrandDeal, as "invalid".
+  if (campaignId && !(await isCoachLinkableDeal(gate, creatorId, campaignId))) {
     return { kind: "deal-not-found" };
   }
 
@@ -250,8 +305,9 @@ export type AssignStudentAccountResult =
   | { kind: "conflict"; message: string };
 
 /**
- * Put one live account of the student on one of their coach-editable deals,
- * or take it off (`campaignId: null`). Rules: {@link moveStudentAccount}.
+ * Put one live account of the student on any of their active deals
+ * ({@link coachLinkableDealWhere}), or take it off (`campaignId: null`).
+ * Rules: {@link moveStudentAccount}.
  */
 export async function assignStudentAccount(args: {
   gate: ActorGate;
@@ -276,7 +332,7 @@ export async function assignStudentAccount(args: {
     creatorId,
     accountId,
     campaignId: parsed.data.campaignId,
-    targetWhere: coachEditableDealWhere(gate, creatorId),
+    targetWhere: coachLinkableDealWhere(gate, creatorId),
   });
 }
 
@@ -286,7 +342,7 @@ const findStudentAccount = (creatorId: string, accountId: string) =>
     select: STUDENT_ACCOUNT_SELECT,
   });
 
-/** The account sits on a deal a coach can't change (a brand deal, another org's program). */
+/** The account sits on a deal a coach can't change (a community's program row, an archived brand deal). */
 async function onLockedDeal(gate: DealGate, creatorId: string, account: AccountRow): Promise<boolean> {
   return account.campaignId !== null && !(await isCoachOwnedOrigin(gate, creatorId, account.campaignId));
 }
@@ -294,9 +350,9 @@ async function onLockedDeal(gate: DealGate, creatorId: string, account: AccountR
 /**
  * Move one live account of the student onto `campaignId` (a deal matching
  * `targetWhere`), or off its deal (`null`). The account's CURRENT deal must be
- * coach-editable too, or the same personal deal archived: a coach never moves
- * an account off a brand deal. A tracking-only account never goes on a
- * brand-sponsored deal (refusesTrackingOnlyOnBrandDeal). Both ends ask the
+ * one a coach may link to as well, or the student's archived personal deal: a
+ * coach never moves an account off a community's program row. A tracking-only
+ * account never goes on a brand-sponsored deal (refusesTrackingOnlyOnBrandDeal). Both ends ask the
  * shared bind guard. A Facebook Page keeps the one-Page-per-deal rule the
  * student's own attach has, checked under the same Facebook row locks the
  * student's Page switch takes. The write is compare-and-set on the account's

@@ -4,8 +4,8 @@
  * from their `vi.mock` factories.
  *
  * It EVALUATES the where it is handed: equality, `in`, `not`, case-insensitive
- * `equals`, AND / OR, and the one relation the coach writes use (the roster
- * membership on `user`). Any other key THROWS, so a widened or reshaped filter
+ * `equals`, AND / OR / NOT, and the two relations the coach writes use (the
+ * roster membership on `user`, the deal's `brand` org by `is`). Any other key THROWS, so a widened or reshaped filter
  * (an account requirement creeping back onto the deal set, say) goes red.
  * `$transaction` runs one callback at a time, which is what the advisory locks
  * the real code takes give it. `updateMany` / `create` on a campaign bump
@@ -134,6 +134,9 @@ function matchRow(row: Record<string, unknown>, where: Record<string, unknown>, 
       if (!(c as Record<string, unknown>[]).every((w) => matchRow(row, w, rel))) return false;
     } else if (key === "OR") {
       if (!(c as Record<string, unknown>[]).some((w) => matchRow(row, w, rel))) return false;
+    } else if (key === "NOT") {
+      const all = Array.isArray(c) ? (c as Record<string, unknown>[]) : [c as Record<string, unknown>];
+      if (all.some((w) => matchRow(row, w, rel))) return false;
     } else if (key in rel) {
       if (!rel[key](row, c)) return false;
     } else if (!(key in row)) {
@@ -149,6 +152,12 @@ const dealRelations: Relations = {
   user: (row, c) => {
     const brandId = (c as { creatorMemberships: { some: { brandId: string } } }).creatorMemberships.some.brandId;
     return world.members.has(`${brandId}|${row.userId}`);
+  },
+  brand: (row, c) => {
+    const o = c as { is?: Record<string, unknown> | null };
+    if (!("is" in o)) throw new Error(`unknown brand condition ${JSON.stringify(c)}`);
+    const org = brandOf(row);
+    return o.is === null ? org === null : org !== null && matchRow(org, o.is!, {});
   },
 };
 

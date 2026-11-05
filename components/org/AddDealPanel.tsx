@@ -42,7 +42,14 @@ import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 import { PayStructureForm, type PayStructureValues } from "@/components/campaigns/PayStructureForm";
 import { DealSectionHeader } from "@/components/campaigns/RevenueTrackingCard";
 import { PlatformMark } from "@/components/org/CreatorPostSlideout";
-import { LOCKED_REASON, TRACKING_CHIP, TRACKING_TITLE } from "@/components/org/CreatorAccountsPanel";
+import {
+  accountLabel,
+  accountState,
+  LOCKED_REASON,
+  TRACKING_CHIP,
+  TRACKING_ON_BRAND_DEAL,
+  TRACKING_TITLE,
+} from "@/components/org/CreatorAccountsPanel";
 import { DAILY_MAX, DAILY_MIN, DEAL_NAME_MAX, FIELD_LABEL } from "@/components/org/CoachDealSheets";
 import {
   coachRequest,
@@ -57,7 +64,6 @@ import {
 import { countHashtags, MAX_HASHTAGS } from "@/lib/hashtags";
 import { readableForeground } from "@/lib/brand-theme";
 import { formatCompactCount } from "@/lib/format-views";
-import { formatHandle } from "@/lib/platform-display";
 import { DEFAULT_VIEW_FREEZE_DAYS } from "@/lib/view-freeze-defaults";
 import { PREVIEW_LOAD_TIMEOUT_MS } from "@/components/campaigns/wizard/join-wizard-core";
 
@@ -69,7 +75,7 @@ const ADD_TABS: readonly TabItem<AddTab>[] = [
 ];
 
 export const SPONSORED_TERMS_NOTE = "The brand sets these terms.";
-export const TRACKING_ON_BRAND_DEAL = "Tracking-only accounts can't go on a brand-sponsored UGC deal.";
+export { TRACKING_ON_BRAND_DEAL };
 export const NO_OPEN_DEALS = "No open UGC deals to join right now.";
 const CAP_HINT = "To archive one, open that UGC deal from its chip.";
 
@@ -98,7 +104,7 @@ export interface AddDealPanelProps {
   onClose: () => void;
   /** The student's live accounts (the page payload's studentAccounts). */
   accounts: readonly StudentAccount[];
-  /** Deals an account may move off: the coach-editable ones and the archived ones. */
+  /** Deals an account may move off: every active one (never a community's program row) and the archived ones. */
   movableDealIds: ReadonlySet<string>;
   /** Every deal name the page knows, to say where an account is now. */
   dealNames: ReadonlyMap<string, string>;
@@ -845,29 +851,6 @@ function Footer({
 
 // ── Accounts ─────────────────────────────────────────────────────────────────
 
-type AccountState =
-  | { kind: "free" }
-  | { kind: "moves"; dealName: string }
-  | { kind: "locked"; dealName: string | null }
-  | { kind: "tracking-blocked"; dealName: string | null };
-
-function accountState(
-  a: StudentAccount,
-  sponsored: boolean,
-  movable: ReadonlySet<string>,
-  dealNames: ReadonlyMap<string, string> = new Map(),
-): AccountState {
-  // On a deal the coach can't change (a brand's): only the student moves it.
-  if (a.campaignId !== null && !movable.has(a.campaignId)) {
-    return { kind: "locked", dealName: dealNames.get(a.campaignId) ?? null };
-  }
-  if (sponsored && a.kind === "TRACKING") {
-    return { kind: "tracking-blocked", dealName: a.campaignId ? (dealNames.get(a.campaignId) ?? "another UGC deal") : null };
-  }
-  if (a.campaignId !== null) return { kind: "moves", dealName: dealNames.get(a.campaignId) ?? "another UGC deal" };
-  return { kind: "free" };
-}
-
 /** The ids the coach may pick; a pick that became unusable (the deal changed) is dropped at send. */
 function selectable(accounts: readonly StudentAccount[], sponsored: boolean, movable: ReadonlySet<string>): ReadonlySet<string> {
   return new Set(
@@ -918,7 +901,7 @@ function AccountsCard({
             const state = accountState(a, sponsored, movableDealIds, dealNames);
             const disabled = state.kind === "locked" || state.kind === "tracking-blocked";
             const checked = !disabled && picked.has(a.id);
-            const handle = formatHandle(a.username);
+            const handle = accountLabel(a.platform, a.username);
             const note =
               state.kind === "locked"
                 ? state.dealName
@@ -984,7 +967,7 @@ function BindResult({
 }) {
   const handleOf = (id: string) => {
     const a = accounts.find((x) => x.id === id);
-    return a ? formatHandle(a.username) : "An account";
+    return a ? accountLabel(a.platform, a.username) : "An account";
   };
   const warn =
     "rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_8%,transparent)] px-4 py-3 text-body-sm";

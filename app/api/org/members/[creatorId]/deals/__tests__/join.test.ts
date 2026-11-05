@@ -112,6 +112,8 @@ beforeEach(() => {
     // The student's own personal deal, and one on a brand.
     fakeDeal({ id: "d-own", name: "Glow" }),
     fakeDeal({ id: "d-sponsored", name: "Acme Old", brandId: "org-b" }),
+    // The community's own program row: a coach never moves an account off it.
+    fakeDeal({ id: "d-program", name: "UGM Program", brandId: "org-c", masterCampaignId: "m-ugm" }),
   ];
   world.accounts = [
     fakeAccount({ id: "acc-login", username: "maya" }),
@@ -125,6 +127,7 @@ beforeEach(() => {
     }),
     fakeAccount({ id: "acc-on-own", platform: "YOUTUBE", username: "mayayt", campaignId: "d-own" }),
     fakeAccount({ id: "acc-on-brand", platform: "YOUTUBE", username: "mayabrand", campaignId: "d-sponsored" }),
+    fakeAccount({ id: "acc-on-program", platform: "TIKTOK", username: "mayaugm", campaignId: "d-program" }),
     fakeAccount({ id: "acc-sam", userId: "creator-2", username: "sam" }),
   ];
 });
@@ -538,7 +541,7 @@ describe("POST join · accounts", () => {
   });
 
   it.each([
-    ["an account on a brand deal", "acc-on-brand", 403, ACCOUNT_ON_LOCKED_DEAL],
+    ["an account on the community's program row", "acc-on-program", 403, ACCOUNT_ON_LOCKED_DEAL],
     ["another student's account", "acc-sam", 404, "Account not found"],
     ["an unknown id", "acc-nope", 404, "Account not found"],
   ])("%s is refused BEFORE the join, as the create does: nothing joined", async (_l, accountId, status, error) => {
@@ -547,8 +550,19 @@ describe("POST join · accounts", () => {
     expect(res.status).toBe(status);
     expect((await res.json()).error).toBe(error);
     expect(acc("acc-login").campaignId).toBeNull();
-    expect(acc("acc-on-brand").campaignId).toBe("d-sponsored");
+    expect(acc("acc-on-program").campaignId).toBe("d-program");
     nothingJoined();
+  });
+
+  // 2026-11-04: a coach may link an account to, or move it off, any of the
+  // student's active deals, a brand's included (never a community's program row).
+  it("an account on a brand deal moves onto the joined deal", async () => {
+    signIn("org-c", "BRAND");
+    const res = await join({ masterId: "m-open", accountIds: ["acc-on-brand"] });
+    expect(res.status).toBe(201);
+    const { deal, bindErrors } = await res.json();
+    expect(bindErrors).toEqual([]);
+    expect(acc("acc-on-brand").campaignId).toBe(deal.id);
   });
 
   it("a bind that throws is reported, and the join stays", async () => {

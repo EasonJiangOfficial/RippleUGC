@@ -63,6 +63,11 @@ vi.mock("@/lib/org/member-deal-edit", () => ({
   coachEditableDeals: (...a: unknown[]) => mockCoachEditableDeals(...a),
   coachArchivedDeals: async () => [],
 }));
+// Likewise the linkable deal set (`activeDeals`), lib/org/member-account-edit.ts's.
+vi.mock("@/lib/org/member-account-edit", async (orig) => ({
+  ...(await orig<typeof import("@/lib/org/member-account-edit")>()),
+  coachActiveDeals: async () => [],
+}));
 
 // Detail "now" facts read the roadmap; not under test here.
 vi.mock("@/lib/community/roadmap", async (orig) => ({

@@ -5,18 +5,19 @@
  * connecting accounts via username instead of connecting via oatuh"), driven
  * through the real CreatorIdentityBlock over a stubbed fetch (contract K3):
  *
- *   - the editor's compare-and-set: a 409 reloads and the newer version wins
+ *   - the deal panel's compare-and-set: a 409 reloads and the newer version wins
  *   - Add UGC deal: see AddDealPanel.test.tsx (join or create, one slideout)
- *   - Add by username: checked with normalizeHandle before any request; the
- *     server's warning and refusals show as written
- *   - assign, remove (tracking-only only), archive, restore
+ *   - Add by username (in a deal's "Link an account"): checked with
+ *     normalizeHandle before any request; the server's warning and refusals
+ *     show as written
+ *   - link, move, delete (tracking-only only), archive, restore
  *   - View-as: every chip, no control
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, within, fireEvent, waitFor } from "@testing-library/react";
 import { pickOption } from "@/__tests__/helpers/select-field";
 import type { StudentAccount } from "@/components/org/coach-api";
-import { coachDeal } from "./coach-fixtures";
+import { activeDeal, coachDeal } from "./coach-fixtures";
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }));
 vi.mock("@/lib/toast-context", () => ({ useToast: () => toast }));
@@ -51,6 +52,7 @@ function props(over: Partial<CreatorIdentityBlockProps> = {}): CreatorIdentityBl
     now: null,
     readOnly: false,
     dealTerms: [SPRING, STUDY],
+    activeDeals: [activeDeal(SPRING, { accountCount: 1 }), activeDeal(STUDY)],
     archivedDeals: [{ id: "d-old", name: "Summer Reels", archivedAt: V1 }],
     studentAccounts: ACCOUNTS,
     ...over,
@@ -97,7 +99,7 @@ describe("the deal editor's compare-and-set", () => {
     });
     const onStale = vi.fn();
     const { rerender } = render(<CreatorIdentityBlock {...props({ onStale })} />);
-    fireEvent.click(screen.getByRole("button", { name: "Edit Spring Push" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Spring Push,/ }));
     const dialog = await screen.findByRole("dialog", { name: "Spring Push" });
     const target = within(dialog).getByTestId("budget-target-card");
     fireEvent.click(within(target).getByRole("button", { name: "Edit" }));
@@ -111,9 +113,10 @@ describe("the deal editor's compare-and-set", () => {
     expect(writes()[0].body).toEqual({ dailyVideos: 5, expectedUpdatedAt: V1 });
 
     // The reload brings the other save's version: the editor takes it.
+    const theirs = { ...SPRING, description: "Theirs", dailyVideos: 3, updatedAt: V2 };
     rerender(
       <CreatorIdentityBlock
-        {...props({ onStale, dealTerms: [{ ...SPRING, description: "Theirs", dailyVideos: 3, updatedAt: V2 }, STUDY] })}
+        {...props({ onStale, dealTerms: [theirs, STUDY], activeDeals: [activeDeal(theirs, { accountCount: 1 }), activeDeal(STUDY)] })}
       />,
     );
     const again = screen.getByRole("dialog", { name: "Spring Push" });
@@ -135,7 +138,7 @@ describe("the deal editor's compare-and-set", () => {
       c.method === "PATCH" ? json({ deal: { ...SPRING, paymentPerVideo: 30, updatedAt: V2 } }) : undefined,
     );
     render(<CreatorIdentityBlock {...props()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Edit Spring Push" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Spring Push,/ }));
     const revenue = within(await screen.findByRole("dialog")).getByTestId("revenue-tracking-card");
     fireEvent.click(within(revenue).getByRole("button", { name: "Edit" }));
     fireEvent.click(within(revenue).getByRole("button", { name: "Save" }));
@@ -151,7 +154,7 @@ describe("the deal editor's compare-and-set", () => {
     const { writes } = installFetch((c) => (c.url.endsWith("/archive?orgKind=community") ? json({ ok: true }) : undefined));
     const onDealsChanged = vi.fn();
     render(<CreatorIdentityBlock {...props({ onDealsChanged })} />);
-    fireEvent.click(screen.getByRole("button", { name: "Edit Spring Push" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Spring Push,/ }));
     const dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Archive UGC deal" }));
     expect(writes()).toHaveLength(0);
@@ -184,30 +187,35 @@ describe("Archived UGC deals", () => {
   });
 });
 
-describe("Accounts: add by username", () => {
-  async function openAccounts() {
-    fireEvent.click(screen.getByRole("button", { name: "Manage accounts" }));
-    return screen.findByRole("dialog", { name: "Accounts" });
+describe("A deal's accounts: link, move, delete, add by username", () => {
+  async function openDeal(name: RegExp) {
+    fireEvent.click(screen.getByRole("button", { name }));
+    return screen.findByRole("dialog");
+  }
+  async function openUsernameAdd(name: RegExp = /^Study Content,/) {
+    const panel = await openDeal(name);
+    fireEvent.click(within(panel).getByTestId("add-by-username"));
+    return { panel, form: within(panel).getByTestId("add-by-username-form") };
   }
 
   it("an invalid username is refused here, before any request", async () => {
     const { writes } = installFetch();
     render(<CreatorIdentityBlock {...props()} />);
-    const panel = await openAccounts();
-    expect(within(panel).getByText("Tracks posts and views. To post from Ripple, the student logs in to this account.")).toBeInTheDocument();
-    fireEvent.click(within(panel).getByRole("button", { name: "Add account" }));
-    expect(within(panel).getByTestId("handle-error")).toHaveTextContent("Enter a username.");
-    fireEvent.change(within(panel).getByLabelText("Username"), { target: { value: "maya chen!" } });
-    expect(within(panel).getByTestId("handle-error")).toHaveTextContent(
+    const { form } = await openUsernameAdd();
+    expect(within(form).getByText("Tracks posts and views. To post from Ripple, the student logs in to this account.")).toBeInTheDocument();
+    fireEvent.click(within(form).getByRole("button", { name: "Add account" }));
+    expect(within(form).getByTestId("handle-error")).toHaveTextContent("Enter a username.");
+    fireEvent.change(within(form).getByLabelText("Username"), { target: { value: "maya chen!" } });
+    expect(within(form).getByTestId("handle-error")).toHaveTextContent(
       "Instagram usernames use only letters, numbers, periods and underscores.",
     );
-    expect(within(panel).getByRole("button", { name: "Add account" })).toBeDisabled();
-    fireEvent.change(within(panel).getByLabelText("Username"), { target: { value: "https://www.tiktok.com/@maya.ugc" } });
-    expect(within(panel).getByTestId("handle-error")).toHaveTextContent("That is not a profile link for Instagram.");
+    expect(within(form).getByRole("button", { name: "Add account" })).toBeDisabled();
+    fireEvent.change(within(form).getByLabelText("Username"), { target: { value: "https://www.tiktok.com/@maya.ugc" } });
+    expect(within(form).getByTestId("handle-error")).toHaveTextContent("That is not a profile link for Instagram.");
     expect(writes()).toHaveLength(0);
   });
 
-  it("a pasted profile link adds the username; the server's warning shows and the row appears", async () => {
+  it("a pasted profile link adds the username onto this deal; the server's warning sits on the new row", async () => {
     const warning = "We couldn't find @maya.ugc on TikTok. Check the spelling.";
     const { writes } = installFetch((c) =>
       c.method === "POST"
@@ -216,47 +224,47 @@ describe("Accounts: add by username", () => {
     );
     const onStale = vi.fn();
     render(<CreatorIdentityBlock {...props({ onStale })} />);
-    const panel = await openAccounts();
-    await pickOption(within(panel).getByLabelText("Platform"), "TikTok");
-    fireEvent.change(within(panel).getByLabelText("Username"), { target: { value: "https://www.tiktok.com/@maya.ugc" } });
-    expect(within(panel).getByText("Adds @maya.ugc.")).toBeInTheDocument();
-    await pickOption(within(panel).getByLabelText("UGC deal (optional)"), "Study Content");
-    fireEvent.click(within(panel).getByRole("button", { name: "Add account" }));
+    const { panel, form } = await openUsernameAdd();
+    await pickOption(within(form).getByLabelText("Platform"), "TikTok");
+    fireEvent.change(within(form).getByLabelText("Username"), { target: { value: "https://www.tiktok.com/@maya.ugc" } });
+    expect(within(form).getByText("Adds @maya.ugc.")).toBeInTheDocument();
+    fireEvent.click(within(form).getByRole("button", { name: "Add account" }));
 
-    // The warning sits on the new row it is about, not under the emptied form.
     const rowWarning = await within(panel).findByTestId("account-row-warning");
     expect(rowWarning).toHaveTextContent(warning);
-    expect(within(panel).queryByTestId("add-account-notice")).toBeNull();
     expect(writes()[0]).toEqual({
       url: "/api/org/members/maya-1/accounts?orgKind=community",
       method: "POST",
       body: { platform: "TIKTOK", handle: "maya.ugc", campaignId: "d2" },
     });
-    const rows = within(panel).getAllByTestId("student-account-row");
-    expect(rows).toHaveLength(3);
-    expect(within(rows[2]).getByText("@maya.ugc")).toBeInTheDocument();
-    expect(within(rows[2]).getByText("Tracking only")).toBeInTheDocument();
-    expect(within(rows[2]).getByTestId("account-row-warning")).toBe(rowWarning);
-    expect(within(panel).getByLabelText("Username")).toHaveValue("");
+    const rows = within(within(panel).getByTestId("deal-accounts")).getAllByTestId("deal-account-row");
+    expect(rows).toHaveLength(1);
+    expect(within(rows[0]).getByText("@maya.ugc")).toBeInTheDocument();
+    expect(within(rows[0]).getByText("Tracking only")).toBeInTheDocument();
+    expect(within(rows[0]).getByTestId("account-row-warning")).toBe(rowWarning);
+    // The form closes once the account is on the deal.
+    expect(within(panel).queryByTestId("add-by-username-form")).toBeNull();
     expect(onStale).toHaveBeenCalledTimes(1);
   });
 
-  it("an account on a deal the coach can't edit says why, in words, not only a hover title", async () => {
+  it("an account on a deal the coach can't change says why, in words, not only a hover title", async () => {
     installFetch();
     render(
       <CreatorIdentityBlock
         {...props({
-          studentAccounts: [{ id: "a-yt", platform: "YOUTUBE", username: "maya.studio", kind: "LOGIN", campaignId: "d-brand" }],
-          deals: [{ id: "d1", name: "Spring Push" }, { id: "d-brand", name: "Acme Q4 Launch" }],
+          studentAccounts: [{ id: "a-yt", platform: "YOUTUBE", username: "maya.studio", kind: "LOGIN", campaignId: "d-program" }],
+          deals: [{ id: "d1", name: "Spring Push" }, { id: "d-program", name: "UGM Program" }],
         })}
       />,
     );
-    const panel = await openAccounts();
-    expect(within(panel).getByLabelText("UGC deal for @maya.studio")).toBeDisabled();
-    expect(within(panel).getByTestId("account-locked-reason")).toHaveTextContent("On a UGC deal you can't change.");
+    const panel = await openDeal(/^Spring Push,/);
+    const row = within(panel).getByTestId("link-account-row");
+    expect(row).toHaveAttribute("data-state", "locked");
+    expect(row).toHaveTextContent("On UGM Program. Only the student can move it.");
+    expect(within(row).queryByRole("button")).toBeNull();
   });
 
-  it("an account on an ARCHIVED personal deal is not locked: the coach can move it off", async () => {
+  it("an account on an ARCHIVED personal deal is not locked: the coach moves it here", async () => {
     const { writes } = installFetch((c) =>
       c.method === "PATCH"
         ? json({ account: { id: "a-old", platform: "INSTAGRAM", username: "maya.old", kind: "LOGIN", campaignId: "d2" } })
@@ -269,11 +277,12 @@ describe("Accounts: add by username", () => {
         })}
       />,
     );
-    const panel = await openAccounts();
-    const select = within(panel).getByLabelText("UGC deal for @maya.old");
-    expect(select).not.toBeDisabled();
-    expect(within(panel).queryByTestId("account-locked-reason")).toBeNull();
-    await pickOption(select, "Study Content");
+    // It is not on a UGC deal: the line under the chips counts it.
+    expect(screen.getByRole("button", { name: "1 account not on a UGC deal" })).toBeInTheDocument();
+    const panel = await openDeal(/^Study Content,/);
+    const row = within(panel).getByTestId("link-account-row");
+    expect(row).toHaveTextContent("Moves from Summer Reels");
+    fireEvent.click(within(row).getByRole("button", { name: "Link @maya.old" }));
     await waitFor(() => expect(writes()[0]).toMatchObject({ method: "PATCH", body: { campaignId: "d2" } }));
   });
 
@@ -282,37 +291,44 @@ describe("Accounts: add by username", () => {
       c.method === "POST" ? json({ error: "@maya.chen is already connected.", code: "ALREADY_CONNECTED" }, 409) : undefined,
     );
     render(<CreatorIdentityBlock {...props()} />);
-    const panel = await openAccounts();
-    fireEvent.change(within(panel).getByLabelText("Username"), { target: { value: "@maya.chen" } });
-    fireEvent.click(within(panel).getByRole("button", { name: "Add account" }));
-    expect(await within(panel).findByRole("alert")).toHaveTextContent("@maya.chen is already connected.");
+    const { form } = await openUsernameAdd();
+    fireEvent.change(within(form).getByLabelText("Username"), { target: { value: "@maya.chen" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Add account" }));
+    expect(await within(form).findByRole("alert")).toHaveTextContent("@maya.chen is already connected.");
   });
 
-  it("assigns an account to a deal; only a tracking-only account can be removed, after a confirm", async () => {
+  it("links an account to a deal; only a tracking-only account on no deal can be deleted, after a confirm", async () => {
     const { writes } = installFetch((c) => {
-      if (c.method === "PATCH") return json({ account: { ...ACCOUNTS[1], campaignId: "d1" } });
+      if (c.method === "PATCH") return json({ account: { ...ACCOUNTS[1], campaignId: "d2" } });
       if (c.method === "DELETE") return json({ ok: true });
       return undefined;
     });
-    render(<CreatorIdentityBlock {...props()} />);
-    const panel = await openAccounts();
-    const [login, tracking] = within(panel).getAllByTestId("student-account-row");
-    expect(within(login).queryByRole("button", { name: /Remove/ })).toBeNull();
+    const { rerender } = render(<CreatorIdentityBlock {...props()} />);
+    let panel = await openDeal(/^Spring Push,/);
+    // The logged-in account is on this deal: Remove from deal, never Delete.
+    const login = within(within(panel).getByTestId("deal-accounts")).getByTestId("deal-account-row");
+    expect(within(login).queryByRole("button", { name: /Delete/ })).toBeNull();
     expect(within(login).queryByText("Tracking only")).toBeNull();
 
-    await pickOption(within(panel).getByLabelText("UGC deal for @maya.clips"), "Spring Push");
-    await waitFor(() => expect(writes()).toHaveLength(1));
-    expect(writes()[0]).toEqual({
+    const tracking = within(panel).getByTestId("link-account-row");
+    fireEvent.click(within(tracking).getByRole("button", { name: "Delete @maya.clips" }));
+    expect(within(tracking).getByText("Delete @maya.clips? Its posts and views stay.")).toBeInTheDocument();
+    expect(writes()).toHaveLength(0);
+    fireEvent.click(within(tracking).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(within(panel).queryByTestId("link-account-row")).toBeNull());
+    expect(writes()[0]).toMatchObject({ method: "DELETE", url: "/api/org/members/maya-1/accounts/a-tt?orgKind=community" });
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    rerender(<CreatorIdentityBlock {...props({ studentAccounts: [...ACCOUNTS] })} />);
+    panel = await openDeal(/^Study Content,/);
+    fireEvent.click(within(panel).getByRole("button", { name: "Link @maya.clips" }));
+    await waitFor(() => expect(writes()).toHaveLength(2));
+    expect(writes()[1]).toEqual({
       url: "/api/org/members/maya-1/accounts/a-tt?orgKind=community",
       method: "PATCH",
-      body: { campaignId: "d1" },
+      body: { campaignId: "d2" },
     });
-
-    fireEvent.click(within(tracking).getByRole("button", { name: "Remove @maya.clips" }));
-    expect(writes()).toHaveLength(1);
-    fireEvent.click(within(tracking).getByRole("button", { name: "Remove" }));
-    await waitFor(() => expect(within(panel).getAllByTestId("student-account-row")).toHaveLength(1));
-    expect(writes()[1]).toMatchObject({ method: "DELETE", url: "/api/org/members/maya-1/accounts/a-tt?orgKind=community" });
   });
 });
 
@@ -326,7 +342,7 @@ describe("View-as (readOnly)", () => {
     expect(within(chips).getByText("Study Content")).toBeInTheDocument();
     expect(within(chips).getByText("Spring Push")).toBeInTheDocument();
     expect(within(chips).getByText(/Tracking only/)).toBeInTheDocument();
-    for (const id of ["deal-chip-edit", "add-deal", "archived-deals", "manage-accounts"]) {
+    for (const id of ["deal-chip", "add-deal", "archived-deals", "unlinked-accounts"]) {
       expect(screen.queryByTestId(id), id).toBeNull();
     }
     expect(screen.queryByRole("dialog")).toBeNull();

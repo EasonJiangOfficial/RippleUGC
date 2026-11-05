@@ -13,8 +13,9 @@
  *  2. `guardAdminImpersonation`: an admin "Log in as" session is 403;
  *  3. a brand gate is 403;
  *  4. 30 adds per coach per hour, else 429;
- *  5. 400 bad body or username (Facebook and Snapchat refused), 404 a
- *     `campaignId` that is not one of THIS student's coach-editable deals,
+ *  5. 400 bad body or username (Facebook and Snapchat refused) or a
+ *     brand-sponsored `campaignId` (tracking only never goes on one), 404 a
+ *     `campaignId` that is not one of THIS student's active UGC deals,
  *     409 { code: "ALREADY_CONNECTED" | "HELD_BY_OTHER_USER" }.
  * `warning` (advisory, after commit): nothing public was found for the name.
  *

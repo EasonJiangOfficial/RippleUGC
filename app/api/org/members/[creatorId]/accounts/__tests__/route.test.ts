@@ -72,6 +72,7 @@ beforeEach(() => {
     fakeDeal({ id: "d-own", name: "Glow" }),
     fakeDeal({ id: "d-sponsored", name: "Acme", brandId: "org-b" }),
     fakeDeal({ id: "d-other", userId: "creator-2", name: "Theirs" }),
+    fakeDeal({ id: "d-program", name: "UGM Program", brandId: "org-c" }),
   ];
 });
 
@@ -202,12 +203,22 @@ describe("POST · add by username", () => {
 
   it.each([
     ["another student's deal", "d-other"],
-    ["a brand-sponsored deal", "d-sponsored"],
+    ["the community's own program row", "d-program"],
     ["an unknown deal", "nope"],
   ])("404s a campaignId that is %s", async (_l, campaignId) => {
     signIn("org-c", "BRAND");
     const res = await POST(...req({ ...ADD, campaignId }));
     expect(res.status).toBe(404);
+    expect(world.accounts).toHaveLength(0);
+  });
+
+  it("a brand-sponsored deal is refused with the tracking-only reason, nothing written", async () => {
+    signIn("org-c", "BRAND");
+    const res = await POST(...req({ ...ADD, campaignId: "d-sponsored" }));
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe(
+      "A username-only account can't be attached to a brand-sponsored UGC deal. Connect the account with login first.",
+    );
     expect(world.accounts).toHaveLength(0);
   });
 

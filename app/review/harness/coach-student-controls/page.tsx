@@ -5,13 +5,19 @@ import { HARNESS_STATES, type HarnessState } from "./states";
 
 /**
  * Visual-verification harness for a coach's controls on a student's page: the
- * REAL CreatorIdentityBlock, CreatorDealEditor, AddDealPanel,
- * ArchivedDealsSheet and CreatorAccountsPanel over an in-memory fake of the
- * K3 routes and the coach join routes. `?state=` picks what is open:
+ * REAL CreatorIdentityBlock, CreatorDealEditor (with the DealAccounts cards),
+ * AddDealPanel, ArchivedDealsSheet and LinkToDealSheet over an in-memory fake
+ * of the K3 routes and the coach join routes. `?state=` picks what is open:
  *
- *   chips          deal chips (one with no account), tracking-only chips
- *   editor         the deal editor slideout
- *   editor-revenue the editor with Revenue Tracking open for editing
+ *   chips          3 deal chips with account counts (one brand-sponsored, one
+ *                  with none), Archived (2), "2 accounts not on a UGC deal"
+ *   editor         a coach-editable deal's panel: 3 accounts (one a TikTok
+ *                  with only a provider id), Link an account, its terms
+ *   editor-revenue that panel with Revenue Tracking open for editing
+ *   deal-brand     a brand-sponsored deal: read-only terms, tracking-only off
+ *   deal-link      Link an account, with Add by username open
+ *   deal-empty     a deal with no accounts
+ *   link-pick      "2 accounts not on a UGC deal": pick the deal to link to
  *   conflict       a save answered 409, reloaded with the newer version
  *   join-list      Add a UGC deal: the Join tab's open deals
  *   join-sponsored a brand-sponsored deal picked: its terms, read-only
@@ -22,11 +28,11 @@ import { HARNESS_STATES, type HarnessState } from "./states";
  *   add-deal       Create your own, a name typed
  *   create-full    Create your own, every section filled in
  *   cap            Create refused by the student's plan cap
- *   accounts       the Accounts panel: login + tracking-only rows
  *   handle-error   Add by username with an invalid username
- *   handle-warning Add by username answered with "couldn't find" (link pasted)
+ *   handle-warning Add by username answered with "couldn't find" (link pasted),
+ *                  the new account on the deal with the warning on its row
  *   archived       the Archived list with Restore
- *   readonly       View-as: every chip, no control
+ *   readonly       View-as: every handle and deal chip, no control
  *
  * Gated out of production. Fixture only. No query, no network.
  */

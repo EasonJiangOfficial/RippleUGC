@@ -27,18 +27,25 @@
  * Coach controls (owner, 2026-11-03: "I want to be able to change whatever
  * for them, add deals, change info about deals, connecting accounts via
  * username"), community lens only, never under View-as, never on the brand
- * twin (which passes none of `dealTerms`, `archivedDeals`, `studentAccounts`):
- *  - every deal in `dealTerms` (the student's coach-editable deals, with or
- *    without an account) is a chip button that opens CreatorDealEditor;
- *    every other deal chip stays a plain span;
+ * twin (which passes none of `activeDeals`, `archivedDeals`, `studentAccounts`).
+ * Owner, 2026-11-04: "this ui is so messy, just have their ugc deals show up
+ * and then each ugc deal when I clikck into it has their accounts or lets me
+ * link their accounts". So on the coach view line 2 is ONLY:
+ *  - one chip per active UGC deal (`activeDeals`: personal, joined and
+ *    brand-sponsored; never a community's program row), with the number of
+ *    accounts on it. It opens that deal's panel (CreatorDealEditor): its
+ *    accounts, linking more, its terms, Archive;
  *  - "UGC deal" (+) opens AddDealPanel: join one of the open deals the student
  *    can join, or create one, accounts included; the new deal's chip is then
- *    selected (owner, 2026-11-04: "match the same type of flow as when you
- *    create a normal UGC campaign ... on the creator side");
- *  - "Archived (n)" opens the restore list;
- *  - "Accounts" opens CreatorAccountsPanel (add by username, assign, remove).
- * A tracking-only account's chip says so: it reads posts and views, it never
- * posts. View-as shows every chip and no control.
+ *    selected and its panel opens (owner, 2026-11-04: "match the same type of
+ *    flow as when you create a normal UGC campaign ... on the creator side");
+ *  - "Archived (n)" opens the restore list.
+ * Under it, "n accounts not on a UGC deal" (when n > 0) picks a deal and opens
+ * its panel on "Link an account". No handle chip and no brand chip on this
+ * view: an account lives on its deal.
+ *
+ * View-as and the brand twin keep the old line 2: every handle chip (a
+ * tracking-only one says so), every deal chip and brand chip, no control.
  */
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -52,10 +59,9 @@ import {
   Map as MapIcon,
   NotebookPen,
   OctagonAlert,
-  Pencil,
   Plus,
   TriangleAlert,
-  UserRoundCog,
+  UserRound,
   type LucideIcon,
 } from "lucide-react";
 import { UserAvatar } from "@/components/ui/UserAvatar";
@@ -65,15 +71,15 @@ import {
   type MemberStatusOption,
 } from "@/components/org/MemberStatusPicker";
 import { PlatformMark } from "@/components/org/CreatorPostSlideout";
-import { formatHandle, getPlatformProfileUrl, platformDisplayName } from "@/lib/platform-display";
+import { formatHandle, platformDisplayName } from "@/lib/platform-display";
 import { formatCompactCount } from "@/lib/format-views";
 import { computeProgressLogFreshness } from "@/lib/org/progress-log";
 import { useToast } from "@/lib/toast-context";
 import { CreatorDealEditor } from "@/components/org/CreatorDealEditor";
-import { ArchivedDealsSheet } from "@/components/org/CoachDealSheets";
+import { accountsLabel, ArchivedDealsSheet, LinkToDealSheet } from "@/components/org/CoachDealSheets";
 import { AddDealPanel } from "@/components/org/AddDealPanel";
-import { CreatorAccountsPanel, TRACKING_TITLE } from "@/components/org/CreatorAccountsPanel";
-import type { ArchivedDeal, CoachDeal, StudentAccount } from "@/components/org/coach-api";
+import { accountLabel, accountProfileHref, TRACKING_TITLE } from "@/components/org/CreatorAccountsPanel";
+import type { ActiveDeal, ArchivedDeal, CoachDeal, StudentAccount } from "@/components/org/coach-api";
 import type { CreatorNowFacts } from "@/lib/org/creator-now";
 import type { TrackerLight } from "@/lib/org/tracker";
 
@@ -107,6 +113,8 @@ export interface CreatorIdentityBlockProps {
   readOnly: boolean;
   /** Community only: the student's deals this coach may edit (with or without an account). */
   dealTerms?: readonly CoachDeal[];
+  /** Community only: every active UGC deal of the student (the coach's deal chips). */
+  activeDeals?: readonly ActiveDeal[];
   /** Community only: the student's archived deals, for Restore. */
   archivedDeals?: readonly ArchivedDeal[];
   /** Community only: the student's live accounts, login and tracking-only. */
@@ -137,6 +145,9 @@ const CHIP_ITEM = "flex min-w-0 max-w-full max-sm:max-w-[14rem] max-sm:shrink-0"
 /** A coach action in the chip row: a dashed chip, the same height as its neighbours. */
 const ACTION_CHIP =
   "inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-dashed border-[var(--input-border)] px-2 py-px text-xs font-medium text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+/** A quiet text control in line 2: "Archived (n)", "n accounts not on a UGC deal". */
+const QUIET_BUTTON =
+  "nums inline-flex items-center whitespace-nowrap rounded-control px-1 py-0.5 text-xs text-themed-muted underline-offset-2 transition-colors duration-state ease-state hover:text-themed hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 const EMPTY: readonly never[] = [];
 
 /** One account across the payload's two lists. Handles are case-insensitive. */
@@ -211,6 +222,7 @@ export function CreatorIdentityBlock({
   now,
   readOnly,
   dealTerms = EMPTY,
+  activeDeals = EMPTY,
   archivedDeals = EMPTY,
   studentAccounts = EMPTY,
   onDealsChanged,
@@ -219,17 +231,24 @@ export function CreatorIdentityBlock({
   const toast = useToast();
   const community = orgKind === "community";
   const coach = community && !readOnly;
-  const editable = new Map(coach ? dealTerms.map((d) => [d.id, d] as const) : []);
 
-  // Every deal chip: the lens's deals, then any coach-editable deal that has
-  // no account yet (no Videos filter lists it, so `deals` misses it).
-  // A deal the coach just added stays selected. One the payload does not list
-  // yet (a brand-sponsored join with no account) still gets its chip.
-  const [selectedDeal, setSelectedDeal] = useState<{ id: string; name: string } | null>(null);
+  // View-as and the brand twin: every deal chip, the lens's deals then any
+  // coach-editable deal that has no account yet (no Videos filter lists it).
   const listed = new Set(deals.map((d) => d.id));
   const extra = community ? dealTerms.filter((d) => !listed.has(d.id)).map((d) => ({ id: d.id, name: d.name })) : [];
   const dealChips = [...deals, ...extra];
-  if (coach && selectedDeal && !dealChips.some((d) => d.id === selectedDeal.id)) dealChips.push(selectedDeal);
+
+  // The coach view: one chip per active deal. A deal the coach just added stays selected.
+  const coachDeals = coach ? activeDeals : EMPTY;
+  const [selectedDeal, setSelectedDeal] = useState<{ id: string; name: string } | null>(null);
+  const archivedIds = new Set(archivedDeals.map((d) => d.id));
+  // The server's rule (lib/org/member-account-edit.ts isCoachOwnedOrigin): an
+  // account may move off any active deal and off an archived personal one.
+  const movableDealIds = new Set([...coachDeals.map((d) => d.id), ...archivedIds]);
+  // On no deal, or left on an archived one: not on a UGC deal.
+  const unlinked = coach
+    ? studentAccounts.filter((a) => a.campaignId === null || archivedIds.has(a.campaignId))
+    : EMPTY;
 
   // Every handle chip. A tracking-only account is marked, and added when the
   // creator's account list does not carry it.
@@ -247,29 +266,42 @@ export function CreatorIdentityBlock({
       .map((a) => ({ platform: a.platform, username: a.username, trackingOnly: true })),
   ];
 
-  // The editor stays mounted after it closes so the slideout plays its exit;
-  // `key` remounts it fresh on every open.
-  const [editor, setEditor] = useState<{ deal: CoachDeal; open: boolean; key: number } | null>(null);
-  const openEditor = (deal: CoachDeal) => setEditor((e) => ({ deal, open: true, key: (e?.key ?? 0) + 1 }));
-  const closeEditor = useCallback(() => setEditor((e) => (e ? { ...e, open: false } : e)), []);
+  // The deal panel stays mounted after it closes so the slideout plays its
+  // exit; `key` remounts it fresh on every open. `deal` is the copy it opened
+  // on: a deal just added is not in the payload until the refetch lands (the
+  // panel opens then), and an archived one has left it (the panel closes on it).
+  const [panel, setPanel] = useState<{
+    id: string;
+    deal: ActiveDeal | null;
+    open: boolean;
+    key: number;
+    focusLink: boolean;
+  } | null>(null);
+  const openPanel = (id: string, opts: { focusLink?: boolean; seed?: ActiveDeal | null } = {}) =>
+    setPanel((p) => ({
+      id,
+      deal: activeDeals.find((d) => d.id === id) ?? opts.seed ?? null,
+      open: true,
+      key: (p?.key ?? 0) + 1,
+      focusLink: opts.focusLink ?? false,
+    }));
+  const closePanel = useCallback(() => setPanel((p) => (p ? { ...p, open: false } : p)), []);
   // The payload's copy once it has one (a newer version after a reload).
-  const editorDeal = editor ? (dealTerms.find((d) => d.id === editor.deal.id) ?? editor.deal) : null;
+  const panelDeal = panel ? (activeDeals.find((d) => d.id === panel.id) ?? panel.deal) : null;
 
-  const [sheet, setSheet] = useState<{ kind: "archived"; anchor: HTMLElement } | null>(null);
+  const [sheet, setSheet] = useState<{ kind: "archived" | "link"; anchor: HTMLElement } | null>(null);
   const closeSheet = useCallback(() => setSheet(null), []);
-  // Same mount rule as the editor: stays mounted to play its exit, `key` remounts it fresh.
+  // Same mount rule as the panel: stays mounted to play its exit, `key` remounts it fresh.
   const [adder, setAdder] = useState<{ open: boolean; key: number } | null>(null);
+  const openAdder = () => setAdder((a) => ({ open: true, key: (a?.key ?? 0) + 1 }));
   const closeAdder = useCallback(() => setAdder((a) => (a ? { ...a, open: false } : a)), []);
-  const [accountsOpen, setAccountsOpen] = useState(false);
-  const closeAccounts = useCallback(() => setAccountsOpen(false), []);
 
   const chipRow = useRef<HTMLUListElement>(null);
-  const firstEditableId = dealChips.find((d) => editable.has(d.id))?.id ?? null;
-  // On a phone line 2 is a sideways scroller and the deal chips sit after the
-  // handles, so the first editable chip (and its pencil) started off-screen.
-  // Scroll just far enough to show it whole, clear of the edge fade; the
-  // wrapping row never overflows. The just-added deal's chip, once selected,
-  // is revealed the same way.
+  const firstDealId = coachDeals[0]?.id ?? null;
+  // On a phone line 2 is a sideways scroller: scroll just far enough to show
+  // the first deal chip whole, clear of the edge fade; the wrapping row never
+  // overflows. The just-added deal's chip, once selected, is revealed the
+  // same way.
   const revealChip = (id: string | null) => {
     const row = chipRow.current;
     if (!row || !id || row.scrollWidth <= row.clientWidth) return;
@@ -279,11 +311,13 @@ export function CreatorIdentityBlock({
     const overshoot = chip.getBoundingClientRect().right - (row.getBoundingClientRect().right - pad);
     if (overshoot > 0) row.scrollLeft += overshoot;
   };
-  useEffect(() => revealChip(firstEditableId), [firstEditableId]);
+  useEffect(() => revealChip(firstDealId), [firstDealId]);
   useEffect(() => revealChip(selectedDeal?.id ?? null), [selectedDeal]);
   const displayName = name?.trim() || (username ? formatHandle(username) : "Unknown creator");
   const firstName = name?.trim().split(/\s+/)[0] || (username ? formatHandle(username) : "them");
-  const dealNames = new Map([...archivedDeals, ...dealChips].map((d) => [d.id, d.name] as const));
+  // Every deal name the page knows, a community's program row included (the
+  // lens's `deals`), to say where an account is.
+  const dealNames = new Map([...deals, ...archivedDeals, ...activeDeals].map((d) => [d.id, d.name] as const));
   const tracker = now?.tracker;
   const phase = tracker?.phase?.label ?? null;
   const light = tracker?.light ?? null;
@@ -369,123 +403,134 @@ export function CreatorIdentityBlock({
           // On a phone the row scrolls sideways with no scrollbar; both edges
           // fade over the gutter, so a cut chip reads as "more this way".
           className="flex min-w-0 flex-wrap items-center gap-1.5 max-sm:-mx-4 max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:px-4 max-sm:[scrollbar-width:none] max-sm:[&::-webkit-scrollbar]:hidden max-sm:[mask-image:linear-gradient(to_right,transparent,#000_1rem,#000_calc(100%_-_1rem),transparent)]"
-          aria-label="Accounts and UGC deals"
+          aria-label={coach ? "UGC deals" : "Accounts and UGC deals"}
           data-testid="identity-chips"
         >
-          {handleChips.map((a) => (
-            <li key={`${a.platform}:${a.username}`} className={CHIP_ITEM}>
-              <HandleChip account={a} />
-            </li>
-          ))}
-          {coach && (
-            <li className={CHIP_ITEM}>
-              <button
-                type="button"
-                aria-haspopup="dialog"
-                aria-expanded={accountsOpen}
-                onClick={() => setAccountsOpen(true)}
-                className={ACTION_CHIP}
-                data-testid="manage-accounts"
-              >
-                <UserRoundCog className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                <span>Manage accounts</span>
-              </button>
-            </li>
-          )}
-          {dealChips.map((d) => {
-            const deal = editable.get(d.id);
-            const selected = coach && selectedDeal?.id === d.id;
-            // Inset: the phone row scrolls, and its overflow would clip an outer ring.
-            const ring = selected ? " ring-2 ring-inset ring-[color-mix(in_srgb,var(--color-primary)_55%,transparent)]" : "";
-            return (
-              <li key={d.id} className={CHIP_ITEM}>
-                {deal ? (
+          {coach ? (
+            <>
+              {coachDeals.map((d) => {
+                const selected = selectedDeal?.id === d.id;
+                // Inset: the phone row scrolls, and its overflow would clip an outer ring.
+                const ring = selected ? " ring-2 ring-inset ring-[color-mix(in_srgb,var(--color-primary)_55%,transparent)]" : "";
+                const Icon = d.brandSponsored ? Building2 : Handshake;
+                return (
+                  <li key={d.id} className={CHIP_ITEM}>
+                    <button
+                      type="button"
+                      title={d.name}
+                      aria-label={`${d.name}, ${accountsLabel(d.accountCount)}`}
+                      aria-haspopup="dialog"
+                      aria-expanded={panel?.open === true && panel.id === d.id}
+                      onClick={() => openPanel(d.id)}
+                      className={`${CHIP}${ring} transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`}
+                      data-testid="deal-chip"
+                      data-deal-id={d.id}
+                      data-selected={selected || undefined}
+                    >
+                      <Icon className="h-3.5 w-3.5 shrink-0 text-themed-dim" aria-hidden />
+                      <span className="truncate">{d.name}</span>
+                      <span className="nums inline-flex shrink-0 items-center gap-0.5 font-normal text-themed-dim" aria-hidden>
+                        <UserRound className="h-3 w-3" />
+                        {d.accountCount}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+              <li className={CHIP_ITEM}>
+                <button
+                  type="button"
+                  aria-label="Add UGC deal"
+                  aria-haspopup="dialog"
+                  aria-expanded={adder?.open === true}
+                  onClick={openAdder}
+                  className={ACTION_CHIP}
+                  data-testid="add-deal"
+                >
+                  <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                  <span>UGC deal</span>
+                </button>
+              </li>
+              {archivedDeals.length > 0 && (
+                <li className={CHIP_ITEM}>
                   <button
                     type="button"
-                    title={d.name}
-                    aria-label={`Edit ${d.name}`}
                     aria-haspopup="dialog"
-                    aria-expanded={editor?.open === true && editor.deal.id === d.id}
-                    onClick={() => openEditor(deal)}
-                    className={`${CHIP}${ring} transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`}
-                    data-testid="deal-chip-edit"
-                    data-deal-id={d.id}
-                    data-selected={selected || undefined}
+                    aria-expanded={sheet?.kind === "archived"}
+                    onClick={(e) => setSheet({ kind: "archived", anchor: e.currentTarget })}
+                    className={QUIET_BUTTON}
+                    data-testid="archived-deals"
                   >
-                    <Handshake className="h-3.5 w-3.5 shrink-0 text-themed-dim" aria-hidden />
-                    <span className="truncate">{d.name}</span>
-                    <Pencil className="h-3 w-3 shrink-0 text-themed-dim" aria-hidden />
+                    {`Archived (${archivedDeals.length})`}
                   </button>
-                ) : (
-                  <span
-                    className={`${CHIP}${ring}`}
-                    title={d.name}
-                    data-deal-id={d.id}
-                    data-selected={selected || undefined}
-                  >
+                </li>
+              )}
+            </>
+          ) : (
+            <>
+              {handleChips.map((a) => (
+                <li key={`${a.platform}:${a.username}`} className={CHIP_ITEM}>
+                  <HandleChip account={a} />
+                </li>
+              ))}
+              {dealChips.map((d) => (
+                <li key={d.id} className={CHIP_ITEM}>
+                  <span className={CHIP} title={d.name} data-deal-id={d.id}>
                     <Handshake className="h-3.5 w-3.5 shrink-0 text-themed-dim" aria-hidden />
                     <span className="truncate">{d.name}</span>
                   </span>
-                )}
-              </li>
-            );
-          })}
-          {coach && (
-            <li className={CHIP_ITEM}>
-              <button
-                type="button"
-                aria-label="Add UGC deal"
-                aria-haspopup="dialog"
-                aria-expanded={adder?.open === true}
-                onClick={() => setAdder((a) => ({ open: true, key: (a?.key ?? 0) + 1 }))}
-                className={ACTION_CHIP}
-                data-testid="add-deal"
-              >
-                <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                <span>UGC deal</span>
-              </button>
-            </li>
+                </li>
+              ))}
+              {brands.map((b) => (
+                <li key={b} className={CHIP_ITEM}>
+                  <span className={CHIP} title={b}>
+                    <Building2 className="h-3.5 w-3.5 shrink-0 text-themed-dim" aria-hidden />
+                    <span className="truncate">{b}</span>
+                  </span>
+                </li>
+              ))}
+            </>
           )}
-          {coach && archivedDeals.length > 0 && (
-            <li className={CHIP_ITEM}>
-              <button
-                type="button"
-                aria-haspopup="dialog"
-                aria-expanded={sheet?.kind === "archived"}
-                onClick={(e) => setSheet({ kind: "archived", anchor: e.currentTarget })}
-                className="nums inline-flex items-center whitespace-nowrap rounded-control px-1 py-0.5 text-xs text-themed-muted underline-offset-2 transition-colors duration-state ease-state hover:text-themed hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                data-testid="archived-deals"
-              >
-                {`Archived (${archivedDeals.length})`}
-              </button>
-            </li>
-          )}
-          {brands.map((b) => (
-            <li key={b} className={CHIP_ITEM}>
-              <span className={CHIP} title={b}>
-                <Building2 className="h-3.5 w-3.5 shrink-0 text-themed-dim" aria-hidden />
-                <span className="truncate">{b}</span>
-              </span>
-            </li>
-          ))}
         </ul>
+
+        {unlinked.length > 0 && (
+          <p className="text-caption">
+            <button
+              type="button"
+              aria-haspopup="dialog"
+              aria-expanded={sheet?.kind === "link" || undefined}
+              // No deal yet: adding one is how they get onto one (its panel picks accounts).
+              onClick={(e) => (coachDeals.length > 0 ? setSheet({ kind: "link", anchor: e.currentTarget }) : openAdder())}
+              // -ml-1: the text starts on the line of the facts below, not 4px in.
+              className={`-ml-1 ${QUIET_BUTTON}`}
+              data-testid="unlinked-accounts"
+            >
+              {`${accountsLabel(unlinked.length)} not on a UGC deal`}
+            </button>
+          </p>
+        )}
 
         {now && <NowFacts now={now} orgKind={orgKind} />}
       </div>
 
-      {coach && editor && editorDeal && (
+      {coach && panel && panelDeal && (
         <CreatorDealEditor
-          key={`editor-${editor.key}`}
+          key={`deal-${panel.key}`}
           creatorId={creatorId}
-          deal={editorDeal}
-          open={editor.open}
-          onClose={closeEditor}
+          deal={panelDeal}
+          open={panel.open}
+          onClose={closePanel}
           onSaved={() => onDealsChanged?.()}
           onArchived={() => {
-            closeEditor();
+            closePanel();
             onDealsChanged?.();
           }}
           onReload={() => onStale?.()}
+          accounts={studentAccounts}
+          movableDealIds={movableDealIds}
+          dealNames={dealNames}
+          onAccountsChanged={() => onStale?.()}
+          focusLink={panel.focusLink}
         />
       )}
 
@@ -497,7 +542,7 @@ export function CreatorIdentityBlock({
           open={adder.open}
           onClose={closeAdder}
           accounts={studentAccounts}
-          movableDealIds={new Set([...dealTerms, ...archivedDeals].map((d) => d.id))}
+          movableDealIds={movableDealIds}
           dealNames={dealNames}
           onAdded={(added) => {
             setSelectedDeal({ id: added.id, name: added.name });
@@ -508,8 +553,11 @@ export function CreatorIdentityBlock({
           }}
           onFinished={(added) => {
             closeAdder();
-            // A brand-sponsored join has no editor: the coach can't edit a brand's deal.
-            if (added.deal) openEditor(added.deal);
+            // A deal the coach can edit opens at once, from the write's own
+            // answer; a brand-sponsored join opens once the refetch lists it.
+            openPanel(added.id, {
+              seed: added.deal ? { ...added.deal, editable: true, brandSponsored: false, accountCount: 0 } : null,
+            });
           }}
         />
       )}
@@ -528,16 +576,15 @@ export function CreatorIdentityBlock({
         />
       )}
 
-      {coach && (
-        <CreatorAccountsPanel
-          creatorId={creatorId}
-          open={accountsOpen}
-          onClose={closeAccounts}
-          accounts={studentAccounts}
-          editableDeals={dealTerms}
-          dealNames={dealNames}
-          archivedDeals={archivedDeals}
-          onChanged={() => onStale?.()}
+      {coach && sheet?.kind === "link" && coachDeals.length > 0 && (
+        <LinkToDealSheet
+          deals={coachDeals}
+          anchor={sheet.anchor}
+          onClose={closeSheet}
+          onPick={(id) => {
+            setSheet(null);
+            openPanel(id, { focusLink: true });
+          }}
         />
       )}
     </section>
@@ -545,8 +592,8 @@ export function CreatorIdentityBlock({
 }
 
 function HandleChip({ account: a }: { account: CreatorIdentityAccount }) {
-  const href = a.profileUrl ?? getPlatformProfileUrl(a.platform, a.username);
-  const handle = formatHandle(a.username);
+  const href = accountProfileHref(a);
+  const handle = accountLabel(a.platform, a.username);
   const body = (
     <>
       <PlatformMark platform={a.platform} className="h-3.5 w-3.5" />

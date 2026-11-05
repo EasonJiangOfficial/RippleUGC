@@ -82,7 +82,12 @@ beforeEach(() => {
   vi.clearAllMocks();
   resetWorld();
   signIn("org-c", "BRAND");
-  world.deals = [fakeDeal({ id: "d-own", name: "Glow" }), fakeDeal({ id: "d-sponsored", name: "Acme", brandId: "org-b" })];
+  world.deals = [
+    fakeDeal({ id: "d-own", name: "Glow" }),
+    fakeDeal({ id: "d-sponsored", name: "Acme", brandId: "org-b" }),
+    // The community's own program row: a coach never moves an account off it.
+    fakeDeal({ id: "d-program", name: "UGM Program", brandId: "org-c" }),
+  ];
   world.accounts = [
     fakeAccount({ id: "acc-login", username: "maya" }),
     fakeAccount({
@@ -95,6 +100,7 @@ beforeEach(() => {
     }),
     fakeAccount({ id: "acc-on-own", platform: "YOUTUBE", username: "mayayt", campaignId: "d-own" }),
     fakeAccount({ id: "acc-on-brand", platform: "YOUTUBE", username: "mayabrand", campaignId: "d-sponsored" }),
+    fakeAccount({ id: "acc-on-program", platform: "TIKTOK", username: "mayaugm", campaignId: "d-program" }),
     fakeAccount({ id: "acc-sam", userId: "creator-2", username: "sam" }),
     fakeAccount({ id: "acc-fb-1", platform: "FACEBOOK", username: "Maya Page" }),
     fakeAccount({ id: "acc-fb-2", platform: "FACEBOOK", username: "Maya Page 2" }),
@@ -148,7 +154,7 @@ describe("POST create · pay and accounts in one request", () => {
   });
 
   it.each([
-    ["an account on a brand deal", ["acc-on-brand"], 403, ACCOUNT_ON_LOCKED_DEAL],
+    ["an account on the community's program row", ["acc-on-program"], 403, ACCOUNT_ON_LOCKED_DEAL],
     ["another student's account", ["acc-sam"], 404, "Account not found"],
     ["an unknown account", ["acc-nope"], 404, "Account not found"],
     ["two Facebook Pages", ["acc-fb-1", "acc-fb-2"], 409, null],
@@ -158,7 +164,16 @@ describe("POST create · pay and accounts in one request", () => {
     if (message) expect((await res.json()).error).toBe(message);
     nothingCreated();
     expect(acc("acc-login").campaignId).toBeNull();
-    expect(acc("acc-on-brand").campaignId).toBe("d-sponsored");
+    expect(acc("acc-on-program").campaignId).toBe("d-program");
+  });
+
+  // 2026-11-04: a brand deal is no longer one the coach can't change.
+  it("an account on a brand deal moves onto the new deal", async () => {
+    const res = await create({ ...BASE, accountIds: ["acc-on-brand"] });
+    expect(res.status).toBe(201);
+    const { deal, bindErrors } = await res.json();
+    expect(bindErrors).toEqual([]);
+    expect(acc("acc-on-brand").campaignId).toBe(deal.id);
   });
 
   it("one Facebook Page binds", async () => {
@@ -181,11 +196,11 @@ describe("POST create · pay and accounts in one request", () => {
   });
 
   it("a bind that loses a race after the create is reported, and the deal stays", async () => {
-    // The pre-check sees the account free; by the bind it is on a brand deal.
+    // The pre-check sees the account free; by the bind it is on the program row.
     const findFirst = mockPrisma.connectedAccount.findFirst.getMockImplementation()!;
     let reads = 0;
     mockPrisma.connectedAccount.findFirst.mockImplementation(async (args) => {
-      if (++reads === 2) acc("acc-login").campaignId = "d-sponsored";
+      if (++reads === 2) acc("acc-login").campaignId = "d-program";
       return findFirst(args);
     });
     const res = await create({ ...BASE, accountIds: ["acc-login"] });

@@ -13,10 +13,12 @@
  *    returns earnings/payment/payout data. It is the metrics-only "layer above
  *    brands" view: videos, views, per-platform splits, connected
  *    accounts/platforms, top videos, latest posts, and the brands/campaigns the
- *    member is in. The ONE exception is `dealTerms` (owner, 2026-11-03: the
- *    coach edits the student's personal UGC deals, pay included): each deal
- *    carries its own pay SETTINGS (rates, tiers), never an earning, payment or
- *    payout. Every other key stays money-free.
+ *    member is in. The ONE exception is the coach's deal terms (owner,
+ *    2026-11-03: the coach edits the student's personal UGC deals, pay
+ *    included): `dealTerms` and `activeDeals` carry each deal's pay SETTINGS
+ *    (rates, tiers), never an earning, payment or payout. A brand-sponsored
+ *    deal's terms are shown read-only, as the coach's join picker already
+ *    shows them. Every other key stays money-free.
  *  - COMMUNITY-SCOPED. Stats aggregate the member's activity across ALL their
  *    connected accounts / campaigns / brands (keyed on their `userId`), NOT a
  *    single `campaign.brandId`. This mirrors `app/api/community/creators` and
@@ -54,7 +56,7 @@ import { routeHandler } from "@/lib/api/json-boundary";
 import { loadCreatorNowFacts } from "@/lib/org/creator-now";
 import { TRACKER_MEMBERSHIP_SELECT } from "@/lib/org/tracker";
 import { coachArchivedDeals, coachEditableDeals } from "@/lib/org/member-deal-edit";
-import { toStudentAccounts } from "@/lib/org/member-account-edit";
+import { coachActiveDeals, toStudentAccounts } from "@/lib/org/member-account-edit";
 
 interface ViewsOverTimeEntry {
   date: string; // YYYY-MM-DD (UTC)
@@ -295,7 +297,7 @@ export async function GET(
   // field the student edits, pay included; no account needed on the deal),
   // plus the archived ones, listed for restore.
   const dealGate = { orgId: communityId, orgKind: "COMMUNITY" as const };
-  const [nowFacts, dealTerms, archivedDeals] = await Promise.all([
+  const [nowFacts, dealTerms, archivedDeals, linkableDeals] = await Promise.all([
     loadCreatorNowFacts({
       orgId: communityId,
       creatorId,
@@ -305,6 +307,7 @@ export async function GET(
     }),
     coachEditableDeals(dealGate, creatorId),
     coachArchivedDeals(dealGate, creatorId),
+    coachActiveDeals(dealGate, creatorId),
   ]);
 
   // The deal chips and the Top Videos / Latest Posts filter: every deal this
@@ -325,6 +328,22 @@ export async function GET(
       .filter((a) => a.needsReauthAt)
       .map((a) => `${a.platform}:${a.username}`),
   );
+
+  // The coach's deal panel (owner, 2026-11-04: "just have their ugc deals show
+  // up and then each ugc deal when I click into it has their accounts or lets
+  // me link their accounts"): every live account with its deal, profile link
+  // and reconnect flag, and every deal an account may be linked to with the
+  // number of those accounts on it.
+  const reauthIds = new Set(connectedAccounts.filter((a) => a.needsReauthAt).map((a) => a.id));
+  const studentAccounts = toStudentAccounts(connectedAccounts).map((a) => ({
+    ...a,
+    profileUrl: accountProfileUrls.get(a.id) ?? null,
+    needsReauth: reauthIds.has(a.id),
+  }));
+  const activeDeals = linkableDeals.map((d) => ({
+    ...d,
+    accountCount: studentAccounts.filter((a) => a.campaignId === d.id).length,
+  }));
 
   return NextResponse.json({
     now: nowFacts,
@@ -373,9 +392,10 @@ export async function GET(
     campaignOptions,
     dealTerms,
     archivedDeals,
+    activeDeals,
     // Every live account of the student (legacy partner rows aside), for the
-    // coach's assign / remove controls. No token or lifecycle column.
-    studentAccounts: toStudentAccounts(connectedAccounts),
+    // coach's link / remove controls. No token or lifecycle column.
+    studentAccounts,
   });
 }
 

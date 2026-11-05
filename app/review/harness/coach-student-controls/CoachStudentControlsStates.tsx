@@ -10,7 +10,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { CreatorIdentityBlock, type CreatorIdentityAccount } from "@/components/org/CreatorIdentityBlock";
-import type { ArchivedDeal, CoachDeal, JoinableDeal, StudentAccount } from "@/components/org/coach-api";
+import type { ActiveDeal, ArchivedDeal, CoachDeal, JoinableDeal, StudentAccount } from "@/components/org/coach-api";
 import type { CreatorNowFacts } from "@/lib/org/creator-now";
 
 import { HARNESS_STATES, type HarnessState } from "./states";
@@ -62,16 +62,38 @@ function seed() {
     // No account on it yet: no Videos filter lists it.
     { ...BASE_DEAL, id: "d-study", name: "Study Content", color: "#10b981" },
   ];
-  const archived: ArchivedDeal[] = [{ id: "d-summer", name: "Summer Reels", archivedAt: "2026-09-30T12:00:00.000Z" }];
-  const accounts: StudentAccount[] = [
-    { id: "a-ig", platform: "INSTAGRAM", username: "maya.chen", kind: "LOGIN", campaignId: "d-spring" },
-    { id: "a-ig2", platform: "INSTAGRAM", username: "maya.studio", kind: "LOGIN", campaignId: "d-acme" },
-    { id: "a-tt", platform: "TIKTOK", username: "maya.clips", kind: "TRACKING", campaignId: null },
-    { id: "a-yt", platform: "YOUTUBE", username: "mayamakes", kind: "TRACKING", campaignId: "d-study" },
-  ];
   // Brand-sponsored deals the student joined: not coach-editable, so not in dealTerms.
-  const joinedBrand: { id: string; name: string }[] = [];
-  return { deals, archived, accounts, joinedBrand, cap: false, conflict: false, bindFail: false, noJoinable: false, n: 0 };
+  const brandDeals: CoachDeal[] = [
+    {
+      ...BASE_DEAL,
+      id: "d-acme",
+      name: "Acme Q4 Launch",
+      color: "#e11d48",
+      defaultHashtags: "#acme #ad @acme",
+      dailyVideos: 2,
+      paymentPerVideo: 40,
+      basePayMinViews: 1000,
+      viewBonuses: [{ views: 50_000, bonus: 20 }],
+      viewBonusMode: "ADD",
+    },
+  ];
+  const archived: ArchivedDeal[] = [
+    { id: "d-summer", name: "Summer Reels", archivedAt: "2026-09-30T12:00:00.000Z" },
+    { id: "d-holiday", name: "Holiday Haul", archivedAt: "2026-01-12T12:00:00.000Z" },
+  ];
+  const accounts: StudentAccount[] = [
+    { id: "a-ig", platform: "INSTAGRAM", username: "maya.chen", kind: "LOGIN", campaignId: "d-spring", profileUrl: "https://www.instagram.com/maya.chen/" },
+    // Post for Me's stand-in for a TikTok with no handle: shown as "TikTok account".
+    { id: "a-tt-id", platform: "TIKTOK", username: "spc_tclXIrbK3fRx", kind: "LOGIN", campaignId: "d-spring", profileUrl: "https://www.tiktok.com/@maya.daily" },
+    { id: "a-yt", platform: "YOUTUBE", username: "mayamakes", kind: "TRACKING", campaignId: "d-spring" },
+    { id: "a-ig2", platform: "INSTAGRAM", username: "maya.studio", kind: "LOGIN", campaignId: "d-acme", needsReauth: true },
+    // Not on a UGC deal: one on none, one left on an archived deal.
+    { id: "a-tt", platform: "TIKTOK", username: "maya.clips", kind: "TRACKING", campaignId: null },
+    { id: "a-fb", platform: "FACEBOOK", username: "Maya Chen Studio", kind: "LOGIN", campaignId: "d-summer" },
+    // On the community's own program row: only the student moves it.
+    { id: "a-ugm", platform: "TIKTOK", username: "maya.ugm", kind: "LOGIN", campaignId: "d-ugm" },
+  ];
+  return { deals, brandDeals, archived, accounts, cap: false, conflict: false, bindFail: false, noJoinable: false, n: 0 };
 }
 
 /** The open deals the student can join (GET .../joinable). Logos are null: no network. */
@@ -167,12 +189,24 @@ const NOW: CreatorNowFacts = {
 
 const CAP_SENTENCE = "Maya is on Lite, which includes 1 UGC deal, and they have 2. They can upgrade, or you can archive one.";
 
+const PROGRAM = { id: "d-ugm", name: "UGM Program" };
+const TRACKING_ON_BRAND = "A username-only account can't be attached to a brand-sponsored UGC deal. Connect the account with login first.";
+
+function activeDeals(): ActiveDeal[] {
+  const count = (id: string) => store.accounts.filter((a) => a.campaignId === id).length;
+  return [
+    ...store.deals.map((d) => ({ ...d, editable: true, brandSponsored: false, accountCount: count(d.id) })),
+    ...store.brandDeals.map((d) => ({ ...d, editable: false, brandSponsored: true, accountCount: count(d.id) })),
+  ].sort((a, b) => a.name.localeCompare(b.name));
+}
+
 function payload() {
   // The creator's account list: login accounts only (a tracking-only row the
   // list lacks still gets a chip, from studentAccounts).
   const accounts: CreatorIdentityAccount[] = store.accounts
     .filter((a) => a.kind === "LOGIN" || a.platform === "TIKTOK")
-    .map((a) => ({ platform: a.platform, username: a.username, profileUrl: null }));
+    .map((a) => ({ platform: a.platform, username: a.username, profileUrl: a.profileUrl ?? null, needsReauth: a.needsReauth }));
+  const bound = new Set(store.accounts.map((a) => a.campaignId));
   return {
     creator: {
       id: CREATOR_ID,
@@ -186,13 +220,14 @@ function payload() {
       accounts,
     },
     now: NOW,
+    // The Videos filter: every live deal an account is on (the program row
+    // too), plus every coach-editable deal.
     campaignOptions: [
-      { id: "d-spring", name: store.deals.find((d) => d.id === "d-spring")?.name ?? "Spring Push" },
-      { id: "d-acme", name: "Acme Q4 Launch" },
-      // A joined brand deal is listed once an account is on it.
-      ...store.joinedBrand.filter((j) => store.accounts.some((a) => a.campaignId === j.id)),
+      ...[...store.brandDeals, PROGRAM].filter((d) => bound.has(d.id)).map((d) => ({ id: d.id, name: d.name })),
+      ...store.deals.map((d) => ({ id: d.id, name: d.name })),
     ],
     dealTerms: store.deals,
+    activeDeals: activeDeals(),
     archivedDeals: store.archived,
     studentAccounts: store.accounts,
   };
@@ -235,18 +270,32 @@ function installFakeServer(state: HarnessState) {
       return failed.map((accountId) => ({ accountId, error: "This account changed since you opened it." }));
     };
     if (path === `${base}/joinable` && method === "GET") {
-      const held = new Set([...store.deals, ...store.joinedBrand].map((d) => d.id));
+      const held = new Set([...store.deals, ...store.brandDeals].map((d) => d.id));
       return json({ deals: store.noJoinable ? [] : JOINABLE.filter((j) => !held.has(`r-${j.id}`)) });
     }
     if (path === `${base}/deals/join` && method === "POST") {
       const m = JOINABLE.find((j) => j.id === body.masterId);
       if (!m) return json({ error: "This UGC deal is no longer open." }, 404);
       const id = `r-${m.id}`;
-      if ([...store.deals, ...store.joinedBrand].some((d) => d.id === id)) {
+      if ([...store.deals, ...store.brandDeals].some((d) => d.id === id)) {
         return json({ error: "They already have this UGC deal." }, 409);
       }
       if (m.brandSponsored) {
-        store.joinedBrand = [...store.joinedBrand, { id, name: m.name }];
+        store.brandDeals = [
+          ...store.brandDeals,
+          {
+            ...BASE_DEAL,
+            id,
+            name: m.name,
+            color: m.color,
+            defaultHashtags: m.defaultHashtags,
+            dailyVideos: m.dailyVideos,
+            paymentPerVideo: m.paymentPerVideo,
+            basePayMinViews: m.basePayMinViews,
+            viewBonuses: m.viewBonuses,
+            updatedAt: stamp(),
+          },
+        ];
         const bindErrors = bind(id);
         return json({ deal: { id, name: m.name, brandSponsored: true, updatedAt: stamp() }, bindErrors }, 201);
       }
@@ -335,12 +384,14 @@ function installFakeServer(state: HarnessState) {
       if (handle.toLowerCase() === "taken") {
         return json({ error: `@${handle} is connected to another Ripple account.`, code: "HELD_BY_OTHER_USER" }, 409);
       }
+      const campaignId = typeof body.campaignId === "string" ? body.campaignId : null;
+      if (campaignId && store.brandDeals.some((d) => d.id === campaignId)) return json({ error: TRACKING_ON_BRAND }, 400);
       const account: StudentAccount = {
         id: `a-new-${++store.n}`,
         platform,
         username: handle,
         kind: "TRACKING",
-        campaignId: typeof body.campaignId === "string" ? body.campaignId : null,
+        campaignId,
       };
       store.accounts = [...store.accounts, account];
       const warning = handle.includes("typo") ? `We couldn't find @${handle} on ${label}. Check the spelling.` : undefined;
@@ -351,7 +402,16 @@ function installFakeServer(state: HarnessState) {
       const a = store.accounts.find((x) => x.id === account[1]);
       if (!a) return json({ error: "Not found" }, 404);
       if (method === "PATCH") {
-        const next = { ...a, campaignId: (body.campaignId as string | null) ?? null };
+        // The server's rules: any active deal, never the program row; a
+        // tracking-only account never onto a brand's deal.
+        const to = (body.campaignId as string | null) ?? null;
+        const active = activeDeals();
+        if (a.campaignId === PROGRAM.id) return json({ error: "This account is on a UGC deal you can't change." }, 403);
+        if (to && !active.some((d) => d.id === to)) return json({ error: "UGC deal not found" }, 404);
+        if (to && a.kind === "TRACKING" && active.some((d) => d.id === to && d.brandSponsored)) {
+          return json({ error: TRACKING_ON_BRAND }, 403);
+        }
+        const next = { ...a, campaignId: to };
         store.accounts = store.accounts.map((x) => (x.id === a.id ? next : x));
         return json({ account: next });
       }
@@ -414,8 +474,16 @@ async function openAdd(tab: "join" | "create" = "join") {
   if (tab === "create") await click(`${ADD} [role="tab"]`, "Create your own");
 }
 
+const chip = (id: string) => `[data-testid="deal-chip"][data-deal-id="${id}"]`;
+const DEAL = '[data-testid="deal-editor"]';
+const LINK = `${DEAL} [data-testid="deal-link"]`;
+
+async function openUsernameAdd(dealId: string) {
+  await click(chip(dealId));
+  await click(`${LINK} [data-testid="add-by-username"]`);
+}
+
 async function drive(state: HarnessState) {
-  const panel = '[data-testid="accounts-panel"]';
   switch (state) {
     case "join-list":
       await openAdd();
@@ -453,14 +521,26 @@ async function drive(state: HarnessState) {
       await check(`${CREATE_TAB} [data-testid="pick-account-row"]`, "~@maya.clips");
       return;
     case "editor":
-      return click('[aria-label="Edit Spring Push"]');
+      return click(chip("d-spring"));
     case "editor-revenue":
-      await click('[aria-label="Edit Spring Push"]');
-      return click('[data-testid="revenue-tracking-card"] button', "Edit");
+      await click(chip("d-spring"));
+      await click(`${DEAL} [data-testid="revenue-tracking-card"] button`, "Edit");
+      return scrollTo(`${DEAL} [data-testid="revenue-tracking-card"]`);
+    case "deal-brand":
+      return click(chip("d-acme"));
+    case "deal-link":
+      await openUsernameAdd("d-spring");
+      await find(`${LINK} [data-testid="add-by-username-form"]`);
+      return scrollTo(LINK);
+    case "deal-empty":
+      return click(chip("d-study"));
+    case "link-pick":
+      return click('[data-testid="unlinked-accounts"]');
     case "conflict":
-      await click('[aria-label="Edit Spring Push"]');
-      await type('[data-testid="deal-details-card"] input', "Spring Push v2");
-      return click('[data-testid="deal-details-card"] button[type="submit"]');
+      await click(chip("d-spring"));
+      await type(`${DEAL} [data-testid="deal-details-card"] input`, "Spring Push v2");
+      await click(`${DEAL} [data-testid="deal-details-card"] button[type="submit"]`);
+      return scrollTo(`${DEAL} [data-testid="deal-editor-error"]`);
     case "add-deal":
       await openAdd("create");
       return type(`${CREATE_TAB} input[placeholder="e.g. Study Content"]`, "Back to School");
@@ -469,16 +549,17 @@ async function drive(state: HarnessState) {
       await type(`${CREATE_TAB} input[placeholder="e.g. Study Content"]`, "Back to School");
       await click(`${CREATE_TAB} button`, "Add UGC deal");
       return scrollTo(`${CREATE_TAB} [data-testid="add-deal-error"]`);
-    case "accounts":
-      return click('[data-testid="manage-accounts"]');
     case "handle-error":
-      await click('[data-testid="manage-accounts"]');
-      await type(`${panel} input[placeholder="@username or profile link"]`, "maya chen!");
-      return click(`${panel} button[type="submit"]`);
+      await openUsernameAdd("d-spring");
+      await type(`${LINK} input[placeholder="@username or profile link"]`, "maya chen!");
+      await click(`${LINK} button[type="submit"]`);
+      return scrollTo(LINK);
     case "handle-warning":
-      await click('[data-testid="manage-accounts"]');
-      await type(`${panel} input[placeholder="@username or profile link"]`, "https://www.instagram.com/maya.typo/");
-      return click(`${panel} button[type="submit"]`);
+      await openUsernameAdd("d-study");
+      await type(`${LINK} input[placeholder="@username or profile link"]`, "https://www.instagram.com/maya.typo/");
+      await click(`${LINK} button[type="submit"]`);
+      await find(`${DEAL} [data-testid="account-row-warning"]`);
+      return;
     case "archived":
       return click('[data-testid="archived-deals"]');
     default:
@@ -537,6 +618,7 @@ export function CoachStudentControlsStates({ state }: { state: HarnessState }) {
             now={data.now}
             readOnly={state === "readonly"}
             dealTerms={data.dealTerms}
+            activeDeals={data.activeDeals}
             archivedDeals={data.archivedDeals}
             studentAccounts={data.studentAccounts}
             onDealsChanged={() => void load()}

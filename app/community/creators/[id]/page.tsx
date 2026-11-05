@@ -45,7 +45,7 @@ import { useToast } from "@/lib/toast-context";
 import { useImpersonation } from "@/components/ImpersonationBanner";
 import type { DashboardCampaignOption } from "@/lib/community/dashboard-types";
 import type { CreatorNowFacts } from "@/lib/org/creator-now";
-import type { ArchivedDeal, CoachDeal, StudentAccount } from "@/components/org/coach-api";
+import type { ActiveDeal, ArchivedDeal, CoachDeal, StudentAccount } from "@/components/org/coach-api";
 
 interface CreatorDetail {
   id: string;
@@ -67,6 +67,8 @@ interface CreatorResponse {
   /** The student's deals this coach may edit, with or without an account. */
   dealTerms?: CoachDeal[];
   archivedDeals?: ArchivedDeal[];
+  /** Every active UGC deal of the student: the coach's deal chips. */
+  activeDeals?: ActiveDeal[];
   /** The student's live accounts; never token fields. */
   studentAccounts?: StudentAccount[];
 }
@@ -136,6 +138,7 @@ export default function CommunityCreatorDetailPage({
         now={data.now ?? null}
         readOnly={readOnly}
         dealTerms={data.dealTerms}
+        activeDeals={data.activeDeals}
         archivedDeals={data.archivedDeals}
         studentAccounts={data.studentAccounts}
         onDealsChanged={() => {

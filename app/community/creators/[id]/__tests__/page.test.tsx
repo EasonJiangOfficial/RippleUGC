@@ -77,7 +77,7 @@ vi.mock("@/components/org/CreatorVideosCard", async () => {
 });
 
 import CommunityCreatorDetailPage from "@/app/community/creators/[id]/page";
-import { coachDeal } from "@/components/org/__tests__/coach-fixtures";
+import { activeDeal, coachDeal } from "@/components/org/__tests__/coach-fixtures";
 
 const CREATOR_ID = "member-1";
 const DETAIL_URL = `/api/community/creators/${CREATOR_ID}`;
@@ -173,7 +173,7 @@ describe("CommunityCreatorDetailPage — a deal edit", () => {
         const method = init?.method ?? "GET";
         calls.push({ url, method });
         if (method === "GET" && url === DETAIL_URL) {
-          return new Response(JSON.stringify({ ...detailPayload(), dealTerms: [terms] }));
+          return new Response(JSON.stringify({ ...detailPayload(), dealTerms: [terms], activeDeals: [activeDeal(terms)] }));
         }
         if (url.startsWith("/api/org/member-statuses")) return new Response(JSON.stringify({ statuses: [] }));
         if (method === "PATCH") {
@@ -183,7 +183,7 @@ describe("CommunityCreatorDetailPage — a deal edit", () => {
       }),
     );
     renderPage();
-    const chip = await screen.findByRole("button", { name: "Edit Community Program" });
+    const chip = await screen.findByRole("button", { name: "Community Program, 0 accounts" });
     expect(state.calendarMounts).toBe(1);
     fireEvent.click(chip);
     const dialog = await screen.findByRole("dialog", { name: "Community Program" });
@@ -198,9 +198,11 @@ describe("CommunityCreatorDetailPage — a deal edit", () => {
     await waitFor(() => expect(state.calendarMounts).toBe(2));
   });
 
-  // 2026-11-03: a coach adds a student's account by username. An account
-  // write refetches the payload but leaves the calendar alone.
+  // 2026-11-03: a coach adds a student's account by username (since
+  // 2026-11-04 from the deal's own panel). An account write refetches the
+  // payload but leaves the calendar alone.
   it("adding an account by username refetches the payload, not the calendar", async () => {
+    const deal = activeDeal(coachDeal({ id: "camp-c", name: "Community Program" }));
     const calls: { url: string; method: string }[] = [];
     vi.stubGlobal(
       "fetch",
@@ -209,12 +211,12 @@ describe("CommunityCreatorDetailPage — a deal edit", () => {
         const method = init?.method ?? "GET";
         calls.push({ url, method });
         if (method === "GET" && url === DETAIL_URL) {
-          return new Response(JSON.stringify({ ...detailPayload(), dealTerms: [], studentAccounts: [] }));
+          return new Response(JSON.stringify({ ...detailPayload(), dealTerms: [deal], activeDeals: [deal], studentAccounts: [] }));
         }
         if (url.startsWith("/api/org/member-statuses")) return new Response(JSON.stringify({ statuses: [] }));
         if (method === "POST") {
           return new Response(
-            JSON.stringify({ account: { id: "a1", platform: "INSTAGRAM", username: "riley.ugc", kind: "TRACKING", campaignId: null } }),
+            JSON.stringify({ account: { id: "a1", platform: "INSTAGRAM", username: "riley.ugc", kind: "TRACKING", campaignId: "camp-c" } }),
             { status: 201 },
           );
         }
@@ -222,8 +224,9 @@ describe("CommunityCreatorDetailPage — a deal edit", () => {
       }),
     );
     renderPage();
-    fireEvent.click(await screen.findByRole("button", { name: "Manage accounts" }));
-    const panel = await screen.findByRole("dialog", { name: "Accounts" });
+    fireEvent.click(await screen.findByRole("button", { name: "Community Program, 0 accounts" }));
+    const panel = await screen.findByRole("dialog", { name: "Community Program" });
+    fireEvent.click(within(panel).getByTestId("add-by-username"));
     fireEvent.change(within(panel).getByLabelText("Username"), { target: { value: "riley.ugc" } });
     fireEvent.click(within(panel).getByRole("button", { name: "Add account" }));
     await waitFor(() => expect(calls.filter((c) => c.method === "GET" && c.url === DETAIL_URL)).toHaveLength(2));
@@ -236,7 +239,7 @@ describe("CommunityCreatorDetailPage — a deal edit", () => {
     installFetch();
     renderPage();
     await screen.findByTestId("member-ops");
-    expect(screen.queryByTestId("deal-chip-edit")).toBeNull();
+    expect(screen.queryByTestId("deal-chip")).toBeNull();
   });
 });
 
@@ -314,7 +317,8 @@ describe("CommunityCreatorDetailPage — composition", () => {
     }
   });
 
-  it("brands and UGC deals are chips in the identity block, without counts", async () => {
+  it("View-as: brands, UGC deals and handles are chips in the identity block, without counts", async () => {
+    state.impersonation.readOnly = true;
     installFetch();
     renderPage();
     const chips = await screen.findByRole("list", { name: "Accounts and UGC deals" });
@@ -323,6 +327,26 @@ describe("CommunityCreatorDetailPage — composition", () => {
     expect(within(chips).getByText("@riley")).toBeInTheDocument();
     expect(screen.queryByText(/\(\d+\)/)).not.toBeInTheDocument();
     expect(screen.getByTestId("identity-now")).toHaveTextContent("Step 5 of 12");
+  });
+
+  // 2026-11-04 (owner: "just have their ugc deals show up"): the coach's line 2
+  // is the payload's activeDeals as chips, and nothing else.
+  it("the coach view: the payload's active deals are the only chips", async () => {
+    const deal = activeDeal(coachDeal({ id: "camp-c", name: "Community Program" }), { accountCount: 1 });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === DETAIL_URL) return new Response(JSON.stringify({ ...detailPayload(), activeDeals: [deal] }));
+        if (url.startsWith("/api/org/member-statuses")) return new Response(JSON.stringify({ statuses: [] }));
+        return new Response(JSON.stringify({ error: "unexpected" }), { status: 500 });
+      }),
+    );
+    renderPage();
+    const chips = await screen.findByRole("list", { name: "UGC deals" });
+    expect(within(chips).getByRole("button", { name: "Community Program, 1 account" })).toBeInTheDocument();
+    expect(within(chips).queryByText("Acme")).toBeNull();
+    expect(within(chips).queryByText("@riley")).toBeNull();
   });
 
   it("wires the Videos card and calendar to THIS member on the community lens", async () => {
