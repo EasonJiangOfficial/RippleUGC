@@ -187,11 +187,11 @@
     --landing-on-blue: #ffffff;
     --landing-on-blue-muted: #c9d5f7;
 
-    /* Alias: components/workspace/dashboard/WorkspaceTrendChart.tsx and
-       WorkspaceDistributionChart.tsx set `fontFamily: "var(--font-geist-mono),
-       ui-monospace, monospace"` inline against a name nothing ever defined,
-       so both silently fell through to ui-monospace. There is no Geist in
-       this repo; point the name at the one mono face (app/layout.tsx). */
+    /* Alias: inline styles once named `var(--font-geist-mono)`, which nothing
+       ever defined, so they fell through to ui-monospace. There is no Geist
+       in this repo; point the name at the one mono face (app/layout.tsx).
+       The workspace chart ticks no longer use it: since 2026-11-04 they
+       inherit Inter with tabular numerals (DESIGN.md § Type, Mono rule). */
     --font-geist-mono: var(--font-mono);
   }
 }
@@ -1260,8 +1260,9 @@
     letter-spacing: 0.02em;
     font-weight: 510;
   }
-  /* IDs, keyboard shortcuts, technical metadata and metric readouts. The
-     mono face is for these ONLY — never headings, never marketing copy. */
+  /* A SIZE plus tabular numerals, no face: counts and figures set in Inter
+     use it too. The name predates the 2026-11-04 Mono rule (DESIGN.md § Type):
+     `font-mono` is for technical strings only, never metric values. */
   .text-mono-data {
     font-size: 0.8125rem;   /* 13 */
     line-height: 1.2;
@@ -1541,8 +1542,9 @@
 
      ⬅️ AND IT IS STILL NOT `font-mono`, which is what all of these were before
      either round: JetBrains Mono at 10px on marketing copy — mono wearing a
-     costume for "technical", which DESIGN.md reserves for readouts (IDs,
-     shortcuts, metric values, timestamps) and the craft floor bans outright.
+     costume for "technical", which DESIGN.md reserves for technical strings
+     (raw IDs, keys, code, shortcuts, file paths) and the craft floor bans
+     outright.
 
      So: Inter, uppercase, 11px, tracked. The tracking is doing real work here
      — uppercase Inter at 11px with default spacing sets too tight to scan —
@@ -2224,7 +2226,7 @@
    ⚠️ WHY `*` FOR THE LEADING BUT NOT FOR THE FAMILY. font-family INHERITS, so
    declaring it once on <html> reaches everything — and leaves the `font-mono`
    and `font-display` call sites free to keep their own face, which is right:
-   an invoice id or a timestamp is not Urdu prose. line-height does NOT
+   an invoice id or an API key is not Urdu prose. line-height does NOT
    survive that way, because each text utility re-declares it on the element
    itself.
 

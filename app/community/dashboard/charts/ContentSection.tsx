@@ -380,7 +380,7 @@ function TopVideoCard({ video }: TopVideoCardProps) {
             arbitrary artwork so it keeps an opaque plate of its own rather than
             a themed surface token. */}
         <span
-          className="absolute left-2 top-2 inline-flex items-center gap-1.5 bg-[var(--loud)] px-2 py-0.5 font-mono text-micro uppercase text-[var(--loud-text)]"
+          className="absolute left-2 top-2 inline-flex items-center gap-1.5 bg-[var(--loud)] px-2 py-0.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--loud-text)]"
           title={PLATFORM_LABELS[video.platform]}
         >
           {/* 7px square status dot — the spec's status mark, not a bullet. */}

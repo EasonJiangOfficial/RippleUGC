@@ -59,7 +59,7 @@ export interface BillingViewProps {
 function Fact({ label, value }: { label: string; value: React.ReactNode }) {
   return (
     <div>
-      <dt className="text-micro font-mono uppercase text-themed-dim">{label}</dt>
+      <dt className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim">{label}</dt>
       <dd className="mt-1 text-body-sm text-themed">{value}</dd>
     </div>
   );
@@ -133,7 +133,7 @@ export function BillingView({
               label="Credits"
               value={
                 <>
-                  <span className="font-mono tabular-nums">
+                  <span className="tabular-nums">
                     {spendableCredits}
                   </span>{" "}
                   <Link

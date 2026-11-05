@@ -165,7 +165,7 @@ export function Countdown({
         // background. `rounded-lg` for the same reason: a wrapped lozenge
         // reads as a rendering fault.
         "inline-flex min-h-7 max-w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded-lg px-2.5 py-1",
-        "font-mono uppercase tabular-nums text-body-sm font-semibold",
+        "uppercase tabular-nums text-body-sm font-semibold",
         URGENCY_FILL[urgency],
         URGENCY_TEXT[urgency],
       )}

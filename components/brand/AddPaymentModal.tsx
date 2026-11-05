@@ -56,7 +56,7 @@ const PAYMENT_METHODS = [
 const MAX_NOTE_LENGTH = 500;
 
 const FIELD_LABEL_CLASS =
-  "mb-1.5 block font-mono text-micro uppercase text-themed-muted";
+  "mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted";
 
 /** The dropdowns take the height and size of this form's `Input`, so the
  *  Amount / Method row (and the whole form) has one control height. */

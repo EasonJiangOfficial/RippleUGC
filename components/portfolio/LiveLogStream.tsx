@@ -245,7 +245,7 @@ export function LiveLogStream({
   return (
     <div className={className}>
       {/* Header */}
-      <div className="mb-2 flex items-center justify-between gap-3 font-mono text-micro uppercase">
+      <div className="mb-2 flex items-center justify-between gap-3 text-[11px] font-semibold uppercase tracking-[0.14em]">
         <div className="flex items-center gap-2 text-themed-muted">
           {job && !TERMINAL.has(job.status) && (
             <>

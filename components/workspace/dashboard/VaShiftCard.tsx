@@ -24,7 +24,8 @@ interface Shift {
  * admin-set timezone + hours + breaks. The VA cannot edit their shift here —
  * "Request change" only NOTIFIES admins. MONEY-FREE (hours only, no pay).
  *
- * V2.1: hours are a figure, so they are set in the mono data voice; the amber
+ * V2.1: hours are a figure, so they are set in Inter with tabular numerals
+ * (owner 2026-11-04: no mono on cards); the amber
  * that used to tint this card is gone (warn is a status, not an identity —
  * one pigment, and shift hours are not a warning).
  */
@@ -103,7 +104,7 @@ export function VaShiftCard() {
           <CalendarClock className="h-4 w-4 shrink-0 text-themed-dim" aria-hidden />
           <h2 className="text-base font-semibold text-themed">Your shift</h2>
         </div>
-        <span className="font-mono text-micro uppercase text-themed-muted">{shift.timezone}</span>
+        <span className="text-micro uppercase text-themed-muted">{shift.timezone}</span>
       </div>
 
       <div className="mt-3 flex items-baseline gap-2">
@@ -119,7 +120,7 @@ export function VaShiftCard() {
         <div className="mt-3 flex flex-wrap items-center gap-2 text-body-sm text-themed-muted">
           <Coffee className="h-4 w-4 shrink-0" aria-hidden />
           {shift.breaks.map((b, i) => (
-            <span key={i} className="font-mono text-mono-data tabular-nums">
+            <span key={i} className="text-mono-data tabular-nums">
               {b.start}–{b.end}
               {i < shift.breaks.length - 1 ? "," : ""}
             </span>

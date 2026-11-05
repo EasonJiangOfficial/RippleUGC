@@ -322,7 +322,7 @@ function AccountHandle({ account }: { account: TopCreatorAccount }) {
   if (!profileUrl) {
     return (
       <span
-        className={`inline-flex min-w-0 items-center gap-1 font-mono text-micro normal-case ${tint}`}
+        className={`inline-flex min-w-0 items-center gap-1 text-micro normal-case ${tint}`}
       >
         {inner}
       </span>
@@ -336,7 +336,7 @@ function AccountHandle({ account }: { account: TopCreatorAccount }) {
       aria-label={`Open ${formatHandle(account.username)} on ${
         PLATFORM_LABELS[account.platform] ?? account.platform
       }`}
-      className={`inline-flex min-w-0 items-center gap-1 font-mono text-micro normal-case transition-opacity duration-state ease-state hover:opacity-80 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] ${tint}`}
+      className={`inline-flex min-w-0 items-center gap-1 text-micro normal-case transition-opacity duration-state ease-state hover:opacity-80 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] ${tint}`}
     >
       {inner}
     </a>
@@ -357,10 +357,10 @@ function TopCreatorRankedRow({
 }) {
   return (
     <li className="flex items-center gap-3 border-b border-[var(--hairline)] px-2 py-2 transition-colors duration-state ease-state last:border-b-0 hover:bg-[var(--surface-hover)]">
-      {/* Rank — the data voice: mono, tabular, quiet. */}
+      {/* Rank — the data voice: Inter, tabular (`nums`), quiet. */}
       <span
         aria-label={`rank ${rank}`}
-        className="nums w-5 shrink-0 text-center font-mono text-mono-data text-themed-muted"
+        className="nums w-5 shrink-0 text-center text-mono-data text-themed-muted"
       >
         {rank}
       </span>
@@ -379,7 +379,7 @@ function TopCreatorRankedRow({
           {creator.name ?? "Unknown creator"}
         </p>
         {creator.email && (
-          <p className="truncate font-mono text-micro normal-case text-themed-muted">
+          <p className="truncate text-micro normal-case text-themed-muted">
             {creator.email}
           </p>
         )}
@@ -393,15 +393,15 @@ function TopCreatorRankedRow({
       </div>
 
       {/* Metrics — views dominant, video count quiet beneath. Figures are
-          mono + tabular so the column aligns down the page. */}
+          tabular (`nums`) so the column aligns down the page. */}
       <div className="shrink-0 text-right">
-        <p className="nums font-mono text-mono-data font-semibold leading-tight text-themed">
+        <p className="nums text-mono-data font-semibold leading-tight text-themed">
           {fmtCompact(creator.views)}
         </p>
-        <p className="font-mono text-micro leading-tight text-themed-muted">
+        <p className="text-micro leading-tight text-themed-muted">
           views
         </p>
-        <p className="nums mt-0.5 font-mono text-micro normal-case text-themed-muted">
+        <p className="nums mt-0.5 text-micro normal-case text-themed-muted">
           {creator.videos.toLocaleString()} video
           {creator.videos === 1 ? "" : "s"}
         </p>

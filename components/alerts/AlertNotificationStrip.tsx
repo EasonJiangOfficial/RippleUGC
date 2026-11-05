@@ -84,7 +84,7 @@ export function AlertNotificationStrip({
         </span>
         <span
           aria-label={`${unreadCount} unread alerts`}
-          className="nums inline-flex items-center rounded-sm border border-current px-1.5 font-mono text-micro text-[var(--color-danger)]"
+          className="nums inline-flex items-center rounded-sm border border-current px-1.5 text-micro text-[var(--color-danger)]"
         >
           {unreadCount > 99 ? "99+" : unreadCount}
         </span>
@@ -117,7 +117,7 @@ export function AlertNotificationStrip({
                 </span>
                 : {a.title}
               </span>
-              <span className="nums ml-auto shrink-0 font-mono text-micro text-themed-dim">
+              <span className="nums ml-auto shrink-0 text-micro text-themed-dim">
                 {timeAgo(a.lastTriggeredAt)}
               </span>
             </li>

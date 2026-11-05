@@ -5,8 +5,8 @@
  * Lazy-loaded from dashboard views via next/dynamic (ssr: false).
  *
  * A trace over a grid: the Klein data-viz anchor (`--chart-1`, themed — 10.24:1
- * in Day, 7.26:1 in Night), the graticule's own gridline for chrome, mono
- * numerals on the axes, and a hard-edged tooltip. Callers no longer pass a
+ * in Day, 7.26:1 in Night), the graticule's own gridline for chrome, tabular
+ * Inter numerals on the axes, and a hard-edged tooltip. Callers no longer pass a
  * bespoke hex; `color` stays for the odd chart that needs a second series.
  */
 import { useId } from "react";
@@ -56,7 +56,10 @@ export interface WorkspaceTrendChartProps {
 const TICK = {
   fill: "var(--chart-axis)",
   fontSize: 11,
-  fontFamily: "var(--font-geist-mono), ui-monospace, monospace",
+  // Inter, inherited (owner 2026-11-04: no mono); tabular so ticks align.
+  // Under `style` because recharts drops tick props that are not SVG
+  // attributes, and `fontVariantNumeric` is not one.
+  style: { fontVariantNumeric: "tabular-nums" },
 };
 
 export function WorkspaceTrendChart({
@@ -97,7 +100,7 @@ export function WorkspaceTrendChart({
       <div className="mb-4 shrink-0">
         <h2 className="text-body-sm text-themed">{label}</h2>
         {subtitle && (
-          <p className="mt-1 font-mono text-micro uppercase text-themed-muted">
+          <p className="mt-1 text-micro uppercase text-themed-muted">
             {subtitle}
           </p>
         )}

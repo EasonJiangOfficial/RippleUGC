@@ -207,7 +207,7 @@ export function SidebarCredits({
           aria-hidden="true"
         />
         <span
-          className="font-mono text-micro leading-none nums text-themed-muted"
+          className="text-micro leading-none nums text-themed-muted"
           data-testid="sidebar-credits-amount"
         >
           {shown}
@@ -228,7 +228,7 @@ export function SidebarCredits({
         <span className={LABEL}>Credits</span>
         {status && (
           <span
-            className="font-mono text-micro uppercase"
+            className="text-micro uppercase"
             style={{ color: tone }}
             data-testid="sidebar-credits-status"
           >
@@ -239,7 +239,7 @@ export function SidebarCredits({
 
       <div className="mt-1.5">
         <p
-          className="font-mono text-control leading-none nums text-themed"
+          className="text-control leading-none nums text-themed"
           style={frozen || balance.lowBalance ? { color: tone } : undefined}
           data-testid="sidebar-credits-amount"
         >
@@ -275,7 +275,7 @@ export function SidebarCredits({
           "pointer-events-none absolute bottom-full left-2 z-20 mb-1.5",
           "w-max max-w-[calc(100vw-2rem)]",
           "rounded-md bg-[var(--scrim)] px-2.5 py-2",
-          "font-mono text-label nums text-[var(--scrim-label)]",
+          "text-label nums text-[var(--scrim-label)]",
           "opacity-0 shadow-lg backdrop-blur-sm",
           "transition-opacity duration-state ease-state",
           "group-hover/credits:opacity-100 group-focus-within/credits:opacity-100",

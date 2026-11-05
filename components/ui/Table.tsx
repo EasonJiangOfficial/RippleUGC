@@ -94,7 +94,7 @@ export function Table<T>({
               <th
                 key={col.key}
                 scope="col"
-                className={`border-b border-[var(--border-strong)] px-4 py-2.5 font-mono text-micro uppercase text-themed-muted ${
+                className={`border-b border-[var(--border-strong)] px-4 py-2.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted ${
                   ALIGN[col.align ?? "left"]
                 } ${col.headClassName ?? ""}`}
               >

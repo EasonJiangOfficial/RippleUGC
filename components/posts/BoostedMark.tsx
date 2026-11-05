@@ -7,10 +7,11 @@
  * "Stars or something" is the INTENT, not a literal spec, and a filled gold
  * star would fight the design language. `docs/design/ripple-v2-visual-spec.md`
  * is explicit: status is TYPOGRAPHIC — "a 7px square dot + micro mono label
- * in the status color. Never a filled pill." — radius is 0, and depth is
+ * in the status color. Never a filled pill." (Since 2026-11-04 that label is
+ * Inter, not mono: mono is for technical strings only.) — radius is 0, and depth is
  * structural, not atmospheric. This component IS that recipe, not a
  * reinvention of it: `components/posts/PostPlannerTable.tsx` already uses
- * the identical micro-mono-caps-label pattern for the per-row brand tag, so
+ * the identical micro-caps-label pattern for the per-row brand tag, so
  * a boosted mark built the same way reads as one system rather than a second
  * visual language bolted on. The Klein accent (`--color-primary`) is reused
  * rather than a new "boosted" hue because the spec already uses Klein for
@@ -117,7 +118,7 @@ export function BoostedMark({
       data-testid="boosted-mark"
       title={title ?? BOOSTED_BENEFIT_HEADLINE}
       className={cn(
-        "inline-flex items-center gap-1 rounded-sm border border-[var(--color-primary)] px-1.5 py-0.5 text-micro font-mono font-semibold uppercase text-[var(--color-primary)]",
+        "inline-flex items-center gap-1 rounded-sm border border-[var(--color-primary)] px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--color-primary)]",
         className,
       )}
     >

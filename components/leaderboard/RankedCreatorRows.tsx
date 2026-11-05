@@ -125,7 +125,7 @@ function RowBody({
         {isViewer && (
           <span
             data-testid="lb-you-tag"
-            className="shrink-0 rounded-sm border border-current px-1.5 py-px font-mono text-micro uppercase text-[var(--link)]"
+            className="shrink-0 rounded-sm border border-current px-1.5 py-px text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--link)]"
           >
             You
           </span>

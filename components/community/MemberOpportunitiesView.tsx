@@ -409,11 +409,11 @@ export function MemberOpportunitiesView({ communityId }: { communityId: string }
         <div className="space-y-4 text-left">
           {applyTarget && (
             <div className="border border-[var(--hairline)] bg-[var(--surface-secondary)] px-3 py-2.5">
-              <p className="font-mono text-mono-data font-medium tabular-nums text-themed">
+              <p className="text-mono-data font-medium tabular-nums text-themed">
                 {fmtCompensation(applyTarget.payRange) ?? COMPENSATION_UNSPECIFIED}
               </p>
               {applyMeta.length > 0 && (
-                <p className="mt-0.5 font-mono text-mono-data text-themed-dim">
+                <p className="mt-0.5 text-mono-data text-themed-dim">
                   {applyMeta.join(" · ")}
                 </p>
               )}

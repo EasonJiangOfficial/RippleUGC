@@ -135,7 +135,7 @@ export function CreatorShareCard({
                 >
                   {s.label}
                 </span>
-                <span className="nums shrink-0 pl-3 text-right font-mono text-mono-data font-semibold text-themed">
+                <span className="nums shrink-0 pl-3 text-right text-mono-data font-semibold text-themed">
                   {valueFormatter(s.value)}
                 </span>
               </li>

@@ -851,7 +851,7 @@ export function SectionHeading({ eyebrow, title, action }: SectionHeadingProps) 
     <div className="flex items-center gap-3">
       {/* The eyebrow is a LABEL, not an action. It used to carry the accent
           on both the rule and the text, which made a decorative section header
-          louder than the page's real button. Neutral hairline + muted mono
+          louder than the page's real button. Neutral hairline + muted Inter
           caps — the same typographic status idiom `/editing` uses. */}
       <span
         aria-hidden
@@ -859,7 +859,7 @@ export function SectionHeading({ eyebrow, title, action }: SectionHeadingProps) 
         style={{ background: "var(--border-strong)" }}
       />
       <div>
-        <p className="font-mono text-[11px] font-medium uppercase tracking-[0.16em] text-themed-dim">
+        <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim">
           {eyebrow}
         </p>
         <h2 className="text-body-sm text-themed">

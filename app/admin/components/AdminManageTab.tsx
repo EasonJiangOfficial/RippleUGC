@@ -180,7 +180,7 @@ export default function AdminManageTab({
                   <Badge variant="default">
                     {community ? "Community" : "Brand"}
                   </Badge>
-                  <span className="text-xs text-themed-dim"><span className="font-mono tabular-nums">{b.campaignCount}</span> UGC deal{b.campaignCount !== 1 ? "s" : ""}</span>
+                  <span className="text-xs text-themed-dim"><span className="nums">{b.campaignCount}</span> UGC deal{b.campaignCount !== 1 ? "s" : ""}</span>
                 </div>
                 <span className="text-xs text-themed-dim">{b.email}</span>
               </div>
@@ -424,12 +424,12 @@ export default function AdminManageTab({
                 >
                   {u.trialUser ? (
                     <>
-                      <span className="font-mono tabular-nums">{daysLeft}</span>
+                      <span className="nums">{daysLeft}</span>
                       {daysLeft === 1 ? " day" : " days"} left
                       {editsUsed !== null && (
                         <>
                           {" · "}
-                          <span className="font-mono tabular-nums">
+                          <span className="nums">
                             {editsUsed}/{TRIAL_FREE_EDITS}
                           </span>
                           {" edits"}

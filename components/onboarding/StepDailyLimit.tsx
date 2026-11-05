@@ -113,7 +113,7 @@ export function StepDailyLimit({
         <div className="surface-card p-6 flex flex-col items-center gap-6">
           {readOnly && (
             <p
-              className="inline-flex items-center gap-1.5 rounded-sm border border-[var(--border-strong)] px-2 py-0.5 font-mono text-micro uppercase text-themed-muted"
+              className="inline-flex items-center gap-1.5 rounded-sm border border-[var(--border-strong)] px-2 py-0.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted"
               role="note"
             >
               Set by the brand
@@ -137,7 +137,7 @@ export function StepDailyLimit({
               transition={{ type: "spring", stiffness: 400, damping: 24 }}
               className="w-24 text-center"
             >
-              <span className="font-mono text-6xl font-semibold tabular-nums text-themed">
+              <span className="text-6xl font-semibold tabular-nums text-themed">
                 {count}
               </span>
             </motion.div>

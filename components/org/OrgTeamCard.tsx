@@ -95,7 +95,7 @@ const STAFF_ROLE_OPTIONS = [
 
 /**
  * Role as a TAG, not a pill (V2.1 § Status): 1px current-colour border, 2px
- * radius — the sub-24px exception — mono micro-caps, transparent fill.
+ * radius — the sub-24px exception — Inter micro-caps, transparent fill.
  *
  * The colour is an inline `style` rather than a templated class ON PURPOSE:
  * Tailwind's v3 `content` globs would still see this file, but a class built by
@@ -108,7 +108,7 @@ function RoleTag({ role }: { role: string }) {
     role === "OWNER" ? "var(--color-warning)" : "var(--color-primary)";
   return (
     <span
-      className="inline-flex shrink-0 items-center rounded-sm border border-current px-2 py-0.5 font-mono text-micro uppercase"
+      className="inline-flex shrink-0 items-center rounded-sm border border-current px-2 py-0.5 text-[11px] font-semibold uppercase tracking-[0.14em]"
       style={{ color }}
     >
       {role}
@@ -519,7 +519,7 @@ export function OrgTeamCard({ orgKind }: { orgKind: OrgTeamKind }) {
                   <p className="truncate text-body font-medium text-themed">
                     {member.name ?? "Unnamed"}
                   </p>
-                  <p className="truncate font-mono text-mono-data text-themed-muted">
+                  <p className="truncate text-mono-data text-themed-muted">
                     {member.email}
                   </p>
                 </div>

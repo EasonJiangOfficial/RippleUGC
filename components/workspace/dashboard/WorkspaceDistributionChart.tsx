@@ -55,7 +55,10 @@ export interface WorkspaceDistributionChartProps {
 const TICK = {
   fill: "var(--chart-axis)",
   fontSize: 11,
-  fontFamily: "var(--font-geist-mono), ui-monospace, monospace",
+  // Inter, inherited (owner 2026-11-04: no mono); tabular so ticks align.
+  // Under `style` because recharts drops tick props that are not SVG
+  // attributes, and `fontVariantNumeric` is not one.
+  style: { fontVariantNumeric: "tabular-nums" },
 };
 
 /** The ramp wraps — no distribution here has more buckets than the ramp. */
@@ -86,7 +89,7 @@ export function WorkspaceDistributionChart({
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
         <h2 className="text-body-sm text-themed">{title}</h2>
         {!loading && sampleCount > 0 && (
-          <span className="font-mono text-micro uppercase tabular-nums text-themed-muted">
+          <span className="text-micro uppercase tabular-nums text-themed-muted">
             {t("dashboard.distribution.sampleCount", {
               count: sampleCount,
               noun,
@@ -195,7 +198,7 @@ export function WorkspaceDistributionChart({
                   />
                   <span className="truncate text-themed">{bucket.label}</span>
                 </div>
-                <span className="shrink-0 font-mono text-mono-data font-medium tabular-nums text-themed">
+                <span className="shrink-0 text-mono-data font-medium tabular-nums text-themed">
                   {bucket.count}
                 </span>
               </li>

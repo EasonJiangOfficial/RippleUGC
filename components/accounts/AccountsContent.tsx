@@ -1270,13 +1270,13 @@ export function AccountsContent({
               to do instead.
 
               DESIGN (docs/design/ripple-v2-visual-spec.md): the label is a
-              micro mono caps eyebrow (a quiet, non-interactive label — caps
+              micro caps eyebrow in Inter (a quiet, non-interactive label — caps
               are legal here and only here); the picker is the app's standard
               dropdown at 36px, rounded like the Connect button beside it
               (owner 2026-10-29: "the ui need to match"). */}
           {campaigns.length > 0 && (
             <div className="flex items-center gap-2">
-              <span className="text-micro font-mono uppercase text-themed-muted">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted">
                 Posts go to
               </span>
               <SelectField

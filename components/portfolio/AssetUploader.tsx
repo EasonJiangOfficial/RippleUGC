@@ -149,7 +149,7 @@ export function AssetUploader({
             ) : (
               <Upload className="h-5 w-5" />
             )}
-            <span className="font-mono text-micro uppercase">
+            <span className="text-[11px] font-semibold uppercase tracking-[0.14em]">
               {single ? "Upload" : "Add"}
             </span>
           </button>
@@ -172,7 +172,7 @@ export function AssetUploader({
         <p className="mt-2 text-body-sm text-[var(--color-danger)]">{error}</p>
       )}
       <p className="mt-1.5 text-body-sm text-themed-dim">
-        <span className="font-mono tabular-nums">
+        <span className="tabular-nums">
           {value.length}/{max}
         </span>{" "}
         · {hint}

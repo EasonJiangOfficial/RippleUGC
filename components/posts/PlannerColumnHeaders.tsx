@@ -40,7 +40,7 @@ export function PlannerColumnHeaders() {
     <div
       data-testid="planner-column-headers"
       role="row"
-      className="hidden sm:grid grid-cols-[44px_minmax(0,3fr)_minmax(110px,1fr)_minmax(130px,165px)] gap-3 px-3 py-1 text-micro font-mono uppercase text-themed-muted"
+      className="hidden sm:grid grid-cols-[44px_minmax(0,3fr)_minmax(110px,1fr)_minmax(130px,165px)] gap-3 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-muted"
     >
       {/* Spacer over the 44px thumbnail tile — labelling it would name a
           column that has no header in the rows either. */}
