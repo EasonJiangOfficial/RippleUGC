@@ -589,8 +589,9 @@ describe("the daily cap", () => {
     expect(await t.run()).toMatchObject({ cap: 3, enqueuedTikTok: 3, droppedByCap: 2, redisDown: false });
     expect(t.ids()).toEqual(["tt-a", "tt-b", "tt-c"]);
     expect(t.claim("tt-d")).toBeUndefined(); // the over-cap pick never claimed anything
+    expect(t.claim("tt-e")).toBe("settled"); // decided free-only after the cap: held an hour, never reserved
     expect(t.ttl.get(memberVideoWarmDayKey("2026-11-04"))).toBe(48 * 60 * 60);
-    expect(await t.run()).toMatchObject({ enqueuedTikTok: 0, cooldown: 3, droppedByCap: 2 });
+    expect(await t.run()).toMatchObject({ enqueuedTikTok: 0, cooldown: 4, droppedByCap: 1 });
     expect(t.enqueueWarm).toHaveBeenCalledTimes(3);
   });
 
@@ -682,7 +683,10 @@ describe("the warm pool and the claim", () => {
     expect(t.enqueueWarm).toHaveBeenCalledTimes(3);
     expect(t.day()).toBe(3);
     for (const x of ["a", "b", "c"]) expect(t.claim(`tt-${x}`)).toMatch(TOKEN);
+    // The rest were decided free-only after the stop: an hour's hold, no slot.
+    expect(t.claim("tt-d")).toBe("settled");
     t.enqueueWarm.mockResolvedValue(true);
+    t.clock.now = NOW + HOLD_SEC * 1000 + 60_000;
     expect(await t.run()).toMatchObject({ enqueuedTikTok: 2, cooldown: 3 });
     expect(t.ids().slice(3)).toEqual(["tt-d", "tt-e"]);
   });
@@ -1095,6 +1099,42 @@ describe("MEMBER_VIDEO_WARM_BACKFILL_DAYS (owner 2026-11-05: raise the cap)", ()
     expect(await t.run()).toMatchObject({ groupReads: 0 });
   });
 
+  describe("round 4 #1: a spent daily cap stops PAID picks only; free clip copies still happen", () => {
+    const dueClip = (id: string, sp: string, postedDaysAgo: number) =>
+      row(id, {
+        postedAt: new Date(NOW - postedDaysAgo * DAY),
+        scheduledPostTarget: via(sp, { storagePath: `videos/creator-1/${sp}.mp4`, clipsDeletedAt: null }, new Date(NOW - 5.5 * DAY)),
+      });
+
+    it("P1: cap already spent, TikTok refused: the refused seed's due clip is copied, and refused seeds are still held", async () => {
+      community();
+      world.rows.push(
+        ig("paid-ig", { postedAt: new Date(NOW - 60_000) }), // allowed: its paid pick hits the cap
+        dueClip("clip-tt", "sp-7", 5.5), // TikTok refused: free-only second pass
+        row("solo-tt", { postedAt: new Date(NOW - 6 * DAY) }), // TikTok refused, no clip: held
+      );
+      const t = tick({ tiktokBudgetOk: async () => false });
+      t.put(memberVideoWarmDayKey("2026-11-04"), "300", 48 * 60 * 60);
+      for (let i = 0; i < 2; i++) {
+        t.clock.now = NOW + i * 15 * 60 * 1000;
+        const out = await t.run();
+        expect(out).toMatchObject({ enqueuedInstagram: 0, droppedByCap: 1, redisDown: false });
+        if (i === 0) expect(out.clipCopied).toBe(1);
+      }
+      expect(byId("clip-tt").mirroredVideoKey).toBe("inspiration/videos/PLATFORM_POST/clip-tt.mp4");
+      expect(t.claim("solo-tt")).toBe("settled");
+    });
+
+    it("P1c: an older clip-only ALLOWED seed behind the first paid pick still gets its free clip copy", async () => {
+      community();
+      world.rows.push(row("paid-tt", { postedAt: new Date(NOW - 60_000) }), dueClip("clip-tt", "sp-8", 5.5));
+      const t = tick();
+      t.put(memberVideoWarmDayKey("2026-11-04"), "300", 48 * 60 * 60);
+      expect(await t.run()).toMatchObject({ clipCopied: 1, enqueuedTikTok: 0, droppedByCap: 1 });
+      expect(byId("clip-tt").mirroredVideoKey).toBe("inspiration/videos/PLATFORM_POST/clip-tt.mp4");
+    });
+  });
+
   it("round 3 #5: the worker marks with the TICK's failed TTL from the job, not its own env (env only for old jobs)", async () => {
     const run = async (extra: Record<string, unknown>) => {
       const r = fakeRedis();
@@ -1127,6 +1167,9 @@ describe("MEMBER_VIDEO_WARM_BACKFILL_DAYS (owner 2026-11-05: raise the cap)", ()
     expect(await run({ memberWarmFailedTtlSec: 60 * DAY / 1000 })).toBe(60 * DAY / 1000);
     expect(await run({})).toBe(MEMBER_VIDEO_WARM_FAILED_TTL_SEC); // an old job: the env
     expect(await run({ memberWarmFailedTtlSec: -5 })).toBe(MEMBER_VIDEO_WARM_FAILED_TTL_SEC); // nonsense: the env
+    // Round 4 #4: a carried TTL is clamped to [7 days, 3650 days].
+    expect(await run({ memberWarmFailedTtlSec: 3600 })).toBe(MEMBER_VIDEO_WARM_FAILED_TTL_SEC);
+    expect(await run({ memberWarmFailedTtlSec: 1e12 })).toBe(3650 * DAY / 1000);
   });
 
   it("F8: no SQL shortcut trusts a UnifiedVideo link: another user's mirror in the same group never hides a seed", async () => {
