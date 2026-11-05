@@ -28,5 +28,9 @@ export const HARNESS_STATES = [
   "refresh-success",
   "refresh-limited",
   "refresh-error",
+  "sync",
+  "sync-panel",
+  "sync-link",
+  "sync-readonly",
 ] as const;
 export type HarnessState = (typeof HARNESS_STATES)[number];

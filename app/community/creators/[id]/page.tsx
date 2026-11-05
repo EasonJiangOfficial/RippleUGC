@@ -50,7 +50,7 @@ import { useToast } from "@/lib/toast-context";
 import { useImpersonation } from "@/components/ImpersonationBanner";
 import type { DashboardCampaignOption } from "@/lib/community/dashboard-types";
 import type { CreatorNowFacts } from "@/lib/org/creator-now";
-import type { ActiveDeal, ArchivedDeal, CoachDeal, StudentAccount } from "@/components/org/coach-api";
+import type { ActiveDeal, ArchivedDeal, CoachDeal, PartnerAccount, StudentAccount } from "@/components/org/coach-api";
 
 interface CreatorDetail {
   id: string;
@@ -76,8 +76,14 @@ interface CreatorResponse {
   activeDeals?: ActiveDeal[];
   /** Their archived brand deals: an account left on one is on no UGC deal (never restorable here). */
   archivedBrandDeals?: { id: string; name: string }[];
-  /** The student's live accounts; never token fields. */
+  /** The student's live accounts with their sync health; never token fields. */
   studentAccounts?: StudentAccount[];
+  /** Legacy boosted accounts: listed read-only, they no longer sync. */
+  partnerAccounts?: PartnerAccount[];
+  /** ISO: the oldest last sync over the accounts with posts (how fresh the numbers are). */
+  dataAsOf?: string | null;
+  /** The daily sync's UTC hour. */
+  dailySyncHourUtc?: number | null;
 }
 
 export default function CommunityCreatorDetailPage({
@@ -154,6 +160,9 @@ export default function CommunityCreatorDetailPage({
         archivedBrandDeals={data.archivedBrandDeals}
         archivedDeals={data.archivedDeals}
         studentAccounts={data.studentAccounts}
+        partnerAccounts={data.partnerAccounts}
+        dataAsOf={data.dataAsOf}
+        dailySyncHourUtc={data.dailySyncHourUtc}
         onDealsChanged={() => {
           setTargetsVersion((v) => v + 1);
           void loadDetail();
