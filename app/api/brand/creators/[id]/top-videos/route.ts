@@ -25,6 +25,7 @@ import {
   TOP_VIDEOS_DEFAULT_LIMIT,
   TOP_VIDEOS_MAX_LIMIT,
 } from "@/lib/community/dashboard/content";
+import { resolveCreatorTimeZone } from "@/lib/org/daily-target-calendar";
 import { readCampaignIdParam } from "@/lib/community/dashboard/campaign-filter";
 import type { TopVideosPage } from "@/lib/community/dashboard-types";
 
@@ -83,6 +84,7 @@ export async function GET(req: NextRequest, { params }: Params) {
     ? Math.min(TOP_VIDEOS_MAX_LIMIT, Math.max(1, Math.floor(rawLimit)))
     : TOP_VIDEOS_DEFAULT_LIMIT;
 
+  const timeZone = await resolveCreatorTimeZone(creatorId);
   const page: TopVideosPage = await aggregateTopVideos(
     [creatorId],
     [
@@ -92,9 +94,9 @@ export async function GET(req: NextRequest, { params }: Params) {
         email: membership.creator.email,
       },
     ],
-    // `campaignId` filters whole videos after grouping (a video belongs to
-    // its most-viewed copy's UGC deal); the account lens is never narrowed.
-    { range, start, end, offset, limit, sort, perCreator: true, campaignId },
+    // `campaignId` keeps a video when any member copy is on that deal;
+    // its figures still use the whole display lens.
+    { range, start, end, offset, limit, sort, perCreator: true, campaignId, timeZone },
     // No scopeBrandId: keep the DISPLAY lens' unattached/personal-campaign
     // accounts (#244/#1178 — an account with no campaign is not an orphan).
     // hideMarkedIrrelevant opts into hiding brand-marked-irrelevant posts

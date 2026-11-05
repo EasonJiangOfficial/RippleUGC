@@ -202,7 +202,7 @@ describe("creator video sorts", () => {
     expect(page.videos[0]).toMatchObject({ postId: "old-ig", views: 500 });
   });
 
-  it("campaignId keeps the videos whose most-viewed copy is on that UGC deal, never splitting one", async () => {
+  it("campaignId lists a video under each member deal without changing its figures", async () => {
     mockPrisma.platformPost.findMany.mockResolvedValue([
       post({ id: "a-ig", views: 900, unified: "uv-a", deal: "deal-1" }),
       post({ id: "a-tt", platform: "TIKTOK", views: 10, unified: "uv-a", deal: "deal-2" }),
@@ -211,7 +211,7 @@ describe("creator video sorts", () => {
     const one = await aggregateTopVideos(["solo"], IDENTS, { range: "all", perCreator: true, campaignId: "deal-1" });
     expect(one.videos.map((v) => [v.postId, v.views])).toEqual([["a-ig", 900]]);
     const two = await aggregateTopVideos(["solo"], IDENTS, { range: "all", perCreator: true, campaignId: "deal-2" });
-    expect(two.videos.map((v) => v.postId)).toEqual(["b"]);
+    expect(two.videos.map((v) => [v.postId, v.views])).toEqual([["a-ig", 900], ["b", 50]]);
     // The deal never narrows the read; it filters whole videos after grouping.
     expect(mockPrisma.platformPost.findMany.mock.calls[0][0].where.connectedAccount.campaignId).toBeUndefined();
   });

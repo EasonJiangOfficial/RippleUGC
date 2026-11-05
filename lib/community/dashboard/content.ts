@@ -726,24 +726,53 @@ export const TOP_VIDEOS_MAX_LIMIT = 48;
  * dashboards' initial page (owner 2026-07-21: "keep them at like five"). */
 export const TOP_VIDEOS_DEFAULT_LIMIT = 5;
 
+import { zonedClock, zonedDayWindow } from "@/lib/targets/daily-target";
+import { lastLocalDays } from "@/lib/org/daily-target-calendar";
+
 /**
  * Resolve a {@link TopVideosRange} to an inclusive-start `postedAt` window.
  *
- * - `day`/`week`/`month` are TRAILING windows ending at `now` (last 24h / 7d / 30d).
+ * - With `timeZone`, ranges use whole local days, today included (1 / 7 / 30).
+ * - Otherwise `day`/`week`/`month` keep trailing windows (last 24h / 7d / 30d).
  * - `all` returns `null` (no `postedAt` filter — every post in scope).
  * - `custom` uses the explicit `start`/`end` (end is treated as end-of-its-day so a
  *   single-day custom pick `2026-01-05 → 2026-01-05` includes all of Jan 5). Invalid
  *   or missing custom bounds fall back to `all` (no window) rather than throwing.
  *
- * Boundaries are half-closed `[gte, lte]` against `postedAt`; the caller passes the
+ * Boundaries are inclusive `[gte, lte]` against `postedAt`; the caller passes the
  * resolved `gte`/`lte` straight into the prisma `where`.
  */
 export function resolveRangeWindow(
   range: TopVideosRange,
-  opts: { start?: string | null; end?: string | null; now?: Date } = {},
+  opts: { start?: string | null; end?: string | null; now?: Date; timeZone?: string } = {},
 ): { gte?: Date; lte?: Date } {
   const now = opts.now ?? new Date();
   const DAY_MS = 24 * 60 * 60 * 1000;
+
+  if (opts.timeZone) {
+    const timeZone = opts.timeZone;
+    if (range === "all") return {};
+    if (range === "custom") {
+      const localDay = (value?: string | null): string | undefined => {
+        if (!value || Number.isNaN(Date.parse(value))) return undefined;
+        return /^\d{4}-\d{2}-\d{2}$/.test(value)
+          ? value
+          : zonedClock(new Date(value), timeZone).day;
+      };
+      const start = localDay(opts.start);
+      const end = localDay(opts.end);
+      return {
+        gte: start ? zonedDayWindow(start, timeZone).start : undefined,
+        lte: end ? new Date(zonedDayWindow(end, timeZone).end.getTime() - 1) : undefined,
+      };
+    }
+    const today = zonedClock(now, timeZone).day;
+    const count = range === "day" ? 1 : range === "week" ? 7 : 30;
+    return {
+      gte: zonedDayWindow(lastLocalDays(today, count)[0], timeZone).start,
+      lte: new Date(zonedDayWindow(today, timeZone).end.getTime() - 1),
+    };
+  }
 
   switch (range) {
     case "day":
@@ -798,11 +827,12 @@ export interface TopVideosQuery {
    * and their payload keys stay byte-identical.
    */
   perCreator?: boolean;
+  /** PER-CREATOR only: use calendar days in the creator's resolved zone. */
+  timeZone?: string;
   /**
-   * PER-CREATOR only: one UGC deal. A video belongs to the deal of its
-   * most-viewed copy (the calendar's rule), so a video is listed under one
-   * deal, never split. Applied in memory over the lens, so it can only
-   * narrow it.
+   * PER-CREATOR only: list a video when ANY member row is on this UGC deal.
+   * A video can appear under several deals; its representative, figures and
+   * order stay unchanged. Applied after grouping over the whole lens.
    */
   campaignId?: string;
   /** Injectable clock for deterministic trailing-window tests. */
@@ -883,9 +913,11 @@ export async function aggregateTopVideos(
   });
 
   if (query.perCreator) {
-    // The whole lens, undated: a video is in the window when ANY of its copies
-    // is, and its figures are each count's best platform (max), so the window and the deal filter
-    // apply to whole videos AFTER grouping, never to rows before it.
+    // Group the whole lens before applying deal and date filters, so all
+    // copies still contribute their best-platform figures and deal membership.
+    const creatorWindow = query.timeZone
+      ? resolveRangeWindow(range, { start: query.start, end: query.end, now: query.now, timeZone: query.timeZone })
+      : window;
     const raw = await prisma.platformPost.findMany({
       where: {
         connectedAccount: {
@@ -904,9 +936,17 @@ export async function aggregateTopVideos(
     // platform post fetched by two providers as ONE clip (max, never sum),
     // and dropping the duplicate row up front would also drop its edges (the
     // scheduled post may sit on the lower-viewed copy).
-    const groups = groupSameVideo(raw.map(toCreatorVideoRow)).filter(
-      (g) => (!deal || g.dealId === deal) && postedInWindow(g, window),
-    );
+    const rows = raw.map(toCreatorVideoRow);
+    const dealMemberIds = new Set(rows.filter((r) => r.campaignId === deal).map((r) => r.id));
+    const groups = groupSameVideo(rows).filter((g) => {
+      if (deal && !g.memberIds.some((id) => dealMemberIds.has(id))) return false;
+      if (!query.timeZone) return postedInWindow(g, creatorWindow);
+      if (!creatorWindow.gte && !creatorWindow.lte) return true;
+      const at = g.representative.postedAt;
+      return at !== null &&
+        (!creatorWindow.gte || at >= creatorWindow.gte) &&
+        (!creatorWindow.lte || at <= creatorWindow.lte);
+    });
     const ordered = orderCreatorVideos(groups, query.sort ?? "views");
     const slice = ordered.slice(offset, offset + limit);
     return {

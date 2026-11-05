@@ -26,6 +26,11 @@ vi.mock("@/app/api/community/dashboard/aggregate", () => ({
   getCommunityMemberIds: (id: string) => mockGetCommunityMemberIds(id),
 }));
 
+const mockResolveCreatorTimeZone = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/org/daily-target-calendar", () => ({
+  resolveCreatorTimeZone: mockResolveCreatorTimeZone,
+}));
+
 const mockAggregateTopVideos = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/community/dashboard/content", async () => {
   const actual = await vi.importActual<
@@ -75,6 +80,7 @@ const emptyPage = { videos: [], nextOffset: null, total: 0, range: "all" };
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockResolveCreatorTimeZone.mockResolvedValue("America/Toronto");
   mockRequireCommunityLeader.mockResolvedValue(leaderOk);
   mockGetCommunityMemberIds.mockResolvedValue([CREATOR_ID]);
   mockAggregateTopVideos.mockResolvedValue(emptyPage);
@@ -138,8 +144,7 @@ describe("GET /api/community/creators/[id]/top-videos · scope", () => {
   });
 
   // MOVED to the 2026-10-28 ruling (one block per video): the deal filter
-  // runs over whole VIDEOS after grouping (a video belongs to its most-viewed
-  // copy's UGC deal), so `campaignId` rides the query and the lens stays the
+  // runs over whole VIDEOS after grouping (any member copy on the deal counts), so `campaignId` rides the query and the lens stays the
   // unnarrowed community lens. Was: `{ AND: [lens, { campaignId }] }`, which
   // dropped a video's copies on other accounts from its totals.
   it("campaignId rides the query; the community lens is unchanged", async () => {
@@ -173,5 +178,14 @@ describe("GET /api/community/creators/[id]/top-videos · contract D", () => {
     expect(mockAggregateTopVideos.mock.calls[0][1]).toEqual([
       { creatorId: CREATOR_ID, name: "Creator One" },
     ]);
+  });
+});
+
+
+it("passes the creator's resolved zone for local-day ranges", async () => {
+  await GET(req("?range=week"), params());
+  expect(mockResolveCreatorTimeZone).toHaveBeenCalledWith(CREATOR_ID);
+  expect(mockAggregateTopVideos.mock.calls[0][2]).toMatchObject({
+    range: "week", perCreator: true, timeZone: "America/Toronto",
   });
 });

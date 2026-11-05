@@ -28,6 +28,7 @@ import {
   orgDealSetWhere,
   postedByDay,
   postedInLastDays,
+  resolveCreatorTimeZone,
   type CalendarDeal,
   type TargetDay,
 } from "@/lib/org/daily-target-calendar";
@@ -352,13 +353,13 @@ describe("loadDailyTargetCalendar — the reads", () => {
     });
   });
 
-  it("reads the creator's zone the reminders' way and bounds the reads to that month", async () => {
+  it("reads the creator's zone and pads the month by three local days", async () => {
     const cal = await loadDailyTargetCalendar(COMMUNITY, "creator-1", "2026-10", NOW);
     expect(cal.timeZone).toBe("America/Los_Angeles");
     const where = mockPrisma.platformPost.findMany.mock.calls[0][0].where;
     expect(where.postedAt).toEqual({
-      gte: new Date("2026-10-01T07:00:00Z"),
-      lt: new Date("2026-11-01T07:00:00Z"),
+      gte: new Date("2026-09-28T07:00:00Z"),
+      lt: new Date("2026-11-04T08:00:00Z"),
     });
     expect(where.mediaType).toEqual({ in: ["VIDEO", "REELS", "REEL"] });
   });
@@ -611,12 +612,11 @@ describe("loadPostedInLastDays — the identity block's 7-day count is the cells
     expect(n).toBe(sum);
   });
 
-  it("reads each month the days touch with that month's window (the cells' reads)", async () => {
+  it("reads the requested days once, padded across the month and DST boundary", async () => {
     await loadPostedInLastDays(COMMUNITY, "creator-1", NOV3);
     const windows = mockPrisma.platformPost.findMany.mock.calls.map((c) => c[0].where.postedAt);
     expect(windows).toEqual([
-      { gte: new Date("2026-10-01T07:00:00Z"), lt: new Date("2026-11-01T07:00:00Z") },
-      { gte: new Date("2026-11-01T07:00:00Z"), lt: new Date("2026-12-01T08:00:00Z") },
+      { gte: new Date("2026-10-25T07:00:00Z"), lt: new Date("2026-11-07T08:00:00Z") },
     ]);
   });
 
@@ -637,5 +637,63 @@ describe("loadPostedInLastDays — the identity block's 7-day count is the cells
     expect(postedInLastDays([{ days: ["2026-10-31", "2026-11-02"], videos }], "America/Los_Angeles")).toBe(2);
     // The unbound account's video counts.
     expect(postedInLastDays([{ days: ["2026-11-03"], videos }], "America/Los_Angeles")).toBe(1);
+  });
+});
+
+
+describe("padded calendar grouping across requested boundaries", () => {
+  const gate = { orgId: "org", orgKind: "COMMUNITY" as const };
+  const timeZone = "America/Toronto";
+  const now = new Date("2026-11-05T07:00:00Z");
+  let rows: Row[];
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockPrisma.user.findUnique.mockResolvedValue({ timezone: timeZone, driveWatchFolders: [] });
+    mockPrisma.campaign.findMany.mockResolvedValue([]);
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([]);
+    rows = [];
+    mockPrisma.platformPost.findMany.mockImplementation(
+      async ({ where: { postedAt: { gte, lt } } }: { where: { postedAt: { gte: Date; lt: Date } } }) =>
+        rows.filter((r) => r.postedAt >= gte && r.postedAt < lt),
+    );
+  });
+
+  it.each([true, false])("counts an Aug 30 / Sep 2 UnifiedVideo once over both months (IG wins: %s)", async (igWins) => {
+    rows = [
+      row({ platform: "INSTAGRAM", postedAt: new Date("2026-08-30T15:00:00Z"), viewCount: igWins ? 100 : 10, unifiedVideoLink: { unifiedVideoId: "boundary" } }),
+      row({ platform: "TIKTOK", postedAt: new Date("2026-09-02T15:00:00Z"), viewCount: igWins ? 10 : 100, unifiedVideoLink: { unifiedVideoId: "boundary" } }),
+    ];
+    const aug = await loadDailyTargetCalendar(gate, "creator", "2026-08", now);
+    const sep = await loadDailyTargetCalendar(gate, "creator", "2026-09", now);
+    expect(on(aug.days, "2026-08-30").posted).toBe(igWins ? 1 : 0);
+    expect(on(sep.days, "2026-09-02").posted).toBe(igWins ? 0 : 1);
+    expect([...aug.days, ...sep.days].reduce((sum, day) => sum + day.posted, 0)).toBe(1);
+    expect(await loadPostedInLastDays(gate, "creator", new Date("2026-09-03T15:00:00Z"))).toBe(1);
+  });
+
+  it("uses padding for grouping but never counts days outside the requested week or month", async () => {
+    rows = [
+      row({ postedAt: new Date("2026-10-29T15:00:00Z"), viewCount: 100, unifiedVideoLink: { unifiedVideoId: "outside" } }),
+      row({ postedAt: new Date("2026-11-02T15:00:00Z"), viewCount: 10, unifiedVideoLink: { unifiedVideoId: "outside" } }),
+      row({ postedAt: new Date("2026-11-06T15:00:00Z") }),
+      row({ postedAt: new Date("2026-11-02T16:00:00Z") }),
+    ];
+    expect(await loadPostedInLastDays(gate, "creator", now)).toBe(1);
+    const cal = await loadDailyTargetCalendar(gate, "creator", "2026-11", now);
+    expect(on(cal.days, "2026-11-02").posted).toBe(1);
+    const days = lastLocalDays("2026-11-05", 7);
+    expect(cal.days.filter((day) => days.includes(day.date)).reduce((sum, day) => sum + day.posted, 0)).toBe(1);
+    expect(cal.days.some((day) => day.date === "2026-10-29")).toBe(false);
+  });
+
+  it("resolves the creator zone from user, newest folder, then the default", async () => {
+    expect(await resolveCreatorTimeZone("creator")).toBe(timeZone);
+    expect(mockPrisma.user.findUnique.mock.calls[0][0].select.driveWatchFolders).toMatchObject({
+      where: { timezone: { not: null } }, orderBy: { updatedAt: "desc" }, take: 1,
+    });
+    mockPrisma.user.findUnique.mockResolvedValue({ timezone: "bad-zone", driveWatchFolders: [{ timezone: "Asia/Tokyo" }] });
+    expect(await resolveCreatorTimeZone("creator")).toBe("Asia/Tokyo");
+    mockPrisma.user.findUnique.mockResolvedValue(null);
+    expect(await resolveCreatorTimeZone("creator")).toBe("America/New_York");
   });
 });

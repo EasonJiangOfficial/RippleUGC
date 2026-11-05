@@ -54,7 +54,7 @@
  *
  * ONE POSTED COUNTER. The identity block's "n videos in 7d" is
  * `loadPostedInLastDays`: the cells' `posted` over the last 7 local days, from
- * the same scope and month reads as the cells (`postedByDay`), never a second
+ * the same scope and padded reads as the cells (`postedByDay`), never a second
  * count over the hero route's own post list.
  *
  * MONEY-FREE AND EMAIL-FREE: the payload carries ids, counts, thumbnails and
@@ -262,25 +262,31 @@ export function orgDealSetWhere(
   };
 }
 
+/** The creator's zone, shared by the calendar and per-creator Videos card. */
+export async function resolveCreatorTimeZone(creatorId: string): Promise<string> {
+  const user = await prisma.user.findUnique({
+    where: { id: creatorId },
+    select: {
+      timezone: true,
+      driveWatchFolders: {
+        where: { timezone: { not: null } },
+        orderBy: { updatedAt: "desc" },
+        take: 1,
+        select: { timezone: true },
+      },
+    },
+  });
+  return resolveTimeZone(user?.timezone, user?.driveWatchFolders[0]?.timezone);
+}
+
 /** The creator's zone and THE DEAL SET (module doc), read once per answer. */
 async function readCalendarScope(
   gate: { orgId: string; orgKind: OrgKind },
   creatorId: string,
 ): Promise<CalendarScope> {
   const lens = orgVisibleAccountWhere(creatorId, { id: gate.orgId, orgType: gate.orgKind });
-  const [user, dealRows] = await Promise.all([
-    prisma.user.findUnique({
-      where: { id: creatorId },
-      select: {
-        timezone: true,
-        driveWatchFolders: {
-          where: { timezone: { not: null } },
-          orderBy: { updatedAt: "desc" },
-          take: 1,
-          select: { timezone: true },
-        },
-      },
-    }),
+  const [timeZone, dealRows] = await Promise.all([
+    resolveCreatorTimeZone(creatorId),
     prisma.campaign.findMany({
       where: orgDealSetWhere(gate, creatorId),
       select: { id: true, userId: true, brandId: true, dailyVideos: true, createdAt: true, archivedAt: true },
@@ -288,24 +294,27 @@ async function readCalendarScope(
   ]);
   return {
     lens,
-    timeZone: resolveTimeZone(user?.timezone, user?.driveWatchFolders[0]?.timezone),
+    timeZone,
     deals: dealRows.filter((d) => !isOrgRootBrandCampaign(d)),
   };
 }
 
 /**
- * One month's done list, read the way the calendar has always read it (the
- * month's local-day window, so a video is dated by its in-window rows).
+ * One read over the requested local days, padded by three days on each side.
+ * Group once before restricting dates, so nearby copies across a month boundary
+ * use the same representative. Padding contributes identity, never extra days.
  */
-async function readMonthDone(
+async function readDaysDone(
   scope: CalendarScope,
-  month: string,
+  days: readonly string[],
   now: Date,
 ): Promise<DoneVideo<CalendarRow>[]> {
   const { lens, timeZone } = scope;
-  const days = monthDays(month);
-  const from = zonedDayWindow(days[0], timeZone).start;
-  const to = zonedDayWindow(days[days.length - 1], timeZone).end;
+  if (days.length === 0) return [];
+  const from = zonedDayWindow(lastLocalDays(days[0], 4)[0], timeZone).start;
+  const [y, m, d] = days[days.length - 1].split("-").map(Number);
+  const paddedLast = new Date(Date.UTC(y, m - 1, d + 3)).toISOString().slice(0, 10);
+  const to = zonedDayWindow(paddedLast, timeZone).end;
   // Both halves read through the SAME lens, so a post counts the same before
   // and after it syncs. Only lens targets are read, so a target synced on an
   // account outside the lens can never hide or add a video.
@@ -334,7 +343,10 @@ async function readMonthDone(
       select: { ...RIPPLE_SELECT, targets: { where: lensTarget, select: RIPPLE_SELECT.targets.select } },
     }),
   ]);
-  return listDoneVideos(synced, ripple, now);
+  const requested = new Set(days);
+  return listDoneVideos(synced, ripple, now).filter((video) =>
+    requested.has(zonedClock(video.at, timeZone).day),
+  );
 }
 
 /**
@@ -355,14 +367,14 @@ export async function loadDailyTargetCalendar(
     timeZone: scope.timeZone,
     now,
     deals: scope.deals,
-    videos: await readMonthDone(scope, theMonth, now),
+    videos: await readDaysDone(scope, monthDays(theMonth), now),
   });
 }
 
 /**
  * Pure: the `posted` figures of the calendar cells for `days`, summed. Each
- * entry pairs a day list with the done list of the month it belongs to, the
- * read that day's cell is built from.
+ * entry pairs requested days with their grouped done list. Days outside the
+ * requested set never contribute, including the read's padding.
  */
 export function postedInLastDays<S extends SyncedVideoRow>(
   months: readonly { days: readonly string[]; videos: readonly DoneVideo<S>[] }[],
@@ -379,8 +391,8 @@ export function postedInLastDays<S extends SyncedVideoRow>(
 /**
  * The identity block's "n videos in 7d" (contract E `videosLast7d`): the
  * calendar's `posted` over the creator's last `count` local days, today
- * included, from the SAME reads the calendar builds those cells from (one per
- * month the days touch). So it always equals the sum of those cells: same
+ * included, grouped once over those days with the calendar's three-day padding.
+ * It uses the same rules as the cells: same
  * lens accounts, same de-dupe (one per UnifiedVideo, cross-rail copies once), same
  * dating, same zone, published Ripple posts not synced yet included.
  */
@@ -392,13 +404,6 @@ export async function loadPostedInLastDays(
 ): Promise<number> {
   const scope = await readCalendarScope(gate, creatorId);
   const days = lastLocalDays(zonedClock(now, scope.timeZone).day, count);
-  const byMonth = new Map<string, string[]>();
-  for (const d of days) byMonth.set(d.slice(0, 7), [...(byMonth.get(d.slice(0, 7)) ?? []), d]);
-  const months = await Promise.all(
-    [...byMonth].map(async ([month, monthDaysInRange]) => ({
-      days: monthDaysInRange,
-      videos: await readMonthDone(scope, month, now),
-    })),
-  );
-  return postedInLastDays(months, scope.timeZone);
+  const videos = await readDaysDone(scope, days, now);
+  return postedInLastDays([{ days, videos }], scope.timeZone);
 }
