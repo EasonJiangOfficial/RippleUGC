@@ -39,8 +39,9 @@
  *
  * WHAT THIS IS NOT: it is not a replacement for `UnifiedVideo` grouping. That
  * answers "the same video CROSS-POSTED to several platforms"; this answers
- * "the same single post, fetched twice". Callers apply this first and keep
- * their unified-video grouping unchanged.
+ * "the same single post, fetched twice". Use this for per-post sums. Same-video
+ * grouping must retain all rows until their identity edges have been joined;
+ * choosing a survivor first can discard a twin's UnifiedVideo or schedule link.
  *
  * PURE — no Prisma, no I/O, no mutation of inputs.
  */
@@ -70,9 +71,10 @@ export function platformPostKey(row: {
  * Collapse rows that are the same real-world post.
  *
  * The survivor is the copy with the HIGHEST `viewCount`, never the sum: a
- * duplicate that has never been synced reads 0 (all 247 production duplicates
- * do), so summing would double a real reading and adding 0 would only be
- * harmless by accident. `max` keeps the one reading that IS a reading.
+ * duplicate can carry views on BOTH copies (1,110 of 1,160 live duplicate
+ * pairs measured 2026-11-05). Summing would double-count the same post; `max`
+ * keeps its best reading. This survivor does not preserve every copy's
+ * grouping edges: video grouping must see all rows before choosing a copy.
  *
  * ORDER-STABLE: the survivor keeps the position of the FIRST row seen for its
  * key, so a caller whose downstream pick or paging is order-sensitive (the

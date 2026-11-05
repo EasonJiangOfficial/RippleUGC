@@ -138,18 +138,21 @@ describe("GET /api/community/dashboard · cross-campaign aggregation (BUG A)", (
     mockPrisma.platformPost.findMany.mockResolvedValue([
       // creator-a: 2 standalone videos on account acc-a (1000 + 2500 = 3500 views).
       {
+        id: "pp-a1",
         viewCount: 1000,
         connectedAccountId: "acc-a",
         connectedAccount: { userId: "creator-a" },
         unifiedVideoLink: null,
       },
       {
+        id: "pp-a2",
         viewCount: 2500,
         connectedAccountId: "acc-a",
         connectedAccount: { userId: "creator-a" },
         unifiedVideoLink: null,
       },
       {
+        id: "pp-b1",
         viewCount: 100,
         connectedAccountId: "acc-b",
         connectedAccount: { userId: "creator-b" },

@@ -54,8 +54,13 @@ function engRow(s: PostStub) {
 }
 
 /** Row shaped for `aggregateMemberViewStats` (viewCount + unified link). */
+let fixtureId = 0;
 function statsRow(s: PostStub) {
   return {
+    id: `row-${++fixtureId}`, platform: "INSTAGRAM", platformPostId: `post-${fixtureId}`,
+    permalinkUrl: null, connectedAccountId: `account-${s.userId}`, postedAt: s.postedAt ?? null,
+    likeCount: null, commentCount: null, shareCount: null, savedCount: null,
+    scheduledPostTarget: null, facebookCrosspostTarget: null,
     viewCount: s.viewCount ?? null,
     connectedAccount: { userId: s.userId },
     unifiedVideoLink: s.unifiedVideoId
@@ -66,16 +71,15 @@ function statsRow(s: PostStub) {
 
 /**
  * Wire `platformPost.findMany` to dispatch by `select` shape:
- *  - the engagement scan selects `likeCount` → return `engRows`.
- *  - `aggregateMemberViewStats` selects `unifiedVideoLink` (no likeCount) →
- *    return `statsRows`.
+ *  - `aggregateMemberViewStats` selects `scheduledPostTarget` → `statsRows`.
+ *  - the engagement scan selects `likeCount` without that edge → `engRows`.
  */
 function wire(engRows: unknown[], statsRows: unknown[]): void {
   mockPrisma.platformPost.findMany.mockImplementation(
     async (args: { select?: Record<string, unknown> }) => {
       const sel = args?.select ?? {};
+      if ("scheduledPostTarget" in sel) return statsRows;
       if ("likeCount" in sel) return engRows;
-      if ("unifiedVideoLink" in sel) return statsRows;
       return [];
     },
   );
@@ -204,8 +208,8 @@ describe("aggregateCreatorsHealth · correctness (5–8)", () => {
     wire(
       [engRow({ userId: "m1", postedAt: daysAgo(1), viewCount: 100 })],
       [
-        // m1: one unified video across 2 platforms (100 + 300 views) = 1 video,
-        // 400 total views → avg 400.
+        // m1: one unified video across 2 platforms (best copy: 300 views) = 1 video,
+        // 300 total views → avg 300.
         statsRow({ userId: "m1", viewCount: 100, unifiedVideoId: "uv-1" }),
         statsRow({ userId: "m1", viewCount: 300, unifiedVideoId: "uv-1" }),
       ],
@@ -214,8 +218,8 @@ describe("aggregateCreatorsHealth · correctness (5–8)", () => {
     const out = await aggregateCreatorsHealth(["m1"], members);
     const m1 = out.avgViews.find((r) => r.creatorId === "m1")!;
     expect(m1.videoCount).toBe(1);
-    expect(m1.totalViews).toBe(400);
-    expect(m1.avgViews).toBe(400);
+    expect(m1.totalViews).toBe(300);
+    expect(m1.avgViews).toBe(300);
   });
 });
 

@@ -7,18 +7,17 @@
  * end-to-end), plus the security-critical invariants:
  *   - total views, de-duped video count (cross-platform UnifiedVideo → 1 video),
  *     avg views, engagement rate, distinct platforms, per-video drill-down.
- *   - the campaign SCOPE is applied to BOTH reads (engagement scan + dedup scan)
- *     — every PlatformPost query is filtered by `connectedAccount.campaignId`.
+ *   - the campaign SCOPE is applied to the ONE PlatformPost read (stats and
+ *     tiles share it), filtered by `connectedAccount.campaignId`.
  *   - getCampaignCreatorIds returns DISTINCT live-account userIds for a campaign.
  *   - ranking by views with the viewer flagged; ties broken deterministically.
  *   - zero-content creators still appear; a tie / no-posts / detached account
  *     are all handled.
  *   - NO money field on any row (viewer OR peers).
  *
- * Like the community member-view test, the two `platformPost.findMany` reads
- * (engagement scan selects `likeCount`; the shared view-stats de-dup scan does
- * not) are dispatched by `select` shape so the tests don't depend on Promise
- * ordering.
+ * `setPosts` takes a second (`dedup`) row set that only a separate stats read
+ * (selecting no `caption`) would receive. The aggregation makes no such read
+ * any more; the one-read test feeds it divergent rows to prove that.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -53,13 +52,11 @@ interface EngagementPost {
   postedAt: Date | null;
   connectedAccount: { userId: string };
   unifiedVideoLink: { unifiedVideoId: string } | null;
+  /** Defaults to the row id; set it equal on two rows to make provider twins. */
+  platformPostId?: string;
 }
 
-interface DedupPost {
-  viewCount: number;
-  connectedAccount: { userId: string };
-  unifiedVideoLink: { unifiedVideoId: string } | null;
-}
+type DedupPost = import("@/lib/org/same-video-rows").SameVideoPostRow;
 
 /** Capture the `where` of each platformPost scan for scope assertions. */
 let lastEngagementWhere: Record<string, unknown> | undefined;
@@ -68,8 +65,8 @@ let lastDedupWhere: Record<string, unknown> | undefined;
 function setPosts(engagement: EngagementPost[], dedup: DedupPost[]): void {
   mockPrisma.platformPost.findMany.mockImplementation(
     (args: { select?: Record<string, unknown>; where?: Record<string, unknown> }) => {
-      // engagement scan selects likeCount; the view-stats de-dup scan does not.
-      if (args?.select?.likeCount) {
+      // Only the drill-down scan selects caption; the shared stats read does not.
+      if (args?.select?.caption) {
         lastEngagementWhere = args.where;
         return Promise.resolve(engagement);
       }
@@ -81,8 +78,12 @@ function setPosts(engagement: EngagementPost[], dedup: DedupPost[]): void {
 
 function toDedup(p: EngagementPost, unifiedVideoId?: string): DedupPost {
   return {
+    id: p.id, platformPostId: p.platformPostId ?? p.id, platform: p.platform as DedupPost["platform"],
+    permalinkUrl: null, connectedAccountId: `account-${p.connectedAccount.userId}`,
+    postedAt: p.postedAt, likeCount: p.likeCount, commentCount: p.commentCount,
+    shareCount: null, savedCount: null, scheduledPostTarget: null, facebookCrosspostTarget: null,
     viewCount: p.viewCount,
-    connectedAccount: { userId: p.connectedAccount.userId },
+    connectedAccount: { userId: p.connectedAccount.userId, username: null, campaignId: null },
     unifiedVideoLink: unifiedVideoId ? { unifiedVideoId } : null,
   };
 }
@@ -136,6 +137,38 @@ describe("getCampaignCreatorIds", () => {
 });
 
 describe("aggregateCampaignCreatorLeaderboard — metric correctness", () => {
+  it("header stats and tiles come from ONE read, so a sync between reads cannot split them", async () => {
+    mockPrisma.user.findMany.mockResolvedValue([{ id: A, name: "Alice", image: null }]);
+    mockPrisma.connectedAccount.findMany.mockResolvedValue([]);
+    const a1 = post("a1", A, 100);
+    // A second read (the old separate stats query) would see a later sync.
+    setPosts([a1], [{ ...toDedup(a1), viewCount: 999 }]);
+    const [r] = await aggregateCampaignCreatorLeaderboard(CAMPAIGN, [A], VIEWER);
+    expect(r.totalViews).toBe(100);
+    expect(r.videos.reduce((sum, v) => sum + v.views, 0)).toBe(r.totalViews);
+    expect(r.videoCount).toBe(r.videos.length);
+  });
+
+  it.each([false, true])("twin rows: drill-down tiles count the video once and sum to totalViews (reverse=%s)", async (reverse) => {
+    mockPrisma.user.findMany.mockResolvedValue([{ id: A, name: "Alice", image: null }]);
+    mockPrisma.connectedAccount.findMany.mockResolvedValue([]);
+    // One TikTok post synced on two live rows; only the LOWER-viewed copy
+    // carries the UnifiedVideo link that also joins the IG copy.
+    const engagement = [
+      post("tt-linked", A, 300, { platform: "TIKTOK", platformPostId: "tt-1", unifiedVideoLink: { unifiedVideoId: "uv-1" } }),
+      post("tt-twin", A, 350, { platform: "TIKTOK", platformPostId: "tt-1" }),
+      post("ig", A, 100, { unifiedVideoLink: { unifiedVideoId: "uv-1" } }),
+    ];
+    if (reverse) engagement.reverse();
+    setPosts(engagement, engagement.map((p) => toDedup(p, p.unifiedVideoLink?.unifiedVideoId)));
+    const [r] = await aggregateCampaignCreatorLeaderboard(CAMPAIGN, [A], VIEWER);
+    expect(r.videoCount).toBe(1);
+    expect(r.totalViews).toBe(350);
+    expect(r.videos.map((v) => v.views)).toEqual([350]);
+    expect(r.videos.reduce((sum, v) => sum + v.views, 0)).toBe(r.totalViews);
+    expect(r.avgViews).toBe(350);
+  });
+
   it("returns [] for no creators without querying posts", async () => {
     const rows = await aggregateCampaignCreatorLeaderboard(CAMPAIGN, [], VIEWER);
     expect(rows).toEqual([]);
@@ -161,9 +194,9 @@ describe("aggregateCampaignCreatorLeaderboard — metric correctness", () => {
     const rows = await aggregateCampaignCreatorLeaderboard(CAMPAIGN, [A], VIEWER);
     expect(rows).toHaveLength(1);
     const r = rows[0];
-    expect(r.totalViews).toBe(600); // 300 + 200 + 100
+    expect(r.totalViews).toBe(400); // best cross-platform copy (300) + standalone (100)
     expect(r.videoCount).toBe(2); // cross-post counts once + standalone
-    expect(r.avgViews).toBe(300); // 600 / 2
+    expect(r.avgViews).toBe(200); // 400 / 2
     expect(r.platforms).toEqual(["INSTAGRAM", "TIKTOK"]);
   });
 
@@ -325,31 +358,24 @@ describe("aggregateCampaignCreatorLeaderboard — metric correctness", () => {
 // SECURITY / SCOPE
 // ───────────────────────────────────────────────────────────────────────────
 describe("aggregateCampaignCreatorLeaderboard — scope + money", () => {
-  it("scopes BOTH platformPost reads to this campaign's accounts", async () => {
+  it("scopes the ONE platformPost read to this campaign's accounts", async () => {
     mockPrisma.user.findMany.mockResolvedValue([{ id: A, name: "Alice", image: null }]);
     const a1 = post("a1", A, 100);
     setPosts([a1], [toDedup(a1)]);
 
     await aggregateCampaignCreatorLeaderboard(CAMPAIGN, [A], VIEWER);
 
-    // Engagement scan: connectedAccount filtered by campaignId + live + this creator set.
+    // Stats and tiles come from one scan: connectedAccount filtered by
+    // campaignId + live + this creator set.
+    expect(mockPrisma.platformPost.findMany).toHaveBeenCalledTimes(1);
     const eng = lastEngagementWhere as {
       connectedAccount: { campaignId: string; disconnectedAt: null; userId: { in: string[] } };
     };
     expect(eng.connectedAccount.campaignId).toBe(CAMPAIGN);
     expect(eng.connectedAccount.disconnectedAt).toBe(null);
     expect(eng.connectedAccount.userId.in).toEqual([A]);
-
-    // Dedup (view-stats) scan: also scoped to this exact campaign — never brand-wide.
-    const dedup = lastDedupWhere as {
-      connectedAccount: { campaignId: string; disconnectedAt: null };
-    };
-    expect(dedup.connectedAccount.campaignId).toBe(CAMPAIGN);
-    expect(dedup.connectedAccount.disconnectedAt).toBe(null);
     // Brand scope must NOT be applied (that would leak the brand's other campaigns).
-    expect(
-      (dedup.connectedAccount as { campaign?: unknown }).campaign,
-    ).toBeUndefined();
+    expect((eng.connectedAccount as { campaign?: unknown }).campaign).toBeUndefined();
   });
 
   it("emits NO money field on any row (viewer or peers)", async () => {

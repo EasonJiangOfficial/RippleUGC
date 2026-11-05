@@ -195,18 +195,21 @@ describe("GET /api/brand/dashboard · brand-scoped aggregation + money", () => {
     // creator-a: 2 standalone videos (1000 + 2500 = 3500 views). creator-b: 1.
     mockPrisma.platformPost.findMany.mockResolvedValue([
       {
+        id: "pp-a1",
         viewCount: 1000,
         connectedAccountId: "acc-a",
         connectedAccount: { userId: "creator-a" },
         unifiedVideoLink: null,
       },
       {
+        id: "pp-a2",
         viewCount: 2500,
         connectedAccountId: "acc-a",
         connectedAccount: { userId: "creator-a" },
         unifiedVideoLink: null,
       },
       {
+        id: "pp-b1",
         viewCount: 100,
         connectedAccountId: "acc-b",
         connectedAccount: { userId: "creator-b" },
@@ -319,18 +322,21 @@ describe("GET /api/brand/dashboard · brand single-campaign band (PlatformPost-b
     // ScheduledPost lane stays EMPTY — proving the band loads from PlatformPost.
     mockPrisma.platformPost.findMany.mockResolvedValue([
       {
+        id: "pp-a1",
         viewCount: 1000,
         connectedAccountId: "acc-a",
         connectedAccount: { userId: "creator-a" },
         unifiedVideoLink: null,
       },
       {
+        id: "pp-a2",
         viewCount: 2500,
         connectedAccountId: "acc-a",
         connectedAccount: { userId: "creator-a" },
         unifiedVideoLink: null,
       },
       {
+        id: "pp-b1",
         viewCount: 300,
         connectedAccountId: "acc-b",
         connectedAccount: { userId: "creator-b" },

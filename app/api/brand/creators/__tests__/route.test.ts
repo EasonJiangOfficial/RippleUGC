@@ -44,14 +44,19 @@ function req(): NextRequest {
 }
 
 /** A PlatformPost row shaped as lib/brand-view-stats selects it. */
+let fixtureId = 0;
 function pp(
   userId: string,
   viewCount: number | null,
   unifiedVideoId: string | null = null,
 ) {
   return {
+    id: `row-${++fixtureId}`, platform: "INSTAGRAM", platformPostId: `post-${fixtureId}`,
+    permalinkUrl: null, connectedAccountId: `account-${userId}`, postedAt: null,
+    likeCount: null, commentCount: null, shareCount: null, savedCount: null,
+    scheduledPostTarget: null, facebookCrosspostTarget: null,
     viewCount,
-    connectedAccount: { userId },
+    connectedAccount: { userId, username: null, campaignId: null },
     unifiedVideoLink: unifiedVideoId ? { unifiedVideoId } : null,
   };
 }
@@ -351,7 +356,7 @@ describe("GET /api/brand/creators", () => {
     expect(byId["creator-B"].totalPaid).toBe(0);
   });
 
-  it("counts a cross-platform video once (UnifiedVideo de-dup) while summing all platform views", async () => {
+  it("uses best-copy views for display and all copies for CPM", async () => {
     seedBrand("brand-1");
     mocks.prisma.brandMembership.findMany.mockResolvedValue([
       {
@@ -363,16 +368,17 @@ describe("GET /api/brand/creators", () => {
     mocks.prisma.connectedAccount.findMany.mockResolvedValue([]);
     // Same video on IG+TikTok (unified "uv1") + one standalone.
     mocks.prisma.platformPost.findMany.mockResolvedValue([
-      pp("creator-A", 1000, "uv1"),
-      pp("creator-A", 400, "uv1"),
-      pp("creator-A", 50),
+      { ...pp("creator-A", 1000, "uv1"), connectedAccount: { userId: "creator-A", campaign: { brandId: "brand-1" } } },
+      { ...pp("creator-A", 400, "uv1"), platform: "TIKTOK", connectedAccount: { userId: "creator-A", campaign: { brandId: "brand-1" } } },
+      { ...pp("creator-A", 50), connectedAccount: { userId: "creator-A", campaign: { brandId: "brand-1" } } },
     ]);
 
     const res = await GET(req());
     const body = await res.json();
     const a = body.creators.find((c: { id: string }) => c.id === "creator-A");
-    // views = raw sum across platforms (1000+400+50); videos = 2 (uv1 once + 1 standalone)
-    expect(a.totalViews).toBe(1450);
+    // Display matches the tiles; CPM retains the deduped all-platform sum.
+    expect(a.totalViews).toBe(1050);
+    expect(a.payableViews).toBe(1450);
     expect(a.videoCount).toBe(2);
   });
 
@@ -419,6 +425,7 @@ describe("GET /api/brand/creators", () => {
       viewCount: number,
       campaign: { brandId: string | null } | null,
     ) => ({
+      ...pp("creator-A", viewCount),
       viewCount,
       platform: "INSTAGRAM",
       platformPostId,
@@ -460,6 +467,7 @@ describe("GET /api/brand/creators", () => {
     mocks.prisma.connectedAccount.findMany.mockResolvedValue([]);
     mocks.prisma.platformPost.findMany.mockResolvedValue(
       ["creator-A", "creator-B"].map((userId) => ({
+        ...pp(userId, 900),
         viewCount: 900,
         platform: "INSTAGRAM",
         platformPostId: "collab",

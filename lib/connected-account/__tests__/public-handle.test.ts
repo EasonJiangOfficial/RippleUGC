@@ -26,6 +26,10 @@ interface Row {
   needsReauthAt: Date | null;
   campaignId: string | null;
   disconnectedAt: Date | null;
+  syncFailCount?: number;
+  syncErrorAt?: Date | null;
+  syncErrorKind?: string | null;
+  syncFailingSince?: Date | null;
 }
 
 interface Campaign {
@@ -285,6 +289,11 @@ describe("upsertPublicHandleAccount", () => {
         provider: PUBLIC_HANDLE_PROVIDER,
         accessToken: "",
         disconnectedAt: new Date("2026-10-01T00:00:00Z"),
+        // The old run's failures: 3+ in a row backs the tick off 24 h.
+        syncFailCount: 5,
+        syncErrorAt: new Date("2026-10-01T00:00:00Z"),
+        syncErrorKind: "payload",
+        syncFailingSince: new Date("2026-09-28T00:00:00Z"),
       }),
     );
     const out = await upsertPublicHandleAccount(tx, {
@@ -300,6 +309,8 @@ describe("upsertPublicHandleAccount", () => {
     });
     expect(rows).toHaveLength(1);
     expect(rows[0].disconnectedAt).toBeNull();
+    // A revive starts a new run: the old failures (and their back-off) are gone.
+    expect(rows[0]).toMatchObject({ syncFailCount: 0, syncErrorAt: null, syncErrorKind: null, syncFailingSince: null });
   });
 
   it("refuses a UGC deal the student does not own", async () => {
