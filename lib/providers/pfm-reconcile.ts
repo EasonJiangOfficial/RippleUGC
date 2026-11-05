@@ -47,6 +47,7 @@ import {
 import type { ConnectedAccount, Platform, PostStatus, Prisma } from "@prisma/client";
 import { sameRailWhere } from "@/lib/connected-account/rails";
 import { refuseAdminControlledCampaignWrite } from "@/lib/connected-account/campaign-bind-guard";
+import { isProviderPlaceholderUsername } from "@/lib/platform-display";
 
 interface PfmSocialAccount {
   id: string;
@@ -1069,6 +1070,15 @@ export async function reconcilePfmAccounts(args: {
     );
     const storedDisplayName = resolvePfmStoredDisplayName(sa, platform);
     const provider = assignedProvider("POST_FOR_ME", platform);
+    // TikTok: a provider-id fallback never overwrites a stored username. The
+    // `existing` read above is not locked, so a handle the feed sync wrote
+    // since (lib/connected-account/observed-handle.ts) would be reverted to
+    // `spc_…`. A real handle from PFM metadata still updates; a new row still
+    // gets the fallback on CREATE.
+    const keepStoredUsername =
+      platform === "TIKTOK" &&
+      (storedUsername === fallbackUsername(sa) ||
+        isProviderPlaceholderUsername(storedUsername));
 
     const account = await upsertPfmAccount({
       where: {
@@ -1104,7 +1114,7 @@ export async function reconcilePfmAccounts(args: {
         // a row the creator has just reconnected it writes "tiktok_business",
         // which is what moves that account onto the Business rail.
         providerPlatformSlug: sa.platform,
-        username: storedUsername,
+        ...(keepStoredUsername ? {} : { username: storedUsername }),
         ...(storedDisplayName ? { displayName: storedDisplayName } : {}),
         profilePictureUrl: sa.profile_photo_url ?? null,
         accessToken: placeholderToken,
