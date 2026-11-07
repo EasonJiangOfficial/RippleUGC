@@ -172,14 +172,14 @@ describe("runWeeklyGoalMilestonePings", () => {
     expect(notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ milestone: "start" }));
   });
 
-  it("on deploy catches up halfway alone and stamps both elapsed milestones", async () => {
+  it("on deploy sends the unsent start alone and stamps both elapsed milestones", async () => {
     const now = new Date("2026-11-16T08:00:00Z");
     await runWeeklyGoalMilestonePings(now);
     expect(updateMany).toHaveBeenCalledExactlyOnceWith({
       where: { id: goal.id, completedAt: null, weekStartDate: goal.weekStartDate, dueDate: goal.dueDate, startPingSentAt: null, halfwayPingSentAt: null },
       data: { startPingSentAt: now, halfwayPingSentAt: now },
     });
-    expect(notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ milestone: "halfway" }));
+    expect(notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ milestone: "start" }));
   });
 
   it("sends nothing at or after dueEnd", async () => {

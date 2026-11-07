@@ -112,6 +112,8 @@ describe("/goal assignments", () => {
     ["today", "2026-11-08T10:00:00Z", "today", "within a few minutes."],
     ["tomorrow after 14:00 UTC", "2026-11-11T15:00:00Z", "tomorrow", "within a few minutes."],
     ["tomorrow before 14:00 UTC", "2026-11-11T10:00:00Z", "tomorrow", "within a few minutes and the day before."],
+    ["tomorrow at 13:58 UTC", "2026-11-11T13:58:00Z", "tomorrow", "within a few minutes."],
+    ["tomorrow at 12:00 UTC", "2026-11-11T12:00:00Z", "tomorrow", "within a few minutes and the day before."],
     ["two days out", "2026-11-11T15:00:00Z", "2026-11-13", "within a few minutes and the day before."],
     ["nine days out", "2026-11-11T15:00:00Z", "2026-11-20", "within a few minutes, halfway through, and the day before."],
   ])("promises only the pings a %s deadline gets", async (_label, now, deadline, schedule) => {
