@@ -189,7 +189,10 @@ export async function getAssignedWeeklyGoalsForLeader(
   return attachCompletedByNames(rows.map((g) => toView(g, now)).sort(compareGoals));
 }
 
-/** Dashboard summaries grouped by org (current week only). */
+/**
+ * Dashboard summaries grouped by org for goals spanning this week.
+ * Include earlier starts until their deadline; Monday–Sunday goals still match only their original week.
+ */
 export async function getAssignedWeeklyGoalSummariesForMember(
   memberId: string,
   now: Date = new Date(),
@@ -227,7 +230,8 @@ export async function getAssignedWeeklyGoalSummariesForMember(
     where: {
       creatorId: memberId,
       brandId: { in: brandIds },
-      weekStartDate: weekStart,
+      weekStartDate: { lte: weekStart },
+      dueDate: { gte: weekStart },
     },
     select: WEEKLY_GOAL_SELECT,
   });
@@ -299,10 +303,16 @@ export async function createWeeklyGoal(
 export async function createAssignedWeeklyGoal(
   brandId: string,
   creatorId: string,
-  input: WeeklyGoalInput,
+  input: WeeklyGoalInput & { dueDate?: string },
   now: Date = new Date(),
 ): Promise<WeeklyGoalView> {
   const weekStart = input.weekStartDate ? new Date(input.weekStartDate) : weekStartUtc(now);
+  const dueDate = input.dueDate !== undefined
+    ? new Date(`${input.dueDate}T00:00:00.000Z`)
+    : weekEndUtc(weekStart);
+  if (dueDate < weekStart) {
+    throw new RangeError("The goal deadline cannot be before its week start.");
+  }
   const last = await prisma.weeklyGoal.findFirst({
     where: { brandId, creatorId, weekStartDate: weekStart },
     orderBy: { sortOrder: "desc" },
@@ -315,7 +325,7 @@ export async function createAssignedWeeklyGoal(
       title: input.title,
       description: input.description ?? null,
       weekStartDate: weekStart,
-      dueDate: weekEndUtc(weekStart),
+      dueDate,
       sortOrder: (last?.sortOrder ?? -1) + 1,
     },
     select: WEEKLY_GOAL_SELECT,
@@ -337,6 +347,8 @@ export async function updateWeeklyGoal(
     data.dueDate = weekEndUtc(weekStart);
     data.dueReminderSentAt = null;
     data.overdueSentAt = null;
+    data.halfwayPingSentAt = null;
+    data.dayBeforePingSentAt = null;
   }
   if (Object.keys(data).length === 0) return false;
   const res = await prisma.weeklyGoal.updateMany({
@@ -361,6 +373,8 @@ export async function updateAssignedWeeklyGoal(
     data.dueDate = weekEndUtc(weekStart);
     data.dueReminderSentAt = null;
     data.overdueSentAt = null;
+    data.halfwayPingSentAt = null;
+    data.dayBeforePingSentAt = null;
   }
   if (Object.keys(data).length === 0) return false;
   const res = await prisma.weeklyGoal.updateMany({

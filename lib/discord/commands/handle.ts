@@ -5,9 +5,11 @@
  * been verified, for APPLICATION_COMMAND (type 2) and
  * APPLICATION_COMMAND_AUTOCOMPLETE (type 4). Returns the interaction-response
  * JSON; it performs no HTTP itself, so nothing here can ever call Discord.
+ * Roster commands: /remind, /note and /goal. /trending and /paid have their
+ * own authorization paths below.
  *
  * ═══ TIMING: IMMEDIATE, NOT DEFERRED — AND WHY ═════════════════════════════
- * Discord kills an interaction that is not answered within 3 seconds. Both
+ * Discord kills an interaction that is not answered within 3 seconds. Roster
  * commands answer IMMEDIATELY with CHANNEL_MESSAGE_WITH_SOURCE rather than
  * DEFERRED + a follow-up PATCH, for three reasons:
  *   1. The work is 3–4 INDEXED queries (linked user → team seats → membership →
@@ -34,6 +36,8 @@
  * Success and failure alike. These commands carry private org data about a
  * named person; a public confirmation would republish a manager's private note
  * to a whole server. See ephemeralReply.
+ * /goal's confirmation is ephemeral too; the assigned goal itself is visible
+ * to the student in their weekly goals on Ripple.
  *
  * ═══ UNTRUSTED FREE TEXT ═══════════════════════════════════════════════════
  * `what:` / `text:` are validated by the SAME parsers the web routes use
@@ -42,6 +46,7 @@
  * rewritten: sanitising here would mangle a legitimate "ask about <brand>
  * deal". The echo back into Discord sets allowed_mentions.parse=[] so a name or
  * body containing "@everyone" cannot ping a server.
+ * `goal:` follows the web goal title rules: trimmed, 1–200 characters.
  *
  * ═══ WHO MAY RUN A COMMAND: THE GUILD IS THE TENANT, ROLES ARE THE CREDENTIAL ═
  * Owner, 2026-08-09, on being asked to link his personal Discord account:
@@ -90,6 +95,8 @@ import {
   parseReminderBody,
 } from "@/lib/org/creator-reminders";
 import { parseLogBody, parseEntryDate } from "@/lib/org/progress-log";
+import { createAssignedWeeklyGoal } from "@/lib/community/weekly-goals";
+import { isTodosAndWeeklyGoalsEnabledForOrg } from "@/lib/org/todos-weekly-goals-guard";
 import { getTrendingDropsEnabled } from "@/lib/site-settings";
 import { getPublisher } from "@/lib/redis-pubsub";
 import { enqueueTrendManualTrigger } from "@/lib/queue";
@@ -103,6 +110,9 @@ import {
 import { handlePaid } from "./paid";
 import {
   CREATOR_OPTION,
+  DEADLINE_OPTION,
+  GOAL_COMMAND_NAME,
+  GOAL_OPTION,
   NOTE_COMMAND_NAME,
   PAID_COMMAND_NAME,
   REMIND_COMMAND_NAME,
@@ -124,7 +134,7 @@ import {
   type CommandInteraction,
   type InteractionResponse,
 } from "./interaction";
-import { parseWhenPhrase } from "./when";
+import { parseWhenPhrase, utcCalendarDate } from "./when";
 import {
   encodeTargetValue,
   resolveDiscordActor,
@@ -561,6 +571,62 @@ async function handleNote(
   );
 }
 
+/** `/goal goal: deadline: creator:` — visible to the student on Ripple. */
+async function handleGoal(
+  interaction: CommandInteraction,
+  resolved: ResolvedActor,
+): Promise<InteractionResponse> {
+  const { actor } = resolved;
+  const title = stringOption(interaction, GOAL_OPTION);
+  if (!title) return ephemeralReply("The goal can't be empty.");
+  if (title.length > 200) {
+    return ephemeralReply("The goal must be 200 characters or fewer.");
+  }
+
+  // Pin the UTC day for parsing and writing, even across a midnight lookup.
+  const now = new Date();
+  const today = utcCalendarDate(now);
+  const deadlineRaw = stringOption(interaction, DEADLINE_OPTION);
+  const hasDeadline = Array.isArray(interaction.data?.options) &&
+    interaction.data.options.some((option: unknown) =>
+      typeof option === "object" && option !== null &&
+      "name" in option && option.name === DEADLINE_OPTION,
+    );
+  let dueDate: string | undefined;
+  if (hasDeadline) {
+    const deadline = parseWhenPhrase(deadlineRaw, today);
+    if (deadline.error !== null) return ephemeralReply(deadline.error);
+    if (deadline.date < today) {
+      return ephemeralReply("The goal deadline can't be before today (UTC). I haven't saved anything.");
+    }
+    dueDate = deadline.date;
+  }
+
+  const creatorRaw = stringOption(interaction, CREATOR_OPTION);
+  const subject = await resolveSubject(interaction, actor, creatorRaw);
+  if (subject.reply) return subject.reply;
+  const { target, source } = subject;
+  if (!(await isTodosAndWeeklyGoalsEnabledForOrg(target.org.orgId))) {
+    return ephemeralReply("To-dos & Weekly goals is switched off for this org. Turn it on in Settings → Features, then try again. I haven't saved anything.");
+  }
+
+  const goal = await createAssignedWeeklyGoal(
+    target.org.orgId,
+    target.creatorId,
+    { title, dueDate },
+    now,
+  );
+  const deadlineLabel = new Date(goal.dueDate).toLocaleDateString("en-US", {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  });
+  return ephemeralReply(
+    `Goal set for **${creatorLabel(target)}**${orgSuffix(actor, target.org)}${sourceNote(source)}: “${title}”. Deadline **${deadlineLabel}**.\n${creatorLabel(target)} sees it in their weekly goals on Ripple. If goal pings are on in your Discord alert settings, their channel gets one within a few minutes, halfway through, and the day before.${attributionNote(resolved, target.org)}`,
+  );
+}
+
 // ═══════════════════════════════════════════════════════════════════════
 // `/trending` — U8 of tmp/PLAN-discord-trending-drops.md, plan §8.3.
 //
@@ -709,16 +775,16 @@ export async function handleDiscordCommand(
   // add a WEAKER gate in front of a stronger one, not a second one.
   if (name === PAID_COMMAND_NAME) return handlePaid(interaction);
 
-  if (name !== REMIND_COMMAND_NAME && name !== NOTE_COMMAND_NAME) {
+  if (name !== REMIND_COMMAND_NAME && name !== NOTE_COMMAND_NAME && name !== GOAL_COMMAND_NAME) {
     return ephemeralReply("I don't know that command.");
   }
 
   const gate = await requireActor(interaction);
   if (gate.reply) return gate.reply;
 
-  return name === REMIND_COMMAND_NAME
-    ? handleRemind(interaction, gate.resolved)
-    : handleNote(interaction, gate.resolved);
+  if (name === REMIND_COMMAND_NAME) return handleRemind(interaction, gate.resolved);
+  if (name === NOTE_COMMAND_NAME) return handleNote(interaction, gate.resolved);
+  return handleGoal(interaction, gate.resolved);
 }
 
 /** A dropdown row: "Sam Smith — Acme" (the org half only when it matters). */

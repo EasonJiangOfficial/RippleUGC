@@ -55,12 +55,18 @@ import {
   CREATOR_OPTION,
   REMIND_COMMAND_NAME,
   NOTE_COMMAND_NAME,
+  GOAL_COMMAND_NAME,
+  GOAL_OPTION,
+  DEADLINE_OPTION,
+  WHEN_OPTION,
+  WHAT_OPTION,
+  TEXT_OPTION,
 } from "../definitions";
 
 /** The roster-style commands — the only ones the creator-option contract
  *  below applies to. `/trending` (U8) is deliberately NOT one: it targets a
  *  CHANNEL, not a roster creator, and takes no options at all (plan §8.3). */
-const ROSTER_COMMAND_NAMES: readonly string[] = [REMIND_COMMAND_NAME, NOTE_COMMAND_NAME];
+const ROSTER_COMMAND_NAMES: readonly string[] = [REMIND_COMMAND_NAME, NOTE_COMMAND_NAME, GOAL_COMMAND_NAME];
 import { handleDiscordCommand, handleDiscordAutocomplete } from "../handle";
 
 const SNOWFLAKE = "123456789012345678";
@@ -128,6 +134,35 @@ describe("Discord's own registration rules", () => {
 });
 
 describe("registration ↔ handler agreement (derived from the definitions)", () => {
+  it.each([
+    [REMIND_COMMAND_NAME, [WHEN_OPTION, WHAT_OPTION, CREATOR_OPTION]],
+    [NOTE_COMMAND_NAME, [TEXT_OPTION, CREATOR_OPTION]],
+    [GOAL_COMMAND_NAME, [GOAL_OPTION, DEADLINE_OPTION, CREATOR_OPTION]],
+  ])("/%s registers every option its handler reads, in order", (name, options) => {
+    const def = DISCORD_COMMAND_DEFINITIONS.find((d) => d.name === name);
+    expect(def?.options.map((o) => o.name)).toEqual(options);
+  });
+
+  it("/goal declares a required 200-character title and an optional 40-character deadline", () => {
+    const def = DISCORD_COMMAND_DEFINITIONS.find((d) => d.name === GOAL_COMMAND_NAME)!;
+    expect(def.description).toBe("Set a goal with a deadline for a creator (staff only)");
+    expect(def.options[0]).toMatchObject({
+      name: GOAL_OPTION,
+      type: COMMAND_OPTION_TYPE_STRING,
+      required: true,
+      max_length: 200,
+      description: "What they should achieve. The student sees it",
+    });
+    expect(def.options[1]).toMatchObject({
+      name: DEADLINE_OPTION,
+      type: COMMAND_OPTION_TYPE_STRING,
+      required: false,
+      max_length: 40,
+      description: "today, tomorrow, friday, 3d, 2w, or 2026-11-20. Default: end of this week",
+    });
+    expect(def).not.toHaveProperty("dm_permission");
+  });
+
   it("every REGISTERED command is one the dispatcher answers", async () => {
     for (const def of DISCORD_COMMAND_DEFINITIONS) {
       const res = await handleDiscordCommand({

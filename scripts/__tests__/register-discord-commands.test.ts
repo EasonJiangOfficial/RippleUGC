@@ -239,6 +239,7 @@ describe("--ripple registers /paid, into the Ripple server, and nowhere else", (
     expect(plan.definitions.map((d) => d.name)).toEqual([
       "remind",
       "note",
+      "goal",
       "trending",
     ]);
     expect(plan.url).toContain(`/guilds/${BRAND_GUILD}/commands`);
