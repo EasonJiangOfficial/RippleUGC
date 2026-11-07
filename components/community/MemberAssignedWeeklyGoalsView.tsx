@@ -9,6 +9,8 @@ interface Goal {
   id: string;
   title: string;
   description: string | null;
+  /** The deadline DAY at 00:00Z (WeeklyGoalView.dueDate). Formatted in UTC. */
+  dueDate: string;
   completedAt: string | null;
   status: Status;
   /** null = the creator completed it themselves; non-null = a leader did, on their behalf. */
@@ -22,6 +24,9 @@ interface Summary {
   done: number;
   goals: Goal[];
 }
+
+const fmtDue = (iso: string) =>
+  new Date(iso).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
 
 const STATUS_COLOR: Record<Status, string> = {
   done: "text-[var(--color-success)]",
@@ -87,6 +92,11 @@ export function MemberAssignedWeeklyGoalsView({ communityId }: { communityId: st
             <div className="min-w-0 flex-1">
               <span className={g.completedAt ? "text-themed-dim line-through" : "text-themed"}>{g.title}</span>
               {g.description && <p className="mt-0.5 text-xs text-themed-muted">{g.description}</p>}
+              {!g.completedAt && g.dueDate && (
+                <p className={`mt-0.5 text-xs tabular-nums ${g.status === "overdue" ? "text-[var(--color-danger)]" : "text-themed-dim"}`}>
+                  {g.status === "overdue" ? "Was due" : "Due"} {fmtDue(g.dueDate)}
+                </p>
+              )}
               {g.completedAt && g.completedByName && (
                 <p className="mt-0.5 text-xs text-themed-dim">Marked done by {g.completedByName}</p>
               )}

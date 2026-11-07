@@ -9,8 +9,13 @@ interface Goal {
   id: string;
   title: string;
   status: Status;
+  /** The deadline DAY at 00:00Z (WeeklyGoalView.dueDate). Formatted in UTC. */
+  dueDate?: string;
   completedAt: string | null;
 }
+
+const fmtDue = (iso: string) =>
+  new Date(iso).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
 interface Summary {
   orgId: string;
   orgName: string;
@@ -90,7 +95,11 @@ function OrgWeeklyGoalsCard({
                 <GoalGlyph status={g.status} completed={!!g.completedAt} />
               </button>
               <span className="truncate text-themed">{g.title}</span>
-              {g.status === "overdue" && <span className="ml-auto shrink-0 text-xs font-medium text-[var(--color-danger)]">overdue</span>}
+              {g.status === "overdue" ? (
+                <span className="ml-auto shrink-0 text-xs font-medium text-[var(--color-danger)]">overdue</span>
+              ) : g.dueDate ? (
+                <span className="ml-auto shrink-0 text-xs tabular-nums text-themed-dim">{fmtDue(g.dueDate)}</span>
+              ) : null}
             </li>
           ))}
         </ul>
