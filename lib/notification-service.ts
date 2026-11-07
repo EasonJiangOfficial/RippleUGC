@@ -545,8 +545,10 @@ export async function notifyWeeklyGoalMilestone(params: {
     },
   }[milestone];
   const linkUrl = "/dashboard";
+  // dueDay in the key: a moved deadline is a new milestone and pings again.
+  const dueDay = Math.floor(dueDate.getTime() / 86_400_000);
   const inbox = await createInAppNotification({
-    userId, ...copy, linkUrl, dedupeKey: `weeklygoal-${milestone}:${goalId}`,
+    userId, ...copy, linkUrl, dedupeKey: `weeklygoal-${milestone}:${goalId}:${dueDay}`,
   });
   if (inbox.ok && !inbox.deduped) {
     await maybePingCreatorAlert({ userId, ...copy, orgId, linkUrl });

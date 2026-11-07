@@ -158,7 +158,7 @@ describe("notifyWeeklyGoalMilestone", () => {
     expect(await notifyWeeklyGoalMilestone({ ...params, milestone })).toEqual({ ok: true, notificationId: "notif-1" });
     expect(lastCreateData()).toEqual({
       userId: params.userId, type, title, body, linkUrl: "/dashboard",
-      dedupeKey: `weeklygoal-${milestone}:goal-1`,
+      dedupeKey: `weeklygoal-${milestone}:goal-1:${Date.UTC(2026, 10, 20) / 86_400_000}`,
     });
     expect(autoPingMock).toHaveBeenCalledExactlyOnceWith({
       recipientUserId: params.userId, orgId: params.orgId,
@@ -180,6 +180,19 @@ describe("notifyWeeklyGoalMilestone", () => {
     expect(await notifyWeeklyGoalMilestone({ ...params, milestone: "start" })).toEqual({ ok: true, deduped: true });
     expect(createMock).not.toHaveBeenCalled();
     expect(autoPingMock).not.toHaveBeenCalled();
+  });
+
+  it("a moved deadline is a new milestone: the halfway ping sends again", async () => {
+    const oldKey = `weeklygoal-halfway:goal-1:${Date.UTC(2026, 10, 8) / 86_400_000}`;
+    findNotificationMock.mockImplementation(async ({ where }: { where: { dedupeKey: string } }) =>
+      where.dedupeKey === oldKey ? { id: "existing" } : null);
+    expect(await notifyWeeklyGoalMilestone({ ...params, milestone: "halfway", dueDate: new Date("2026-11-08T00:00:00Z") }))
+      .toEqual({ ok: true, deduped: true });
+    expect(autoPingMock).not.toHaveBeenCalled();
+    expect(await notifyWeeklyGoalMilestone({ ...params, milestone: "halfway", dueDate: new Date("2026-11-22T00:00:00Z") }))
+      .toEqual({ ok: true, notificationId: "notif-1" });
+    expect(lastCreateData().dedupeKey).toBe(`weeklygoal-halfway:goal-1:${Date.UTC(2026, 10, 22) / 86_400_000}`);
+    expect(autoPingMock).toHaveBeenCalledOnce();
   });
 
   it("a concurrent inbox dedupe collision never pings Discord", async () => {

@@ -61,7 +61,7 @@ describe("runWeeklyGoalMilestonePings", () => {
     const now = new Date("2026-11-11T15:04:00Z");
     expect(await runWeeklyGoalMilestonePings(now)).toEqual({ sent: 1 });
     expect(updateMany).toHaveBeenCalledExactlyOnceWith({
-      where: { id: goal.id, completedAt: null, startPingSentAt: null },
+      where: { id: goal.id, completedAt: null, weekStartDate: goal.weekStartDate, dueDate: goal.dueDate, startPingSentAt: null },
       data: { startPingSentAt: now },
     });
     expect(notify).toHaveBeenCalledExactlyOnceWith({
@@ -166,7 +166,7 @@ describe("runWeeklyGoalMilestonePings", () => {
     findMany.mockResolvedValue([{ ...goal, createdAt: now }]);
     await runWeeklyGoalMilestonePings(now);
     expect(updateMany).toHaveBeenCalledExactlyOnceWith({
-      where: { id: goal.id, completedAt: null, startPingSentAt: null, halfwayPingSentAt: null, dayBeforePingSentAt: null },
+      where: { id: goal.id, completedAt: null, weekStartDate: goal.weekStartDate, dueDate: goal.dueDate, startPingSentAt: null, halfwayPingSentAt: null, dayBeforePingSentAt: null },
       data: { startPingSentAt: now, halfwayPingSentAt: now, dayBeforePingSentAt: now },
     });
     expect(notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ milestone: "start" }));
@@ -176,7 +176,7 @@ describe("runWeeklyGoalMilestonePings", () => {
     const now = new Date("2026-11-16T08:00:00Z");
     await runWeeklyGoalMilestonePings(now);
     expect(updateMany).toHaveBeenCalledExactlyOnceWith({
-      where: { id: goal.id, completedAt: null, startPingSentAt: null, halfwayPingSentAt: null },
+      where: { id: goal.id, completedAt: null, weekStartDate: goal.weekStartDate, dueDate: goal.dueDate, startPingSentAt: null, halfwayPingSentAt: null },
       data: { startPingSentAt: now, halfwayPingSentAt: now },
     });
     expect(notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ milestone: "halfway" }));
@@ -199,6 +199,27 @@ describe("runWeeklyGoalMilestonePings", () => {
     updateMany.mockResolvedValue({ count: 0 });
     expect(await runWeeklyGoalMilestonePings(goal.createdAt)).toEqual({ sent: 0 });
     expect(updateMany.mock.calls[0][0].where.completedAt).toBeNull();
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("loses the claim if the goal's dates moved between read and write", async () => {
+    const stored: Record<string, unknown> = { ...goal };
+    findMany.mockImplementation(async () => {
+      const read = { ...stored };
+      // A leader moves the goal to the next week right after the sweep's read.
+      stored.weekStartDate = new Date("2026-11-16T00:00:00Z");
+      stored.dueDate = new Date("2026-11-27T00:00:00Z");
+      return [read];
+    });
+    updateMany.mockImplementation(async ({ where }) => {
+      const matches = Object.entries(where).every(([key, value]) =>
+        value instanceof Date ? (stored[key] as Date).getTime() === value.getTime() : stored[key] === value);
+      return { count: matches ? 1 : 0 };
+    });
+    expect(await runWeeklyGoalMilestonePings(new Date("2026-11-16T07:30:00Z"))).toEqual({ sent: 0 });
+    expect(updateMany.mock.calls[0][0].where).toMatchObject({
+      weekStartDate: goal.weekStartDate, dueDate: goal.dueDate,
+    });
     expect(notify).not.toHaveBeenCalled();
   });
 

@@ -58,8 +58,13 @@ export async function runWeeklyGoalMilestonePings(
       }
       // Claim before sending for at-most-once delivery under concurrent sweeps.
       // A crash after this claim and before delivery loses this ping; no retry.
+      // The read dates guard the plan: a goal moved since the read matches 0 rows.
       const claim = await prisma.weeklyGoal.updateMany({
-        where: { id: goal.id, completedAt: null, ...unclaimed },
+        where: {
+          id: goal.id, completedAt: null,
+          weekStartDate: goal.weekStartDate, dueDate: goal.dueDate,
+          ...unclaimed,
+        },
         data: stamps,
       });
       if (claim.count !== 1 || !plan.send) continue;

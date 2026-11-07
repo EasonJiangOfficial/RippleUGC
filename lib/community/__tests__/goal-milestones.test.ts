@@ -80,6 +80,28 @@ describe("planMilestonePing", () => {
     });
   });
 
+  it("sends no halfway or day-before once the due day has begun", () => {
+    const sunday = {
+      createdAt: new Date("2026-11-01T12:00:00Z"),
+      weekStartDate: new Date("2026-11-02T00:00:00Z"),
+      dueDate: new Date("2026-11-08T00:00:00Z"),
+    };
+    expect(planMilestonePing(sunday, unsent, new Date("2026-11-08T10:00:00Z"))).toEqual({
+      send: null, stamp: ["start", "halfway", "day-before"],
+    });
+    const afterStart = { ...unsent, start: sunday.weekStartDate };
+    expect(planMilestonePing(sunday, afterStart, new Date("2026-11-08T00:00:00Z")).send).toBeNull();
+    expect(planMilestonePing(sunday, afterStart, new Date("2026-11-07T23:59:59Z")).send).toBe("day-before");
+  });
+
+  it("still sends the start ping for a goal set on its due day", () => {
+    const createdAt = new Date("2026-11-08T10:00:00Z");
+    const today = { createdAt, weekStartDate: new Date("2026-11-02T00:00:00Z"), dueDate: new Date("2026-11-08T00:00:00Z") };
+    expect(planMilestonePing(today, unsent, createdAt)).toEqual({
+      send: "start", stamp: ["start", "halfway", "day-before"],
+    });
+  });
+
   it("never sends at or after dueEnd", () => {
     for (const now of ["2026-11-21T00:00:00Z", "2026-11-22T00:00:00Z"]) {
       expect(planMilestonePing(goal, unsent, new Date(now))).toEqual({

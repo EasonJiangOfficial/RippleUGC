@@ -97,6 +97,7 @@ import {
 } from "@/lib/org/creator-reminders";
 import { parseLogBody, parseEntryDate } from "@/lib/org/progress-log";
 import { createAssignedWeeklyGoal } from "@/lib/community/weekly-goals";
+import { milestoneTimes } from "@/lib/community/goal-milestones";
 import { isTodosAndWeeklyGoalsEnabledForOrg } from "@/lib/org/todos-weekly-goals-guard";
 import { getTrendingDropsEnabled } from "@/lib/site-settings";
 import { getPublisher } from "@/lib/redis-pubsub";
@@ -634,8 +635,20 @@ async function handleGoal(
     ? 'Students can\'t see weekly goals right now: "Show to-dos & weekly goals on team member dashboards" is off in Settings.'
     : `${creatorLabel(target)} sees it in their weekly goals on Ripple.`;
   return ephemeralReply(
-    `Goal set for **${creatorLabel(target)}**${orgSuffix(actor, target.org)}${sourceNote(source)}: “${title}”. Deadline **${deadlineLabel}**.\n${visibility} If goal pings are on in your Discord alert settings, their channel gets one within a few minutes, halfway through, and the day before.${attributionNote(resolved, target.org)}`,
+    `Goal set for **${creatorLabel(target)}**${orgSuffix(actor, target.org)}${sourceNote(source)}: “${title}”. Deadline **${deadlineLabel}**.\n${visibility} If goal pings are on in your Discord alert settings, their channel gets one ${goalPingSchedule(goal, now)}.${attributionNote(resolved, target.org)}`,
   );
+}
+
+/** Only the milestone pings this goal will actually get (the sweep's own rule). */
+function goalPingSchedule(goal: { weekStartDate: string; dueDate: string }, createdAt: Date): string {
+  const { halfway, dayBefore } = milestoneTimes({
+    createdAt,
+    weekStartDate: new Date(goal.weekStartDate),
+    dueDate: new Date(goal.dueDate),
+  });
+  if (halfway && dayBefore) return "within a few minutes, halfway through, and the day before";
+  if (dayBefore) return "within a few minutes and the day before";
+  return "within a few minutes";
 }
 
 // ═══════════════════════════════════════════════════════════════════════

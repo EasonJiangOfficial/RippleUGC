@@ -156,6 +156,22 @@ describe("member summaries include goals spanning the current week", () => {
     }));
   });
 
+  it("orders open goals by deadline first, so a carried-over goal due tomorrow stays in the top 3", async () => {
+    const at = (week: string, due: string) => ({ weekStartDate: new Date(`${week}T00:00Z`), dueDate: new Date(`${due}T00:00Z`) });
+    prismaMock.weeklyGoal.findMany.mockResolvedValueOnce([
+      { ...ROW, brandId: "org1", id: "sun-b", title: "B", ...at("2026-11-09", "2026-11-15") },
+      { ...ROW, brandId: "org1", id: "sun-a", title: "A", ...at("2026-11-09", "2026-11-15") },
+      { ...ROW, brandId: "org1", id: "fri", title: "C", ...at("2026-11-09", "2026-11-13") },
+      { ...ROW, brandId: "org1", id: "carried", title: "D", ...at("2026-11-02", "2026-11-12") },
+      { ...ROW, brandId: "org1", id: "tie-older-week", title: "E", ...at("2026-11-02", "2026-11-13") },
+      { ...ROW, brandId: "org1", id: "done-old", title: "F", completedAt: new Date("2026-11-09T10:00Z"), ...at("2026-11-09", "2026-11-10") },
+      { ...ROW, brandId: "org1", id: "done-new", title: "G", completedAt: new Date("2026-11-10T10:00Z"), ...at("2026-11-09", "2026-11-15") },
+    ]);
+    const [summary] = await getAssignedWeeklyGoalSummariesForMember("m1", new Date("2026-11-11T15:00Z"));
+    expect(summary.goals.map((g) => g.id)).toEqual(["carried", "fri", "tie-older-week", "sun-a", "sun-b", "done-new", "done-old"]);
+    expect(summary.upcoming.map((g) => g.id)).toEqual(["carried", "fri", "tie-older-week"]);
+  });
+
   it("selects an API-created Wednesday-start goal in the week of November 9", async () => {
     const row = { ...ROW, id: "wednesday", brandId: "org1", weekStartDate: new Date("2026-11-04T00:00Z"), dueDate: new Date("2026-11-10T00:00Z") };
     prismaMock.weeklyGoal.findMany.mockImplementationOnce(async ({ where }) =>
@@ -170,6 +186,11 @@ describe.each([
   ["personal", (fields: { title?: string; weekStartDate?: string }) => updateWeeklyGoal("g1", "m1", fields)],
   ["assigned", (fields: { title?: string; weekStartDate?: string }) => updateAssignedWeeklyGoal("g1", "org1", "m1", fields)],
 ] as const)("%s goal ping resets", (_kind, update) => {
+  // The stored row is a default goal: due on its week's Sunday.
+  beforeEach(() => prismaMock.weeklyGoal.findFirst.mockResolvedValue({
+    weekStartDate: new Date("2026-11-09T00:00Z"), dueDate: new Date("2026-11-15T00:00Z"),
+  }));
+
   it("resets deadline pings when the week moves, preserving the new-goal ping", async () => {
     prismaMock.weeklyGoal.updateMany.mockResolvedValue({ count: 1 });
     await update({ weekStartDate: "2026-11-16" });
@@ -183,6 +204,35 @@ describe.each([
     prismaMock.weeklyGoal.updateMany.mockResolvedValue({ count: 1 });
     await update({ title: "Updated" });
     expect(prismaMock.weeklyGoal.updateMany.mock.calls[0][0].data).toEqual({ title: "Updated" });
+  });
+});
+
+describe.each([
+  ["personal", { id: "g1", creatorId: "m1", brandId: null }, (fields: { title?: string; weekStartDate?: string }) => updateWeeklyGoal("g1", "m1", fields)],
+  ["assigned", { id: "g1", brandId: "org1", creatorId: "m1" }, (fields: { title?: string; weekStartDate?: string }) => updateAssignedWeeklyGoal("g1", "org1", "m1", fields)],
+] as const)("%s goal week move keeps the deadline offset", (_kind, where, update) => {
+  it("moves a custom Friday deadline to the new week's Friday", async () => {
+    prismaMock.weeklyGoal.findFirst.mockResolvedValue({
+      weekStartDate: new Date("2026-11-09T00:00Z"), dueDate: new Date("2026-11-20T00:00Z"),
+    });
+    prismaMock.weeklyGoal.updateMany.mockResolvedValue({ count: 1 });
+    expect(await update({ weekStartDate: "2026-11-16" })).toBe(true);
+    expect(prismaMock.weeklyGoal.findFirst).toHaveBeenCalledExactlyOnceWith({
+      where, select: { weekStartDate: true, dueDate: true },
+    });
+    expect(prismaMock.weeklyGoal.updateMany).toHaveBeenCalledExactlyOnceWith({
+      where,
+      data: expect.objectContaining({
+        weekStartDate: new Date("2026-11-16T00:00Z"), dueDate: new Date("2026-11-27T00:00Z"),
+        halfwayPingSentAt: null, dayBeforePingSentAt: null,
+      }),
+    });
+  });
+
+  it("writes nothing when the goal is not found", async () => {
+    prismaMock.weeklyGoal.findFirst.mockResolvedValue(null);
+    expect(await update({ weekStartDate: "2026-11-16" })).toBe(false);
+    expect(prismaMock.weeklyGoal.updateMany).not.toHaveBeenCalled();
   });
 });
 

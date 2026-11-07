@@ -108,6 +108,19 @@ describe("/goal assignments", () => {
     expect(mocks.findOrg).toHaveBeenCalledWith({ where: { id: "org1" }, select: { showMemberDashboardTodos: true } });
   });
 
+  it.each([
+    ["today", "2026-11-08T10:00:00Z", "today", "within a few minutes."],
+    ["tomorrow after 14:00 UTC", "2026-11-11T15:00:00Z", "tomorrow", "within a few minutes."],
+    ["tomorrow before 14:00 UTC", "2026-11-11T10:00:00Z", "tomorrow", "within a few minutes and the day before."],
+    ["two days out", "2026-11-11T15:00:00Z", "2026-11-13", "within a few minutes and the day before."],
+    ["nine days out", "2026-11-11T15:00:00Z", "2026-11-20", "within a few minutes, halfway through, and the day before."],
+  ])("promises only the pings a %s deadline gets", async (_label, now, deadline, schedule) => {
+    vi.setSystemTime(new Date(now));
+    const reply = await handleDiscordCommand(command({ goal: "Post 3 videos a day", deadline, creator: "org1:sam" }));
+    expect(mocks.create).toHaveBeenCalledTimes(1);
+    expect(content(reply)).toContain(`If goal pings are on in your Discord alert settings, their channel gets one ${schedule}`);
+  });
+
   it("writes a BRAND org's id as brandId", async () => {
     const org = { orgId: "brand1", orgName: "Brand", orgKind: "brand" as const };
     const actor = { ...ACTOR, orgs: [org] };

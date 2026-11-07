@@ -48,5 +48,8 @@ export function planMilestonePing(
       if (time !== null) send = milestone;
     }
   }
-  return { send: now >= times.dueEnd ? null : send, stamp };
+  // Start stays sendable through the due day (a goal set "today" still gets
+  // one); halfway and day-before are stale once the due day has begun.
+  const cutoff = send === "start" ? times.dueEnd : goal.dueDate;
+  return { send: now >= cutoff ? null : send, stamp };
 }
