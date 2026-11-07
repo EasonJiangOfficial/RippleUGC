@@ -521,15 +521,16 @@ export async function notifyWeeklyGoalMilestone(params: {
   title: string;
   dueDate: Date;
   orgId?: string;
+  orgName: string;
 }): Promise<NotificationResult> {
-  const { userId, goalId, milestone, title, dueDate, orgId } = params;
+  const { userId, goalId, milestone, title, dueDate, orgId, orgName } = params;
   const deadline = dueDate.toLocaleDateString("en-US", {
     weekday: "short", month: "short", day: "numeric", timeZone: "UTC",
   });
   const copy = {
     start: {
       type: "WEEKLY_GOAL_START",
-      title: "New goal from your coach",
+      title: `New goal from ${orgName}`,
       body: `“${title}”. Deadline: ${deadline}. Mark it done on your dashboard when you hit it.`,
     },
     halfway: {

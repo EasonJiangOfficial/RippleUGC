@@ -147,10 +147,11 @@ describe("notifyWeeklyGoalMilestone", () => {
   const params = {
     userId: "student-1", goalId: "goal-1", title: "Post 3 videos",
     dueDate: new Date("2026-11-20T00:00:00Z"), orgId: "org-1",
+    orgName: "Acme",
   };
 
   it.each([
-    ["start", "WEEKLY_GOAL_START", "New goal from your coach", "“Post 3 videos”. Deadline: Fri, Nov 20. Mark it done on your dashboard when you hit it."],
+    ["start", "WEEKLY_GOAL_START", "New goal from Acme", "“Post 3 videos”. Deadline: Fri, Nov 20. Mark it done on your dashboard when you hit it."],
     ["halfway", "WEEKLY_GOAL_HALFWAY", "Halfway to your goal deadline", "“Post 3 videos” is due Fri, Nov 20. You're halfway through the time you have."],
     ["day-before", "WEEKLY_GOAL_DAY_BEFORE", "Goal due tomorrow", "“Post 3 videos” is due tomorrow (Fri, Nov 20)."],
   ] as const)("%s writes exact UTC copy and pings only the scoped creator route without email", async (milestone, type, title, body) => {
@@ -166,6 +167,12 @@ describe("notifyWeeklyGoalMilestone", () => {
     expect(enqueueMock).not.toHaveBeenCalled();
     expect(userMock).not.toHaveBeenCalled();
     expect(body).not.toContain("—");
+  });
+
+  it.each(["Acme", "User Generated Motion", "your team"])("names the assigning org in the start title: %s", async (orgName) => {
+    await notifyWeeklyGoalMilestone({ ...params, milestone: "start", orgName });
+    expect(lastCreateData().title).toBe(`New goal from ${orgName}`);
+    expect(autoPingMock).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ title: `New goal from ${orgName}` }));
   });
 
   it("a repeated inbox key never pings Discord again", async () => {

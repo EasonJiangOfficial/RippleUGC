@@ -10,7 +10,9 @@ const PING_COLUMNS = {
 
 export async function runWeeklyGoalMilestonePings(
   now: Date = new Date(),
+  { cap = 1000 }: { cap?: number } = {},
 ): Promise<{ sent: number }> {
+  // ponytail: one 1000-row page per run, ordered by dueDate; page by id if live assigned goals ever exceed it.
   const goals = await prisma.weeklyGoal.findMany({
     where: {
       completedAt: null,
@@ -21,15 +23,26 @@ export async function runWeeklyGoalMilestonePings(
     },
     select: {
       id: true, creatorId: true, brandId: true, title: true,
+      brand: { select: { brandName: true, name: true } },
       createdAt: true, weekStartDate: true, dueDate: true,
       startPingSentAt: true, halfwayPingSentAt: true, dayBeforePingSentAt: true,
     },
-    take: 200,
+    take: cap,
     orderBy: { dueDate: "asc" },
   });
 
+  const memberships = await prisma.brandMembership.findMany({
+    where: {
+      brandId: { in: [...new Set(goals.flatMap(goal => goal.brandId ? [goal.brandId] : []))] },
+      creatorId: { in: [...new Set(goals.map(goal => goal.creatorId))] },
+    },
+    select: { brandId: true, creatorId: true },
+  });
+  const memberPairs = new Set(memberships.map(m => JSON.stringify([m.brandId, m.creatorId])));
+
   let sent = 0;
   for (const goal of goals) {
+    if (!memberPairs.has(JSON.stringify([goal.brandId, goal.creatorId]))) continue;
     try {
       const plan = planMilestonePing(goal, {
         start: goal.startPingSentAt,
@@ -57,6 +70,7 @@ export async function runWeeklyGoalMilestonePings(
         title: goal.title,
         dueDate: goal.dueDate,
         orgId: goal.brandId ?? undefined,
+        orgName: goal.brand?.brandName ?? goal.brand?.name ?? "your team",
       });
       if (result.ok && !result.deduped) sent++;
     } catch (error) {

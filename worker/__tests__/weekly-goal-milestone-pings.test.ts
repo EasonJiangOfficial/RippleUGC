@@ -1,15 +1,22 @@
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
+import ts from "typescript";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { findMany, updateMany, notify } = vi.hoisted(() => ({
-  findMany: vi.fn(), updateMany: vi.fn(), notify: vi.fn(),
+const { findMany, findMemberships, updateMany, notify } = vi.hoisted(() => ({
+  findMany: vi.fn(), findMemberships: vi.fn(), updateMany: vi.fn(), notify: vi.fn(),
 }));
-vi.mock("@/lib/prisma", () => ({ prisma: { weeklyGoal: { findMany, updateMany } } }));
+vi.mock("@/lib/prisma", () => ({ prisma: {
+  weeklyGoal: { findMany, updateMany },
+  brandMembership: { findMany: findMemberships },
+} }));
 vi.mock("@/lib/notification-service", () => ({ notifyWeeklyGoalMilestone: notify }));
 
 import { runWeeklyGoalMilestonePings } from "../weekly-goal-milestone-pings";
 
 const goal = {
   id: "goal-1", creatorId: "student-1", brandId: "org-1", title: "Post 3 videos",
+  brand: { brandName: "Acme", name: "Acme account" },
   createdAt: new Date("2026-11-11T15:00:00Z"),
   weekStartDate: new Date("2026-11-09T00:00:00Z"),
   dueDate: new Date("2026-11-20T00:00:00Z"),
@@ -19,12 +26,13 @@ const goal = {
 beforeEach(() => {
   vi.resetAllMocks();
   findMany.mockResolvedValue([{ ...goal }]);
+  findMemberships.mockResolvedValue([{ brandId: goal.brandId, creatorId: goal.creatorId }]);
   updateMany.mockResolvedValue({ count: 1 });
   notify.mockResolvedValue({ ok: true });
 });
 
 describe("runWeeklyGoalMilestonePings", () => {
-  it("queries only open assigned goals in enabled orgs with missing stamps, bounded to 200", async () => {
+  it("queries only open assigned goals in enabled orgs with missing stamps, bounded to 1000", async () => {
     findMany.mockResolvedValue([]);
     const now = goal.createdAt;
     expect(await runWeeklyGoalMilestonePings(now)).toEqual({ sent: 0 });
@@ -38,10 +46,11 @@ describe("runWeeklyGoalMilestonePings", () => {
       },
       select: {
         id: true, creatorId: true, brandId: true, title: true,
+        brand: { select: { brandName: true, name: true } },
         createdAt: true, weekStartDate: true, dueDate: true,
         startPingSentAt: true, halfwayPingSentAt: true, dayBeforePingSentAt: true,
       },
-      take: 200,
+      take: 1000,
       orderBy: { dueDate: "asc" },
     });
     expect(updateMany).not.toHaveBeenCalled();
@@ -58,8 +67,84 @@ describe("runWeeklyGoalMilestonePings", () => {
     expect(notify).toHaveBeenCalledExactlyOnceWith({
       userId: goal.creatorId, goalId: goal.id, milestone: "start",
       title: goal.title, dueDate: goal.dueDate, orgId: goal.brandId,
+      orgName: "Acme",
     });
+    expect(findMemberships).toHaveBeenCalledExactlyOnceWith({
+      where: { brandId: { in: [goal.brandId] }, creatorId: { in: [goal.creatorId] } },
+      select: { brandId: true, creatorId: true },
+    });
+    expect(findMany.mock.invocationCallOrder[0]).toBeLessThan(findMemberships.mock.invocationCallOrder[0]);
+    expect(findMemberships.mock.invocationCallOrder[0]).toBeLessThan(updateMany.mock.invocationCallOrder[0]);
     expect(updateMany.mock.invocationCallOrder[0]).toBeLessThan(notify.mock.invocationCallOrder[0]);
+  });
+
+  it("leaves every stamp null and sends nothing when the student has left the org", async () => {
+    const stored = { ...goal };
+    findMany.mockResolvedValue([stored]);
+    findMemberships.mockResolvedValue([]);
+    expect(await runWeeklyGoalMilestonePings(goal.createdAt)).toEqual({ sent: 0 });
+    expect(updateMany).not.toHaveBeenCalled();
+    expect(notify).not.toHaveBeenCalled();
+    expect(stored).toMatchObject({
+      startPingSentAt: null, halfwayPingSentAt: null, dayBeforePingSentAt: null,
+    });
+  });
+
+  it("matches exact membership pairs rather than the brand and creator sets independently", async () => {
+    findMany.mockResolvedValue([
+      { ...goal },
+      { ...goal, id: "goal-2", brandId: "org-2", creatorId: "student-2" },
+    ]);
+    findMemberships.mockResolvedValue([
+      { brandId: "org-1", creatorId: "student-2" },
+      { brandId: "org-2", creatorId: "student-1" },
+    ]);
+    expect(await runWeeklyGoalMilestonePings(goal.createdAt)).toEqual({ sent: 0 });
+    expect(findMemberships).toHaveBeenCalledExactlyOnceWith({
+      where: {
+        brandId: { in: ["org-1", "org-2"] },
+        creatorId: { in: ["student-1", "student-2"] },
+      },
+      select: { brandId: true, creatorId: true },
+    });
+    expect(updateMany).not.toHaveBeenCalled();
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ brandName: "Acme", name: "Acme account" }, "Acme"],
+    [{ brandName: null, name: "User Generated Motion" }, "User Generated Motion"],
+    [{ brandName: null, name: null }, "your team"],
+  ])("passes the org display name with brandName then name then team fallback: %s", async (brand, orgName) => {
+    findMany.mockResolvedValue([{ ...goal, brand }]);
+    expect(await runWeeklyGoalMilestonePings(goal.createdAt)).toEqual({ sent: 1 });
+    expect(notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ orgName }));
+  });
+
+  it("reads only the injected cap, while the default 1000-row page reaches a due third goal", async () => {
+    const futureStart = new Date("2026-11-12T00:00:00Z");
+    const liveGoals = [
+      { ...goal, id: "future-1", weekStartDate: futureStart, dueDate: new Date("2026-11-18T00:00:00Z") },
+      { ...goal, id: "future-2", weekStartDate: futureStart, dueDate: new Date("2026-11-19T00:00:00Z") },
+      { ...goal, id: "due-third" },
+    ];
+    const pages: typeof liveGoals[] = [];
+    findMany.mockImplementation(async ({ take }) => {
+      const page = liveGoals.slice(0, take);
+      pages.push(page);
+      return page;
+    });
+
+    expect(await runWeeklyGoalMilestonePings(goal.createdAt, { cap: 2 })).toEqual({ sent: 0 });
+    expect(findMany).toHaveBeenNthCalledWith(1, expect.objectContaining({ take: 2, orderBy: { dueDate: "asc" } }));
+    expect(pages[0].map(row => row.id)).toEqual(["future-1", "future-2"]);
+    expect(updateMany).not.toHaveBeenCalled();
+    expect(notify).not.toHaveBeenCalled();
+
+    expect(await runWeeklyGoalMilestonePings(goal.createdAt)).toEqual({ sent: 1 });
+    expect(findMany).toHaveBeenNthCalledWith(2, expect.objectContaining({ take: 1000, orderBy: { dueDate: "asc" } }));
+    expect(pages[1].map(row => row.id)).toEqual(["future-1", "future-2", "due-third"]);
+    expect(notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ goalId: "due-third", milestone: "start" }));
   });
 
   it("sends the three milestones once across repeated sweeps", async () => {
@@ -152,5 +237,33 @@ describe("runWeeklyGoalMilestonePings", () => {
   it("does not count failed inbox writes as sent", async () => {
     notify.mockResolvedValue({ ok: false, error: "DB write failed" });
     expect(await runWeeklyGoalMilestonePings(goal.createdAt)).toEqual({ sent: 0 });
+  });
+});
+
+describe("weekly-goal milestone cron logging", () => {
+  // Execute the actual lock callback without importing the worker's startup side effects.
+  const source = ts.createSourceFile("worker/index.ts", readFileSync("worker/index.ts", "utf8"), ts.ScriptTarget.Latest, true);
+  let callback: ts.Node | undefined;
+  function visit(node: ts.Node) {
+    if (ts.isCallExpression(node) && node.expression.getText(source) === "safeWithCronLock"
+      && ts.isStringLiteral(node.arguments[0]) && node.arguments[0].text === "weekly-goal-milestone-pings") {
+      callback = node.arguments[2];
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+
+  it.each([0, 1])("logs only positive send counts (sent=%i)", async (sent) => {
+    expect(callback).toBeDefined();
+    const log = vi.fn();
+    const sweep = vi.fn().mockResolvedValue({ sent });
+    const run = runInNewContext(`(${callback!.getText(source)})`, {
+      runWeeklyGoalMilestonePings: sweep,
+      console: { log },
+    });
+    await run();
+    expect(sweep).toHaveBeenCalledExactlyOnceWith();
+    if (sent === 0) expect(log).not.toHaveBeenCalled();
+    else expect(log).toHaveBeenCalledExactlyOnceWith("[cron] weekly-goal milestones: 1 sent");
   });
 });

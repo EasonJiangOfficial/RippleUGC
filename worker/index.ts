@@ -2843,7 +2843,9 @@ if (roles.has("housekeeping")) cron.schedule("0 14 * * *", () => {
 if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
   void safeWithCronLock("weekly-goal-milestone-pings", 4 * 60 * 1000, async () => {
     const summary = await runWeeklyGoalMilestonePings();
-    console.log(`[cron] weekly-goal milestones: ${summary.sent} sent`);
+    if (summary.sent > 0) {
+      console.log(`[cron] weekly-goal milestones: ${summary.sent} sent`);
+    }
   });
 }, { name: "weekly-goal-milestone-pings" });
 
