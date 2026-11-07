@@ -7915,6 +7915,12 @@ model WeeklyGoal {
   sortOrder         Int       @default(0)
   dueReminderSentAt DateTime?
   overdueSentAt     DateTime?
+  /// Set once the start Discord/in-app goal ping went out (worker/weekly-goal-milestone-pings.ts). Null = not yet sent. A milestone that cannot apply (for example halfway on a one-day goal) is also stamped so the sweep stops considering it.
+  startPingSentAt DateTime?
+  /// Set once the halfway Discord/in-app goal ping went out (worker/weekly-goal-milestone-pings.ts). Null = not yet sent. A milestone that cannot apply (for example halfway on a one-day goal) is also stamped so the sweep stops considering it.
+  halfwayPingSentAt DateTime?
+  /// Set once the day-before Discord/in-app goal ping went out (worker/weekly-goal-milestone-pings.ts). Null = not yet sent. A milestone that cannot apply (for example halfway on a one-day goal) is also stamped so the sweep stops considering it.
+  dayBeforePingSentAt DateTime?
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 
