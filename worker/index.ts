@@ -298,6 +298,7 @@ import { runEditorJobNotify } from "./editor-job-notify";
 import { runRoadmapReminderEmails } from "./roadmap-reminder-emails";
 import { runCreatorTodoReminders } from "./creator-todo-reminders";
 import { runWeeklyGoalReminders } from "./weekly-goal-reminders";
+import { runWeeklyGoalMilestonePings } from "./weekly-goal-milestone-pings";
 import { runCreatorReminderEmails } from "./creator-reminder-emails";
 import { runDailyDiscordDigest } from "./daily-discord-digest";
 import { runDailyTargetReminders } from "./daily-target-reminders";
@@ -2838,6 +2839,13 @@ if (roles.has("housekeeping")) cron.schedule("0 14 * * *", () => {
     );
   });
 }, { name: "roadmap-reminder-emails" });
+
+if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
+  void safeWithCronLock("weekly-goal-milestone-pings", 4 * 60 * 1000, async () => {
+    const summary = await runWeeklyGoalMilestonePings();
+    console.log(`[cron] weekly-goal milestones: ${summary.sent} sent`);
+  });
+}, { name: "weekly-goal-milestone-pings" });
 
 // ─── Daily per-creator Discord digest — daily at 08:00 UTC (~morning US) ─────
 // Sends each opted-in community/brand member their private-channel rundown

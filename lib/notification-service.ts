@@ -514,6 +514,45 @@ export async function notifyTodoReminder(params: {
 }
 
 
+export async function notifyWeeklyGoalMilestone(params: {
+  userId: string;
+  goalId: string;
+  milestone: "start" | "halfway" | "day-before";
+  title: string;
+  dueDate: Date;
+  orgId?: string;
+}): Promise<NotificationResult> {
+  const { userId, goalId, milestone, title, dueDate, orgId } = params;
+  const deadline = dueDate.toLocaleDateString("en-US", {
+    weekday: "short", month: "short", day: "numeric", timeZone: "UTC",
+  });
+  const copy = {
+    start: {
+      type: "WEEKLY_GOAL_START",
+      title: "New goal from your coach",
+      body: `“${title}”. Deadline: ${deadline}. Mark it done on your dashboard when you hit it.`,
+    },
+    halfway: {
+      type: "WEEKLY_GOAL_HALFWAY",
+      title: "Halfway to your goal deadline",
+      body: `“${title}” is due ${deadline}. You're halfway through the time you have.`,
+    },
+    "day-before": {
+      type: "WEEKLY_GOAL_DAY_BEFORE",
+      title: "Goal due tomorrow",
+      body: `“${title}” is due tomorrow (${deadline}).`,
+    },
+  }[milestone];
+  const linkUrl = "/dashboard";
+  const inbox = await createInAppNotification({
+    userId, ...copy, linkUrl, dedupeKey: `weeklygoal-${milestone}:${goalId}`,
+  });
+  if (inbox.ok && !inbox.deduped) {
+    await maybePingCreatorAlert({ userId, ...copy, orgId, linkUrl });
+  }
+  return inbox;
+}
+
 export async function notifyWeeklyGoalReminder(params: {
   userId: string; goalId: string; dueDay: number; title: string; overdue: boolean;
   /**

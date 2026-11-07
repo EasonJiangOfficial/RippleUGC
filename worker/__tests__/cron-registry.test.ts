@@ -55,7 +55,8 @@ it("covers every actual active cron registration, including delegated and per-se
   // 54 -> 53 (SPEC CHANGE, owner 2026-10-23: "Don't offer any credits."):
   // credit-cycle-rollover is unregistered.
   // 54 -> 55 (owner 2026-11-04): member-video-warm on scrape, every 15 minutes.
-  expect(found).toHaveLength(55);
+  // 55 -> 56: weekly-goal milestone pings every five minutes.
+  expect(found).toHaveLength(56);
   expect(found).not.toContain("portfolio-lifecycle-sweep"); // Explicitly unhosted product.
   expect(found).not.toContain("credit-cycle-rollover");
   expect(Object.keys(CRON_REGISTRY)).not.toContain("credit-cycle-rollover");

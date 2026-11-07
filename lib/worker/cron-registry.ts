@@ -51,6 +51,11 @@ export const CRON_REGISTRY = {
     "role": "housekeeping",
     "maxGapMs": 97200000
   },
+  "weekly-goal-milestone-pings": {
+    "schedule": "*/5 * * * *",
+    "role": "housekeeping",
+    "maxGapMs": 900000
+  },
   "daily-discord-digest": {
     "schedule": "0 8 * * *",
     "role": "housekeeping",
