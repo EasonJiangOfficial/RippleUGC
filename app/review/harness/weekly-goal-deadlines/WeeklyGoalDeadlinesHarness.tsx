@@ -44,13 +44,26 @@ function fixtureGoals(now: Date) {
       status: done ? "done" : dueDay < today ? "overdue" : dueDay === today ? "due" : "upcoming",
     };
   };
+  // Offsets are days from this week's Monday. `todayOffset` keeps the due-today
+  // and overdue rows true on every weekday (on a Monday the carried goal is due
+  // today, since it must still span this week).
+  const todayOffset = today - Math.floor(w / DAY);
   return [
     goal("g-weekly", "Hit 10k views on one video", 0, 6),
     goal("g-goal-cmd", "Post 3 videos a day", 0, 11),
-    goal("g-carried", "Reply to every comment within an hour", -7, 3),
+    goal("g-carried", "Reply to every comment within an hour", -7, Math.max(0, todayOffset - 1)),
+    goal("g-today", "Pin your best video to your profile", 0, todayOffset),
     goal("g-done", "Film 5 new hooks", 0, 6, true),
     goal("g-old", "Old goal from two weeks ago (must not show)", -14, -8),
   ];
+}
+
+/** The server's student-summary order (compareByUrgency): open by deadline, done last. */
+function byUrgency(a: { dueDate: string; weekStartDate: string; title: string; completedAt: string | null },
+  b: { dueDate: string; weekStartDate: string; title: string; completedAt: string | null }): number {
+  if (!!a.completedAt !== !!b.completedAt) return a.completedAt ? 1 : -1;
+  if (a.completedAt && b.completedAt) return b.completedAt.localeCompare(a.completedAt);
+  return a.dueDate.localeCompare(b.dueDate) || b.weekStartDate.localeCompare(a.weekStartDate) || a.title.localeCompare(b.title);
 }
 
 function installFetch() {
@@ -58,7 +71,7 @@ function installFetch() {
   const now = new Date();
   const all = fixtureGoals(now);
   const w = weekStartMs(now);
-  const spanning = all.filter((g) => Date.parse(g.weekStartDate) <= w && Date.parse(g.dueDate) >= w);
+  const spanning = all.filter((g) => Date.parse(g.weekStartDate) <= w && Date.parse(g.dueDate) >= w).sort(byUrgency);
   const real = window.fetch.bind(window);
   const json = (body: unknown) =>
     new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });

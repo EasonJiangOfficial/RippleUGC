@@ -58,6 +58,22 @@ const weekEndIso = (weekStart: string) =>
 const spansWeek = (g: { weekStartDate: string; dueDate: string }, weekStart: string) =>
   g.weekStartDate.slice(0, 10) <= weekStart && g.dueDate.slice(0, 10) >= weekStart;
 
+/**
+ * Most urgent first, the order the student sees (compareByUrgency in
+ * lib/community/weekly-goals.ts): open goals by deadline, then newer week,
+ * then title; done goals last, newest first. A goal carried over from last
+ * week and due tomorrow sits above this week's Sunday goals.
+ */
+function byUrgency(a: Goal, b: Goal): number {
+  if (!!a.completedAt !== !!b.completedAt) return a.completedAt ? 1 : -1;
+  if (a.completedAt && b.completedAt) return b.completedAt.localeCompare(a.completedAt);
+  return (
+    a.dueDate.localeCompare(b.dueDate) ||
+    b.weekStartDate.localeCompare(a.weekStartDate) ||
+    a.title.localeCompare(b.title)
+  );
+}
+
 const fmtDone = (iso: string) =>
   new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
@@ -93,7 +109,7 @@ export function CreatorWeeklyGoalEditor({
     const res = await fetch(`${apiPrefix}/${memberId}/weekly-goals`);
     if (res.ok) {
       const data = (await res.json()) as { goals: Goal[] };
-      setGoals((data.goals ?? []).filter((g) => spansWeek(g, weekStart)));
+      setGoals((data.goals ?? []).filter((g) => spansWeek(g, weekStart)).sort(byUrgency));
     } else setGoals([]);
   }
 

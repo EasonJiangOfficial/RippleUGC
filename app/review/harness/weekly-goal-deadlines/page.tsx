@@ -10,8 +10,10 @@ import { WeeklyGoalDeadlinesHarness } from "./WeeklyGoalDeadlinesHarness";
  * today, so the fixture never rots:
  *
  *   a weekly goal due this Sunday, a /goal-set goal due Friday next week, a
- *   goal set LAST week that is still open and runs into this one (overdue), a
- *   done goal, and an old goal that must NOT show this week.
+ *   goal set LAST week that is still open and runs into this one (due
+ *   yesterday, so overdue; due today on a Monday), a goal due today, a done
+ *   goal, and an old goal that must NOT show this week. Lists use the
+ *   student-summary order: open by deadline, done last.
  */
 export default function Page() {
   if (process.env.NODE_ENV === "production") notFound();
