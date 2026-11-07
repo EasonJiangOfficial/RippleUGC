@@ -110,7 +110,7 @@ export function WeeklyGoalDeadlinesHarness() {
   });
   return (
     <ToastProvider>
-      <div className="mx-auto grid max-w-5xl gap-8 p-4 md:p-8">
+      <div className="mx-auto grid max-w-5xl grid-cols-[minmax(0,1fr)] gap-8 p-4 md:p-8">
         <section>
           <h2 className="mb-3 text-sm font-semibold text-themed-muted">Coach: creator page, Weekly goals tab</h2>
           <CreatorWeeklyGoalEditor memberId={MEMBER} apiPrefix="/api/community/creators" orgLabel="community" />
