@@ -8,9 +8,36 @@ import {
   ROUTABLE_ALERT_TYPES,
   WINS_ALERT_TYPES,
   CREATOR_ALERT_TYPES,
+  ALERT_TYPE_LABEL,
 } from "../alert-routing";
 
 describe("resolveAlertTarget", () => {
+  const milestones = ["weekly-goal-start", "weekly-goal-halfway", "weekly-goal-day-before"] as const;
+
+  it.each(milestones)("%s inherits enabled goal routing only when absent", (type) => {
+    const routing = { "weekly-goal-due": { autoPing: true, target: "creators" } };
+    expect(resolveAlertTarget(routing, type)).toEqual({ autoPing: true, target: "creators" });
+    expect(resolveAlertTarget({ ...routing, [type]: { autoPing: false, target: "creators" } }, type)).toEqual({ autoPing: false, target: "creators" });
+    for (const malformed of [null, false, "invalid", [], {}, { autoPing: true }, { autoPing: true, target: " " }]) {
+      expect(resolveAlertTarget({ ...routing, [type]: malformed }, type)).toEqual({ autoPing: false, target: "creators" });
+    }
+  });
+
+  it.each(milestones)("%s can be on while due-day routing is off", (type) => {
+    expect(resolveAlertTarget({
+      "weekly-goal-due": { autoPing: false, target: "creators" },
+      [type]: { autoPing: true, target: "creators" },
+    }, type)).toEqual({ autoPing: true, target: "creators" });
+  });
+
+  it("exposes labeled milestone rows immediately before weekly-goal-due", () => {
+    const dueIndex = CREATOR_ALERT_TYPES.indexOf("weekly-goal-due");
+    expect(CREATOR_ALERT_TYPES.slice(dueIndex - 3, dueIndex)).toEqual(milestones);
+    expect(milestones.map(type => ALERT_TYPE_LABEL[type])).toEqual([
+      "Weekly goal set", "Weekly goal halfway", "Weekly goal due tomorrow",
+    ]);
+  });
+
   it("returns null for a non-routable alert type", () => {
     expect(resolveAlertTarget({}, "not-a-type")).toBeNull();
     expect(resolveAlertTarget(null, "POST_PUBLISHED")).toBeNull();
@@ -122,6 +149,9 @@ describe("creatorAlertTypeForNotification", () => {
     );
     expect(creatorAlertTypeForNotification("TODO_DUE")).toBe("todo-due");
     expect(creatorAlertTypeForNotification("TODO_OVERDUE")).toBe("todo-overdue");
+    expect(creatorAlertTypeForNotification("WEEKLY_GOAL_START")).toBe("weekly-goal-start");
+    expect(creatorAlertTypeForNotification("WEEKLY_GOAL_HALFWAY")).toBe("weekly-goal-halfway");
+    expect(creatorAlertTypeForNotification("WEEKLY_GOAL_DAY_BEFORE")).toBe("weekly-goal-day-before");
     expect(creatorAlertTypeForNotification("WEEKLY_GOAL_DUE")).toBe("weekly-goal-due");
     expect(creatorAlertTypeForNotification("WEEKLY_GOAL_OVERDUE")).toBe("weekly-goal-overdue");
     expect(creatorAlertTypeForNotification("CAMPAIGN_PAY_UPDATED")).toBe(

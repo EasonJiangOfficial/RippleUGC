@@ -216,6 +216,8 @@ describe("worker — no cron is registered inside another cron's callback (#76)"
     // 50 -> 51 (owner 2026-10-22): the hourly housekeeping daily-target-reminders sweep.
     // 51 -> 50 (owner 2026-10-23): credit-cycle-rollover unregistered (plans grant no credits).
     // 51 -> 52 (owner 2026-11-04): "member-video-warm" ("*/15 * * * *", scrape role) warms member videos.
-    expect(sites.length).toBe(52);
+    // 52 -> 53 (owner 2026-11-07): "weekly-goal-milestone-pings" ("*/5 * * * *", housekeeping) pings the
+    // student at a goal's start, halfway and the day before.
+    expect(sites.length).toBe(53);
   });
 });

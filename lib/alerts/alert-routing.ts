@@ -15,6 +15,7 @@
  * creator-directed → "creators"). So merely connecting Discord changes NOTHING
  * until the org flips a toggle on — it "keeps today's behaviour" (the schema
  * comment's contract) — while the UI can still show the intended target.
+ * Missing weekly-goal milestone entries inherit the weekly-goal-due setting.
  *
  * MONEY-FREE by construction: this module only ever decides WHERE an alert goes
  * and WHETHER to auto-send. It never touches pay/earnings data.
@@ -29,6 +30,9 @@ export const CREATOR_ALERT_TYPES = [
   "roadmap-overdue",
   "todo-due",
   "todo-overdue",
+  "weekly-goal-start",
+  "weekly-goal-halfway",
+  "weekly-goal-day-before",
   "weekly-goal-due",
   "weekly-goal-overdue",
   "campaign-pay-changed",
@@ -80,6 +84,9 @@ export const ALERT_TYPE_LABEL: Record<RoutableAlertType, string> = {
   "roadmap-overdue": "Roadmap step overdue",
   "todo-due": "To-do due",
   "todo-overdue": "To-do overdue",
+  "weekly-goal-start": "Weekly goal set",
+  "weekly-goal-halfway": "Weekly goal halfway",
+  "weekly-goal-day-before": "Weekly goal due tomorrow",
   "weekly-goal-due": "Weekly goal due",
   "weekly-goal-overdue": "Weekly goal overdue",
   "campaign-pay-changed": "UGC Deal pay changed",
@@ -99,6 +106,7 @@ export function defaultTargetFor(alertType: RoutableAlertType): AlertTarget {
  *
  * Defensive against arbitrary JSON: a non-object blob, a missing key, or a
  * malformed entry all fall back to `{ autoPing: false, target: <default> }`.
+ * Exception: missing weekly-goal milestone keys inherit weekly-goal-due.
  * A result auto-pings ONLY when the entry has BOTH a literal `autoPing: true`
  * (never truthy-coerced) AND a valid non-empty string `target` — an
  * `autoPing:true` entry with a missing/invalid target is malformed and sends
@@ -125,6 +133,16 @@ export function resolveAlertTarget(
   }
 
   const raw = (alertRouting as Record<string, unknown>)[alertType];
+  // Orgs that already enabled goal pings inherit the new milestones without a
+  // data migration. Each can be switched off independently; even a malformed
+  // explicit entry wins over inheritance and resolves through the safe base.
+  if (raw === undefined && (
+    alertType === "weekly-goal-start" ||
+    alertType === "weekly-goal-halfway" ||
+    alertType === "weekly-goal-day-before"
+  )) {
+    return resolveAlertTarget(alertRouting, "weekly-goal-due");
+  }
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
     return base;
   }
@@ -158,6 +176,9 @@ export const NOTIFICATION_TYPE_TO_ALERT: Readonly<
   ROADMAP_STEP_OVERDUE: "roadmap-overdue",
   TODO_DUE: "todo-due",
   TODO_OVERDUE: "todo-overdue",
+  WEEKLY_GOAL_START: "weekly-goal-start",
+  WEEKLY_GOAL_HALFWAY: "weekly-goal-halfway",
+  WEEKLY_GOAL_DAY_BEFORE: "weekly-goal-day-before",
   WEEKLY_GOAL_DUE: "weekly-goal-due",
   WEEKLY_GOAL_OVERDUE: "weekly-goal-overdue",
   CAMPAIGN_PAY_UPDATED: "campaign-pay-changed",

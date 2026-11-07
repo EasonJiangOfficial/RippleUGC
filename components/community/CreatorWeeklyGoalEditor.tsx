@@ -39,6 +39,41 @@ function currentWeekStart(): string {
 const fmtWeek = (iso: string) =>
   new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 
+/** The deadline, in UTC: `dueDate` is the deadline DAY at 00:00Z, so a local
+ *  zone west of UTC would otherwise print the day before. */
+const fmtDue = (iso: string) =>
+  new Date(iso).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
+
+/** Sunday 00:00Z of the week starting `weekStart` — the website's default deadline. */
+const weekEndIso = (weekStart: string) =>
+  new Date(Date.parse(`${weekStart}T00:00:00.000Z`) + 6 * 86_400_000).toISOString();
+
+/**
+ * A goal belongs on this week's list while it SPANS the week: started on or
+ * before it, due on or after its Monday. A /goal set in Discord can run for
+ * several weeks (owner 2026-11-07: "allow me to set when the deadline of the
+ * goal is"); a plain weekly goal spans exactly its own week, as before.
+ * Same rule as getAssignedWeeklyGoalSummariesForMember on the student side.
+ */
+const spansWeek = (g: { weekStartDate: string; dueDate: string }, weekStart: string) =>
+  g.weekStartDate.slice(0, 10) <= weekStart && g.dueDate.slice(0, 10) >= weekStart;
+
+/**
+ * Most urgent first, the order the student sees (compareByUrgency in
+ * lib/community/weekly-goals.ts): open goals by deadline, then newer week,
+ * then title; done goals last, newest first. A goal carried over from last
+ * week and due tomorrow sits above this week's Sunday goals.
+ */
+function byUrgency(a: Goal, b: Goal): number {
+  if (!!a.completedAt !== !!b.completedAt) return a.completedAt ? 1 : -1;
+  if (a.completedAt && b.completedAt) return b.completedAt.localeCompare(a.completedAt);
+  return (
+    a.dueDate.localeCompare(b.dueDate) ||
+    b.weekStartDate.localeCompare(a.weekStartDate) ||
+    a.title.localeCompare(b.title)
+  );
+}
+
 const fmtDone = (iso: string) =>
   new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
@@ -74,7 +109,7 @@ export function CreatorWeeklyGoalEditor({
     const res = await fetch(`${apiPrefix}/${memberId}/weekly-goals`);
     if (res.ok) {
       const data = (await res.json()) as { goals: Goal[] };
-      setGoals((data.goals ?? []).filter((g) => g.weekStartDate.startsWith(weekStart)));
+      setGoals((data.goals ?? []).filter((g) => spansWeek(g, weekStart)).sort(byUrgency));
     } else setGoals([]);
   }
 
@@ -214,7 +249,7 @@ export function CreatorWeeklyGoalEditor({
                       </>
                     ) : (
                       <>
-                        Week of {fmtWeek(g.weekStartDate)}
+                        Due {fmtDue(g.dueDate)}
                         {g.status === "overdue" && (
                           <span className="ml-1 uppercase text-[var(--color-danger)]">· overdue</span>
                         )}
@@ -250,7 +285,9 @@ export function CreatorWeeklyGoalEditor({
         <div className="space-y-2 border border-[var(--hairline)] bg-[var(--surface-secondary)] p-3">
           <input className={inputCls} placeholder="Goal title (e.g. Post 5 reels)" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} />
           <input className={inputCls} placeholder="Description (optional)" value={description} onChange={(e) => setDescription(e.target.value)} maxLength={2000} />
-          <p className="text-xs text-themed-dim">Assigns to the week of {fmtWeek(`${weekStart}T00:00:00.000Z`)} ({orgLabel}).</p>
+          <p className="text-xs text-themed-dim">
+            Assigns to the week of {fmtWeek(`${weekStart}T00:00:00.000Z`)}, due {fmtDue(weekEndIso(weekStart))} ({orgLabel}).
+          </p>
           <button
             onClick={() => void add()}
             disabled={!title.trim() || busy}

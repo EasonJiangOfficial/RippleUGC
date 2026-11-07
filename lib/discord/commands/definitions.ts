@@ -14,9 +14,10 @@
  * ═══ WHY THIS SHAPE ════════════════════════════════════════════════════════
  *   /remind creator:<autocomplete> when:<text> what:<text>
  *   /note   creator:<autocomplete> text:<text>
+ *   /goal   goal:<text> deadline:<text, optional> creator:<autocomplete>
  *
- * · TWO TOP-LEVEL COMMANDS, not one `/ripple <sub>` group. The owner asked for
- *   `/remind` and `/note` and those are the fewest keystrokes for the thing
+ * · TOP-LEVEL COMMANDS, not one `/ripple <sub>` group. The owner asked for
+ *   `/remind`, `/note` and `/goal` and those are the fewest keystrokes for the thing
  *   they do many times a day. Discord namespaces commands per APPLICATION, so
  *   another bot's `/remind` is a separate entry in the picker rather than a
  *   collision; there is nothing to disambiguate.
@@ -43,7 +44,7 @@
  *   is effectively required: the handler refuses and asks for it, and NOTHING
  *   is written.
  *   Discord requires every optional option to come AFTER every required one,
- *   which is why `creator` moved to the end of both commands. That ordering is
+ *   which is why `creator` is at the end of every roster command. That ordering is
  *   also the better ergonomics for the owner's actual use: standing in a
  *   student's channel you type only what you want to say. An explicit
  *   `creator:` ALWAYS wins over the channel — you may well be in one student's
@@ -74,6 +75,8 @@ export const COMMAND_OPTION_TYPE_STRING = 3;
 export const REMIND_COMMAND_NAME = "remind";
 /** `/note` — append a note to one roster creator's progress log. */
 export const NOTE_COMMAND_NAME = "note";
+/** `/goal` — assign a student-visible goal with a deadline. */
+export const GOAL_COMMAND_NAME = "goal";
 /** `/trending` — on-demand trending-video drop for THIS channel (U8 of
  *  tmp/PLAN-discord-trending-drops.md). No options: the channel it is run
  *  in IS the target, resolved via DiscordTrendingFeedConfig.channelId. */
@@ -87,6 +90,10 @@ export const WHEN_OPTION = "when";
 export const WHAT_OPTION = "what";
 /** `/note`'s free-text body option. */
 export const TEXT_OPTION = "text";
+/** `/goal`'s student-visible title. */
+export const GOAL_OPTION = "goal";
+/** `/goal`'s optional deadline phrase. */
+export const DEADLINE_OPTION = "deadline";
 
 /** One registered command option, as Discord's REST API accepts it. */
 export interface DiscordCommandOption {
@@ -95,6 +102,8 @@ export interface DiscordCommandOption {
   readonly description: string;
   readonly required: boolean;
   readonly autocomplete?: boolean;
+  /** Discord's own minimum for a STRING option value. */
+  readonly min_length?: number;
   /** Discord's own hard cap for a STRING option value. */
   readonly max_length?: number;
 }
@@ -105,7 +114,7 @@ export interface DiscordCommandDefinition {
   readonly description: string;
   readonly type: number;
   readonly options: readonly DiscordCommandOption[];
-  /** Omitted (Discord defaults to usable-in-DM) on `/remind` and `/note` —
+  /** Omitted (Discord defaults to usable-in-DM) on `/remind`, `/note` and `/goal` —
    *  see this file's "NOT SET HERE" note above. `/trending` sets this
    *  explicitly `false`: its whole authorization model is "which channel",
    *  which a DM has none of. */
@@ -124,7 +133,7 @@ const DISCORD_STRING_OPTION_MAX = 1000;
  * The creator picker, identical on every command that needs one.
  *
  * OPTIONAL — and Discord's own rule that optional options must follow required
- * ones is why it is spread LAST in both commands below. Omitted, it is inferred
+ * ones is why it is spread LAST in every roster command below. Omitted, it is inferred
  * from the channel; supplied, it wins.
  */
 const creatorOption: DiscordCommandOption = {
@@ -178,6 +187,29 @@ export const DISCORD_COMMAND_DEFINITIONS: readonly DiscordCommandDefinition[] = 
     ],
   },
   {
+    name: GOAL_COMMAND_NAME,
+    description: "Set a goal with a deadline for a creator (staff only)",
+    type: APPLICATION_COMMAND_TYPE_CHAT_INPUT,
+    options: [
+      {
+        type: COMMAND_OPTION_TYPE_STRING,
+        name: GOAL_OPTION,
+        description: "What they should achieve. The student sees it",
+        required: true,
+        min_length: 1,
+        max_length: 200,
+      },
+      {
+        type: COMMAND_OPTION_TYPE_STRING,
+        name: DEADLINE_OPTION,
+        description: "today, tomorrow, friday, 3d, 2w, or 2026-11-20. Default: end of this week",
+        required: false,
+        max_length: 40,
+      },
+      creatorOption,
+    ],
+  },
+  {
     name: TRENDING_COMMAND_NAME,
     description: "Drop a trending video into this channel now (staff only)",
     type: APPLICATION_COMMAND_TYPE_CHAT_INPUT,
@@ -200,7 +232,7 @@ export const DISCORD_COMMAND_DEFINITIONS: readonly DiscordCommandDefinition[] = 
  * ugc discord server"*.
  *
  * ⛔ IT IS DELIBERATELY **NOT** IN `DISCORD_COMMAND_DEFINITIONS` ABOVE.
- * Registration is a bulk PUT of a whole array to one target, and those three
+ * Registration is a bulk PUT of a whole array to one target, and those shared
  * commands are registered against BRAND and COMMUNITY guilds. Adding `/paid` to
  * that array would publish a payout-settlement command into every server the
  * bot is in — in front of every brand and every community — which is precisely

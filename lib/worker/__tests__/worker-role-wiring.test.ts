@@ -312,7 +312,9 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     // 51 -> 50 (owner 2026-10-23): credit-cycle-rollover unregistered (plans grant no credits).
     // 51 -> 52 (owner 2026-11-04): "member-video-warm" ("*/15 * * * *", gated on
     // roles.has("scrape"), the role that hosts the warm mirror pool).
-    expect(cronLineIdxs.length).toBe(52);
+    // 52 -> 53 (owner 2026-11-07): "weekly-goal-milestone-pings" ("*/5 * * * *", gated on
+    // roles.has("housekeeping")) pings the student at a goal's start, halfway and the day before.
+    expect(cronLineIdxs.length).toBe(53);
   });
 
   it("does not register the retired Outstand reconcile cron", () => {

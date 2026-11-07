@@ -1,6 +1,7 @@
 /**
  * Weekly goals — personal (creator self-managed) and leader-assigned per org.
  */
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { stepStatus } from "./roadmap-dates";
 import type { CreatorTodoView } from "./creator-todos";
@@ -100,6 +101,37 @@ function compareGoals(a: WeeklyGoalView, b: WeeklyGoalView): number {
   return b.completedAt!.localeCompare(a.completedAt!);
 }
 
+/** Student surfaces: the most urgent open goal first, whatever week it started in. */
+function compareByUrgency(a: WeeklyGoalView, b: WeeklyGoalView): number {
+  const ad = a.completedAt ? 1 : 0;
+  const bd = b.completedAt ? 1 : 0;
+  if (ad !== bd) return ad - bd;
+  if (!a.completedAt) {
+    return a.dueDate.localeCompare(b.dueDate)
+      || b.weekStartDate.localeCompare(a.weekStartDate)
+      || a.title.localeCompare(b.title);
+  }
+  return b.completedAt!.localeCompare(a.completedAt!);
+}
+
+/**
+ * New week + deadline for a week move: keeps the goal's deadline offset from
+ * its week start (a default goal stays on Sunday). Null when no row matches.
+ */
+async function movedWeekDates(
+  where: Prisma.WeeklyGoalWhereInput,
+  weekStartDate: string,
+): Promise<{ weekStartDate: Date; dueDate: Date } | null> {
+  const row = await prisma.weeklyGoal.findFirst({
+    where,
+    select: { weekStartDate: true, dueDate: true },
+  });
+  if (!row) return null;
+  const weekStart = new Date(weekStartDate);
+  const offset = row.dueDate.getTime() - row.weekStartDate.getTime();
+  return { weekStartDate: weekStart, dueDate: new Date(weekStart.getTime() + offset) };
+}
+
 export interface WeeklyGoalInput {
   title: string;
   description?: string | null;
@@ -189,7 +221,13 @@ export async function getAssignedWeeklyGoalsForLeader(
   return attachCompletedByNames(rows.map((g) => toView(g, now)).sort(compareGoals));
 }
 
-/** Dashboard summaries grouped by org (current week only). */
+/**
+ * Dashboard summaries grouped by org for goals spanning this week.
+ * Include earlier starts until their deadline. For Monday–Sunday rows (all the
+ * UI writes), this selects the same rows as before. Non-Monday starts, possible
+ * only through direct API calls, were never selected before and now appear in
+ * the weeks they span.
+ */
 export async function getAssignedWeeklyGoalSummariesForMember(
   memberId: string,
   now: Date = new Date(),
@@ -227,7 +265,8 @@ export async function getAssignedWeeklyGoalSummariesForMember(
     where: {
       creatorId: memberId,
       brandId: { in: brandIds },
-      weekStartDate: weekStart,
+      weekStartDate: { lte: weekStart },
+      dueDate: { gte: weekStart },
     },
     select: WEEKLY_GOAL_SELECT,
   });
@@ -255,7 +294,7 @@ export async function getAssignedWeeklyGoalSummariesForMember(
 
   const summaries: OrgWeeklyGoalSummary[] = [];
   for (const [orgId, list] of byBrand) {
-    list.sort(compareGoals);
+    list.sort(compareByUrgency);
     const done = list.filter((g) => g.completedAt).length;
     const meta = nameByBrand.get(orgId);
     summaries.push({
@@ -299,10 +338,16 @@ export async function createWeeklyGoal(
 export async function createAssignedWeeklyGoal(
   brandId: string,
   creatorId: string,
-  input: WeeklyGoalInput,
+  input: WeeklyGoalInput & { dueDate?: string },
   now: Date = new Date(),
 ): Promise<WeeklyGoalView> {
   const weekStart = input.weekStartDate ? new Date(input.weekStartDate) : weekStartUtc(now);
+  const dueDate = input.dueDate !== undefined
+    ? new Date(`${input.dueDate}T00:00:00.000Z`)
+    : weekEndUtc(weekStart);
+  if (dueDate < weekStart) {
+    throw new RangeError("The goal deadline cannot be before its week start.");
+  }
   const last = await prisma.weeklyGoal.findFirst({
     where: { brandId, creatorId, weekStartDate: weekStart },
     orderBy: { sortOrder: "desc" },
@@ -315,7 +360,7 @@ export async function createAssignedWeeklyGoal(
       title: input.title,
       description: input.description ?? null,
       weekStartDate: weekStart,
-      dueDate: weekEndUtc(weekStart),
+      dueDate,
       sortOrder: (last?.sortOrder ?? -1) + 1,
     },
     select: WEEKLY_GOAL_SELECT,
@@ -331,18 +376,19 @@ export async function updateWeeklyGoal(
   const data: Record<string, unknown> = {};
   if (fields.title !== undefined) data.title = fields.title;
   if (fields.description !== undefined) data.description = fields.description ?? null;
+  const where = { id: goalId, creatorId: ownerId, brandId: null };
   if (fields.weekStartDate !== undefined) {
-    const weekStart = new Date(fields.weekStartDate);
-    data.weekStartDate = weekStart;
-    data.dueDate = weekEndUtc(weekStart);
+    const moved = await movedWeekDates(where, fields.weekStartDate);
+    if (!moved) return false;
+    data.weekStartDate = moved.weekStartDate;
+    data.dueDate = moved.dueDate;
     data.dueReminderSentAt = null;
     data.overdueSentAt = null;
+    data.halfwayPingSentAt = null;
+    data.dayBeforePingSentAt = null;
   }
   if (Object.keys(data).length === 0) return false;
-  const res = await prisma.weeklyGoal.updateMany({
-    where: { id: goalId, creatorId: ownerId, brandId: null },
-    data,
-  });
+  const res = await prisma.weeklyGoal.updateMany({ where, data });
   return res.count > 0;
 }
 
@@ -355,18 +401,19 @@ export async function updateAssignedWeeklyGoal(
   const data: Record<string, unknown> = {};
   if (fields.title !== undefined) data.title = fields.title;
   if (fields.description !== undefined) data.description = fields.description ?? null;
+  const where = { id: goalId, brandId, creatorId };
   if (fields.weekStartDate !== undefined) {
-    const weekStart = new Date(fields.weekStartDate);
-    data.weekStartDate = weekStart;
-    data.dueDate = weekEndUtc(weekStart);
+    const moved = await movedWeekDates(where, fields.weekStartDate);
+    if (!moved) return false;
+    data.weekStartDate = moved.weekStartDate;
+    data.dueDate = moved.dueDate;
     data.dueReminderSentAt = null;
     data.overdueSentAt = null;
+    data.halfwayPingSentAt = null;
+    data.dayBeforePingSentAt = null;
   }
   if (Object.keys(data).length === 0) return false;
-  const res = await prisma.weeklyGoal.updateMany({
-    where: { id: goalId, brandId, creatorId },
-    data,
-  });
+  const res = await prisma.weeklyGoal.updateMany({ where, data });
   return res.count > 0;
 }
 
