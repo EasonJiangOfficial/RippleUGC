@@ -558,11 +558,13 @@ const RUNBOOK_PATH = fileURLToPath(
 // (UGM goals data migration: one-row UPDATE, no schema change). The read-only
 // _prisma_migrations read found connected_account_sync_health applied at
 // 2026-11-05T09:04:51Z, so only the new migration remains pending.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 212;
+// 212 -> 213 on 2026-11-07: weekly-goal milestone ping columns, additive, three nullable timestamps.
+// UGM goals migration applied 2026-11-05T19:38:30Z per the 2026-11-07 read-only ledger read.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 213;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING: string[] = [
-  "20261105140000_ugm_enable_todos_weekly_goals",
+  "20261107120000_weekly_goal_milestone_pings",
 ];
 
 function migrationDirs(): string[] {
