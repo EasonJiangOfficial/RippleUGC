@@ -150,6 +150,7 @@ describe("registration ↔ handler agreement (derived from the definitions)", ()
       name: GOAL_OPTION,
       type: COMMAND_OPTION_TYPE_STRING,
       required: true,
+      min_length: 1,
       max_length: 200,
       description: "What they should achieve. The student sees it",
     });

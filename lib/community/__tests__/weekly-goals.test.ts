@@ -155,6 +155,15 @@ describe("member summaries include goals spanning the current week", () => {
       where: { creatorId: "m1", brandId: { in: ["org1"] }, weekStartDate: { lte: weekStartUtc(date) }, dueDate: { gte: weekStartUtc(date) } },
     }));
   });
+
+  it("selects an API-created Wednesday-start goal in the week of November 9", async () => {
+    const row = { ...ROW, id: "wednesday", brandId: "org1", weekStartDate: new Date("2026-11-04T00:00Z"), dueDate: new Date("2026-11-10T00:00Z") };
+    prismaMock.weeklyGoal.findMany.mockImplementationOnce(async ({ where }) =>
+      row.weekStartDate <= where.weekStartDate.lte && row.dueDate >= where.dueDate.gte ? [row] : [],
+    );
+    const summaries = await getAssignedWeeklyGoalSummariesForMember("m1", new Date("2026-11-09T00:00Z"));
+    expect(summaries.flatMap((summary) => summary.goals).map((goal) => goal.id)).toEqual(["wednesday"]);
+  });
 });
 
 describe.each([

@@ -69,7 +69,7 @@ beforeEach(() => {
   mocks.resolveOrgFromGuild.mockResolvedValue(null);
   mocks.resolveTargetCreator.mockResolvedValue({ kind: "ok", target: TARGET });
   mocks.resolveCreatorFromChannel.mockResolvedValue({ kind: "none" });
-  mocks.findOrg.mockResolvedValue({ todosAndWeeklyGoalsEnabled: true });
+  mocks.findOrg.mockResolvedValue({ todosAndWeeklyGoalsEnabled: true, showMemberDashboardTodos: true });
   mocks.findFirst.mockResolvedValue(null);
   // Exercise the real assignment helper through its Prisma write, not a mock
   // of createAssignedWeeklyGoal: dates, tenancy and the reply must agree.
@@ -95,12 +95,72 @@ describe("/goal assignments", () => {
     expect(mocks.resolveTargetCreator).toHaveBeenCalledWith(ACTOR, "org1:sam");
     expect(mocks.resolveCreatorFromChannel).not.toHaveBeenCalled();
     expect(mocks.findOrg).toHaveBeenCalledWith({ where: { id: "org1" }, select: { todosAndWeeklyGoalsEnabled: true } });
+    expect(mocks.findOrg).toHaveBeenCalledWith({ where: { id: "org1" }, select: { showMemberDashboardTodos: true } });
+    expect(mocks.findOrg).toHaveBeenCalledTimes(2);
+  });
+
+  it("still writes when student dashboard goals are hidden and names the Settings toggle", async () => {
+    mocks.findOrg.mockResolvedValue({ todosAndWeeklyGoalsEnabled: true, showMemberDashboardTodos: false });
+    const reply = await handleDiscordCommand(command());
+    expect(mocks.create).toHaveBeenCalledTimes(1);
+    expect(mocks.create.mock.calls[0][0].data).toMatchObject({ brandId: "org1", creatorId: "sam", title: "Post 3 videos a day" });
+    expect(content(reply)).toBe('Goal set for **Sam**: “Post 3 videos a day”. Deadline **Fri, Nov 20**.\nStudents can\'t see weekly goals right now: "Show to-dos & weekly goals on team member dashboards" is off in Settings. If goal pings are on in your Discord alert settings, their channel gets one within a few minutes, halfway through, and the day before.');
+    expect(mocks.findOrg).toHaveBeenCalledWith({ where: { id: "org1" }, select: { showMemberDashboardTodos: true } });
+  });
+
+  it("writes a BRAND org's id as brandId", async () => {
+    const org = { orgId: "brand1", orgName: "Brand", orgKind: "brand" as const };
+    const actor = { ...ACTOR, orgs: [org] };
+    mocks.resolveDiscordActor.mockResolvedValue(actor);
+    mocks.resolveTargetCreator.mockResolvedValue({ kind: "ok", target: { ...TARGET, org } });
+    const reply = await handleDiscordCommand(command({ goal: "Ship", creator: "brand1:sam" }));
+    expect(mocks.create).toHaveBeenCalledTimes(1);
+    expect(mocks.create.mock.calls[0][0].data).toMatchObject({ brandId: "brand1", creatorId: "sam" });
+    expect(mocks.findOrg).toHaveBeenCalledWith({ where: { id: "brand1" }, select: { showMemberDashboardTodos: true } });
+    expect(content(reply)).toContain("Goal set for **Sam**");
+  });
+
+  it("stores mention text while suppressing all Discord mention parsing", async () => {
+    const goal = "Ship @everyone <@&123>";
+    const reply = await handleDiscordCommand(command({ goal, creator: "Sam" }));
+    expect(mocks.create.mock.calls[0][0].data.title).toBe(goal);
+    expect(content(reply)).toContain(goal);
+    expect(reply.data?.allowed_mentions).toEqual({ parse: [] });
   });
 
   it("defaults to this week's Sunday, matching the website", async () => {
     const reply = await handleDiscordCommand(command({ goal: "Ship", creator: "Sam" }));
     expect(mocks.create.mock.calls[0][0].data.dueDate).toEqual(new Date("2026-11-15T00:00Z"));
     expect(content(reply)).toContain("Deadline **Sun, Nov 15**");
+  });
+
+  it("keeps Sunday's default deadline in the ending UTC week at its last millisecond", async () => {
+    vi.setSystemTime(new Date("2026-11-08T23:59:59.999Z"));
+    const reply = await handleDiscordCommand(command({ goal: "Ship", creator: "Sam" }));
+    expect(mocks.create).toHaveBeenCalledTimes(1);
+    expect(mocks.create.mock.calls[0][0].data).toMatchObject({
+      weekStartDate: new Date("2026-11-02T00:00Z"),
+      dueDate: new Date("2026-11-08T00:00Z"),
+    });
+    expect(content(reply)).toContain("Deadline **Sun, Nov 8**");
+  });
+
+  it("allows today at the first instant of Monday's UTC week", async () => {
+    vi.setSystemTime(new Date("2026-11-09T00:00Z"));
+    const reply = await handleDiscordCommand(command({ goal: "Ship", deadline: "today", creator: "Sam" }));
+    expect(mocks.create).toHaveBeenCalledTimes(1);
+    expect(mocks.create.mock.calls[0][0].data).toMatchObject({
+      weekStartDate: new Date("2026-11-09T00:00Z"),
+      dueDate: new Date("2026-11-09T00:00Z"),
+    });
+    expect(content(reply)).toContain("Deadline **Mon, Nov 9**");
+  });
+
+  it("accepts an exact deadline exactly 730 UTC calendar days out", async () => {
+    const reply = await handleDiscordCommand(command({ goal: "Ship", deadline: "2028-11-10", creator: "Sam" }));
+    expect(mocks.create).toHaveBeenCalledTimes(1);
+    expect(mocks.create.mock.calls[0][0].data.dueDate).toEqual(new Date("2028-11-10T00:00Z"));
+    expect(content(reply)).toContain("Deadline **Fri, Nov 10**");
   });
 
   it.each([
@@ -158,6 +218,8 @@ describe("/goal refusals never write", () => {
     ["2026-11-01", /before today.*UTC/i],
     ["banana", /couldn't read.*banana/i],
     ["2026-02-30", /isn't a real date/i],
+    ["2028-11-11", /That's more than 730 days out/],
+    ["9999-12-31", /That's more than 730 days out/],
     ["  ", /couldn't read that date/i],
     [42, /couldn't read that date/i],
   ])("rejects deadline %s before resolving the subject", async (deadline, reason) => {
@@ -165,6 +227,15 @@ describe("/goal refusals never write", () => {
     expect(content(reply)).toMatch(reason);
     expect(mocks.resolveTargetCreator).not.toHaveBeenCalled();
     expect(mocks.resolveCreatorFromChannel).not.toHaveBeenCalled();
+    expect(mocks.findOrg).not.toHaveBeenCalled();
+    expectNoWrite();
+  });
+
+  it("refuses the previous Sunday at Monday UTC midnight without writing", async () => {
+    vi.setSystemTime(new Date("2026-11-09T00:00Z"));
+    const reply = await handleDiscordCommand(command({ goal: "Ship", deadline: "2026-11-08", creator: "Sam" }));
+    expect(content(reply)).toMatch(/before today.*UTC/i);
+    expect(mocks.resolveTargetCreator).not.toHaveBeenCalled();
     expect(mocks.findOrg).not.toHaveBeenCalled();
     expectNoWrite();
   });

@@ -91,6 +91,7 @@
 import { prisma } from "@/lib/prisma";
 import { appUrl } from "@/lib/email/app-url";
 import {
+  addCalendarDays,
   MAX_LIVE_REMINDERS_PER_CREATOR,
   parseReminderBody,
 } from "@/lib/org/creator-reminders";
@@ -134,7 +135,7 @@ import {
   type CommandInteraction,
   type InteractionResponse,
 } from "./interaction";
-import { parseWhenPhrase, utcCalendarDate } from "./when";
+import { MAX_RELATIVE_DAYS, parseWhenPhrase, utcCalendarDate } from "./when";
 import {
   encodeTargetValue,
   resolveDiscordActor,
@@ -599,6 +600,9 @@ async function handleGoal(
     if (deadline.date < today) {
       return ephemeralReply("The goal deadline can't be before today (UTC). I haven't saved anything.");
     }
+    if (deadline.date > addCalendarDays(today, MAX_RELATIVE_DAYS)) {
+      return ephemeralReply(`That's more than ${MAX_RELATIVE_DAYS} days out. Choose an earlier deadline. I haven't saved anything.`);
+    }
     dueDate = deadline.date;
   }
 
@@ -609,6 +613,10 @@ async function handleGoal(
   if (!(await isTodosAndWeeklyGoalsEnabledForOrg(target.org.orgId))) {
     return ephemeralReply("To-dos & Weekly goals is switched off for this org. Turn it on in Settings → Features, then try again. I haven't saved anything.");
   }
+  const org = await prisma.user.findUnique({
+    where: { id: target.org.orgId },
+    select: { showMemberDashboardTodos: true },
+  });
 
   const goal = await createAssignedWeeklyGoal(
     target.org.orgId,
@@ -622,8 +630,11 @@ async function handleGoal(
     day: "numeric",
     timeZone: "UTC",
   });
+  const visibility = org?.showMemberDashboardTodos === false
+    ? 'Students can\'t see weekly goals right now: "Show to-dos & weekly goals on team member dashboards" is off in Settings.'
+    : `${creatorLabel(target)} sees it in their weekly goals on Ripple.`;
   return ephemeralReply(
-    `Goal set for **${creatorLabel(target)}**${orgSuffix(actor, target.org)}${sourceNote(source)}: “${title}”. Deadline **${deadlineLabel}**.\n${creatorLabel(target)} sees it in their weekly goals on Ripple. If goal pings are on in your Discord alert settings, their channel gets one within a few minutes, halfway through, and the day before.${attributionNote(resolved, target.org)}`,
+    `Goal set for **${creatorLabel(target)}**${orgSuffix(actor, target.org)}${sourceNote(source)}: “${title}”. Deadline **${deadlineLabel}**.\n${visibility} If goal pings are on in your Discord alert settings, their channel gets one within a few minutes, halfway through, and the day before.${attributionNote(resolved, target.org)}`,
   );
 }
 

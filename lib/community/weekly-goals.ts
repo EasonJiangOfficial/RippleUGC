@@ -191,7 +191,10 @@ export async function getAssignedWeeklyGoalsForLeader(
 
 /**
  * Dashboard summaries grouped by org for goals spanning this week.
- * Include earlier starts until their deadline; Monday–Sunday goals still match only their original week.
+ * Include earlier starts until their deadline. For Monday–Sunday rows (all the
+ * UI writes), this selects the same rows as before. Non-Monday starts, possible
+ * only through direct API calls, were never selected before and now appear in
+ * the weeks they span.
  */
 export async function getAssignedWeeklyGoalSummariesForMember(
   memberId: string,

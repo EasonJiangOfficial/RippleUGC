@@ -102,6 +102,8 @@ export interface DiscordCommandOption {
   readonly description: string;
   readonly required: boolean;
   readonly autocomplete?: boolean;
+  /** Discord's own minimum for a STRING option value. */
+  readonly min_length?: number;
   /** Discord's own hard cap for a STRING option value. */
   readonly max_length?: number;
 }
@@ -194,6 +196,7 @@ export const DISCORD_COMMAND_DEFINITIONS: readonly DiscordCommandDefinition[] = 
         name: GOAL_OPTION,
         description: "What they should achieve. The student sees it",
         required: true,
+        min_length: 1,
         max_length: 200,
       },
       {
