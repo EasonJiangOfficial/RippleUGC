@@ -41,7 +41,7 @@ export async function refreshCreatorAccounts(
   options: {
     manualContext: ManualRefreshContext;
     viewFreezeDays?: number;
-    postedSince?: Date;
+    orgRefreshAt?: Date;
     /** Follower-read budget tier. A person pressed the button: interactive. */
     tier?: "interactive" | "bulk";
     /** Defaults to every live account of the user, as the dashboard reads them. */
@@ -53,7 +53,7 @@ export async function refreshCreatorAccounts(
 ): Promise<CreatorRefreshResult> {
   const label = options.label ?? "Dashboard Refresh";
   const tier = options.tier ?? "interactive";
-  const postWindow = options.postedSince ? { postedSince: options.postedSince } : {};
+  const postWindow = options.orgRefreshAt ? { orgRefreshAt: options.orgRefreshAt } : {};
   // Full rows — syncPostsForAccount needs provider + providerAccountId in
   // addition to the legacy direct-API fields.
   const accounts = await prisma.connectedAccount.findMany({

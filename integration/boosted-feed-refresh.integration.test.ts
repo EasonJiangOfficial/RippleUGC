@@ -43,6 +43,7 @@ import {
   runBoostedFeedRefresh,
   type BoostedFeedSyncState,
 } from "@/lib/sync/boosted-feed-refresh";
+import { subDays } from "date-fns";
 import type { BoostedFeedPostPage } from "@/lib/scrape/boosted-public-feed";
 const db = makeTestPrisma();
 const NOW = new Date("2026-09-07T08:00:00Z");
@@ -128,7 +129,11 @@ describe("BoostedFeed page transaction against disposable Postgres", () => {
       where: { id: account.id },
       data: { boostedFeedSyncState: history },
     });
-    const cutoff = new Date(NOW.getTime() - 14 * 86_400_000);
+    await db.campaign.update({
+      where: { id: account.campaignId! }, data: { viewFreezeDays: 30 },
+    });
+    const cutoff = subDays(NOW, 31);
+    const stillEarning = new Date(cutoff.getTime() + 60 * 60_000);
     const old = new Date(cutoff.getTime() - 1);
     const historical = await db.platformPost.create({
       data: {
@@ -145,13 +150,13 @@ describe("BoostedFeed page transaction against disposable Postgres", () => {
           page("old-stored").posts[0],
         ],
       })
-      .mockResolvedValueOnce({ cursor: null, posts: [{ ...page("boundary").posts[0], postedAt: cutoff }] });
+      .mockResolvedValueOnce({ cursor: null, posts: [{ ...page("boundary").posts[0], postedAt: stillEarning }] });
     const resolve = vi.fn();
     const result = await refreshBoostedFeedAccount({
-      account: { ...account, boostedFeedSyncState: history },
+      account: { ...account, campaign: { viewFreezeDays: 30 }, boostedFeedSyncState: history },
       scraper: { platform: "TIKTOK", resolve, posts },
-      siteFreezeDays: 60,
-      postedSince: cutoff,
+      siteFreezeDays: 7,
+      orgRefreshAt: NOW,
       now: () => NOW,
       force: true,
     });
@@ -159,14 +164,16 @@ describe("BoostedFeed page transaction against disposable Postgres", () => {
     expect(result).toMatchObject({ pages: 2, discovered: 1, updated: 0, errors: 0 });
     expect(resolve).not.toHaveBeenCalled();
     expect(posts.mock.calls).toEqual([
-      [state.pageId, null, "2026-08-24", cutoff],
-      [state.pageId, "recent-page-2", "2026-08-24", cutoff],
+      [state.pageId, null, cutoff.toISOString().slice(0, 10), cutoff],
+      [state.pageId, "recent-page-2", cutoff.toISOString().slice(0, 10), cutoff],
     ]);
     expect(await db.platformPost.findUniqueOrThrow({ where: { id: historical.id } }))
       .toMatchObject({ viewCount: 23, viewsSyncedAt: old, viewsFrozen: false });
     expect((await db.platformPost.findMany({
       where: { connectedAccountId: account.id }, orderBy: { postedAt: "asc" },
-    })).map((post) => post.platformPostId)).toEqual(["old-stored", "boundary"]);
+    })).map((post) => [post.platformPostId, post.viewCount, post.viewsFrozen])).toEqual([
+      ["old-stored", 23, false], ["boundary", 150, false],
+    ]);
     expect((await db.connectedAccount.findUniqueOrThrow({ where: { id: account.id } })).boostedFeedSyncState)
       .toEqual(history);
   });

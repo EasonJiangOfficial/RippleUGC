@@ -14,6 +14,7 @@ vi.mock("@/lib/prisma", () => ({
     siteSettings: {
       findUnique: async () => ({ id: "default", viewFreezeDays: 14 }),
     },
+    connectedAccount: { findUnique: vi.fn().mockResolvedValue(null) },
     platformPost: { upsert: vi.fn(), findMany: vi.fn().mockResolvedValue([]) },
     postViewSnapshot: {
       findFirst: vi.fn().mockResolvedValue(null),
@@ -78,8 +79,8 @@ describe("syncTikTokPosts — viewsSyncedAt stamp", () => {
     });
 
     const result = await syncTikTokPosts("acc-1", "token", {
-      postedSince: new Date(boundary * 1000),
-      viewFreezeDays: 60,
+      orgRefreshAt: new Date((boundary + 14 * 86_400) * 1000),
+      viewFreezeDays: 7,
     });
 
     expect(result).toEqual({ synced: 1, errors: 0 });

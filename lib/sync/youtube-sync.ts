@@ -20,6 +20,7 @@
  *  - https://developers.google.com/youtube/v3/docs/videos/list
  */
 import axios from "axios";
+import { loadOrgViewRefreshCutoff, orgViewRefreshCutoff } from "@/lib/sync/org-view-refresh";
 import { historicalPostIds } from "@/lib/sync/historical-post-ids";
 import { prisma } from "@/lib/prisma";
 import { highestTierReached } from "@/lib/milestones/select";
@@ -249,10 +250,11 @@ export async function syncYouTubePosts(
   channelId: string,
   accessToken: string,
   viewFreezeDays?: number,
-  postedSince?: Date,
+  orgRefreshAt?: Date,
 ): Promise<{ synced: number; errors: number }> {
   console.log(`[YT Sync] Starting for account ${connectedAccountId}, channel ${channelId}`);
 
+  const postedSince = orgRefreshAt && await loadOrgViewRefreshCutoff(connectedAccountId, orgRefreshAt, viewFreezeDays);
   const listedIds = await fetchAllVideoIds(channelId, accessToken, postedSince);
   const historical = postedSince && await historicalPostIds(connectedAccountId, postedSince);
   const videoIds = historical ? listedIds.filter((id) => !historical.has(id)) : listedIds;
@@ -266,10 +268,10 @@ export async function syncYouTubePosts(
   }
 
   const details = await fetchVideoDetails(videoIds, accessToken);
-  const videos = postedSince
+
+  const candidates = postedSince
     ? details.filter((video) => Date.parse(video.snippet?.publishedAt ?? "") >= postedSince.getTime())
     : details;
-  console.log(`[YT Sync] Fetched ${videos.length} video details from YouTube`);
 
   // Mirror each video's YouTube-hosted thumbnail to durable storage BEFORE the
   // upsert loop — same bounded-concurrency batch pattern as instagram-sync /
@@ -284,13 +286,13 @@ export async function syncYouTubePosts(
   // (perfectly serviceable, non-expiring) ytimg URL and is recorded as a null
   // `thumbnailMirroredAt`.
   const mirroredThumbnails = await mirrorThumbnails(
-    videos.map((video) => ({
+    candidates.map((video) => ({
       key: `platformpost-youtube-${video.id}`,
       url: pickThumbnailUrl(video.snippet),
     })),
   );
   const mirroredThumbnailById = new Map<string, ThumbnailMirrorResult>(
-    videos.map((video, i) => [video.id, mirroredThumbnails[i]]),
+    candidates.map((video, i) => [video.id, mirroredThumbnails[i]]),
   );
 
   // Load the campaign pay rate ONCE (per-account, not per-post) for the
@@ -316,6 +318,17 @@ export async function syncYouTubePosts(
     campaignViewFreezeDays ?? null,
     viewFreezeDays ?? (await getSiteSettings()).viewFreezeDays,
   );
+
+  const cutoff = orgRefreshAt && orgViewRefreshCutoff(orgRefreshAt, effectiveFreezeDays);
+  // If the campaign changed during the fetch, use the same late policy read
+  // for write eligibility and pay. A broader window is picked up on the next sync.
+  const historicalAtWrite = cutoff && cutoff.getTime() !== postedSince?.getTime()
+    ? await historicalPostIds(connectedAccountId, cutoff)
+    : historical;
+  const videos = cutoff
+    ? candidates.filter((video) => Date.parse(video.snippet?.publishedAt ?? "") >= cutoff.getTime() && !historicalAtWrite?.has(video.id))
+    : candidates;
+  console.log(`[YT Sync] Fetched ${videos.length} video details from YouTube`);
 
   let synced = 0;
   let errors = 0;

@@ -2,8 +2,8 @@
  * POST /api/community/refresh
  *
  * Community-side manual refresh: re-syncs videos + view metrics for EVERY
- * member's connected and eligible tracking-only accounts for posts from the
- * last 14 days, so the leader's dashboard reflects the latest
+ * member's connected and eligible tracking-only accounts using the
+ * organization refresh window, so the leader's dashboard reflects the latest
  * platform numbers instead of the last cached sync. Mirrors
  * `POST /api/brand/refresh`, but scoped the COMMUNITY way — ALL of each member's
  * accounts across ALL their brands/campaigns (the "layer above brands" model),
@@ -26,7 +26,6 @@ import { claimDailyRefresh, flooredRemaining } from "@/lib/refresh-cap";
 import { syncBrandRoster } from "@/lib/brand-roster-sync";
 import { getCommunityMemberIds } from "../dashboard/aggregate";
 import { routeHandler } from "@/lib/api/json-boundary";
-import { orgViewRefreshCutoff } from "@/lib/sync/org-view-refresh";
 
 // A community refresh fans out across every member account (token refresh +
 // post/view sync + follower sync per account) — give the function room.
@@ -136,7 +135,7 @@ async function postHandler(_req: NextRequest) {
     await syncBrandRoster(communityId, {
       accounts,
       manual: true,
-      postedSince: orgViewRefreshCutoff(now),
+      orgRefreshAt: now,
       includeTrackingOnly: true,
     });
 

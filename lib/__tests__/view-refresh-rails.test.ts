@@ -140,18 +140,18 @@ describe("syncBrandRoster — one deal, whichever rails it holds", () => {
     const login = normalAccount();
     const tracking = boostedAccount({ id: "ca_public", userId: "user_2", provider: "PUBLIC_HANDLE" });
     mockPublicRefresh.mockResolvedValue({ outcome: "ok", discovered: 2, updated: 1 });
-    const postedSince = new Date("2026-10-22T06:00:00Z");
+    const orgRefreshAt = new Date("2026-10-22T06:00:00Z");
 
     const res = await syncBrandRoster("community_1", {
       accounts: [login, tracking],
       manual: true,
-      postedSince,
+      orgRefreshAt,
       includeTrackingOnly: true,
     });
 
     expect(mockSyncPosts).toHaveBeenCalledOnce();
-    expect(mockSyncPosts).toHaveBeenCalledWith(login, expect.objectContaining({ postedSince, viewFreezeDays: 30 }));
-    expect(mockPublicRefresh).toHaveBeenCalledWith(tracking.id, { mode: "manual", source: "community-refresh", postedSince });
+    expect(mockSyncPosts).toHaveBeenCalledWith(login, expect.objectContaining({ orgRefreshAt, viewFreezeDays: 30 }));
+    expect(mockPublicRefresh).toHaveBeenCalledWith(tracking.id, { mode: "manual", source: "community-refresh", orgRefreshAt });
     expect(res).toMatchObject({ synced: 7, accountsSynced: 2, creatorsAffected: 2, syncErrors: [] });
   });
 

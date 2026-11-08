@@ -101,13 +101,13 @@ export function syncPfmBoostedSource(
   account: ConnectedAccount,
   context: PfmBoostedBridgeContext,
   viewFreezeDays?: number,
-  postedSince?: Date,
+  orgRefreshAt?: Date,
 ): Promise<SyncResult> {
   const cached = context.syncs.get(account.id);
   if (cached) return cached;
   const pending = syncPostsForAccount(account, {
     viewFreezeDays,
-    ...(postedSince ? { postedSince } : {}),
+    ...(orgRefreshAt ? { orgRefreshAt } : {}),
     includeFeedCoverage: true,
   });
   context.syncs.set(account.id, pending);

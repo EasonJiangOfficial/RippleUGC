@@ -116,7 +116,7 @@ export const youtubeDirectProvider: PostingProvider = {
       account.platformUserId,
       token,
       options.viewFreezeDays,
-      ...(options.postedSince ? [options.postedSince] as const : []),
+      ...(options.orgRefreshAt ? [options.orgRefreshAt] as const : []),
     );
   },
 };

@@ -158,8 +158,8 @@ describe("POST_FOR_ME syncPosts — incremental cutoff", () => {
     const { postForMeProvider } = await import("../post-for-me");
 
     const result = await postForMeProvider.syncPosts(makeAccount(), {
-      postedSince: cutoff,
-      viewFreezeDays: 60,
+      orgRefreshAt: NOW,
+      viewFreezeDays: 7,
     });
 
     expect(result).toMatchObject({ synced: 2, errors: 0 });
@@ -186,8 +186,8 @@ describe("POST_FOR_ME syncPosts — incremental cutoff", () => {
     const { postForMeProvider } = await import("../post-for-me");
 
     const result = await postForMeProvider.syncPosts(makeAccount(), {
-      postedSince: new Date(isoDaysAgo(14)),
-      viewFreezeDays: 60,
+      orgRefreshAt: NOW,
+      viewFreezeDays: 7,
     });
 
     expect(result).toMatchObject({ synced: 1, errors: 0 });

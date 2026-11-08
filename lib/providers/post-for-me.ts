@@ -43,6 +43,7 @@ import { meterPostForMePublish } from "@/lib/capacity/instrument";
 import { loadCampaignPaySnapshot, type CampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
 import { resolveViewFreezeDays } from "@/lib/view-freeze";
 import { getSiteSettings } from "@/lib/site-settings";
+import { orgViewRefreshCutoff, viewCountingLookbackStart } from "@/lib/sync/org-view-refresh";
 import { differenceInDays } from "date-fns";
 import { highestTierReached } from "@/lib/milestones/select";
 import { appendViewSnapshot } from "@/lib/analytics/view-snapshots";
@@ -50,7 +51,6 @@ import {
   cutoffDateFor,
   DEFAULT_CUTOFF_DAYS,
   shouldStopAtPost,
-  type IncrementalSyncOptions,
 } from "@/lib/scrape/incremental-sync";
 import type {
   MediaCover,
@@ -692,67 +692,18 @@ export const postForMeProvider: PostingProvider = {
       return { synced: 0, errors: 0, skipped: true };
     }
 
-    // Incremental-sync optimization (skipped when `force: true` — the
-    // webhook + reconcile paths use `force` to mean "ignore optimizations
-    // and drain the whole feed", and we honor that explicitly here).
-    //
-    // When enabled, the PFM walker skips UPSERTING posts that are BOTH
-    // > 30d old AND already in our DB. Because PFM doesn't promise a
-    // newest-first feed order (see the feed-walker comment), we do NOT
-    // stop pagination on the cutoff — we keep draining pages so a
-    // late-arriving recent upload can't be missed, but we save the
-    // upsert + write quota for already-synced old rows.
-    let incrementalSync: IncrementalSyncOptions | undefined;
-    if (!options.force && !cached && !options.postedSince) {
-      const knownRows = await prepare(() => prisma.platformPost.findMany({
-        where: { connectedAccountId: account.id },
-        select: { platformPostId: true },
-      }));
-      const knownPlatformPostIds = new Set(
-        knownRows.map((r) => r.platformPostId),
-      );
-      incrementalSync = { knownPlatformPostIds };
-    }
-
     const feedDrain = cached
       ? {
           items: cached.feed,
           seenPostIds: new Set(cached.seenPostIds),
-          refreshedPostIds: new Set<string>(),
           complete: false,
         }
       : await prepare(() => fetchSocialAccountFeed(
       providerAccountId,
       account.platform,
       account.platformUserId,
-      incrementalSync,
       options.signal,
     ));
-    const { seenPostIds } = feedDrain;
-    let feed = feedDrain.items;
-    const cutoff = options.postedSince;
-    if (cutoff && feed.length > 0) {
-      // PFM's timestamp is optional. Resolve it from this account's stored
-      // post when necessary, and reject undated or historical rows before
-      // thumbnails, Facebook ID repair, or phantom reconciliation can run.
-      const storedPosts = await prepare(() => prisma.platformPost.findMany({
-        where: { connectedAccountId: account.id },
-        select: { platformPostId: true, postedAt: true },
-      }));
-      const datesById = new Map(storedPosts.map((p) => [p.platformPostId, p.postedAt]));
-      feed = feed.filter((item) => {
-        const id = pfmCanonicalPostId(item, account.platform, account.platformUserId);
-        if (!id) return false;
-        const legacyId = account.platform === "FACEBOOK"
-          ? legacyFacebookPlatformPostId(id, account.platformUserId)
-          : null;
-        const storedDate = datesById.get(id) ?? (legacyId ? datesById.get(legacyId) : undefined);
-        if (storedDate && storedDate < cutoff) return false;
-        const providerTime = Date.parse(item.posted_at ?? "");
-        const postedTime = Number.isFinite(providerTime) ? providerTime : storedDate?.getTime();
-        return postedTime !== undefined && postedTime >= cutoff.getTime();
-      });
-    }
     const observedAt = cached ? new Date(cached.observedAt) : new Date();
     let synced = 0;
     let errors = 0;
@@ -790,6 +741,57 @@ export const postForMeProvider: PostingProvider = {
       campaignViewFreezeDays ?? null,
       options.viewFreezeDays ?? (await prepare(() => getSiteSettings())).viewFreezeDays,
     );
+
+    const { seenPostIds } = feedDrain;
+    let feed = feedDrain.items;
+    const cutoff = options.orgRefreshAt && orgViewRefreshCutoff(options.orgRefreshAt, viewFreezeDays);
+    if (cutoff && feed.length > 0) {
+      // PFM's timestamp is optional. Resolve it from this account's stored
+      // post when necessary, and reject undated or historical rows before
+      // thumbnails, Facebook ID repair, or phantom reconciliation can run.
+      const storedPosts = await prepare(() => prisma.platformPost.findMany({
+        where: { connectedAccountId: account.id },
+        select: { platformPostId: true, postedAt: true },
+      }));
+      const datesById = new Map(storedPosts.map((p) => [p.platformPostId, p.postedAt]));
+      feed = feed.filter((item) => {
+        const id = pfmCanonicalPostId(item, account.platform, account.platformUserId);
+        if (!id) return false;
+        const legacyId = account.platform === "FACEBOOK"
+          ? legacyFacebookPlatformPostId(id, account.platformUserId)
+          : null;
+        const storedDate = datesById.get(id) ?? (legacyId ? datesById.get(legacyId) : undefined);
+        if (storedDate && storedDate < cutoff) return false;
+        const providerTime = Date.parse(item.posted_at ?? "");
+        const postedTime = Number.isFinite(providerTime) ? providerTime : storedDate?.getTime();
+        return postedTime !== undefined && postedTime >= cutoff.getTime();
+      });
+    }
+    if (!options.force && !cached && !cutoff && feed.length > 0) {
+      // Skip only historical rows whose views have already been frozen.
+      // The first expired pass still needs to persist the freeze marker.
+      // The full feed has already been read, so an unordered later page
+      // can still supply recent uploads and missing historical rows.
+      const knownRows = await prepare(() => prisma.platformPost.findMany({
+        where: { connectedAccountId: account.id, viewsFrozen: true },
+        select: { platformPostId: true },
+      }));
+      const knownIds = new Set(knownRows.map((row) => row.platformPostId));
+      const incrementalCutoff = cutoffDateFor(DEFAULT_CUTOFF_DAYS, observedAt);
+      const countingWindowStart = viewCountingLookbackStart(observedAt, viewFreezeDays);
+      const boundary = countingWindowStart < incrementalCutoff ? countingWindowStart : incrementalCutoff;
+      const before = feed.length;
+      feed = feed.filter((item) => {
+        const id = pfmCanonicalPostId(item, account.platform, account.platformUserId);
+        return !id || !item.posted_at || !shouldStopAtPost(new Date(item.posted_at), id, knownIds, boundary);
+      });
+      if (feed.length < before) {
+        console.log(
+          `[POST_FOR_ME sync] account=${providerAccountId} incremental-sync filter — ` +
+          `skipped ${before - feed.length} finalized posts; ${feed.length} to upsert`,
+        );
+      }
+    }
 
     // ── Ripple-published de-duplication ──────────────────────────────────
     //
@@ -1691,10 +1693,10 @@ export const postForMeProvider: PostingProvider = {
               complete: feedDrain.complete,
               observedAt: observedAt.toISOString(),
               platformPostIds: [...seenPostIds],
-              refreshedPlatformPostIds: cutoff
-                ? [...new Set(feed.map((item) => pfmCanonicalPostId(item, account.platform, account.platformUserId)))]
-                    .filter((id): id is string => id !== null)
-                : [...feedDrain.refreshedPostIds],
+              refreshedPlatformPostIds: cached && !cutoff
+                ? []
+                : [...new Set(feed.map((item) => pfmCanonicalPostId(item, account.platform, account.platformUserId)))]
+                    .filter((id): id is string => id !== null),
             },
           }
         : {}),
@@ -2040,8 +2042,7 @@ const DEFAULT_FEED_PAGE_RETRY_WAIT_MS = 1_000;
 /**
  * One drained feed, plus EVERY canonical post id the drain saw.
  *
- * `seenPostIds` is deliberately a superset of `items`: it also carries the
- * ids the incremental cutoff dropped. It is the answer to "does the feed
+ * `seenPostIds` still includes items filtered out later. It answers "does the feed
  * know this id?", and phantom promotion needs that answer over the WHOLE
  * feed — a candidate filtered out by the cutoff is still a joinable row and
  * must never be promoted onto some other post's id.
@@ -2049,7 +2050,6 @@ const DEFAULT_FEED_PAGE_RETRY_WAIT_MS = 1_000;
 interface PfmFeedDrain {
   items: PfmFeedItem[];
   seenPostIds: Set<string>;
-  refreshedPostIds: Set<string>;
   complete: boolean;
 }
 
@@ -2057,12 +2057,10 @@ async function fetchSocialAccountFeed(
   providerAccountId: string,
   platform: string,
   platformUserId: string | null,
-  incremental?: IncrementalSyncOptions,
   signal?: AbortSignal,
 ): Promise<PfmFeedDrain> {
   const items: PfmFeedItem[] = [];
   const seenPostIds = new Set<string>();
-  const refreshedPostIds = new Set<string>();
   let cursor: string | null = null;
   // PFM doesn't promise sort order on the feed endpoint (see comment on
   // findRecentSocialAccount), so we can't assume "new videos always land on
@@ -2076,25 +2074,7 @@ async function fetchSocialAccountFeed(
   // HTTP calls in the worst case. If a real account ever exceeds this, the
   // warning log below makes it visible instead of failing silently.
   const PAGE_LIMIT = 50;
-  const MAX_PAGES = incremental?.maxPages ?? 40;
-
-  // Incremental-sync filter (see lib/scrape/incremental-sync.ts). When the
-  // caller passes a `knownPlatformPostIds` set, we DROP items that are
-  // BOTH > cutoffDays old AND already in the set so the downstream upsert
-  // loop is shorter and we don't burn DB write quota on stable metadata.
-  //
-  // IMPORTANT: We do NOT stop pagination on the cutoff for PFM. The feed
-  // endpoint doesn't promise newest-first order (see the comment block
-  // above), so an unsynced fresh upload could legitimately appear on a
-  // page AFTER a known-old post. Breaking on the first known-old hit
-  // would silently miss those uploads. The win here is reduced upsert
-  // traffic, not page-count reduction — full feed drain still happens.
-  const cutoffEnabled = incremental !== undefined;
-  const knownIds = incremental?.knownPlatformPostIds ?? new Set<string>();
-  const cutoffBoundary = cutoffEnabled
-    ? cutoffDateFor(incremental?.cutoffDays ?? DEFAULT_CUTOFF_DAYS)
-    : null;
-  let skippedByCutoff = 0;
+  const MAX_PAGES = 40;
 
   let lastHasMore: boolean | undefined;
   let page = 0;
@@ -2164,31 +2144,8 @@ async function fetchSocialAccountFeed(
     const pageItems = res.data?.data ?? [];
 
     for (const item of pageItems) {
-      // Record BEFORE the cutoff filter — see PfmFeedDrain.
       const canonical = pfmCanonicalPostId(item, platform, platformUserId);
       if (canonical) seenPostIds.add(canonical);
-      // Compare the CANONICAL id to knownPlatformPostIds. Stored Facebook
-      // rows are bare (normalizeFacebookPlatformPostId strips the page-id
-      // prefix); the feed item's platform_post_id is the raw composite
-      // `pageId_postId`. Using the raw value here meant no Facebook item
-      // ever matched the cutoff, so every FB row was upserted every sync.
-      if (cutoffBoundary && canonical && item.posted_at) {
-        const postedAt = new Date(item.posted_at);
-        if (
-          shouldStopAtPost(
-            postedAt,
-            canonical,
-            knownIds,
-            cutoffBoundary,
-          )
-        ) {
-          // Filter-only (no break) — see the long comment block above for
-          // why we can't stop pagination on unordered PFM feeds.
-          skippedByCutoff++;
-          continue;
-        }
-      }
-      if (canonical) refreshedPostIds.add(canonical);
       items.push(item);
     }
 
@@ -2207,20 +2164,12 @@ async function fetchSocialAccountFeed(
       `[POST_FOR_ME sync] account=${providerAccountId} feed truncated at MAX_PAGES=${MAX_PAGES} (${items.length} items fetched, PFM still has more). Bump MAX_PAGES if this account is real and not an API loop.`,
     );
   }
-  if (skippedByCutoff > 0) {
-    console.log(
-      `[POST_FOR_ME sync] account=${providerAccountId} incremental-sync filter ` +
-        `(known + > ${incremental?.cutoffDays ?? DEFAULT_CUTOFF_DAYS}d) — ` +
-        `skipped upserting ${skippedByCutoff} stable item(s); ${items.length} to upsert`,
-    );
-  }
-
   // `has_more=true` without a cursor is contradictory and cannot prove the
   // account feed is complete. Missing metadata with no cursor is the legacy
   // single-page completion shape.
   const complete = !truncated &&
     (lastHasMore === false || (!cursor && lastHasMore !== true));
-  return { items, seenPostIds, refreshedPostIds, complete };
+  return { items, seenPostIds, complete };
 }
 
 /**

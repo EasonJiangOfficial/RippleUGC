@@ -2,8 +2,7 @@
  * POST /api/brand/pay-cycles/[id]/refresh-views — body { accountId }
  *
  * Brand-triggered, on-demand view refresh for ONE creator account in the
- * brand's pay lens for posts from the last 14 days, so a brand can pull fresh
- * views RIGHT BEFORE snapshotting a
+ * brand's pay lens, so a brand can pull fresh views RIGHT BEFORE snapshotting a
  * pay cycle (owner complaint: "i'm snapshotting it and it's still not updating
  * the views ... 371k on Ripple but 420k on Insta"). The daily worker refresh is
  * the steady-state cadence; this is the manual "refresh now" button.
@@ -27,7 +26,6 @@ import { syncPostsForAccount } from "@/lib/providers";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { ensureFreshAccountToken } from "@/lib/token-refresh";
 import { createManualRefreshContext } from "@/lib/sync/manual-account-refresh";
-import { orgViewRefreshCutoff } from "@/lib/sync/org-view-refresh";
 
 export async function POST(
   req: NextRequest,
@@ -108,22 +106,22 @@ export async function POST(
     );
   }
 
-  const postedSince = orgViewRefreshCutoff();
   try {
     // Direct-provider tokens can be stale (YouTube's expire after 1 hour) —
     // refresh before syncing so the pull actually works. PFM accounts pass
     // through unchanged.
     const freshAccount = await ensureFreshAccountToken(account);
+    // A pay-cycle refresh also fills missing older posts that belong in
+    // the snapshot. The provider applies the campaign's view freeze.
     const result = await syncPostsForAccount(freshAccount, {
       manualContext: createManualRefreshContext(),
-      postedSince,
     });
 
     // Report the freshest viewsSyncedAt stamped by the sync we just ran, so the
     // client can update the roster's "views last refreshed ~X ago" chip without
     // a full roster re-fetch.
     const fresh = await prisma.platformPost.aggregate({
-      where: { connectedAccountId: accountId, postedAt: { gte: postedSince } },
+      where: { connectedAccountId: accountId },
       _max: { viewsSyncedAt: true },
     });
 

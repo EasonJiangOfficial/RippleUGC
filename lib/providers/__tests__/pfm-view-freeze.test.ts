@@ -277,6 +277,63 @@ describe("PFM freezes a post past its counting window", () => {
 });
 
 describe("the PER-CAMPAIGN override wins over the site default", () => {
+  it.each([{ freezeDays: 14, videoAge: 14.5 }, { freezeDays: 60, videoAge: 45 }])(
+    "organization refresh keeps a $videoAge-day-old video earning under a $freezeDays-day campaign",
+    async ({ freezeDays, videoAge }) => {
+      campaignWindow(freezeDays);
+      const item = reelPostedDaysAgo(videoAge);
+      mockFindUnique.mockResolvedValue({ id: "existing-dbid", postedAt: new Date(item.posted_at) });
+      mockFindMany.mockResolvedValueOnce([{ platformPostId: item.platform_post_id, postedAt: new Date(item.posted_at) }]);
+      feedWith(item);
+
+      const { res, update } = await syncOnce({ orgRefreshAt: new Date() });
+
+      expect(res).toEqual({ synced: 1, errors: 0 });
+      expect(update).toMatchObject({ viewCount: 9000, viewsFrozen: false });
+    },
+  );
+
+  it("regular sync keeps refreshing a known post past day 30 while the campaign still counts it", async () => {
+    campaignWindow(60);
+    const item = reelPostedDaysAgo(45);
+    mockFindMany.mockResolvedValueOnce([{ platformPostId: item.platform_post_id }]);
+    feedWith(item);
+
+    const { res, update } = await syncOnce();
+
+    expect(res).toEqual({ synced: 1, errors: 0 });
+    expect(update).toMatchObject({ viewCount: 9000, viewsFrozen: false });
+  });
+
+  it("applies a campaign edit made while the provider request is in flight", async () => {
+    campaignWindow(60);
+    const item = reelPostedDaysAgo(45);
+    mockAxiosGet.mockImplementationOnce(async () => {
+      campaignWindow(14);
+      return { data: { data: [item], meta: { cursor: null, has_more: false } } };
+    });
+
+    const { res } = await syncOnce({ orgRefreshAt: new Date() });
+
+    expect(res).toEqual({ synced: 0, errors: 0 });
+    expect(mockUpsert).not.toHaveBeenCalled();
+  });
+
+  it("finalizes a known expired video without rewriting its views", async () => {
+    campaignWindow(60);
+    const item = reelPostedDaysAgo(62);
+    mockFindMany.mockImplementationOnce(async ({ where }) => where.viewsFrozen
+      ? []
+      : [{ platformPostId: item.platform_post_id }]);
+    feedWith(item);
+
+    const { update } = await syncOnce();
+
+    expect(update?.viewsFrozen).toBe(true);
+    expect(update).not.toHaveProperty("viewCount");
+    expect(update).not.toHaveProperty("viewsSyncedAt");
+  });
+
   it("campaign 60 does NOT freeze a 30-day-old post the site's 14 would have frozen", async () => {
     campaignWindow(60);
     feedWith(reelPostedDaysAgo(30));

@@ -116,7 +116,7 @@ describe("POST /api/community/refresh", () => {
     expect(syncBrandRosterMock).toHaveBeenCalledWith(COMMUNITY, {
       accounts: [{ id: "a1", userId: "m1", platform: "TIKTOK" }],
       manual: true,
-      postedSince: expect.any(Date),
+      orgRefreshAt: expect.any(Date),
       includeTrackingOnly: true,
     });
     expect(body.synced).toBe(3);

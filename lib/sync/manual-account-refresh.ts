@@ -33,20 +33,20 @@ export interface ManualAccountRefreshResult {
  */
 export async function refreshManualAccount(
   account: ConnectedAccount,
-  options: { context?: ManualRefreshContext; viewFreezeDays?: number; postedSince?: Date } = {},
+  options: { context?: ManualRefreshContext; viewFreezeDays?: number; orgRefreshAt?: Date } = {},
 ): Promise<ManualAccountRefreshResult> {
   if (account.disconnectedAt || !hasApiRail(account)) {
     return { synced: 0, errors: 0, source: "unsupported" };
   }
   const context = options.context ?? createManualRefreshContext();
   const cached = context.pfmSyncs.has(account.id);
-  const postWindow = options.postedSince ? { postedSince: options.postedSince } : {};
+  const postWindow = options.orgRefreshAt ? { orgRefreshAt: options.orgRefreshAt } : {};
   const result = account.provider === "POST_FOR_ME"
     ? await syncPfmBoostedSource(
         account,
         { syncs: context.pfmSyncs },
         options.viewFreezeDays,
-        options.postedSince,
+        options.orgRefreshAt,
       )
     : await syncPostsForAccount(account, { viewFreezeDays: options.viewFreezeDays, ...postWindow });
   return {

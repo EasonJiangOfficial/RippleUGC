@@ -189,12 +189,13 @@ describe("POST refresh-views — rate limit & happy path", () => {
     expect(res.status).toBe(200);
     expect(mocks.ensureFreshAccountToken).toHaveBeenCalledTimes(1);
     expect(mocks.syncPostsForAccount).toHaveBeenCalledTimes(1);
-    const { postedSince } = mocks.syncPostsForAccount.mock.calls[0][1];
-    expect(postedSince).toBeInstanceOf(Date);
-    // Freshest stamp scoped to the same account and window as the sync.
+    // Close-time sync can still backfill older posts in the pay cycle.
+    expect(mocks.syncPostsForAccount.mock.calls[0][1]).not.toHaveProperty("orgRefreshAt");
+    expect(mocks.syncPostsForAccount.mock.calls[0][1]).not.toHaveProperty("postedSince");
+    // Freshest stamp scoped to THIS account only.
     expect(mocks.prisma.platformPost.aggregate).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { connectedAccountId: ACCOUNT_ID, postedAt: { gte: postedSince } },
+        where: { connectedAccountId: ACCOUNT_ID },
         _max: { viewsSyncedAt: true },
       }),
     );

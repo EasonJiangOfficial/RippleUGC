@@ -68,7 +68,8 @@ describe("syncInstagramPosts — viewsSyncedAt stamp", () => {
   });
 
   it("skips older and undated media before fetching per-post insights", async () => {
-    const cutoff = new Date(Date.now() - 14 * 86_400_000);
+    const orgRefreshAt = new Date();
+    const cutoff = new Date(orgRefreshAt.getTime() - 14 * 86_400_000);
     vi.mocked(prisma.platformPost.findMany).mockResolvedValueOnce([
       { platformPostId: "old-stored" },
     ] as never);
@@ -81,7 +82,7 @@ describe("syncInstagramPosts — viewsSyncedAt stamp", () => {
       ] },
     });
 
-    const result = await syncInstagramPosts("acc-1", "ig-user", "token", { postedSince: cutoff, viewFreezeDays: 60 });
+    const result = await syncInstagramPosts("acc-1", "ig-user", "token", { orgRefreshAt, viewFreezeDays: 7 });
 
     expect(result).toEqual({ synced: 1, errors: 0 });
     expect(axios.get).toHaveBeenCalledTimes(1);

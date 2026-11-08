@@ -7,6 +7,7 @@
  * Docs: https://developers.tiktok.com/doc/content-posting-api-reference-get-video-list
  */
 import axios from "axios";
+import { loadOrgViewRefreshCutoff, orgViewRefreshCutoff } from "@/lib/sync/org-view-refresh";
 import { historicalPostIds } from "@/lib/sync/historical-post-ids";
 import { prisma } from "@/lib/prisma";
 import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
@@ -107,15 +108,15 @@ export async function syncTikTokPosts(
   accessToken: string,
   options: {
     viewFreezeDays?: number;
-    postedSince?: Date;
+    orgRefreshAt?: Date;
     force?: boolean;
   } = {},
 ): Promise<{ synced: number; errors: number }> {
   console.log(`[TT Sync] Starting for account ${connectedAccountId}`);
-  const fetched = await fetchAllVideos(accessToken, options.postedSince);
-  const historical = options.postedSince && await historicalPostIds(connectedAccountId, options.postedSince);
-  const videos = historical ? fetched.filter((video) => !historical.has(video.id)) : fetched;
-  console.log(`[TT Sync] Fetched ${videos.length} videos from TikTok`);
+  const preliminaryCutoff = options.orgRefreshAt
+    ? await loadOrgViewRefreshCutoff(connectedAccountId, options.orgRefreshAt, options.viewFreezeDays)
+    : undefined;
+  const fetched = await fetchAllVideos(accessToken, preliminaryCutoff);
 
   // Load the campaign pay rate ONCE (per-account, not per-post) for the
   // snapshot. campaignViewFreezeDays is a ride-along, NOT a snapshot column —
@@ -137,6 +138,13 @@ export async function syncTikTokPosts(
     campaignViewFreezeDays ?? null,
     options.viewFreezeDays ?? (await getSiteSettings()).viewFreezeDays,
   );
+
+  const cutoff = options.orgRefreshAt && orgViewRefreshCutoff(options.orgRefreshAt, viewFreezeDays);
+  const historical = cutoff && await historicalPostIds(connectedAccountId, cutoff);
+  const videos = cutoff
+    ? fetched.filter((video) => video.create_time * 1000 >= cutoff.getTime() && !historical?.has(video.id))
+    : fetched;
+  console.log(`[TT Sync] Fetched ${videos.length} videos from TikTok`);
 
   // Mirror each video's TikTok-hosted cover to durable storage BEFORE the
   // upsert loop — same bounded-concurrency batch pattern as

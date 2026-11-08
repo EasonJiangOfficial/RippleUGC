@@ -81,7 +81,7 @@ export async function syncBrandRoster(
   opts: {
     accounts?: ConnectedAccount[];
     manual?: boolean;
-    postedSince?: Date;
+    orgRefreshAt?: Date;
     includeTrackingOnly?: boolean;
   } = {},
 ): Promise<BrandRosterSyncResult> {
@@ -104,7 +104,7 @@ export async function syncBrandRoster(
   const syncErrors: string[] = [];
   const affectedCreators = new Set<string>();
   const manualContext = opts.manual ? createManualRefreshContext() : undefined;
-  const postWindow = opts.postedSince ? { postedSince: opts.postedSince } : {};
+  const postWindow = opts.orgRefreshAt ? { orgRefreshAt: opts.orgRefreshAt } : {};
 
   for (const account of toSync) {
     const label = `${platformLabel(account.platform)} ${formatHandle(account.username)}`;

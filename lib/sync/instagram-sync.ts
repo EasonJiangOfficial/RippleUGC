@@ -8,6 +8,7 @@
  * Docs: https://developers.facebook.com/docs/instagram-api/reference/ig-user/media
  */
 import axios from "axios";
+import { orgViewRefreshCutoff } from "@/lib/sync/org-view-refresh";
 import { historicalPostIds } from "@/lib/sync/historical-post-ids";
 import { prisma } from "@/lib/prisma";
 import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
@@ -150,24 +151,12 @@ export async function syncInstagramPosts(
   accessToken: string,
   options: {
     viewFreezeDays?: number;
-    postedSince?: Date;
+    orgRefreshAt?: Date;
     force?: boolean;
   } = {},
 ): Promise<{ synced: number; errors: number }> {
   console.log(`[IG Sync] Starting for account ${connectedAccountId}`);
   const items = await fetchAllMedia(igUserId, accessToken);
-  const cutoff = options.postedSince;
-  const historical = cutoff && await historicalPostIds(connectedAccountId, cutoff);
-  const media = cutoff
-    ? items.filter((item) => Date.parse(item.timestamp) >= cutoff.getTime() && !historical?.has(item.id))
-    : items;
-  console.log(`[IG Sync] Fetched ${media.length} posts from Instagram`);
-
-  // Log first 3 items to debug what fields the API actually returns
-  for (const item of media.slice(0, 3)) {
-    console.log(`[IG Sync] Sample media item: id=${item.id}, type=${item.media_type}, view_count=${item.view_count}, keys=${Object.keys(item).join(",")}`);
-  }
-
   // Load the campaign pay rate ONCE (per-account, not per-post) for the
   // snapshot. campaignViewFreezeDays is a ride-along, NOT a snapshot column —
   // destructured off so the spread below writes only real Prisma columns.
@@ -189,6 +178,18 @@ export async function syncInstagramPosts(
     campaignViewFreezeDays ?? null,
     options.viewFreezeDays ?? (await getSiteSettings()).viewFreezeDays,
   );
+
+  const cutoff = options.orgRefreshAt && orgViewRefreshCutoff(options.orgRefreshAt, viewFreezeDays);
+  const historical = cutoff && await historicalPostIds(connectedAccountId, cutoff);
+  const media = cutoff
+    ? items.filter((item) => Date.parse(item.timestamp) >= cutoff.getTime() && !historical?.has(item.id))
+    : items;
+  console.log(`[IG Sync] Fetched ${media.length} posts from Instagram`);
+
+  // Log first 3 items to debug what fields the API actually returns
+  for (const item of media.slice(0, 3)) {
+    console.log(`[IG Sync] Sample media item: id=${item.id}, type=${item.media_type}, view_count=${item.view_count}, keys=${Object.keys(item).join(",")}`);
+  }
 
   // Mirror each post's IG-hosted thumbnail to durable storage BEFORE the
   // upsert loop — same bounded-concurrency batch pattern as

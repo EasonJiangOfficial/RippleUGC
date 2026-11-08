@@ -246,8 +246,8 @@ describe("POST /api/brand/refresh", () => {
     expect(capArg).toBe(5);
 
     expect(syncPostsForAccountMock).toHaveBeenCalledTimes(3);
-    expect(syncPostsForAccountMock.mock.calls.map(([, options]) => (options as { postedSince?: Date }).postedSince))
-      .toEqual(Array(3).fill(new Date(nowArg.getTime() - 14 * 86_400_000)));
+    expect(syncPostsForAccountMock.mock.calls.map(([, options]) => (options as { orgRefreshAt?: Date }).orgRefreshAt))
+      .toEqual(Array(3).fill(nowArg));
     // Matching is per affected creator, deduped by jobId.
     expect(linkFromScheduledPostsMock).toHaveBeenCalledTimes(2);
     expect(matchQueueAddMock).toHaveBeenCalledTimes(2);

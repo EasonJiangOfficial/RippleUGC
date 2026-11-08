@@ -130,7 +130,7 @@ export async function syncPostsForAccount(
     const result = await refreshManualAccount(account, {
       context: options.manualContext,
       viewFreezeDays: options.viewFreezeDays,
-      ...(options.postedSince ? { postedSince: options.postedSince } : {}),
+      ...(options.orgRefreshAt ? { orgRefreshAt: options.orgRefreshAt } : {}),
     });
     return { synced: result.synced, errors: result.errors };
   }

@@ -24,7 +24,7 @@ vi.mock("@/lib/prisma", () => ({
       create: vi.fn().mockResolvedValue({ id: "snap-mock" }),
     },
     platformPost: { upsert: vi.fn(), findMany: vi.fn().mockResolvedValue([]) },
-    connectedAccount: { update: vi.fn() },
+    connectedAccount: { findUnique: vi.fn().mockResolvedValue(null), update: vi.fn() },
   },
 }));
 vi.mock("@/lib/sync/campaign-pay-snapshot", () => ({
@@ -44,6 +44,8 @@ vi.mock("@/lib/inspiration/thumbnail-mirror", async () => {
 
 import axios from "axios";
 import { prisma } from "@/lib/prisma";
+import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
+import { mirrorThumbnails, NO_THUMBNAIL_MIRROR } from "@/lib/inspiration/thumbnail-mirror";
 import { syncYouTubePosts } from "@/lib/sync/youtube-sync";
 
 const recorded = JSON.parse(
@@ -154,13 +156,31 @@ describe("syncYouTubePosts on the uploads playlist (recorded shapes)", () => {
       ] },
     });
 
-    const result = await syncYouTubePosts("acc-1", CHANNEL, "tok", 60, cutoff);
+    const orgRefreshAt = new Date(cutoff.getTime() + 14 * 86_400_000);
+    const result = await syncYouTubePosts("acc-1", CHANNEL, "tok", 7, orgRefreshAt);
 
     expect(calls.find((call) => call.url.endsWith("/videos"))?.params.id.split(","))
       .toEqual([first.id, second.id, "UndatedVideo"]);
     expect(result).toEqual({ synced: 1, errors: 0 });
     expect(vi.mocked(prisma.platformPost.upsert).mock.calls.map(([args]) => args.create.platformPostId))
       .toEqual([first.id]);
+  });
+
+  it("rechecks the campaign if its counting window is shortened during thumbnail mirroring", async () => {
+    const [video] = recorded.videos.items;
+    const orgRefreshAt = new Date(Date.parse(video.snippet.publishedAt) + 45 * 86_400_000);
+    vi.mocked(prisma.connectedAccount.findUnique).mockResolvedValueOnce({
+      campaign: { viewFreezeDays: 60 },
+    } as never);
+    serve({ firstPage: { items: [{ contentDetails: { videoId: video.id } }] }, videos: { items: [video] } });
+    vi.mocked(mirrorThumbnails).mockImplementationOnce(async (items) => {
+      vi.mocked(loadCampaignPaySnapshot).mockResolvedValueOnce({ campaignViewFreezeDays: 14 } as never);
+      return items.map(() => NO_THUMBNAIL_MIRROR);
+    });
+
+    expect(await syncYouTubePosts("acc-1", CHANNEL, "tok", 14, orgRefreshAt)).toEqual({ synced: 0, errors: 0 });
+    expect(mirrorThumbnails).toHaveBeenCalledWith([expect.objectContaining({ key: `platformpost-youtube-${video.id}` })]);
+    expect(prisma.platformPost.upsert).not.toHaveBeenCalled();
   });
 
   it("drops the owner's private and unlisted uploads, which search never returned", async () => {
