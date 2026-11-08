@@ -23,7 +23,7 @@ vi.mock("@/lib/prisma", () => ({
       findFirst: vi.fn().mockResolvedValue(null),
       create: vi.fn().mockResolvedValue({ id: "snap-mock" }),
     },
-    platformPost: { upsert: vi.fn() },
+    platformPost: { upsert: vi.fn(), findMany: vi.fn().mockResolvedValue([]) },
     connectedAccount: { update: vi.fn() },
   },
 }));
@@ -59,7 +59,7 @@ type Call = { url: string; params: Record<string, string> };
 let calls: Call[];
 
 /** Route each GET by endpoint, the way Google would answer it. */
-function serve(opts: { secondPage?: unknown; videos?: unknown } = {}) {
+function serve(opts: { firstPage?: unknown; secondPage?: unknown; videos?: unknown } = {}) {
   vi.mocked(axios.get).mockImplementation((async (
     url: string,
     config: { params: Record<string, string> },
@@ -73,7 +73,7 @@ function serve(opts: { secondPage?: unknown; videos?: unknown } = {}) {
       return {
         data: config.params.pageToken
           ? (opts.secondPage ?? { kind: "youtube#playlistItemListResponse", items: [] })
-          : recorded.playlistItems,
+          : (opts.firstPage ?? recorded.playlistItems),
       };
     }
     if (url.endsWith("/videos")) return { data: opts.videos ?? recorded.videos };
@@ -135,6 +135,32 @@ describe("syncYouTubePosts on the uploads playlist (recorded shapes)", () => {
       where: { id: "acc-1" },
       data: { mediaCount: 1643, followersCount: 1000 },
     });
+  });
+
+  it("uses the actual publication date and excludes undated and older uploads", async () => {
+    const [first, second] = recorded.videos.items;
+    const cutoff = new Date(first.snippet.publishedAt);
+    serve({
+      firstPage: { items: [
+        { contentDetails: { videoId: first.id, videoPublishedAt: cutoff.toISOString() } },
+        { contentDetails: { videoId: "OldPlaylistItem", videoPublishedAt: new Date(cutoff.getTime() - 1).toISOString() } },
+        { contentDetails: { videoId: second.id } },
+        { contentDetails: { videoId: "UndatedVideo" } },
+      ] },
+      videos: { items: [
+        first,
+        { ...second, snippet: { ...second.snippet, publishedAt: new Date(cutoff.getTime() - 1).toISOString() } },
+        { ...second, id: "UndatedVideo", snippet: { ...second.snippet, publishedAt: undefined } },
+      ] },
+    });
+
+    const result = await syncYouTubePosts("acc-1", CHANNEL, "tok", 60, cutoff);
+
+    expect(calls.find((call) => call.url.endsWith("/videos"))?.params.id.split(","))
+      .toEqual([first.id, second.id, "UndatedVideo"]);
+    expect(result).toEqual({ synced: 1, errors: 0 });
+    expect(vi.mocked(prisma.platformPost.upsert).mock.calls.map(([args]) => args.create.platformPostId))
+      .toEqual([first.id]);
   });
 
   it("drops the owner's private and unlisted uploads, which search never returned", async () => {

@@ -8,6 +8,7 @@
  * Docs: https://developers.facebook.com/docs/instagram-api/reference/ig-user/media
  */
 import axios from "axios";
+import { historicalPostIds } from "@/lib/sync/historical-post-ids";
 import { prisma } from "@/lib/prisma";
 import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
 import { highestTierReached } from "@/lib/milestones/select";
@@ -149,11 +150,17 @@ export async function syncInstagramPosts(
   accessToken: string,
   options: {
     viewFreezeDays?: number;
+    postedSince?: Date;
     force?: boolean;
   } = {},
 ): Promise<{ synced: number; errors: number }> {
   console.log(`[IG Sync] Starting for account ${connectedAccountId}`);
-  const media = await fetchAllMedia(igUserId, accessToken);
+  const items = await fetchAllMedia(igUserId, accessToken);
+  const cutoff = options.postedSince;
+  const historical = cutoff && await historicalPostIds(connectedAccountId, cutoff);
+  const media = cutoff
+    ? items.filter((item) => Date.parse(item.timestamp) >= cutoff.getTime() && !historical?.has(item.id))
+    : items;
   console.log(`[IG Sync] Fetched ${media.length} posts from Instagram`);
 
   // Log first 3 items to debug what fields the API actually returns

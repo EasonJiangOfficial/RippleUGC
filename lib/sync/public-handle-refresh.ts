@@ -205,8 +205,8 @@ function watchScraper(scraper: BoostedFeedScraper) {
         note("resolve", err);
         throw err;
       }),
-    posts: (identity, cursor, startDate) =>
-      scraper.posts(identity, cursor, startDate).catch((err) => {
+    posts: (...args) =>
+      scraper.posts(...args).catch((err) => {
         note("posts", err);
         throw err;
       }),
@@ -317,6 +317,7 @@ async function attemptAccount(
     now: () => Date;
     followers: boolean;
     force?: boolean;
+    postedSince?: Date;
     /** The cron tick: also honour the repeated-failure back-off. */
     healthBackoff?: boolean;
     source: string;
@@ -342,6 +343,7 @@ async function attemptAccount(
     siteFreezeDays: ctx.siteFreezeDays,
     autoRefreshHour: ctx.autoRefreshHour,
     ...(ctx.force ? { force: true } : {}),
+    ...(ctx.postedSince ? { postedSince: ctx.postedSince } : {}),
   });
   const outcome = outcomeOf(one, watched.failure());
   logAccount(ctx.source, row, outcome, one);
@@ -496,6 +498,7 @@ export async function refreshOnePublicHandleAccount(
   accountId: string,
   options: {
     mode?: "first-scrape" | "manual";
+    postedSince?: Date;
     source?: string;
     createScraper?: (platform: BoostedFeedPlatform) => BoostedFeedScraper;
     now?: () => Date;
@@ -534,6 +537,7 @@ export async function refreshOnePublicHandleAccount(
     now,
     followers: mode === "first-scrape" && (due?.followers ?? false),
     force: mode === "manual",
+    postedSince: options.postedSince,
     source,
   });
   if (!attempt.one) logAccount(source, row, attempt.outcome);

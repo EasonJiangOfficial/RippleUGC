@@ -13,7 +13,13 @@ vi.mock("@/lib/prisma", () => ({
     // the hardcoded 14-day default (ticket dab2c1e3).
     siteSettings: {
       findUnique: async () => ({ id: "default", viewFreezeDays: 14 }),
-    }, platformPost: { upsert: vi.fn() } },
+    },
+    platformPost: { upsert: vi.fn(), findMany: vi.fn().mockResolvedValue([]) },
+    postViewSnapshot: {
+      findFirst: vi.fn().mockResolvedValue(null),
+      create: vi.fn().mockResolvedValue({}),
+    },
+  },
 }));
 vi.mock("@/lib/sync/campaign-pay-snapshot", () => ({
   loadCampaignPaySnapshot: vi.fn(async () => ({})),
@@ -56,6 +62,30 @@ describe("syncTikTokPosts — viewsSyncedAt stamp", () => {
     expect(call.create.viewCount).toBe(8000);
     expect((call.update as Record<string, unknown>).viewsSyncedAt).toBeInstanceOf(Date);
     expect((call.update as Record<string, unknown>).viewCount).toBe(8000);
+  });
+
+  it("keeps the cutoff-second video and stops before fetching older pages", async () => {
+    const boundary = Math.floor(Date.now() / 1000) - 14 * 86_400;
+    vi.mocked(axios.post).mockResolvedValueOnce({
+      data: { data: {
+        videos: [
+          video({ id: "boundary", create_time: boundary, cover_image_url: undefined }),
+          video({ id: "old", create_time: boundary - 1 }),
+        ],
+        has_more: true,
+        cursor: (boundary - 1) * 1000,
+      } },
+    });
+
+    const result = await syncTikTokPosts("acc-1", "token", {
+      postedSince: new Date(boundary * 1000),
+      viewFreezeDays: 60,
+    });
+
+    expect(result).toEqual({ synced: 1, errors: 0 });
+    expect(axios.post).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(prisma.platformPost.upsert).mock.calls.map(([args]) => args.create.platformPostId))
+      .toEqual(["boundary"]);
   });
 
   it("does NOT stamp viewsSyncedAt on the FROZEN update branch", async () => {

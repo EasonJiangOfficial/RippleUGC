@@ -189,10 +189,12 @@ describe("POST refresh-views — rate limit & happy path", () => {
     expect(res.status).toBe(200);
     expect(mocks.ensureFreshAccountToken).toHaveBeenCalledTimes(1);
     expect(mocks.syncPostsForAccount).toHaveBeenCalledTimes(1);
-    // Freshest stamp scoped to THIS account only.
+    const { postedSince } = mocks.syncPostsForAccount.mock.calls[0][1];
+    expect(postedSince).toBeInstanceOf(Date);
+    // Freshest stamp scoped to the same account and window as the sync.
     expect(mocks.prisma.platformPost.aggregate).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { connectedAccountId: ACCOUNT_ID },
+        where: { connectedAccountId: ACCOUNT_ID, postedAt: { gte: postedSince } },
         _max: { viewsSyncedAt: true },
       }),
     );

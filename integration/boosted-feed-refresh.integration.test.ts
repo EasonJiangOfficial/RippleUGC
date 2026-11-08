@@ -39,6 +39,7 @@ vi.mock("@/lib/analytics/view-snapshots", async (original) => {
 import { prisma as workerDb } from "@/lib/prisma";
 import {
   persistBoostedFeedPage,
+  refreshBoostedFeedAccount,
   runBoostedFeedRefresh,
   type BoostedFeedSyncState,
 } from "@/lib/sync/boosted-feed-refresh";
@@ -48,7 +49,7 @@ const NOW = new Date("2026-09-07T08:00:00Z");
 const prefix = `fb-race-${process.pid}-${Date.now()}`;
 let counter = 0;
 const users: string[] = [];
-async function fixture() {
+async function fixture(trackingOnly = false) {
   const id = `${prefix}-${++counter}`;
   users.push(id);
   await db.user.create({
@@ -58,7 +59,7 @@ async function fixture() {
     data: {
       userId: id,
       name: "BoostedFeed test deal",
-      fulfilment: "BOOSTED",
+      fulfilment: trackingOnly ? "NORMAL" : "BOOSTED",
       paymentPerVideo: 3,
     },
   });
@@ -67,7 +68,7 @@ async function fixture() {
       userId: id,
       campaignId: campaign.id,
       platform: "TIKTOK",
-      provider: "PARTNER",
+      provider: trackingOnly ? "PUBLIC_HANDLE" : "PARTNER",
       username: "sample",
       platformUserId: "partner:sample",
       accessToken: "",
@@ -120,6 +121,56 @@ afterAll(async () => {
   await workerDb.$disconnect();
 });
 describe("BoostedFeed page transaction against disposable Postgres", () => {
+  it("refreshes recent tracking posts without consuming the history checkpoint", async () => {
+    const { account, state } = await fixture(true);
+    const history = { ...state, cursor: "history-cursor", revision: 4 };
+    await db.connectedAccount.update({
+      where: { id: account.id },
+      data: { boostedFeedSyncState: history },
+    });
+    const cutoff = new Date(NOW.getTime() - 14 * 86_400_000);
+    const old = new Date(cutoff.getTime() - 1);
+    const historical = await db.platformPost.create({
+      data: {
+        connectedAccountId: account.id, platform: "TIKTOK", platformPostId: "old-stored",
+        postedAt: old, viewCount: 23, viewsSyncedAt: old,
+      },
+    });
+    const posts = vi.fn()
+      .mockResolvedValueOnce({
+        cursor: "recent-page-2",
+        posts: [
+          { ...page("old-new").posts[0], postedAt: old },
+          // Even a provider re-dating a known historical row cannot refresh it.
+          page("old-stored").posts[0],
+        ],
+      })
+      .mockResolvedValueOnce({ cursor: null, posts: [{ ...page("boundary").posts[0], postedAt: cutoff }] });
+    const resolve = vi.fn();
+    const result = await refreshBoostedFeedAccount({
+      account: { ...account, boostedFeedSyncState: history },
+      scraper: { platform: "TIKTOK", resolve, posts },
+      siteFreezeDays: 60,
+      postedSince: cutoff,
+      now: () => NOW,
+      force: true,
+    });
+
+    expect(result).toMatchObject({ pages: 2, discovered: 1, updated: 0, errors: 0 });
+    expect(resolve).not.toHaveBeenCalled();
+    expect(posts.mock.calls).toEqual([
+      [state.pageId, null, "2026-08-24", cutoff],
+      [state.pageId, "recent-page-2", "2026-08-24", cutoff],
+    ]);
+    expect(await db.platformPost.findUniqueOrThrow({ where: { id: historical.id } }))
+      .toMatchObject({ viewCount: 23, viewsSyncedAt: old, viewsFrozen: false });
+    expect((await db.platformPost.findMany({
+      where: { connectedAccountId: account.id }, orderBy: { postedAt: "asc" },
+    })).map((post) => post.platformPostId)).toEqual(["old-stored", "boundary"]);
+    expect((await db.connectedAccount.findUniqueOrThrow({ where: { id: account.id } })).boostedFeedSyncState)
+      .toEqual(history);
+  });
+
   it("eight concurrent retries create one post, one snapshot and one checkpoint", async () => {
     const f = await fixture();
     const args = {

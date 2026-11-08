@@ -67,6 +67,11 @@ vi.mock("@/lib/queue", () => ({
   matchQueue: { add: (...a: unknown[]) => mockQueueAdd(...(a as [])) },
 }));
 
+const mockPublicRefresh = vi.fn();
+vi.mock("@/lib/sync/public-handle-refresh", () => ({
+  refreshOnePublicHandleAccount: (...args: unknown[]) => mockPublicRefresh(...args),
+}));
+
 import { syncPostsForAccount } from "@/lib/providers";
 import { syncBrandRoster } from "@/lib/brand-roster-sync";
 
@@ -131,6 +136,25 @@ describe("the shared seam — syncPostsForAccount", () => {
 });
 
 describe("syncBrandRoster — one deal, whichever rails it holds", () => {
+  it("uses one cutoff for all connected and tracking accounts in a community refresh", async () => {
+    const login = normalAccount();
+    const tracking = boostedAccount({ id: "ca_public", userId: "user_2", provider: "PUBLIC_HANDLE" });
+    mockPublicRefresh.mockResolvedValue({ outcome: "ok", discovered: 2, updated: 1 });
+    const postedSince = new Date("2026-10-22T06:00:00Z");
+
+    const res = await syncBrandRoster("community_1", {
+      accounts: [login, tracking],
+      manual: true,
+      postedSince,
+      includeTrackingOnly: true,
+    });
+
+    expect(mockSyncPosts).toHaveBeenCalledOnce();
+    expect(mockSyncPosts).toHaveBeenCalledWith(login, expect.objectContaining({ postedSince, viewFreezeDays: 30 }));
+    expect(mockPublicRefresh).toHaveBeenCalledWith(tracking.id, { mode: "manual", source: "community-refresh", postedSince });
+    expect(res).toMatchObject({ synced: 7, accountsSynced: 2, creatorsAffected: 2, syncErrors: [] });
+  });
+
   it("a NORMAL-only deal syncs every account and reports no errors", async () => {
     const accounts = [
       normalAccount({ id: "ca_n1" }),

@@ -18,6 +18,7 @@ const mockAxiosGet = vi.fn();
 const mockAxiosPost = vi.fn();
 const mockPlatformPostUpsert = vi.fn();
 const mockPlatformPostFindMany = vi.fn();
+const mockPlatformPostFindUnique = vi.fn();
 
 vi.mock("axios", async () => {
   const actual = await vi.importActual<typeof import("axios")>("axios");
@@ -49,7 +50,7 @@ vi.mock("@/lib/prisma", () => ({
       findMany: (...args: unknown[]) => mockPlatformPostFindMany(...args),
       // Phantom-promotion existing-native lookup (stale mock fix: syncPosts
       // calls findUnique per feed item). null = no native row → plain upsert.
-      findUnique: async () => null,
+      findUnique: (...args: unknown[]) => mockPlatformPostFindUnique(...args),
       // Facebook legacy-composite self-heal. Count 0 = no legacy row.
       updateMany: async () => ({ count: 0 }),
     },
@@ -128,11 +129,70 @@ describe("POST_FOR_ME syncPosts — incremental cutoff", () => {
     // iterable"). Per-test mockResolvedValueOnce known-ids still win the
     // first call.
     mockPlatformPostFindMany.mockResolvedValue([]);
+    mockPlatformPostFindUnique.mockResolvedValue(null);
   });
 
   afterEach(() => {
     vi.useRealTimers();
     process.env = ORIGINAL_ENV;
+  });
+
+  it("refreshes only the last 14 days, including the exact boundary on a later page", async () => {
+    const cutoff = new Date(isoDaysAgo(14));
+    mockAxiosGet
+      .mockResolvedValueOnce({
+        data: {
+          data: [
+            feedItem("recent", 1),
+            { ...feedItem("just-too-old", 14), posted_at: new Date(cutoff.getTime() - 1).toISOString() },
+            feedItem("unknown-history", 45),
+            { ...feedItem("undated", 1), posted_at: undefined },
+          ],
+          meta: { cursor: "p2", has_more: true },
+        },
+      })
+      .mockResolvedValueOnce({
+        data: { data: [feedItem("boundary", 14)], meta: { has_more: false } },
+      });
+    mockPlatformPostUpsert.mockResolvedValue({});
+    const { postForMeProvider } = await import("../post-for-me");
+
+    const result = await postForMeProvider.syncPosts(makeAccount(), {
+      postedSince: cutoff,
+      viewFreezeDays: 60,
+    });
+
+    expect(result).toMatchObject({ synced: 2, errors: 0 });
+    expect(mockAxiosGet).toHaveBeenCalledTimes(2);
+    expect(mockPlatformPostUpsert.mock.calls.map(([args]) => args.create.platformPostId))
+      .toEqual(["recent", "boundary"]);
+  });
+
+  it("uses the stored date for an undated observation but never refreshes a stored historical row", async () => {
+    const recentDate = new Date(isoDaysAgo(1));
+    const oldDate = new Date(isoDaysAgo(15));
+    mockPlatformPostFindMany.mockResolvedValueOnce([
+      { platformPostId: "recent-stored", postedAt: recentDate },
+      { platformPostId: "old-stored", postedAt: oldDate },
+    ]);
+    mockPlatformPostFindUnique.mockResolvedValueOnce({ id: "existing-row", postedAt: recentDate });
+    mockAxiosGet.mockResolvedValueOnce({
+      data: { data: [
+        { ...feedItem("recent-stored", 1), posted_at: undefined },
+        feedItem("old-stored", 1),
+      ] },
+    });
+    mockPlatformPostUpsert.mockResolvedValue({});
+    const { postForMeProvider } = await import("../post-for-me");
+
+    const result = await postForMeProvider.syncPosts(makeAccount(), {
+      postedSince: new Date(isoDaysAgo(14)),
+      viewFreezeDays: 60,
+    });
+
+    expect(result).toMatchObject({ synced: 1, errors: 0 });
+    expect(mockPlatformPostUpsert.mock.calls.map(([args]) => args.create.platformPostId))
+      .toEqual(["recent-stored"]);
   });
 
   it("filters out known + > 30d-old posts on a single page without breaking pagination", async () => {
@@ -423,6 +483,7 @@ describe("POST_FOR_ME syncPosts — milestone marker seeding", () => {
     process.env.POST_FOR_ME_API_KEY = "pfm_test_key";
     process.env.NEXTAUTH_URL = "https://app.example.com";
     mockPlatformPostFindMany.mockResolvedValue([]);
+    mockPlatformPostFindUnique.mockResolvedValue(null);
   });
 
   afterEach(() => {

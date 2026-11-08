@@ -17,6 +17,7 @@ import { syncFollowerCount } from "@/lib/sync/follower-sync";
 import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
 import { matchQueue } from "@/lib/queue";
 import { formatHandle } from "@/lib/platform-display";
+import { PUBLIC_HANDLE_PROVIDER } from "@/lib/connected-account/rails";
 import { createManualRefreshContext } from "@/lib/sync/manual-account-refresh";
 
 /**
@@ -77,7 +78,12 @@ export async function resolveBrandRosterAccounts(
  */
 export async function syncBrandRoster(
   brandId: string,
-  opts: { accounts?: ConnectedAccount[]; manual?: boolean } = {},
+  opts: {
+    accounts?: ConnectedAccount[];
+    manual?: boolean;
+    postedSince?: Date;
+    includeTrackingOnly?: boolean;
+  } = {},
 ): Promise<BrandRosterSyncResult> {
   const accounts =
     opts.accounts ?? (await resolveBrandRosterAccounts(brandId));
@@ -98,9 +104,31 @@ export async function syncBrandRoster(
   const syncErrors: string[] = [];
   const affectedCreators = new Set<string>();
   const manualContext = opts.manual ? createManualRefreshContext() : undefined;
+  const postWindow = opts.postedSince ? { postedSince: opts.postedSince } : {};
 
   for (const account of toSync) {
     const label = `${platformLabel(account.platform)} ${formatHandle(account.username)}`;
+
+    if (opts.includeTrackingOnly && account.provider === PUBLIC_HANDLE_PROVIDER) {
+      try {
+        const { refreshOnePublicHandleAccount } = await import("@/lib/sync/public-handle-refresh");
+        const result = await refreshOnePublicHandleAccount(account.id, {
+          mode: "manual",
+          source: "community-refresh",
+          ...postWindow,
+        });
+        const synced = result.discovered + result.updated;
+        totalSynced += synced;
+        if (synced > 0) affectedCreators.add(account.userId);
+        if (["not-found", "config", "budget", "rate-limited"].includes(result.outcome) || result.outcome.startsWith("error:")) {
+          syncErrors.push(`${label}: ${result.outcome}`);
+        }
+        await syncFollowerCount(account, { tier: "interactive" });
+      } catch (err) {
+        syncErrors.push(`${label}: ${err instanceof Error ? err.message : "Unknown error"}`);
+      }
+      continue;
+    }
 
     // POST_FOR_ME accounts auto-refresh through PFM (tokenExpiresAt null);
     // direct-provider tokens are refreshed when stale.
@@ -115,6 +143,7 @@ export async function syncBrandRoster(
     try {
       const result = await syncPostsForAccount(freshAccount, {
         viewFreezeDays: settings.viewFreezeDays,
+        ...postWindow,
         ...(manualContext ? { manualContext } : {}),
       });
       totalSynced += result.synced;

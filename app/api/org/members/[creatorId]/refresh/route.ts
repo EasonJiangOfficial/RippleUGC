@@ -6,7 +6,8 @@
  *   200 { remainingToday, lastRefreshedAt }
  *
  * A community coach refreshes ONE student's posts and views across every
- * account the student has (login and tracking-only). Owner, 2026-11-05: "It
+ * account the student has (login and tracking-only), for posts from the last
+ * 14 days. Owner, 2026-11-05: "It
  * should just refresh all of the videos across all of the accounts attached to
  * that student. As if I were logged in as Eason and refreshed my own". It runs
  * the creator's own refresh loop (lib/refresh/creator-accounts.ts, shared with
@@ -38,6 +39,7 @@ import { studentAccountWhere } from "@/lib/org/member-account-edit";
 import { refreshCreatorAccounts } from "@/lib/refresh/creator-accounts";
 import { createManualRefreshContext } from "@/lib/sync/manual-account-refresh";
 import { getSiteSettings } from "@/lib/site-settings";
+import { orgViewRefreshCutoff } from "@/lib/sync/org-view-refresh";
 
 export const maxDuration = 300;
 
@@ -159,10 +161,12 @@ export async function POST(req: NextRequest, { params }: Params) {
     remaining = day.remaining;
   }
 
+  const postedSince = orgViewRefreshCutoff();
   const settings = await getSiteSettings();
   const result = await refreshCreatorAccounts(creatorId, {
     manualContext: createManualRefreshContext(),
     viewFreezeDays: settings.viewFreezeDays,
+    postedSince,
     tier: "interactive",
     accountWhere,
     includeTrackingOnly: true,

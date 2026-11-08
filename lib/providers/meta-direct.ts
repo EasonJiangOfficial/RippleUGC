@@ -112,6 +112,7 @@ export const metaDirectProvider: PostingProvider = {
     const token = decrypt(account.accessToken);
     return syncInstagramPosts(account.id, account.platformUserId, token, {
       viewFreezeDays: options.viewFreezeDays,
+      ...(options.postedSince ? { postedSince: options.postedSince } : {}),
       force: options.force,
     });
   },

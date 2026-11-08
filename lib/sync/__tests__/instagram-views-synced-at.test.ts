@@ -18,7 +18,13 @@ vi.mock("@/lib/prisma", () => ({
     // the hardcoded 14-day default (ticket dab2c1e3).
     siteSettings: {
       findUnique: async () => ({ id: "default", viewFreezeDays: 14 }),
-    }, platformPost: { upsert: vi.fn() } },
+    },
+    platformPost: { upsert: vi.fn(), findMany: vi.fn().mockResolvedValue([]) },
+    postViewSnapshot: {
+      findFirst: vi.fn().mockResolvedValue(null),
+      create: vi.fn().mockResolvedValue({}),
+    },
+  },
 }));
 vi.mock("@/lib/sync/campaign-pay-snapshot", () => ({
   loadCampaignPaySnapshot: vi.fn(async () => ({})),
@@ -59,6 +65,28 @@ describe("syncInstagramPosts — viewsSyncedAt stamp", () => {
     // Non-frozen update carries a fresh viewCount → stamped.
     expect((call.update as Record<string, unknown>).viewsSyncedAt).toBeInstanceOf(Date);
     expect((call.update as Record<string, unknown>).viewCount).toBe(5000);
+  });
+
+  it("skips older and undated media before fetching per-post insights", async () => {
+    const cutoff = new Date(Date.now() - 14 * 86_400_000);
+    vi.mocked(prisma.platformPost.findMany).mockResolvedValueOnce([
+      { platformPostId: "old-stored" },
+    ] as never);
+    vi.mocked(axios.get).mockResolvedValueOnce({
+      data: { data: [
+        media({ id: "old", timestamp: new Date(cutoff.getTime() - 1).toISOString(), view_count: undefined }),
+        media({ id: "undated", timestamp: undefined }),
+        media({ id: "boundary", timestamp: cutoff.toISOString() }),
+        media({ id: "old-stored" }),
+      ] },
+    });
+
+    const result = await syncInstagramPosts("acc-1", "ig-user", "token", { postedSince: cutoff, viewFreezeDays: 60 });
+
+    expect(result).toEqual({ synced: 1, errors: 0 });
+    expect(axios.get).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(prisma.platformPost.upsert).mock.calls.map(([args]) => args.create.platformPostId))
+      .toEqual(["boundary"]);
   });
 
   it("does NOT stamp viewsSyncedAt on the FROZEN update branch (no view fetch)", async () => {

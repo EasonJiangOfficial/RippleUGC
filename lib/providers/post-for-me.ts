@@ -703,7 +703,7 @@ export const postForMeProvider: PostingProvider = {
     // late-arriving recent upload can't be missed, but we save the
     // upsert + write quota for already-synced old rows.
     let incrementalSync: IncrementalSyncOptions | undefined;
-    if (!options.force && !cached) {
+    if (!options.force && !cached && !options.postedSince) {
       const knownRows = await prepare(() => prisma.platformPost.findMany({
         where: { connectedAccountId: account.id },
         select: { platformPostId: true },
@@ -728,7 +728,31 @@ export const postForMeProvider: PostingProvider = {
       incrementalSync,
       options.signal,
     ));
-    const { items: feed, seenPostIds } = feedDrain;
+    const { seenPostIds } = feedDrain;
+    let feed = feedDrain.items;
+    const cutoff = options.postedSince;
+    if (cutoff && feed.length > 0) {
+      // PFM's timestamp is optional. Resolve it from this account's stored
+      // post when necessary, and reject undated or historical rows before
+      // thumbnails, Facebook ID repair, or phantom reconciliation can run.
+      const storedPosts = await prepare(() => prisma.platformPost.findMany({
+        where: { connectedAccountId: account.id },
+        select: { platformPostId: true, postedAt: true },
+      }));
+      const datesById = new Map(storedPosts.map((p) => [p.platformPostId, p.postedAt]));
+      feed = feed.filter((item) => {
+        const id = pfmCanonicalPostId(item, account.platform, account.platformUserId);
+        if (!id) return false;
+        const legacyId = account.platform === "FACEBOOK"
+          ? legacyFacebookPlatformPostId(id, account.platformUserId)
+          : null;
+        const storedDate = datesById.get(id) ?? (legacyId ? datesById.get(legacyId) : undefined);
+        if (storedDate && storedDate < cutoff) return false;
+        const providerTime = Date.parse(item.posted_at ?? "");
+        const postedTime = Number.isFinite(providerTime) ? providerTime : storedDate?.getTime();
+        return postedTime !== undefined && postedTime >= cutoff.getTime();
+      });
+    }
     const observedAt = cached ? new Date(cached.observedAt) : new Date();
     let synced = 0;
     let errors = 0;
@@ -833,6 +857,7 @@ export const postForMeProvider: PostingProvider = {
           connectedAccountId: account.id,
           scheduledPostTargetId: { not: null },
           viewsSyncedAt: null,
+          ...(cutoff ? { postedAt: { gte: cutoff } } : {}),
         },
         select: {
           id: true,
@@ -998,6 +1023,7 @@ export const postForMeProvider: PostingProvider = {
                 where: {
                   connectedAccountId: account.id,
                   platformPostId: legacyId,
+                  ...(cutoff ? { postedAt: { gte: cutoff } } : {}),
                 },
                 data: { platformPostId },
               });
@@ -1068,6 +1094,7 @@ export const postForMeProvider: PostingProvider = {
           errors++;
           return;
         }
+        if (cutoff && (postedAt < cutoff || (existingNative && existingNative.postedAt < cutoff))) return;
         // Past the counting window the post's views are final: display and
         // pay freeze TOGETHER. Same rule and same comparison the direct
         // syncs use (lib/sync/instagram-sync.ts). `force` does NOT bypass it
@@ -1664,7 +1691,10 @@ export const postForMeProvider: PostingProvider = {
               complete: feedDrain.complete,
               observedAt: observedAt.toISOString(),
               platformPostIds: [...seenPostIds],
-              refreshedPlatformPostIds: [...feedDrain.refreshedPostIds],
+              refreshedPlatformPostIds: cutoff
+                ? [...new Set(feed.map((item) => pfmCanonicalPostId(item, account.platform, account.platformUserId)))]
+                    .filter((id): id is string => id !== null)
+                : [...feedDrain.refreshedPostIds],
             },
           }
         : {}),

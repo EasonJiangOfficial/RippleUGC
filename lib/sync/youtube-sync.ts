@@ -20,6 +20,7 @@
  *  - https://developers.google.com/youtube/v3/docs/videos/list
  */
 import axios from "axios";
+import { historicalPostIds } from "@/lib/sync/historical-post-ids";
 import { prisma } from "@/lib/prisma";
 import { highestTierReached } from "@/lib/milestones/select";
 import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
@@ -68,7 +69,7 @@ interface YouTubeVideoItem {
  * Fetch all video IDs for a channel: its uploads playlist, newest first,
  * paginated. 1 unit for the channel + 1 per page.
  */
-async function fetchAllVideoIds(channelId: string, accessToken: string): Promise<string[]> {
+async function fetchAllVideoIds(channelId: string, accessToken: string, postedSince?: Date): Promise<string[]> {
   const headers = { Authorization: `Bearer ${accessToken}` };
   const channelRes = await axios.get<{
     items?: Array<{ contentDetails?: { relatedPlaylists?: { uploads?: string } } }>;
@@ -93,11 +94,13 @@ async function fetchAllVideoIds(channelId: string, accessToken: string): Promise
     if (pageToken) params.pageToken = pageToken;
 
     const res = await axios.get<{
-      items?: Array<{ contentDetails?: { videoId?: string } }>;
+      items?: Array<{ contentDetails?: { videoId?: string; videoPublishedAt?: string } }>;
       nextPageToken?: string;
     }>(YT_PLAYLIST_ITEMS_URL, { params, headers, timeout: 15_000 });
 
     for (const item of res.data?.items ?? []) {
+      const publishedAt = Date.parse(item.contentDetails?.videoPublishedAt ?? "");
+      if (postedSince && publishedAt < postedSince.getTime()) continue;
       const vid = item.contentDetails?.videoId;
       if (vid && !seen.has(vid)) {
         seen.add(vid);
@@ -246,10 +249,13 @@ export async function syncYouTubePosts(
   channelId: string,
   accessToken: string,
   viewFreezeDays?: number,
+  postedSince?: Date,
 ): Promise<{ synced: number; errors: number }> {
   console.log(`[YT Sync] Starting for account ${connectedAccountId}, channel ${channelId}`);
 
-  const videoIds = await fetchAllVideoIds(channelId, accessToken);
+  const listedIds = await fetchAllVideoIds(channelId, accessToken, postedSince);
+  const historical = postedSince && await historicalPostIds(connectedAccountId, postedSince);
+  const videoIds = historical ? listedIds.filter((id) => !historical.has(id)) : listedIds;
   console.log(`[YT Sync] Found ${videoIds.length} video ids on channel`);
 
   if (videoIds.length === 0) {
@@ -259,7 +265,10 @@ export async function syncYouTubePosts(
     return { synced: 0, errors: 0 };
   }
 
-  const videos = await fetchVideoDetails(videoIds, accessToken);
+  const details = await fetchVideoDetails(videoIds, accessToken);
+  const videos = postedSince
+    ? details.filter((video) => Date.parse(video.snippet?.publishedAt ?? "") >= postedSince.getTime())
+    : details;
   console.log(`[YT Sync] Fetched ${videos.length} video details from YouTube`);
 
   // Mirror each video's YouTube-hosted thumbnail to durable storage BEFORE the

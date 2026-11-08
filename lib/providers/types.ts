@@ -166,6 +166,8 @@ export interface PublishResult {
 
 export interface SyncOptions {
   viewFreezeDays?: number;
+  /** Inclusive posting cutoff for this sync only. Never changes the pay freeze. */
+  postedSince?: Date;
   force?: boolean;
   /** Interactive-only request cache and PARTNER read dispatcher. */
   manualContext?: import("@/lib/sync/manual-account-refresh").ManualRefreshContext;

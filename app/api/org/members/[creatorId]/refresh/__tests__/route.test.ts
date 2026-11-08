@@ -168,8 +168,9 @@ describe("POST · the refresh", () => {
     expect(m.accountFindMany.mock.calls[0][0].where).toEqual({ userId: "brent", disconnectedAt: null, provider: { not: "PARTNER" } });
     expect(m.sync).toHaveBeenCalledTimes(1);
     expect(m.sync.mock.calls[0][0]).toMatchObject({ id: "acc-login" });
-    expect(m.sync.mock.calls[0][1]).toMatchObject({ viewFreezeDays: 14, manualContext: expect.any(Object) });
-    expect(m.publicHandle).toHaveBeenCalledWith("acc-track", { mode: "manual", source: "coach-refresh" });
+    const postedSince = new Date(T0 - 14 * 24 * 60 * 60 * 1000);
+    expect(m.sync.mock.calls[0][1]).toMatchObject({ viewFreezeDays: 14, manualContext: expect.any(Object), postedSince });
+    expect(m.publicHandle).toHaveBeenCalledWith("acc-track", { mode: "manual", source: "coach-refresh", postedSince });
     // Follower counts as on the creator's own refresh (interactive tier), both accounts.
     expect(m.followers.mock.calls.map((c) => [c[0].id, c[1]])).toEqual([
       ["acc-login", { tier: "interactive" }],

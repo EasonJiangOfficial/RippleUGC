@@ -2,7 +2,8 @@
  * POST /api/brand/refresh
  *
  * Brand-side manual refresh: re-syncs videos + view metrics for EVERY creator
- * in the brand's UGC program, then triggers cross-platform thumbnail matching
+ * in the brand's UGC program for posts from the last 14 days, then triggers
+ * cross-platform thumbnail matching
  * so the brand dashboard (videos / views / leaderboard) reflects the latest
  * platform numbers instead of the last cached sync.
  *
@@ -29,6 +30,7 @@ import { isSameUtcDay } from "@/lib/date-utc";
 import { claimDailyRefresh, flooredRemaining } from "@/lib/refresh-cap";
 import { syncBrandRoster } from "@/lib/brand-roster-sync";
 import { routeHandler } from "@/lib/api/json-boundary";
+import { orgViewRefreshCutoff } from "@/lib/sync/org-view-refresh";
 
 // A brand refresh can fan out across MANY creator accounts (token refresh +
 // post sync + follower sync per account). Give the serverless function room
@@ -157,7 +159,11 @@ async function postHandler(_req: NextRequest) {
   // + follower sync per account, then cross-platform link + match for affected
   // creators). The same sweep the payday auto-refresh cron runs.
   const { synced, accountsSynced, creatorsAffected, syncErrors } =
-    await syncBrandRoster(brandId, { accounts, manual: true });
+    await syncBrandRoster(brandId, {
+      accounts,
+      manual: true,
+      postedSince: orgViewRefreshCutoff(now),
+    });
 
   // Counter was already atomically incremented in the claim — use its
   // authoritative post-claim count (falls back to the optimistic estimate).

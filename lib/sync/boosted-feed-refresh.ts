@@ -212,6 +212,7 @@ export async function persistBoostedFeedPage(args: {
   now: Date;
   siteFreezeDays: number | null;
   autoRefreshHour?: number;
+  postedSince?: Date;
   /** Optional verified PFM source for a zero-public-call manual bridge. It is
    * locked and revalidated in the same transaction as the target write. */
   trustedSource?: {
@@ -223,7 +224,10 @@ export async function persistBoostedFeedPage(args: {
     analyticsLinkProof?: AnalyticsAccountLinkProof;
   };
 }): Promise<{ saved: boolean; discovered: number; updated: number; checkpoint?: BoostedFeedSyncState }> {
-  const { account, expected, state, page, now } = args;
+  const { account, expected, state, page, now, postedSince } = args;
+  const posts = postedSince
+    ? page.posts.filter((post) => post.postedAt >= postedSince)
+    : page.posts;
   const next = checkpointBoostedFeedPage(
     state,
     page,
@@ -233,7 +237,7 @@ export async function persistBoostedFeedPage(args: {
   // Asset fetches never hold a database lock. A failed mirror follows the
   // existing durable-thumbnail contract and never stalls cursor progress.
   const thumbnails = await mirrorThumbnails(
-    page.posts.map((p) => ({ key: p.id, url: p.thumbnail })),
+    posts.map((p) => ({ key: p.id, url: p.thumbnail })),
   );
   return prisma.$transaction(
     async (tx) => {
@@ -255,7 +259,7 @@ export async function persistBoostedFeedPage(args: {
       );
       // Once history is complete the provider date filter omits older rows.
       // Freeze them independently of which posts this page happens to contain.
-      await tx.platformPost.updateMany({
+      if (!postedSince) await tx.platformPost.updateMany({
         where: {
           connectedAccountId: account.id,
           platform: account.platform,
@@ -279,7 +283,7 @@ export async function persistBoostedFeedPage(args: {
       });
       // The bounded tail advances as rows freeze. Swello has no sheet marker;
       // authenticate its linked origin before applying the SAME old-row rule.
-      if (account.platform === "INSTAGRAM") {
+      if (!postedSince && account.platform === "INSTAGRAM") {
       const expiredSwello = await tx.platformPost.findMany({ where: {
         connectedAccountId: account.id, platform: account.platform, viewsFrozen: false,
         ...(state.swelloFreezeAfterId ? { id: { gt: state.swelloFreezeAfterId } } : {}),
@@ -294,7 +298,7 @@ export async function persistBoostedFeedPage(args: {
       }
       let discovered = 0,
         updated = 0;
-      for (const [index, post] of page.posts.entries()) {
+      for (const [index, post] of posts.entries()) {
         const bridgePost = post as typeof post & {
           metricsObservedAt?: unknown;
           metricsFinal?: unknown;
@@ -410,6 +414,7 @@ export async function persistBoostedFeedPage(args: {
           !row ||
           row.connectedAccountId !== account.id ||
           row.platform !== account.platform ||
+          (postedSince && row.postedAt < postedSince) ||
           (finalizedBridgeMetrics !== null &&
             differenceInDays(now, row.postedAt) <= freezeDays) ||
           row.viewsFrozen ||
@@ -450,7 +455,7 @@ export async function persistBoostedFeedPage(args: {
           );
         updated++;
       }
-      await tx.connectedAccount.update({
+      if (!postedSince) await tx.connectedAccount.update({
         where: { id: account.id },
         data: {
           boostedFeedSyncState: jsonState(next),
@@ -503,6 +508,7 @@ export async function refreshBoostedFeedAccount(options: {
   maxPages?: number;
   maxRequests?: number;
   force?: boolean;
+  postedSince?: Date;
 }): Promise<BoostedFeedAccountRefreshResult> {
   const result: BoostedFeedAccountRefreshResult = {
     pages: 0,
@@ -573,7 +579,17 @@ export async function refreshBoostedFeedAccount(options: {
         revision: 0,
       };
     }
-    if (state.phase === "refresh" && !state.cursor)
+    // An organization refresh is a separate recent scan. Do not resume or
+    // advance the durable history cursor when skipping historical posts.
+    if (options.postedSince) {
+      state = {
+        ...state,
+        phase: "refresh",
+        cursor: null,
+        previousCursor: null,
+        startDate: options.postedSince.toISOString().slice(0, 10),
+      };
+    } else if (state.phase === "refresh" && !state.cursor)
       state = {
         ...state,
         startDate: subDays(
@@ -596,6 +612,7 @@ export async function refreshBoostedFeedAccount(options: {
         state.pageId,
         state.cursor,
         state.startDate ?? undefined,
+        ...(options.postedSince ? [options.postedSince] as const : []),
       );
       if (page.cursor && seen.has(page.cursor))
         throw new BoostedFeedScraperError("payload");
@@ -608,20 +625,21 @@ export async function refreshBoostedFeedAccount(options: {
         now: now(),
         siteFreezeDays: options.siteFreezeDays,
         autoRefreshHour: options.autoRefreshHour,
+        postedSince: options.postedSince,
       });
       if (!saved.saved) break;
       result.pages++;
       result.discovered += saved.discovered;
       result.updated += saved.updated;
       state = saved.checkpoint!;
-      expected = jsonState(state) as Prisma.JsonValue;
+      if (!options.postedSince) expected = jsonState(state) as Prisma.JsonValue;
       if (!page.cursor) break;
     }
   } catch (error) {
     result.errors++;
-    // Leave the cursor on the failed page. Revalidate under the same locks used
-    // by successful persistence before touching the retry checkpoint.
-    await prisma.$transaction(async (tx) => {
+    // Only durable scans own a retry checkpoint; the bounded manual scan
+    // has the public account's hourly gate and never replaces that cursor.
+    if (!options.postedSince) await prisma.$transaction(async (tx) => {
       if (!(await lockEligibleAccount(tx, account))) return;
       const current = await tx.connectedAccount.findUnique({
         where: { id: account.id },

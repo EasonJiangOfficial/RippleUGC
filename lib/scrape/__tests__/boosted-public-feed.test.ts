@@ -110,6 +110,28 @@ describe("public account identity and history", () => {
       ),
     ).toThrow("payload");
   });
+  it("a recent Instagram scan visits both tabs before exhausting a long grid", async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(response({ items: [ig()], more_available: true, next_max_id: "grid-2" }))
+      .mockResolvedValueOnce(response({
+        items: [{ ...ig(), code: "REEL_ONLY" }],
+        paging_info: { more_available: true, max_id: "reels-2" },
+      }))
+      .mockResolvedValueOnce(response({ items: [ig()], more_available: false }))
+      .mockResolvedValueOnce(response({ items: [], paging_info: { more_available: false } }));
+    const scraper = createBoostedFeedScraper("INSTAGRAM", { fetch });
+    const cutoff = new Date("2026-09-06T00:00:00Z");
+    const grid = await scraper.posts("1", null, undefined, cutoff);
+    const reels = await scraper.posts("1", grid.cursor, undefined, cutoff);
+    const gridLast = await scraper.posts("1", reels.cursor, undefined, cutoff);
+    const reelsLast = await scraper.posts("1", gridLast.cursor, undefined, cutoff);
+    const requests = fetch.mock.calls.map(([input]) => new URL(input));
+    expect(requests.map((url) => [url.pathname, url.searchParams.get("max_id")])).toEqual([
+      ["/user-feeds", null], ["/reels", null], ["/user-feeds", "grid-2"], ["/reels", "reels-2"],
+    ]);
+    expect(reels.posts.map((post) => post.id)).toEqual(["REEL_ONLY"]);
+    expect(reelsLast.cursor).toBeNull();
+  });
   it("accepts a verified collaborator and refuses an unrelated author", () => {
     expect(() =>
       parseBoostedInstagramPage(
