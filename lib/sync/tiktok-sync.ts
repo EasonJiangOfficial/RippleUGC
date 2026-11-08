@@ -7,6 +7,8 @@
  * Docs: https://developers.tiktok.com/doc/content-posting-api-reference-get-video-list
  */
 import axios from "axios";
+import { loadOrgViewRefreshCutoff, orgViewRefreshCutoff } from "@/lib/sync/org-view-refresh";
+import { historicalPostIds } from "@/lib/sync/historical-post-ids";
 import { prisma } from "@/lib/prisma";
 import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
 import { highestTierReached } from "@/lib/milestones/select";
@@ -53,7 +55,8 @@ function tiktokPermalink(video: TikTokVideo): string {
 /**
  * Fetch all videos from a TikTok account (paginated via cursor).
  */
-async function fetchAllVideos(accessToken: string): Promise<TikTokVideo[]> {
+async function fetchAllVideos(accessToken: string, postedSince?: Date): Promise<TikTokVideo[]> {
+  const cutoff = postedSince?.getTime();
   const allVideos: TikTokVideo[] = [];
   let cursor: number | null = null;
   let hasMore = true;
@@ -75,7 +78,14 @@ async function fetchAllVideos(accessToken: string): Promise<TikTokVideo[]> {
 
     const data = res.data?.data;
     const videos: TikTokVideo[] = data?.videos ?? [];
-    allVideos.push(...videos);
+    if (cutoff === undefined) {
+      allVideos.push(...videos);
+    } else {
+      allVideos.push(...videos.filter((video) => video.create_time * 1000 >= cutoff));
+      // The v2 list is ordered newest first. Finish the mixed page, then
+      // stop only after seeing a post strictly older than the cutoff.
+      if (videos.some((video) => video.create_time * 1000 < cutoff)) break;
+    }
 
     hasMore = data?.has_more ?? false;
     cursor = data?.cursor ?? null;
@@ -98,12 +108,15 @@ export async function syncTikTokPosts(
   accessToken: string,
   options: {
     viewFreezeDays?: number;
+    orgRefreshAt?: Date;
     force?: boolean;
   } = {},
 ): Promise<{ synced: number; errors: number }> {
   console.log(`[TT Sync] Starting for account ${connectedAccountId}`);
-  const videos = await fetchAllVideos(accessToken);
-  console.log(`[TT Sync] Fetched ${videos.length} videos from TikTok`);
+  const preliminaryCutoff = options.orgRefreshAt
+    ? await loadOrgViewRefreshCutoff(connectedAccountId, options.orgRefreshAt, options.viewFreezeDays)
+    : undefined;
+  const fetched = await fetchAllVideos(accessToken, preliminaryCutoff);
 
   // Load the campaign pay rate ONCE (per-account, not per-post) for the
   // snapshot. campaignViewFreezeDays is a ride-along, NOT a snapshot column —
@@ -125,6 +138,13 @@ export async function syncTikTokPosts(
     campaignViewFreezeDays ?? null,
     options.viewFreezeDays ?? (await getSiteSettings()).viewFreezeDays,
   );
+
+  const cutoff = options.orgRefreshAt && orgViewRefreshCutoff(options.orgRefreshAt, viewFreezeDays);
+  const historical = cutoff && await historicalPostIds(connectedAccountId, cutoff);
+  const videos = cutoff
+    ? fetched.filter((video) => video.create_time * 1000 >= cutoff.getTime() && !historical?.has(video.id))
+    : fetched;
+  console.log(`[TT Sync] Fetched ${videos.length} videos from TikTok`);
 
   // Mirror each video's TikTok-hosted cover to durable storage BEFORE the
   // upsert loop — same bounded-concurrency batch pattern as

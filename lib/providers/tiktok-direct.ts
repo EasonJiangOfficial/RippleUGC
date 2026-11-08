@@ -97,6 +97,7 @@ export const tiktokDirectProvider: PostingProvider = {
     const token = decrypt(account.accessToken);
     return syncTikTokPosts(account.id, token, {
       viewFreezeDays: options.viewFreezeDays,
+      ...(options.orgRefreshAt ? { orgRefreshAt: options.orgRefreshAt } : {}),
       force: options.force,
     });
   },

@@ -41,6 +41,7 @@ export async function refreshCreatorAccounts(
   options: {
     manualContext: ManualRefreshContext;
     viewFreezeDays?: number;
+    orgRefreshAt?: Date;
     /** Follower-read budget tier. A person pressed the button: interactive. */
     tier?: "interactive" | "bulk";
     /** Defaults to every live account of the user, as the dashboard reads them. */
@@ -52,6 +53,7 @@ export async function refreshCreatorAccounts(
 ): Promise<CreatorRefreshResult> {
   const label = options.label ?? "Dashboard Refresh";
   const tier = options.tier ?? "interactive";
+  const postWindow = options.orgRefreshAt ? { orgRefreshAt: options.orgRefreshAt } : {};
   // Full rows — syncPostsForAccount needs provider + providerAccountId in
   // addition to the legacy direct-API fields.
   const accounts = await prisma.connectedAccount.findMany({
@@ -63,7 +65,11 @@ export async function refreshCreatorAccounts(
     try {
       if (options.includeTrackingOnly && account.provider === PUBLIC_HANDLE_PROVIDER) {
         const { refreshOnePublicHandleAccount } = await import("@/lib/sync/public-handle-refresh");
-        const run = await refreshOnePublicHandleAccount(account.id, { mode: "manual", source: label.toLowerCase().replace(/\s+/g, "-") });
+        const run = await refreshOnePublicHandleAccount(account.id, {
+          mode: "manual",
+          source: label.toLowerCase().replace(/\s+/g, "-"),
+          ...postWindow,
+        });
         totalSynced += run.discovered + run.updated;
         await syncFollowerCount(account, { tier });
         continue;
@@ -77,6 +83,7 @@ export async function refreshCreatorAccounts(
       const freshAccount = await ensureFreshAccountToken(account);
       const result = await syncPostsForAccount(freshAccount, {
         viewFreezeDays: options.viewFreezeDays,
+        ...postWindow,
         manualContext: options.manualContext,
       });
       totalSynced += result.synced;

@@ -240,12 +240,14 @@ describe("POST /api/brand/refresh", () => {
     expect(body.maxRefreshes).toBe(5);
 
     // Cap claimed on the brand (org-owner) id, cap=5.
-    const [, userIdArg, ctxArg, capArg] = claimDailyRefreshMock.mock.calls[0];
+    const [, userIdArg, ctxArg, capArg, nowArg] = claimDailyRefreshMock.mock.calls[0];
     expect(userIdArg).toBe(BRAND);
     expect(ctxArg).toEqual({ plan: "BRAND", isAdmin: false });
     expect(capArg).toBe(5);
 
     expect(syncPostsForAccountMock).toHaveBeenCalledTimes(3);
+    expect(syncPostsForAccountMock.mock.calls.map(([, options]) => (options as { orgRefreshAt?: Date }).orgRefreshAt))
+      .toEqual(Array(3).fill(nowArg));
     // Matching is per affected creator, deduped by jobId.
     expect(linkFromScheduledPostsMock).toHaveBeenCalledTimes(2);
     expect(matchQueueAddMock).toHaveBeenCalledTimes(2);

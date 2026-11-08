@@ -16,6 +16,7 @@ import { prisma } from "@/lib/prisma";
 import { getSiteSettings } from "@/lib/site-settings";
 import { getEffectiveAutoRefreshHour } from "@/lib/refresh-orchestrator-hour";
 import { nextAutoRefreshWindow } from "@/lib/auto-refresh-schedule";
+import { orgViewRefreshCutoff } from "@/lib/sync/org-view-refresh";
 import { resolveViewFreezeDays } from "@/lib/view-freeze";
 import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
 import { appendViewSnapshot } from "@/lib/analytics/view-snapshots";
@@ -212,6 +213,7 @@ export async function persistBoostedFeedPage(args: {
   now: Date;
   siteFreezeDays: number | null;
   autoRefreshHour?: number;
+  orgRefreshAt?: Date;
   /** Optional verified PFM source for a zero-public-call manual bridge. It is
    * locked and revalidated in the same transaction as the target write. */
   trustedSource?: {
@@ -223,7 +225,14 @@ export async function persistBoostedFeedPage(args: {
     analyticsLinkProof?: AnalyticsAccountLinkProof;
   };
 }): Promise<{ saved: boolean; discovered: number; updated: number; checkpoint?: BoostedFeedSyncState }> {
-  const { account, expected, state, page, now } = args;
+  const { account, expected, state, page, now, orgRefreshAt } = args;
+  const plannedCutoff = orgRefreshAt && orgViewRefreshCutoff(
+    orgRefreshAt,
+    resolveViewFreezeDays(account.campaign?.viewFreezeDays, args.siteFreezeDays),
+  );
+  const posts = plannedCutoff
+    ? page.posts.filter((post) => post.postedAt >= plannedCutoff)
+    : page.posts;
   const next = checkpointBoostedFeedPage(
     state,
     page,
@@ -233,7 +242,7 @@ export async function persistBoostedFeedPage(args: {
   // Asset fetches never hold a database lock. A failed mirror follows the
   // existing durable-thumbnail contract and never stalls cursor progress.
   const thumbnails = await mirrorThumbnails(
-    page.posts.map((p) => ({ key: p.id, url: p.thumbnail })),
+    posts.map((p) => ({ key: p.id, url: p.thumbnail })),
   );
   return prisma.$transaction(
     async (tx) => {
@@ -253,9 +262,10 @@ export async function persistBoostedFeedPage(args: {
         campaignViewFreezeDays,
         args.siteFreezeDays,
       );
+      const cutoff = orgRefreshAt && orgViewRefreshCutoff(orgRefreshAt, freezeDays);
       // Once history is complete the provider date filter omits older rows.
       // Freeze them independently of which posts this page happens to contain.
-      await tx.platformPost.updateMany({
+      if (!orgRefreshAt) await tx.platformPost.updateMany({
         where: {
           connectedAccountId: account.id,
           platform: account.platform,
@@ -279,7 +289,7 @@ export async function persistBoostedFeedPage(args: {
       });
       // The bounded tail advances as rows freeze. Swello has no sheet marker;
       // authenticate its linked origin before applying the SAME old-row rule.
-      if (account.platform === "INSTAGRAM") {
+      if (!orgRefreshAt && account.platform === "INSTAGRAM") {
       const expiredSwello = await tx.platformPost.findMany({ where: {
         connectedAccountId: account.id, platform: account.platform, viewsFrozen: false,
         ...(state.swelloFreezeAfterId ? { id: { gt: state.swelloFreezeAfterId } } : {}),
@@ -294,7 +304,9 @@ export async function persistBoostedFeedPage(args: {
       }
       let discovered = 0,
         updated = 0;
-      for (const [index, post] of page.posts.entries()) {
+      for (const [index, post] of posts.entries()) {
+        // Recheck the live campaign window before committing the page.
+        if (cutoff && post.postedAt < cutoff) continue;
         const bridgePost = post as typeof post & {
           metricsObservedAt?: unknown;
           metricsFinal?: unknown;
@@ -410,6 +422,7 @@ export async function persistBoostedFeedPage(args: {
           !row ||
           row.connectedAccountId !== account.id ||
           row.platform !== account.platform ||
+          (cutoff && row.postedAt < cutoff) ||
           (finalizedBridgeMetrics !== null &&
             differenceInDays(now, row.postedAt) <= freezeDays) ||
           row.viewsFrozen ||
@@ -450,7 +463,7 @@ export async function persistBoostedFeedPage(args: {
           );
         updated++;
       }
-      await tx.connectedAccount.update({
+      if (!orgRefreshAt) await tx.connectedAccount.update({
         where: { id: account.id },
         data: {
           boostedFeedSyncState: jsonState(next),
@@ -503,6 +516,7 @@ export async function refreshBoostedFeedAccount(options: {
   maxPages?: number;
   maxRequests?: number;
   force?: boolean;
+  orgRefreshAt?: Date;
 }): Promise<BoostedFeedAccountRefreshResult> {
   const result: BoostedFeedAccountRefreshResult = {
     pages: 0,
@@ -536,6 +550,11 @@ export async function refreshBoostedFeedAccount(options: {
     return { ...result, skipped: true };
   }
 
+  const { orgRefreshAt } = options;
+  const postedSince = orgRefreshAt && orgViewRefreshCutoff(
+    orgRefreshAt,
+    resolveViewFreezeDays(account.campaign?.viewFreezeDays, options.siteFreezeDays),
+  );
   let expected = account.boostedFeedSyncState;
   let state: BoostedFeedSyncState | null = null;
   try {
@@ -573,7 +592,17 @@ export async function refreshBoostedFeedAccount(options: {
         revision: 0,
       };
     }
-    if (state.phase === "refresh" && !state.cursor)
+    // An organization refresh is a separate recent scan. Do not resume or
+    // advance the durable history cursor when skipping historical posts.
+    if (postedSince) {
+      state = {
+        ...state,
+        phase: "refresh",
+        cursor: null,
+        previousCursor: null,
+        startDate: postedSince.toISOString().slice(0, 10),
+      };
+    } else if (state.phase === "refresh" && !state.cursor)
       state = {
         ...state,
         startDate: subDays(
@@ -596,6 +625,7 @@ export async function refreshBoostedFeedAccount(options: {
         state.pageId,
         state.cursor,
         state.startDate ?? undefined,
+        ...(postedSince ? [postedSince] as const : []),
       );
       if (page.cursor && seen.has(page.cursor))
         throw new BoostedFeedScraperError("payload");
@@ -608,20 +638,21 @@ export async function refreshBoostedFeedAccount(options: {
         now: now(),
         siteFreezeDays: options.siteFreezeDays,
         autoRefreshHour: options.autoRefreshHour,
+        orgRefreshAt,
       });
       if (!saved.saved) break;
       result.pages++;
       result.discovered += saved.discovered;
       result.updated += saved.updated;
       state = saved.checkpoint!;
-      expected = jsonState(state) as Prisma.JsonValue;
+      if (!orgRefreshAt) expected = jsonState(state) as Prisma.JsonValue;
       if (!page.cursor) break;
     }
   } catch (error) {
     result.errors++;
-    // Leave the cursor on the failed page. Revalidate under the same locks used
-    // by successful persistence before touching the retry checkpoint.
-    await prisma.$transaction(async (tx) => {
+    // Only durable scans own a retry checkpoint; the bounded manual scan
+    // has the public account's hourly gate and never replaces that cursor.
+    if (!orgRefreshAt) await prisma.$transaction(async (tx) => {
       if (!(await lockEligibleAccount(tx, account))) return;
       const current = await tx.connectedAccount.findUnique({
         where: { id: account.id },

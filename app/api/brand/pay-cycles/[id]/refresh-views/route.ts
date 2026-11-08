@@ -111,6 +111,8 @@ export async function POST(
     // refresh before syncing so the pull actually works. PFM accounts pass
     // through unchanged.
     const freshAccount = await ensureFreshAccountToken(account);
+    // A pay-cycle refresh also fills missing older posts that belong in
+    // the snapshot. The provider applies the campaign's view freeze.
     const result = await syncPostsForAccount(freshAccount, {
       manualContext: createManualRefreshContext(),
     });

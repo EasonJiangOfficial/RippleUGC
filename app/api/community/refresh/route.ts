@@ -2,7 +2,8 @@
  * POST /api/community/refresh
  *
  * Community-side manual refresh: re-syncs videos + view metrics for EVERY
- * member's connected accounts, so the leader's dashboard reflects the latest
+ * member's connected and eligible tracking-only accounts using the
+ * organization refresh window, so the leader's dashboard reflects the latest
  * platform numbers instead of the last cached sync. Mirrors
  * `POST /api/brand/refresh`, but scoped the COMMUNITY way — ALL of each member's
  * accounts across ALL their brands/campaigns (the "layer above brands" model),
@@ -131,7 +132,12 @@ async function postHandler(_req: NextRequest) {
   // resolved member accounts means resolveBrandRosterAccounts is skipped, so the
   // campaign.brandId scope never applies — `communityId` is used only for logs.
   const { synced, accountsSynced, creatorsAffected, syncErrors } =
-    await syncBrandRoster(communityId, { accounts, manual: true });
+    await syncBrandRoster(communityId, {
+      accounts,
+      manual: true,
+      orgRefreshAt: now,
+      includeTrackingOnly: true,
+    });
 
   const newUsed = claimCount ?? usedToday + 1;
 

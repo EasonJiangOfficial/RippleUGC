@@ -30,6 +30,7 @@ export interface BoostedFeedScraper {
     identity: string,
     cursor: string | null,
     startDate?: string,
+    postedSince?: Date,
   ): Promise<BoostedFeedPostPage>;
 }
 export class BoostedFeedScraperError extends Error {
@@ -382,11 +383,16 @@ export function createBoostedFeedScraper(
         playlist: id(body.items[0].contentDetails?.relatedPlaylists?.uploads),
       });
     },
-    async posts(identity, cursor, startDate) {
+    async posts(identity, cursor, startDate, postedSince) {
       if (platform === "INSTAGRAM") {
-        const position = cursor
-          ? object(JSON.parse(cursor))
-          : { stage: "feed", next: null };
+        // The recent scan has a small page budget. Interleave the grid and
+        // Reels so a long grid can't crowd out videos posted only to Reels.
+        const recent = postedSince
+          ? (cursor ? object(JSON.parse(cursor)) : { stage: "feed", feed: null, reels: null })
+          : null;
+        const position = recent
+          ? { stage: recent.stage, next: recent[recent.stage] }
+          : cursor ? object(JSON.parse(cursor)) : { stage: "feed", next: null };
         if (
           !["feed", "reels"].includes(position.stage) ||
           !(position.next === null || typeof position.next === "string")
@@ -400,7 +406,16 @@ export function createBoostedFeedScraper(
             ...(position.next ? { max_id: position.next } : {}),
           },
         );
-        return parseBoostedInstagramPage(body, identity, position.stage);
+        const page = parseBoostedInstagramPage(body, identity, position.stage);
+        if (!recent) return page;
+        const next = page.cursor ? object(JSON.parse(page.cursor)) : null;
+        const other = position.stage === "feed" ? "reels" : "feed";
+        recent[position.stage] = next && next.stage === position.stage ? next.next : false;
+        if (recent[other] !== false) recent.stage = other;
+        return {
+          ...page,
+          cursor: recent.feed === false && recent.reels === false ? null : JSON.stringify(recent),
+        };
       }
       if (platform === "TIKTOK")
         return parseBoostedTikTokPage(
@@ -426,9 +441,13 @@ export function createBoostedFeedScraper(
         )
       )
         throw new BoostedFeedScraperError("payload");
-      const ids = listing.items.map((item: Obj) =>
-        id(item.contentDetails?.videoId),
-      );
+      const ids = listing.items
+        .filter((item: Obj) => {
+          if (!postedSince) return true;
+          const publishedAt = Date.parse(item.contentDetails?.videoPublishedAt ?? "");
+          return !Number.isFinite(publishedAt) || publishedAt >= postedSince.getTime();
+        })
+        .map((item: Obj) => id(item.contentDetails?.videoId));
       const body = ids.length
         ? await request("/youtube/v3/videos", {
             part: "snippet,statistics",
