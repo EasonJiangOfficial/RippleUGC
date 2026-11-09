@@ -1,18 +1,12 @@
 # V2 DEPLOY RUNBOOK
 
-**Latest verified snapshot — 2026-10-24 02:28:10 UTC read-only refresh:**
-The production ledger has 411 distinct successful migrations and zero unresolved.
-All 203 local names at that read are applied, including phase 1 account sets and
-approval defaults. `20261023180000_enable_deal_account_sets` was applied by #1859's
-production build (Vercel `dpl_BXgm71J1s1fhU8UBGsDQfaYnvg88` log: "All migrations have been
-successfully applied."). `20261024000000_post_feedback` was applied by #1860's production
-build (Vercel `dpl_7kzEotzFmoU43rSHXRBhNXtBiQe7` log: "Applying migration
-`20261024000000_post_feedback`", then success). `20261025000000_platform_post_video_mirror` was applied by #1865's
-production deploy, and the three credits migrations (`20261029000100_monthly_edit_limits`,
-`20261029000200_plan_credits_expiry`, `20261029000300_lite_legacy_limits`) by #1867's production build on 2026-10-29
-(read-only `_prisma_migrations` read: all finished, 0 failed). `20261029100000_higgs_consolidation` is applied (read-only `_prisma_migrations` read on 2026-11-05: finished 2026-10-29T04:28:01Z, not rolled back; 418 applied rows). The candidate now has 213 directories and 1 pending:
-`20261107120000_weekly_goal_milestone_pings` (additive: three nullable timestamps, no backfill or index, §1). `20261105140000_ugm_enable_todos_weekly_goals` is applied (2026-11-07 read-only ledger read: finished 2026-11-05T19:38:30Z). `20261105120000_connected_account_sync_health` is applied (read-only `_prisma_migrations` read on 2026-11-05: finished 2026-11-05T09:04:51Z). No production write was performed from this branch.
-Repeat §6 before applying any migration. This supersedes historical counts below.
+**Latest verified snapshot — 2026-11-09 21:26:54 UTC, read-only:**
+The production ledger has 421 distinct successful migrations and zero unresolved.
+213 of the 214 candidate migration directories are applied, including
+`20261107120000_weekly_goal_milestone_pings`. Only
+`20261109160000_discord_coaching_leaderboard` is pending. This additive migration
+must finish before the feature deploy reads its new columns (§1). No production
+write was performed. Repeat §6 before applying.
 
 **Current snapshot — 2026-09-10 00:29 UTC:** V2 has launched. The
 prior Swello and planner properties migrations, including the approved
@@ -151,23 +145,20 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **The current local candidate carries 213 migration
-   directories and 1 pending** against the 2026-10-24 02:28:10 UTC read-only refresh
-   plus `20261024000000_post_feedback` (applied by #1860's production build),
-   `20261025000000_platform_post_video_mirror` (applied by #1865's production deploy), the
-   monthly edit limits, the plan credits expiry and the legacy Lite flag (applied by #1867's
-   production build, 2026-10-29), `20261029100000_higgs_consolidation` (applied 2026-10-29T04:28:01Z per the 2026-11-05 read-only `_prisma_migrations` read), and
-   `20261105120000_connected_account_sync_health` (applied 2026-11-05T09:04:51Z per the 2026-11-05 read-only ledger read), `20261105140000_ugm_enable_todos_weekly_goals` (applied 2026-11-05T19:38:30Z per the 2026-11-07 read-only ledger read), plus the new
-   `20261107120000_weekly_goal_milestone_pings` (the figures §1 states, and the
-   constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
-   `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
+   both move. **The current local candidate carries 214 migration
+   directories and 1 pending** against the 2026-11-09 21:26:54 UTC read-only
+   production ledger check: `20261109160000_discord_coaching_leaderboard`.
+   §1 and the constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING`
+   in `prisma/__tests__/deploy-runbook-migration-drift.test.ts` pin these figures.
    ⚠️ **These numbers move again before deploy day.** Migration
    repair work is in flight on `v2/migration-repair`, and every
    forward-merge of `origin/main` can add more. Re-derive them from
    §6's live `_prisma_migrations` query on the day, and update §1's
    prose and the drift-test constants in the same commit as the
    merge. Do not bump the number alone.
-2. **The current pending migrations in §1** (1 as of 2026-11-07): `20261107120000_weekly_goal_milestone_pings`, additive: three nullable `TIMESTAMP(3)` columns on `WeeklyGoal`, no backfill or index.
+2. **The current pending migration in §1** (1 as of 2026-11-09):
+   `20261109160000_discord_coaching_leaderboard` adds nullable leaderboard
+   config and delivery columns. Apply it before shipping any Prisma readers.
    `20261029100000_higgs_consolidation` is applied (read-only `_prisma_migrations` read on 2026-11-05: finished 2026-10-29T04:28:01Z, not rolled back; 418 applied rows). The three credits migrations (`20261029000100_monthly_edit_limits`,
    `20261029000200_plan_credits_expiry`, `20261029000300_lite_legacy_limits`) are applied (#1867, 2026-10-29).
    `20261025000000_platform_post_video_mirror` and `20261024000000_post_feedback` are applied. `20261023180000_enable_deal_account_sets` is applied
@@ -460,27 +451,25 @@ After (still not cutover):
 
 ## 1. The exact ordered migration list
 
-### Current production snapshot — 2026-10-24 02:28:10 UTC read-only refresh, plus three migrations added 2026-10-23
+### Current production snapshot — 2026-11-09 21:26:54 UTC read-only refresh
 
-`prisma/migrations/` has **213** migration directories in this branch. A fresh
-read-only production query verified all 203 prior local names applied, 411 distinct
-successful migrations in the ledger and zero unresolved migrations.
-`20261023180000_enable_deal_account_sets` (removes `DriveWatchFolder_campaignId_key`) was applied
-by #1859's production build on 2026-10-24 (Vercel `dpl_BXgm71J1s1fhU8UBGsDQfaYnvg88` build log).
-`20261024000000_post_feedback` landed after that query (authored as `20261023150000_post_feedback`
-and renamed so it sorts after the applied enable migration) and was applied by #1860's production
-build (Vercel `dpl_7kzEotzFmoU43rSHXRBhNXtBiQe7` log: "Applying migration
-`20261024000000_post_feedback`", then success). `20261025000000_platform_post_video_mirror` was
-authored after that build and was applied by #1865's production deploy. `20261029000100_monthly_edit_limits`,
-`20261029000200_plan_credits_expiry` and `20261029000300_lite_legacy_limits` were applied by #1867's production
-build on 2026-10-29 (read-only `_prisma_migrations` read: all three finished, 0 failed).
-`20261029100000_higgs_consolidation` is applied (read-only `_prisma_migrations` read on 2026-11-05: finished 2026-10-29T04:28:01Z, not rolled back; 418 applied rows). `20261105120000_connected_account_sync_health` is applied (read-only `_prisma_migrations` read on 2026-11-05: finished 2026-11-05T09:04:51Z). `20261105140000_ugm_enable_todos_weekly_goals` is applied (2026-11-07 read-only ledger read: finished 2026-11-05T19:38:30Z). **1 is pending** in the local candidate:
+`prisma/migrations/` has **214** migration directories in this branch. The
+production ledger has 421 distinct successful migrations and zero unresolved.
+All 213 prior local names are applied. **1 is pending** in the local candidate:
 
 ```text
-20261107120000_weekly_goal_milestone_pings
+20261109160000_discord_coaching_leaderboard
 ```
 
-`20261107120000_weekly_goal_milestone_pings` is ADDITIVE ONLY: three nullable `TIMESTAMP(3)` columns on `WeeklyGoal` (`startPingSentAt`, `halfwayPingSentAt`, `dayBeforePingSentAt`). No backfill or index.
+`20261109160000_discord_coaching_leaderboard` is ADDITIVE ONLY: eight nullable
+channel configuration and delivery columns on `CampaignMessaging`. No backfill
+or index. Roll out the SQL first, verify the production ledger, then deploy the
+updated Prisma client and the Discord leaderboard feature. Railway workers do
+not apply migrations.
+
+(Applied, kept for history.) `20261107120000_weekly_goal_milestone_pings`
+adds three nullable timestamps on `WeeklyGoal`. The read-only check above
+confirmed it is applied.
 
 (Applied, kept for history.) `20261105140000_ugm_enable_todos_weekly_goals` is DATA ONLY: enable
 `User.todosAndWeeklyGoalsEnabled` for UGM community `cmqed5js40000jw04xaeaglus`.
