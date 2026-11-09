@@ -25,6 +25,7 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Spinner } from "@/components/ui/Spinner";
 import { CreatorAlertEmailCard } from "@/components/settings/CreatorAlertEmailCard";
+import { DiscordLeaderboardCard } from "@/components/settings/DiscordLeaderboardCard";
 import { InspoChannelCard } from "@/components/settings/InspoChannelCard";
 import { VisibilitySettingsCard } from "@/components/settings/VisibilitySettingsCard";
 import { AudienceVisibilityCard } from "@/components/settings/AudienceVisibilityCard";
@@ -632,6 +633,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
       {/* ── Inspo channel (Ripple's daily drops into the community's own
           Discord). Leader-wide: requireCommunityLeader on every verb. */}
       <InspoChannelCard />
+      <DiscordLeaderboardCard />
 
       {/* ── Email Notifications (creator alert digest) ─────────────── */}
       {/* Self-gating: isOrgAccount (role === "BRAND") is already false for a

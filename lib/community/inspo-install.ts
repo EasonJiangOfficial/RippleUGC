@@ -42,6 +42,7 @@ const bit = (n: number): bigint => BigInt(1) << BigInt(n);
 export const PERM_VIEW_CHANNEL = bit(10);
 export const PERM_SEND_MESSAGES = bit(11);
 export const PERM_EMBED_LINKS = bit(14);
+const PERM_ATTACH_FILES = bit(15);
 export const PERM_CREATE_PUBLIC_THREADS = bit(35);
 export const PERM_SEND_MESSAGES_IN_THREADS = bit(38);
 
@@ -59,6 +60,10 @@ export const INSPO_REQUIRED_PERMISSIONS =
   PERM_EMBED_LINKS |
   PERM_CREATE_PUBLIC_THREADS |
   PERM_SEND_MESSAGES_IN_THREADS;
+
+/** A leaderboard needs a regular embed and the ranking PNG, not a thread. */
+export const DISCORD_LEADERBOARD_PERMISSIONS =
+  PERM_VIEW_CHANNEL | PERM_SEND_MESSAGES | PERM_EMBED_LINKS | PERM_ATTACH_FILES;
 
 /** `bot` joins the server; `applications.commands` keeps `/trending` working
  *  there, exactly as the brand install does. */
@@ -152,7 +157,8 @@ export function inspoInstallUrl(params: {
 }): string {
   const url = new URL("https://discord.com/oauth2/authorize");
   url.searchParams.set("client_id", params.clientId);
-  url.searchParams.set("permissions", INSPO_REQUIRED_PERMISSIONS.toString());
+  // This is also the shared Coaching Discord connection for leaderboards.
+  url.searchParams.set("permissions", (INSPO_REQUIRED_PERMISSIONS | DISCORD_LEADERBOARD_PERMISSIONS).toString());
   url.searchParams.set("response_type", "code");
   url.searchParams.set("redirect_uri", discordInstallRedirectUri(params.baseUrl));
   url.searchParams.set(

@@ -202,7 +202,11 @@ export interface GuildChannels {
   readonly grantOk: boolean | null;
 }
 
-export async function readGuildChannels(botToken: string, guildId: string): Promise<GuildChannels> {
+export async function readGuildChannels(
+  botToken: string,
+  guildId: string,
+  requiredPermissions: bigint = INSPO_REQUIRED_PERMISSIONS,
+): Promise<GuildChannels> {
   const listed = await listGuildChannels(botToken, guildId);
   if (!listed.ok) {
     const lost = listed.failure.kind === "forbidden" || listed.failure.kind === "not_found";
@@ -238,14 +242,14 @@ export async function readGuildChannels(botToken: string, guildId: string): Prom
     channels.push({
       id: c.id,
       name: c.name ?? c.id,
-      canPost: (perms & INSPO_REQUIRED_PERMISSIONS) === INSPO_REQUIRED_PERMISSIONS,
+      canPost: (perms & requiredPermissions) === requiredPermissions,
     });
   }
   const grant = botGuildPermissions({ guildId, botRoleIds: member.value.roles ?? [], roles: roles.value });
   return {
     access: "ok",
     channels,
-    grantOk: (grant & INSPO_REQUIRED_PERMISSIONS) === INSPO_REQUIRED_PERMISSIONS,
+    grantOk: (grant & requiredPermissions) === requiredPermissions,
   };
 }
 

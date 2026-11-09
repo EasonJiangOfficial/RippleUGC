@@ -39,6 +39,7 @@ import { discordIdentitySignal } from "./identity-lock";
  * placed in a URL, a log line, or an error message.
  */
 import { httpRequest as transportRequest, MessagingApiError } from "@/lib/messaging/http";
+import { buildDiscordMultipartBody, type DiscordFileAttachment } from "@/lib/messaging/discord";
 /** Bound each request and stop external work before the identity lock expires. */
 function httpRequest<T>(url: string, init: RequestInit): Promise<T> {
   const signals = [AbortSignal.timeout(4000), init.signal, discordIdentitySignal()].filter((s): s is AbortSignal => !!s);
@@ -821,21 +822,29 @@ export async function postChannelEmbed(
   channelId: string,
   embed: DiscordEmbed,
   nonce: string,
-  opts: { silent?: boolean } = {},
+  opts: { silent?: boolean; file?: DiscordFileAttachment } = {},
 ): Promise<DiscordResult<{ id: string }>> {
   try {
+    const file = opts.file;
+    const payload = {
+      embeds: [embed],
+      nonce,
+      enforce_nonce: true,
+      allowed_mentions: { parse: [] },
+      ...(opts.silent ? { flags: DISCORD_FLAG_SUPPRESS_NOTIFICATIONS } : {}),
+      ...(file ? {
+        attachments: [{ id: 0, filename: file.filename, description: "Creator leaderboard. Rankings are also listed in the message." }],
+      } : {}),
+    };
+    const headers = botAuth(botToken);
+    // Let fetch write the multipart boundary when attaching the PNG.
+    if (file) delete headers["Content-Type"];
     const message = await httpRequest<{ id: string }>(
       `${DISCORD_API}/channels/${encodeURIComponent(channelId)}/messages`,
       {
         method: "POST",
-        headers: botAuth(botToken),
-        body: JSON.stringify({
-          embeds: [embed],
-          nonce,
-          enforce_nonce: true,
-          allowed_mentions: { parse: [] },
-          ...(opts.silent ? { flags: DISCORD_FLAG_SUPPRESS_NOTIFICATIONS } : {}),
-        }),
+        headers,
+        body: file ? buildDiscordMultipartBody(payload, file) : JSON.stringify(payload),
       },
     );
     if (!message || typeof message.id !== "string" || message.id.length === 0) {

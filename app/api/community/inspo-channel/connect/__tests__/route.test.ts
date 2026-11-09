@@ -42,13 +42,13 @@ describe("GET /api/community/inspo-channel/connect", () => {
     delete process.env.DISCORD_CLIENT_ID;
   });
 
-  it("redirects to Discord's bot install with the five drop permissions, the shared callback, and a community+user-bound state", async () => {
+  it("redirects to Discord's bot install with the drop and leaderboard attachment permissions, the shared callback, and a community+user-bound state", async () => {
     const res = await GET(req());
     const location = res.headers.get("location") ?? "";
     const url = new URL(location);
     expect(url.origin + url.pathname).toBe("https://discord.com/oauth2/authorize");
     expect(url.searchParams.get("client_id")).toBe("client-123");
-    expect(url.searchParams.get("permissions")).toBe("309237664768");
+    expect(url.searchParams.get("permissions")).toBe("309237697536");
     expect(url.searchParams.get("response_type")).toBe("code");
     expect(url.searchParams.get("redirect_uri")).toBe("https://app.example.com/api/oauth/discord/callback");
     expect(location).toContain("&scope=bot%20applications.commands");

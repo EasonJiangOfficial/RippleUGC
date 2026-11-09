@@ -81,6 +81,15 @@ export async function saveDiscordConnection(params: {
       ...(channelName !== undefined || guildChanged
         ? { channelName: channelName ?? null }
         : {}),
+      // A leaderboard belongs to the chosen guild. Clear the opt-in when
+      // switching servers so an A → B → A reconnect cannot revive a stale
+      // schedule. Keep the delivery marker (a switch cannot repeat today's post).
+      ...(guildChanged ? {
+        leaderboardGuildId: null,
+        leaderboardChannelId: null,
+        leaderboardChannelName: null,
+        leaderboardConfiguredAt: null,
+      } : {}),
     },
     select: { id: true, campaignId: true },
   });

@@ -314,7 +314,8 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     // roles.has("scrape"), the role that hosts the warm mirror pool).
     // 52 -> 53 (owner 2026-11-07): "weekly-goal-milestone-pings" ("*/5 * * * *", gated on
     // roles.has("housekeeping")) pings the student at a goal's start, halfway and the day before.
-    expect(cronLineIdxs.length).toBe(53);
+    // +2: daily Discord coaching leaderboard and its same-day catch-up.
+    expect(cronLineIdxs.length).toBe(55);
   });
 
   it("does not register the retired Outstand reconcile cron", () => {

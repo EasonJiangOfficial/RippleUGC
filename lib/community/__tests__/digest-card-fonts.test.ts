@@ -10,7 +10,7 @@ import { isSfntFont } from "@/lib/fonts/woff1";
 describe("loadDigestCardFontFiles", () => {
   it("produces raw TTF files on disk that resvg can actually parse", async () => {
     const paths = await loadDigestCardFontFiles();
-    expect(paths).toHaveLength(2);
+    expect(paths).toHaveLength(3);
     for (const p of paths) {
       const bytes = readFileSync(p); // throws if the file doesn't exist
       // The 2025 regression shipped woff2 here — resvg silently ignores those
@@ -25,7 +25,7 @@ describe("loadDigestCardFontFiles", () => {
     const first = await loadDigestCardFontFiles();
     await Promise.all(first.map((p) => rm(p, { force: true })));
     const second = await loadDigestCardFontFiles();
-    expect(second).toHaveLength(2);
+    expect(second).toHaveLength(3);
     for (const p of second) {
       expect(isSfntFont(readFileSync(p))).toBe(true);
     }
