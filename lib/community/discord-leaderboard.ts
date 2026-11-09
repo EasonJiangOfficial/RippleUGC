@@ -15,7 +15,7 @@ export function getLeaderboardSlot(now: Date): Date | null {
 }
 
 export interface LeaderboardPostRow extends SameVideoPostRow {
-  connectedAccount: SameVideoPostRow["connectedAccount"] & { platformUserId?: string; user: { name: string | null } };
+  connectedAccount: SameVideoPostRow["connectedAccount"] & { platformUserId?: string; user: { name: string | null; image?: string | null } };
 }
 
 export interface LeaderboardEntry {
@@ -24,6 +24,8 @@ export interface LeaderboardEntry {
   posts: number;
   instagramUrl: string | null;
   imageHandle?: string;
+  /** Private render input. Never included in the Discord embed payload. */
+  avatar?: { creatorId: string; source: string };
 }
 
 /** A public post permalink only. Drop tracking parameters and reject markdown/host injection. */
@@ -43,7 +45,9 @@ function instagramPostLink(url: string | null): string | null {
   }
 }
 
-export function rankLeaderboardPosts(posts: readonly LeaderboardPostRow[]): LeaderboardEntry[] {
+export function rankLeaderboardPosts(
+  posts: readonly LeaderboardPostRow[],
+): Array<LeaderboardEntry & { creatorId: string }> {
   const byCreator = new Map<string, LeaderboardPostRow[]>();
   for (const post of posts) {
     const id = post.connectedAccount.userId;
@@ -63,8 +67,10 @@ export function rankLeaderboardPosts(posts: readonly LeaderboardPostRow[]): Lead
         best = { url, views };
       }
     }
+    const avatarSource = rows[0].connectedAccount.user.image;
     return {
       id,
+      avatar: avatarSource ? { creatorId: id, source: avatarSource } : undefined,
       name: rows[0].connectedAccount.user.name ?? "Creator",
       views: videos.reduce((sum, video) => sum + video.totals.views, 0),
       posts: videos.length,
@@ -80,14 +86,15 @@ export function rankLeaderboardPosts(posts: readonly LeaderboardPostRow[]): Lead
   })
     .sort((a, b) => b.views - a.views || b.posts - a.posts || a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
     .slice(0, LEADERBOARD_LIMIT)
-    .map(({ id: _id, ...entry }) => entry);
+    .map(({ id, ...entry }) => ({ ...entry, creatorId: id }));
 }
 
 /**
  * Same window and counting as the Coaching 30-day leaderboard: UTC calendar
  * days (today and 29 prior), cross-campaign for current community members,
  * connected accounts only, a video counted once at its best platform.
- * The Discord query returns only names, public permalinks and view metrics.
+ * Read only roster identity, public permalinks and view metrics. Avatar
+ * sources stay in the renderer; no signed URLs or object keys go to Discord.
  */
 export async function loadDiscordLeaderboard(communityId: string, slot: Date) {
   const start = new Date(slot);
@@ -104,7 +111,7 @@ export async function loadDiscordLeaderboard(communityId: string, slot: Date) {
     select: {
       ...SAME_VIDEO_SELECT,
       connectedAccount: {
-        select: { ...SAME_VIDEO_SELECT.connectedAccount.select, platformUserId: true, user: { select: { name: true } } },
+        select: { ...SAME_VIDEO_SELECT.connectedAccount.select, platformUserId: true, user: { select: { name: true, image: true } } },
       },
     },
   });

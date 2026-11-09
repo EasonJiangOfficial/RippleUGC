@@ -25,11 +25,15 @@ const require = createRequire(import.meta.url);
 
 export const DIGEST_CARD_FONT_FAMILY = "Inter";
 
-/** Bundled WOFF v1 sources (Inter latin 400/700) → temp-dir TTF filenames. */
+/** Bundled WOFF v1 sources (Inter latin 400/600/700) → temp-dir TTF filenames. */
 const FONT_SOURCES = [
   {
     module: "@fontsource/inter/files/inter-latin-400-normal.woff",
     ttfName: "inter-latin-400-normal.ttf",
+  },
+  {
+    module: "@fontsource/inter/files/inter-latin-600-normal.woff",
+    ttfName: "inter-latin-600-normal.ttf",
   },
   {
     module: "@fontsource/inter/files/inter-latin-700-normal.woff",
