@@ -56,7 +56,8 @@ it("covers every actual active cron registration, including delegated and per-se
   // credit-cycle-rollover is unregistered.
   // 54 -> 55 (owner 2026-11-04): member-video-warm on scrape, every 15 minutes.
   // 55 -> 56: weekly-goal milestone pings every five minutes.
-  expect(found).toHaveLength(56);
+  // +2: daily Discord coaching leaderboard and its same-day catch-up.
+  expect(found).toHaveLength(58);
   expect(found).not.toContain("portfolio-lifecycle-sweep"); // Explicitly unhosted product.
   expect(found).not.toContain("credit-cycle-rollover");
   expect(Object.keys(CRON_REGISTRY)).not.toContain("credit-cycle-rollover");

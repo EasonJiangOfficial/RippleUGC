@@ -218,6 +218,7 @@ describe("worker — no cron is registered inside another cron's callback (#76)"
     // 51 -> 52 (owner 2026-11-04): "member-video-warm" ("*/15 * * * *", scrape role) warms member videos.
     // 52 -> 53 (owner 2026-11-07): "weekly-goal-milestone-pings" ("*/5 * * * *", housekeeping) pings the
     // student at a goal's start, halfway and the day before.
-    expect(sites.length).toBe(53);
+    // +2: daily Discord coaching leaderboard and its same-day catch-up.
+    expect(sites.length).toBe(55);
   });
 });

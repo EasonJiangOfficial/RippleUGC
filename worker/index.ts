@@ -2865,21 +2865,25 @@ if (roles.has("housekeeping")) cron.schedule("0 8 * * *", () => {
   });
 }, { name: "daily-discord-digest" });
 
-// Normal delivery at 16:00 UTC, quick retries after an uncertain response,
-// and a low-frequency same-day catch-up after a worker outage.
-if (roles.has("housekeeping")) {
-  const deliverLeaderboards = () => {
-    void safeWithCronLock("discord-coaching-leaderboard", 55_000, async () => {
-      const summary = await runDiscordLeaderboards();
-      if (summary.sent || summary.errors) {
-        console.log(`[cron] Discord leaderboards: ${summary.sent} sent, ${summary.errors} error(s)`);
-      }
-    });
-  };
-  cron.schedule("0-14 16 * * *", deliverLeaderboards, { name: "discord-coaching-leaderboard", timezone: "UTC" });
-  cron.schedule("15,30,45 16 * * *", deliverLeaderboards, { name: "discord-coaching-leaderboard-late", timezone: "UTC" });
-  cron.schedule("*/15 17-23 * * *", deliverLeaderboards, { name: "discord-coaching-leaderboard-catch-up", timezone: "UTC" });
+// Normal delivery at 16:00 UTC and quick retries; a separate quarter-hour
+// sweep catches an unattempted slot if the worker was down earlier.
+function deliverDiscordLeaderboards() {
+  void safeWithCronLock("discord-coaching-leaderboard", 55_000, async () => {
+    const summary = await runDiscordLeaderboards();
+    if (summary.sent || summary.errors) {
+      console.log(`[cron] Discord leaderboards: ${summary.sent} sent, ${summary.errors} error(s)`);
+    }
+  });
 }
+
+if (roles.has("housekeeping")) cron.schedule("0-14 16 * * *", deliverDiscordLeaderboards, {
+  name: "discord-coaching-leaderboard", timezone: "UTC",
+});
+if (roles.has("housekeeping")) cron.schedule("*/15 16-23 * * *", () => {
+  // 16:00 belongs to the daily sweep above.
+  const now = new Date();
+  if (now.getUTCHours() !== 16 || now.getUTCMinutes() !== 0) deliverDiscordLeaderboards();
+}, { name: "discord-coaching-leaderboard-catch-up", timezone: "UTC" });
 
 // ─── Daily video target reminders — hourly, each creator's LOCAL 08/14/19 ────
 // Owner 2026-10-22: one morning email for all UGC deals, then a 2 PM and a

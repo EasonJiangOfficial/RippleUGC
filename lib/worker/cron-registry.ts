@@ -61,6 +61,16 @@ export const CRON_REGISTRY = {
     "role": "housekeeping",
     "maxGapMs": 97200000
   },
+  "discord-coaching-leaderboard": {
+    "schedule": "0-14 16 * * *",
+    "role": "housekeeping",
+    "maxGapMs": 97200000
+  },
+  "discord-coaching-leaderboard-catch-up": {
+    "schedule": "*/15 16-23 * * *",
+    "role": "housekeeping",
+    "maxGapMs": 64800000
+  },
   "daily-target-reminders": {
     "schedule": "0 * * * *",
     "role": "housekeeping",
