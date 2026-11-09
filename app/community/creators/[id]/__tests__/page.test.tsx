@@ -184,7 +184,8 @@ describe("CommunityCreatorDetailPage — a deal edit", () => {
     );
     renderPage();
     const chip = await screen.findByRole("button", { name: "Community Program, 0 accounts" });
-    expect(state.calendarMounts).toBe(1);
+    // The button can appear before the calendar's passive mount effect runs.
+    await waitFor(() => expect(state.calendarMounts).toBe(1));
     fireEvent.click(chip);
     const dialog = await screen.findByRole("dialog", { name: "Community Program" });
     const target = within(dialog).getByTestId("budget-target-card");
