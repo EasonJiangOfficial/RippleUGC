@@ -301,6 +301,7 @@ import { runWeeklyGoalReminders } from "./weekly-goal-reminders";
 import { runWeeklyGoalMilestonePings } from "./weekly-goal-milestone-pings";
 import { runCreatorReminderEmails } from "./creator-reminder-emails";
 import { runDailyDiscordDigest } from "./daily-discord-digest";
+import { runDiscordLeaderboards } from "./discord-leaderboard";
 import { runDailyTargetReminders } from "./daily-target-reminders";
 import { runDiscordMemberProvisioningSweep } from "./discord-member-provision";
 import { runBackfillMirrorThumbnails } from "@/scripts/backfill-mirror-thumbnails";
@@ -2863,6 +2864,22 @@ if (roles.has("housekeeping")) cron.schedule("0 8 * * *", () => {
     );
   });
 }, { name: "daily-discord-digest" });
+
+// Normal delivery at 16:00 UTC, quick retries after an uncertain response,
+// and a low-frequency same-day catch-up after a worker outage.
+if (roles.has("housekeeping")) {
+  const deliverLeaderboards = () => {
+    void safeWithCronLock("discord-coaching-leaderboard", 55_000, async () => {
+      const summary = await runDiscordLeaderboards();
+      if (summary.sent || summary.errors) {
+        console.log(`[cron] Discord leaderboards: ${summary.sent} sent, ${summary.errors} error(s)`);
+      }
+    });
+  };
+  cron.schedule("0-14 16 * * *", deliverLeaderboards, { name: "discord-coaching-leaderboard", timezone: "UTC" });
+  cron.schedule("15,30,45 16 * * *", deliverLeaderboards, { name: "discord-coaching-leaderboard-late", timezone: "UTC" });
+  cron.schedule("*/15 17-23 * * *", deliverLeaderboards, { name: "discord-coaching-leaderboard-catch-up", timezone: "UTC" });
+}
 
 // ─── Daily video target reminders — hourly, each creator's LOCAL 08/14/19 ────
 // Owner 2026-10-22: one morning email for all UGC deals, then a 2 PM and a

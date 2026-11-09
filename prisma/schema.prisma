@@ -4483,6 +4483,18 @@ model CampaignMessaging {
   winsChannelName String?
   alertRouting    Json?
 
+  // Community Discord leaderboard. No destination means no scheduled posts.
+  // Pin the guild separately so switching the underlying connection cannot
+  // send to the previous guild. A new configuration starts at the next slot.
+  leaderboardChannelId      String?
+  leaderboardChannelName    String?
+  leaderboardGuildId        String?
+  leaderboardConfiguredAt   DateTime?
+  leaderboardDeliverySlot   String?
+  leaderboardDeliveryState  String?
+  leaderboardAttemptedAt    DateTime?
+  leaderboardLastSentAt     DateTime?
+
   // Shared config
   approvalRequired      Boolean  @default(false)
   approvalTimeoutAction String   @default("AUTO_APPROVE") // AUTO_APPROVE | AUTO_REJECT

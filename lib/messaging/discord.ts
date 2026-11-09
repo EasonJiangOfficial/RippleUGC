@@ -365,7 +365,7 @@ export async function sendDigestMessage(
  * message JSON + one file part (`files[0]`). fetch sets the Content-Type +
  * boundary from the FormData, so callers must NOT set Content-Type themselves.
  */
-function buildDiscordMultipartBody(
+export function buildDiscordMultipartBody(
   payload: unknown,
   file: DiscordFileAttachment,
 ): FormData {

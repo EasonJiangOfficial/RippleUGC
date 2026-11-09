@@ -50,6 +50,13 @@ describe("saveDiscordConnection", () => {
     findUnique.mockResolvedValue({ id: "cm-1", guildId: "g-old" });
     await saveDiscordConnection({ brandId: "org-1", guildId: "g-new", guildName: null, botToken: "tok" });
     expect(feedUpdateMany).toHaveBeenCalledWith(FEED_OFF);
+    expect(upsert.mock.calls[0][0].update).toMatchObject({
+      leaderboardGuildId: null,
+      leaderboardChannelId: null,
+      leaderboardChannelName: null,
+      leaderboardConfiguredAt: null,
+    });
+    expect(upsert.mock.calls[0][0].update).not.toHaveProperty("leaderboardDeliverySlot");
     expect($transaction).toHaveBeenCalledWith(["UPSERT_OP", "MAPPINGS_OP", "FEED_OFF_OP"]);
   });
 
@@ -57,6 +64,7 @@ describe("saveDiscordConnection", () => {
     findUnique.mockResolvedValue({ id: "cm-1", guildId: "g-1" });
     await saveDiscordConnection({ brandId: "org-1", guildId: "g-1", guildName: null, botToken: "tok" });
     expect(feedUpdateMany).not.toHaveBeenCalled();
+    expect(upsert.mock.calls[0][0].update).not.toHaveProperty("leaderboardChannelId");
   });
 });
 
