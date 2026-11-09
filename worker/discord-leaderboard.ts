@@ -101,6 +101,14 @@ export async function runDiscordLeaderboards(clock: () => Date = () => new Date(
     // These conditions are rechecked on the write and again immediately
     // before the POST. A reconnect, retarget, archive, or hide wins if it has
     // already committed; a Discord request already in flight can't be recalled.
+    const orgScope = {
+      role: "BRAND",
+      orgType: "COMMUNITY",
+      showMemberCommunityAnalytics: true,
+      brandLogo: brand.brandLogo,
+      hiddenMemberBlocks: { equals: brand.hiddenMemberBlocks },
+    } satisfies Prisma.UserWhereInput;
+    const campaignScope = { userId: brandId, brandId, archivedAt: null, brand: orgScope };
     const scope: Prisma.CampaignMessagingWhereInput = {
       id: candidate.id,
       platform: "DISCORD",
@@ -108,18 +116,7 @@ export async function runDiscordLeaderboards(clock: () => Date = () => new Date(
       leaderboardGuildId: guildId,
       leaderboardChannelId: channelId,
       leaderboardConfiguredAt: candidate.leaderboardConfiguredAt,
-      campaign: {
-        userId: brandId,
-        brandId,
-        archivedAt: null,
-        brand: {
-          role: "BRAND",
-          orgType: "COMMUNITY",
-          showMemberCommunityAnalytics: true,
-          brandLogo: brand.brandLogo,
-          hiddenMemberBlocks: { equals: brand.hiddenMemberBlocks },
-        },
-      },
+      campaign: campaignScope,
     };
     const previous = {
       ...scope,
@@ -188,8 +185,17 @@ export async function runDiscordLeaderboards(clock: () => Date = () => new Date(
       };
       const stamp = clock();
       if (getLeaderboardSlot(stamp)?.getTime() !== slot.getTime() || !canAttempt(candidate, slot, stamp)) continue;
+      // A member may have left while their avatar was loading. Check every
+      // ranked creator again, both when claiming and just before sending.
+      const rankedCampaign = {
+        ...campaignScope,
+        brand: {
+          ...orgScope,
+          AND: ranked.map(({ creatorId }) => ({ brandMembers: { some: { creatorId } } })),
+        },
+      };
       const claim = await prisma.campaignMessaging.updateMany({
-        where: previous,
+        where: { ...previous, campaign: rankedCampaign },
         data: {
           updatedAt: stamp,
           leaderboardDeliverySlot: day,
@@ -205,7 +211,25 @@ export async function runDiscordLeaderboards(clock: () => Date = () => new Date(
         leaderboardDeliverySlot: day,
         leaderboardDeliveryState: "SENDING",
       };
-      if (!await prisma.campaignMessaging.findFirst({ where: claimed, select: { id: true } })) continue;
+      const stillAllowed = await prisma.campaignMessaging.findFirst({
+        where: { ...claimed, campaign: rankedCampaign },
+        select: { id: true },
+      });
+      if (!stillAllowed) {
+        // No POST was attempted by this claim. Only release a fresh claim;
+        // a replay may still be recovering an earlier accepted message.
+        if (!replay) {
+          await prisma.campaignMessaging.updateMany({
+            where: { id: candidate.id, updatedAt: stamp, leaderboardDeliverySlot: day, leaderboardDeliveryState: "SENDING" },
+            data: {
+              leaderboardDeliverySlot: candidate.leaderboardDeliverySlot,
+              leaderboardDeliveryState: candidate.leaderboardDeliveryState,
+              leaderboardAttemptedAt: candidate.leaderboardAttemptedAt,
+            },
+          });
+        }
+        continue;
+      }
       const beforeSend = clock();
       if (getLeaderboardSlot(beforeSend)?.getTime() !== slot.getTime() ||
           (replay && beforeSend.getTime() - candidate.leaderboardAttemptedAt!.getTime() >= NONCE_WINDOW_MS)) continue;

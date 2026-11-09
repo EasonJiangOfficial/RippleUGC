@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import sharp from "sharp";
 import { afterAll, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { encrypt } from "@/lib/encrypt";
@@ -24,8 +25,12 @@ it("claims a daily send once, replays a lost response by nonce, and scopes both 
   await db.user.create({ data: {
     id: orgId, email: `${orgId}@example.invalid`, role: "BRAND", orgType: "COMMUNITY", brandName: "Fixture Community",
   } });
+  const avatar = await sharp({ create: { width: 80, height: 120, channels: 3, background: "#a342df" } }).png().toBuffer();
   for (const [i, id] of accounts.entries()) {
-    await db.user.create({ data: { id, email: `${id}@example.invalid`, name: i === 0 ? "Fixture Creator" : "Outsider" } });
+    await db.user.create({ data: {
+      id, email: `${id}@example.invalid`, name: i === 0 ? "Fixture Creator" : "Outsider",
+      image: i === 0 ? "https://lh3.googleusercontent.com/a/leader-photo" : "https://lh3.googleusercontent.com/a/outsider-photo",
+    } });
     const account = await db.connectedAccount.create({
       data: {
         userId: id, username: id, platform: "INSTAGRAM", platformUserId: id,
@@ -58,10 +63,20 @@ it("claims a daily send once, replays a lost response by nonce, and scopes both 
     mentionUserIds: [],
   } });
   let hideWhilePreparing = false;
+  let removeWhileLoadingPhoto = false;
   let posts = 0;
   const nonces = new Set<string>();
   vi.stubGlobal("fetch", async (input: string, init: RequestInit) => {
-    const path = new URL(input).pathname;
+    const url = new URL(input);
+    if (url.hostname === "lh3.googleusercontent.com") {
+      expect(url.pathname).toBe("/a/leader-photo");
+      expect(init.redirect).toBe("error");
+      if (removeWhileLoadingPhoto) {
+        await db.brandMembership.deleteMany({ where: { brandId: orgId, creatorId: accounts[0] } });
+      }
+      return new Response(Uint8Array.from(avatar), { headers: { "Content-Type": "image/png" } });
+    }
+    const path = url.pathname;
     if (init.method === "GET") {
       expect(path).toMatch(new RegExp(`/channels/${channelId}$`));
       if (hideWhilePreparing) {
@@ -76,13 +91,17 @@ it("claims a daily send once, replays a lost response by nonce, and scopes both 
     const file = body.get("files[0]") as File;
     expect(file.name).toBe("creator-leaderboard.png");
     expect(file.type).toBe("image/png");
-    expect(Buffer.from(await file.arrayBuffer()).subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+    const png = Buffer.from(await file.arrayBuffer());
+    expect(png.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+    const pixel = await sharp(png).extract({ left: 232, top: 392, width: 1, height: 1 }).raw().toBuffer();
+    expect([...pixel.subarray(0, 3)]).toEqual([163, 66, 223]);
     const raw = String(body.get("payload_json"));
     const payload = JSON.parse(raw);
     expect(raw).toContain("Fixture Creator");
     expect(raw).toContain("333 views");
     expect(raw).toContain("[Instagram post](https://www.instagram.com/reel/TestPost/)");
     expect(raw).not.toContain("Outsider");
+    expect(raw).not.toContain("googleusercontent.com");
     expect(raw).not.toContain("OutOfWindow");
     expect(payload.embeds[0].image.url).toBe("attachment://creator-leaderboard.png");
     expect(payload.allowed_mentions).toEqual({ parse: [] });
@@ -109,6 +128,13 @@ it("claims a daily send once, replays a lost response by nonce, and scopes both 
   await runDiscordLeaderboards(() => new Date("2026-11-09T16:02:00Z"));
   expect(posts).toBe(2);
 
+  removeWhileLoadingPhoto = true;
+  await runDiscordLeaderboards(() => new Date("2026-11-10T16:00:00Z"));
+  expect(posts).toBe(2);
+  expect((await db.campaignMessaging.findUniqueOrThrow({ where: { id: connection.id } })).leaderboardDeliverySlot).toBe("2026-11-09");
+
+  removeWhileLoadingPhoto = false;
+  await db.brandMembership.create({ data: { brandId: orgId, creatorId: accounts[0] } });
   hideWhilePreparing = true;
   await runDiscordLeaderboards(() => new Date("2026-11-10T16:00:00Z"));
   expect(posts).toBe(2);

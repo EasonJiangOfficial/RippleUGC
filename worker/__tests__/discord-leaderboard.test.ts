@@ -51,7 +51,7 @@ beforeEach(() => {
   mock.render.mockResolvedValue(Buffer.from("test-image"));
   mock.connection.mockResolvedValue({ messagingId: candidate.id, guildId: "guild", botToken: "bot", orgName: "Coaching" });
   mock.channel.mockResolvedValue({ ok: true, value: { id: "channel", guild_id: "guild", type: 0 } });
-  mock.load.mockResolvedValue([{ name: "Creator", views: 14, posts: 1, instagramUrl: null }]);
+  mock.load.mockResolvedValue([{ creatorId: "creator", name: "Creator", views: 14, posts: 1, instagramUrl: null }]);
   mock.updateMany.mockResolvedValue({ count: 1 });
   mock.findFirst.mockResolvedValue({ id: candidate.id });
   mock.post.mockResolvedValue({ ok: true, value: { id: "discord-id" } });
@@ -85,6 +85,7 @@ describe("scheduled Discord leaderboard", () => {
     mock.findFirst.mockResolvedValue(null);
     await tick();
     expect(mock.post).not.toHaveBeenCalled();
+    expect(mock.updateMany.mock.lastCall?.[0].data).toMatchObject({ leaderboardDeliverySlot: null, leaderboardDeliveryState: null });
   });
 
   it("skips hidden rankings, disconnected/replaced connections, and changes made after the slot", async () => {
