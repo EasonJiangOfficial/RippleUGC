@@ -235,12 +235,14 @@ describe("outcomes, one line per account", () => {
     ["resolve", new BoostedFeedScraperError("budget"), "budget"],
     ["posts", new BoostedFeedScraperError("config"), "config"],
     ["posts", new BoostedFeedScraperError("transient"), "error:transient"],
-    ["posts", new Error("socket hang up"), "error:transient"],
-  ] as const)("%s throws %s -> %s", async (stage, err, outcome) => {
+    ["posts", new Error("socket hang up"), "error:transient", " reason=posts:Error"],
+    // The cause of a provider failure is on the line (2026-11-07: a stuck handle showed only "provider").
+    ["posts", new BoostedFeedScraperError("transient", 60_000, "http-402"), "error:transient", " reason=posts:http-402"],
+  ] as const)("%s throws %s -> %s", async (stage, err, outcome, reason?: string) => {
     const make = failingWith(stage, err);
     expect((await run("first-scrape", make)).outcome).toBe(outcome);
     expect(lines(info)).toContain(
-      `[public-handle-feed] source=first-scrape account=acc-brent platform=INSTAGRAM handle=@brentworld_ outcome=${outcome} pages=0 discovered=0 updated=0`,
+      `[public-handle-feed] source=first-scrape account=acc-brent platform=INSTAGRAM handle=@brentworld_ outcome=${outcome}${reason ?? ""} pages=0 discovered=0 updated=0`,
     );
     expect(mocks.followers).not.toHaveBeenCalled();
   });

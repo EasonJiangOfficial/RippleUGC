@@ -226,6 +226,7 @@ describe("persistence under the account", () => {
     commentCount: 5,
     shareCount: 7,
     postedAt: NOW,
+    caption: "day 3",
     viewsFrozen: false,
     excludeFromEarnings: false,
     markedIrrelevantAt: null,
@@ -242,6 +243,19 @@ describe("persistence under the account", () => {
       data: { viewCount: 200, likeCount: 20, commentCount: 5, shareCount: 7, viewsSyncedAt: NOW },
     });
     expect(mocks.snapshot).toHaveBeenCalledWith("stored", { views: 200, likes: 20, comments: 5 }, mocks.tx);
+  });
+
+  it("fills a caption stored empty (YouTube rows before the title fix), never overwrites a real one", async () => {
+    mocks.tx.platformPost.findMany.mockResolvedValue([{ id: "stored", platform: "TIKTOK" }]);
+    mocks.tx.platformPost.findUnique.mockResolvedValue({ ...stored, caption: "" });
+    await persist();
+    expect(mocks.tx.platformPost.update).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "stored" }, data: expect.objectContaining({ caption: "day 3" }) }),
+    );
+    mocks.tx.platformPost.update.mockClear();
+    mocks.tx.platformPost.findUnique.mockResolvedValue({ ...stored, caption: "the creator's own words" });
+    await persist();
+    expect(mocks.tx.platformPost.update.mock.calls[0][0].data).not.toHaveProperty("caption");
   });
 
   it("a higher public read raises the stored count and snapshots it", async () => {
@@ -277,5 +291,50 @@ describe("unbound checkpoints", () => {
       campaignId: null,
       handle: "maya.posts",
     });
+  });
+
+  it("a history scan that failed last run becomes a recent scan: the newest page syncs, the stuck page is not retried", async () => {
+    // @meer.builds Instagram, 2026-11-05..07: stuck on page 2 of its first scan.
+    const stuck = {
+      ...state(),
+      cursor: "deep-page-2",
+      previousCursor: null,
+      revision: 1,
+      nextSyncAt: new Date(NOW.getTime() - 60_000).toISOString(),
+      retryAfterAt: new Date(NOW.getTime() - 60_000).toISOString(),
+    };
+    // The stored checkpoint is the stuck one (the save step compares against it).
+    mocks.tx.connectedAccount.findUnique.mockResolvedValue({ boostedFeedSyncState: stuck });
+    const scraper = {
+      platform: "TIKTOK" as const,
+      resolve: vi.fn(),
+      posts: vi.fn().mockResolvedValue(page()),
+    };
+    const result = await refreshBoostedFeedAccount({
+      account: handle({ boostedFeedSyncState: stuck }),
+      scraper,
+      siteFreezeDays: 14,
+      now: () => NOW,
+    });
+    expect(result).toMatchObject({ skipped: false, pages: 1, status: "ok" });
+    // From the top (cursor null) within the freeze window, never the stuck cursor.
+    expect(scraper.posts).toHaveBeenCalledTimes(1);
+    const [pageId, cursor, startDate] = scraper.posts.mock.calls[0];
+    expect(pageId).toBe("sec-uid");
+    expect(cursor).toBeNull();
+    expect(startDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(mocks.tx.connectedAccount.update.mock.calls[0][0].data.boostedFeedSyncState).toMatchObject({ phase: "refresh" });
+  });
+
+  it("a history scan with no failure keeps paging its own cursor", async () => {
+    const healthy = { ...state(), cursor: "page-2", revision: 1, nextSyncAt: new Date(NOW.getTime() - 60_000).toISOString(), retryAfterAt: null };
+    const scraper = { platform: "TIKTOK" as const, resolve: vi.fn(), posts: vi.fn().mockResolvedValue(page()) };
+    await refreshBoostedFeedAccount({
+      account: handle({ boostedFeedSyncState: healthy }),
+      scraper,
+      siteFreezeDays: 14,
+      now: () => NOW,
+    });
+    expect(scraper.posts.mock.calls[0][1]).toBe("page-2");
   });
 });

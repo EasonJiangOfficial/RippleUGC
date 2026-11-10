@@ -128,17 +128,31 @@ describe("the tick records each attempt", () => {
 });
 
 describe("repeated-failure back-off", () => {
-  it("3 failures in a row: the tick skips the row until 24 h after syncErrorAt", async () => {
+  it("3 `payload` failures in a row (a dead handle): the tick skips the row until 24 h after syncErrorAt", async () => {
     mocks.roster = [
-      row("recent", { syncFailCount: 3, syncErrorAt: hoursAgo(23) }),
-      row("expired", { syncFailCount: 3, syncErrorAt: hoursAgo(25) }),
-      row("two", { syncFailCount: 2, syncErrorAt: hoursAgo(1) }),
+      row("recent", { syncFailCount: 3, syncErrorAt: hoursAgo(23), syncErrorKind: "payload" }),
+      row("expired", { syncFailCount: 3, syncErrorAt: hoursAgo(25), syncErrorKind: "payload" }),
+      row("two", { syncFailCount: 2, syncErrorAt: hoursAgo(1), syncErrorKind: "payload" }),
     ];
     scraper.resolve.mockResolvedValue({ id: "x" });
     await tick();
     expect(mocks.refresh.mock.calls.map((c) => c[0].account.id).sort()).toEqual(["expired", "two"]);
     // The skip spends nothing: no hourly gate, no write.
     expect(mocks.gate.mock.calls.map((c) => c[0])).not.toContain("public-handle-feed:recent");
+  });
+
+  it("provider failures back off 15 min, doubling, at most 2 h (2026-11-07: @meer.builds was held a day at a time)", async () => {
+    const minutesAgo = (m: number) => new Date(NOW.getTime() - m * 60_000);
+    mocks.roster = [
+      row("third-10m", { syncFailCount: 3, syncErrorAt: minutesAgo(10), syncErrorKind: "provider" }), // waits 15 m
+      row("third-20m", { syncFailCount: 3, syncErrorAt: minutesAgo(20), syncErrorKind: "provider" }), // goes
+      row("fourth-25m", { syncFailCount: 4, syncErrorAt: minutesAgo(25), syncErrorKind: "provider" }), // waits 30 m
+      row("tenth-110m", { syncFailCount: 10, syncErrorAt: minutesAgo(110), syncErrorKind: "provider" }), // capped 2 h: waits
+      row("tenth-130m", { syncFailCount: 10, syncErrorAt: minutesAgo(130), syncErrorKind: "provider" }), // goes
+    ];
+    scraper.resolve.mockResolvedValue({ id: "x" });
+    await tick();
+    expect(mocks.refresh.mock.calls.map((c) => c[0].account.id).sort()).toEqual(["tenth-130m", "third-20m"]);
   });
 
   it("a coach's manual refresh is not held by it", async () => {
