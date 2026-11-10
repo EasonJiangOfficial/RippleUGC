@@ -37,8 +37,12 @@ export class BoostedFeedScraperError extends Error {
   constructor(
     readonly kind: "config" | "rate-limit" | "transient" | "payload" | "budget",
     readonly retryAfterMs = 60_000,
+    /** What actually failed, for the log line only: `http-402`, `TimeoutError`,
+     * `SyntaxError`... Never a URL, header or body. A "transient" failure used to
+     * carry nothing, so a handle stuck for days showed only "provider". */
+    readonly detail?: string,
   ) {
-    super(`Boosted feed ${kind}`);
+    super(`Boosted feed ${kind}${detail ? ` (${detail})` : ""}`);
   }
 }
 type Obj = Record<string, any>;
@@ -332,11 +336,17 @@ export function createBoostedFeedScraper(
           response.status === 401 || response.status === 403
             ? "config"
             : "transient",
+          60_000,
+          `http-${response.status}`,
         );
       return object(parseJsonPreservingBigIntegers(text));
     } catch (error) {
       if (error instanceof BoostedFeedScraperError) throw error;
-      throw new BoostedFeedScraperError("transient");
+      throw new BoostedFeedScraperError(
+        "transient",
+        60_000,
+        error instanceof Error ? error.name.slice(0, 40) : "unknown",
+      );
     } finally {
       if (platform !== "YOUTUBE")
         await meterUsage({
@@ -468,7 +478,10 @@ export function createBoostedFeedScraper(
           sourceId: m.id,
           url: `https://www.youtube.com/watch?v=${encodeURIComponent(m.id)}`,
           postedAt: date(m.snippet.publishedAt, false),
-          caption: m.snippet.description ?? m.snippet.title ?? null,
+          // The title, then the description: `??` kept an empty description and
+          // threw the title away, so every public-feed YouTube caption was "" and
+          // caption matching could never place a Short (measured 2026-11-07).
+          caption: m.snippet.title?.trim() || m.snippet.description?.trim() || null,
           thumbnail: t?.maxres?.url ?? t?.high?.url ?? t?.medium?.url ?? null,
           mediaType: "VIDEO",
           views: count(m.statistics?.viewCount),

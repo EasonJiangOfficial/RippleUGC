@@ -95,6 +95,7 @@ const ROSTER_SELECT = {
   // Sync health: the tick's repeated-failure back-off (backingOff).
   syncErrorAt: true,
   syncFailCount: true,
+  syncErrorKind: true,
   campaign: { select: { viewFreezeDays: true } },
 } satisfies Prisma.ConnectedAccountSelect;
 type RosterRow = Prisma.ConnectedAccountGetPayload<{ select: typeof ROSTER_SELECT }>;
@@ -190,13 +191,17 @@ export type PublicHandleOutcome =
   | "platform-stopped"
   | "over-cap";
 
-type ScraperFailure = { stage: "resolve" | "posts"; kind: BoostedFeedScraperError["kind"] };
+type ScraperFailure = { stage: "resolve" | "posts"; kind: BoostedFeedScraperError["kind"]; detail?: string };
 
 /** The same scraper, remembering the last error it threw (the engine swallows it). */
 function watchScraper(scraper: BoostedFeedScraper) {
   let failure: ScraperFailure | null = null;
   const note = (stage: ScraperFailure["stage"], err: unknown) => {
-    failure = { stage, kind: err instanceof BoostedFeedScraperError ? err.kind : "transient" };
+    failure = err instanceof BoostedFeedScraperError
+      ? { stage, kind: err.kind, ...(err.detail ? { detail: err.detail } : {}) }
+      // A throw outside the request (e.g. parsing a page) is still transient,
+      // but say what it was.
+      : { stage, kind: "transient", detail: err instanceof Error ? err.name.slice(0, 40) : "unknown" };
   };
   const watched: BoostedFeedScraper = {
     platform: scraper.platform,
@@ -345,8 +350,9 @@ async function attemptAccount(
     ...(ctx.force ? { force: true } : {}),
     ...(ctx.orgRefreshAt ? { orgRefreshAt: ctx.orgRefreshAt } : {}),
   });
-  const outcome = outcomeOf(one, watched.failure());
-  logAccount(ctx.source, row, outcome, one);
+  const failure = watched.failure();
+  const outcome = outcomeOf(one, failure);
+  logAccount(ctx.source, row, outcome, one, outcome.startsWith("error:") && failure?.detail ? `${failure.stage}:${failure.detail}` : undefined);
   await recordHealth(row.id, outcome, one, ctx.now());
   let followerRead = false;
   // IG and TikTok only (syncFollowerCount skips YouTube). Its own budget gate.

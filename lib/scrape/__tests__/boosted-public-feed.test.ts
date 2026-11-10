@@ -339,6 +339,34 @@ describe("bounded metered requests", () => {
       ),
     ).toBe(false);
   });
+  it("YouTube: the caption is the title when the description is empty (Shorts), else the title still wins", async () => {
+    // 2026-11-07: every public-feed YouTube caption was "" (`description ?? title`
+    // keeps an empty description), so caption matching could never place a Short.
+    const listing = () =>
+      response({
+        items: [
+          { contentDetails: { videoId: "v1", videoPublishedAt: "2026-11-05T20:13:03Z" } },
+          { contentDetails: { videoId: "v2", videoPublishedAt: "2026-11-05T21:00:00Z" } },
+        ],
+      });
+    const details = () =>
+      response({
+        items: [
+          { id: "v1", snippet: { channelId: "UC1", publishedAt: "2026-11-05T20:13:03Z", title: "Lil Tony fans, does this sound like YOU?", description: "" }, statistics: { viewCount: "77" } },
+          { id: "v2", snippet: { channelId: "UC1", publishedAt: "2026-11-05T21:00:00Z", title: "  ", description: "only a description" }, statistics: { viewCount: "5" } },
+        ],
+      });
+    const fetcher = vi.fn().mockResolvedValueOnce(listing()).mockResolvedValueOnce(details());
+    const page = await createBoostedFeedScraper("YOUTUBE", { fetch: fetcher })
+      .posts(JSON.stringify({ actor: "UC1", playlist: "UU1" }), null);
+    expect(page.posts.map((p) => p.caption)).toEqual(["Lil Tony fans, does this sound like YOU?", "only a description"]);
+  });
+  it("names the cause of a transient failure without leaking the request", async () => {
+    const fetcher = vi.fn().mockResolvedValue(new Response("quota", { status: 402 }));
+    const error = await createBoostedFeedScraper("TIKTOK", { fetch: fetcher }).posts("actor", null).catch((e) => e);
+    expect(error).toMatchObject({ kind: "transient", detail: "http-402" });
+    expect(error.message).not.toContain("quota");
+  });
   it("YouTube: a channel with no uploads is a finished, empty history", async () => {
     const notFound = { error: { code: 404, errors: [{ reason: "playlistNotFound" }] } };
     const fetcher = vi.fn().mockResolvedValueOnce(response(notFound, 404));

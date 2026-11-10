@@ -357,7 +357,7 @@ export async function syncYouTubePosts(
           platformPostId: video.id,
           platform: "YOUTUBE",
           permalinkUrl: `https://www.youtube.com/watch?v=${video.id}`,
-          caption: video.snippet?.title ?? video.snippet?.description ?? null,
+          caption: video.snippet?.title?.trim() || video.snippet?.description?.trim() || null,
           ...platformPostThumbnailFields(
             mirroredThumbnailById.get(video.id) ?? NO_THUMBNAIL_MIRROR,
           ),
@@ -383,7 +383,7 @@ export async function syncYouTubePosts(
         },
         update: {
           permalinkUrl: `https://www.youtube.com/watch?v=${video.id}`,
-          caption: video.snippet?.title ?? video.snippet?.description ?? null,
+          caption: video.snippet?.title?.trim() || video.snippet?.description?.trim() || null,
           ...platformPostThumbnailFields(
             mirroredThumbnailById.get(video.id) ?? NO_THUMBNAIL_MIRROR,
           ),
