@@ -116,12 +116,33 @@ export async function withSyncHealth<T extends SyncResult>(accountId: string, ru
 }
 
 /** The tracking-only tick skips the row: 3+ failures in a row, the last under 24 h ago. */
+/** A provider hiccup (anything but `payload`) waits 15 min, doubling, at most 2 h. */
+export const SYNC_HEALTH_TRANSIENT_BACKOFF_BASE_MS = 15 * 60 * 1000;
+export const SYNC_HEALTH_TRANSIENT_BACKOFF_MAX_MS = 2 * 60 * 60 * 1000;
+
+/**
+ * How long the tick waits after the latest failure. A dead or wrong handle
+ * (`payload`, e.g. @quadhustles) waits a full day after its 3rd failure in a row.
+ * Anything else is the provider having a bad moment, so it waits
+ * 15 min × 2^(failures − 3), capped at 2 h: the 24 h rule also caught those and
+ * held @meer.builds Instagram to about one try a day (2026-11-07).
+ */
+export function healthBackoffMs(failCount: number, kind: string | null | undefined): number {
+  if (failCount < SYNC_HEALTH_BACKOFF_FAILS) return 0;
+  if (kind === "payload") return SYNC_HEALTH_BACKOFF_MS;
+  return Math.min(
+    SYNC_HEALTH_TRANSIENT_BACKOFF_MAX_MS,
+    SYNC_HEALTH_TRANSIENT_BACKOFF_BASE_MS * 2 ** (failCount - SYNC_HEALTH_BACKOFF_FAILS),
+  );
+}
+
 export function healthBackoffActive(
-  row: { syncFailCount?: number | null; syncErrorAt?: Date | string | null },
+  row: { syncFailCount?: number | null; syncErrorAt?: Date | string | null; syncErrorKind?: string | null },
   nowMs: number,
 ): boolean {
-  if ((row.syncFailCount ?? 0) < SYNC_HEALTH_BACKOFF_FAILS || !row.syncErrorAt) return false;
-  return new Date(row.syncErrorAt).getTime() + SYNC_HEALTH_BACKOFF_MS > nowMs;
+  const waitMs = healthBackoffMs(row.syncFailCount ?? 0, row.syncErrorKind);
+  if (!waitMs || !row.syncErrorAt) return false;
+  return new Date(row.syncErrorAt).getTime() + waitMs > nowMs;
 }
 
 function logWriteFailure(accountId: string, what: string, err: unknown) {

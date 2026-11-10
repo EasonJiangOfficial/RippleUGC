@@ -406,6 +406,7 @@ export async function persistBoostedFeedPage(args: {
             commentCount: true,
             shareCount: true,
             postedAt: true,
+            caption: true,
             viewsFrozen: true,
             excludeFromEarnings: true,
             markedIrrelevantAt: true,
@@ -449,6 +450,8 @@ export async function persistBoostedFeedPage(args: {
           ),
           shareCount: Math.max(row.shareCount, post.shares ?? row.shareCount),
           ...(post.views === null ? {} : { viewsSyncedAt: now }),
+          // Rows imported before the YouTube title fix carry "": fill them once.
+          ...(!row.caption?.trim() && post.caption?.trim() ? { caption: post.caption } : {}),
         };
         await tx.platformPost.update({ where: { id: row.id }, data });
         if (post.views !== null)
@@ -594,6 +597,15 @@ export async function refreshBoostedFeedAccount(options: {
     }
     // An organization refresh is a separate recent scan. Do not resume or
     // advance the durable history cursor when skipping historical posts.
+    //
+    // A history backfill whose last run failed must not block new posts: this
+    // run is a recent scan instead (the org-refresh shape, from the freeze
+    // window), and the deep history is not retried. @meer.builds Instagram sat on
+    // page 2 of its first scan from 2026-11-05 to 11-07 and nothing newer than
+    // that first page ever synced. A failure on the FIRST page (cursor null) is
+    // still retried as is: that page is the newest one.
+    const historyStuck =
+      !postedSince && state.phase === "history" && state.cursor !== null && !!state.retryAfterAt;
     if (postedSince) {
       state = {
         ...state,
@@ -602,9 +614,10 @@ export async function refreshBoostedFeedAccount(options: {
         previousCursor: null,
         startDate: postedSince.toISOString().slice(0, 10),
       };
-    } else if (state.phase === "refresh" && !state.cursor)
+    } else if (historyStuck || (state.phase === "refresh" && !state.cursor))
       state = {
         ...state,
+        ...(historyStuck ? { phase: "refresh" as const, cursor: null, previousCursor: null } : {}),
         startDate: subDays(
           now(),
           resolveViewFreezeDays(
