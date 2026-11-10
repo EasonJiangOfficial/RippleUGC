@@ -178,7 +178,9 @@ export async function GET(
         syncFailCount: true,
         // orgType: a COMMUNITY org's deal is the community's program row,
         // never one of the student's UGC deals (coachLinkableDealWhere).
-        campaign: { select: { id: true, name: true, archivedAt: true, brand: { select: { orgType: true } } } },
+        // brandId: THIS community's program row is one a coach may move an
+        // account off (lib/org/member-account-edit.ts coachMovableOffWhere).
+        campaign: { select: { id: true, name: true, archivedAt: true, brandId: true, brand: { select: { orgType: true } } } },
       },
     }),
     // EVERY synced PlatformPost across the member's live accounts (community
@@ -326,11 +328,15 @@ export async function GET(
   // number of those accounts on it.
   const reauthIds = new Set(connectedAccounts.filter((a) => a.needsReauthAt).map((a) => a.id));
   const accountFacts = syncFactsByAccount(connectedAccounts, platformPosts);
+  const ownProgramRowIds = new Set(connectedAccounts.filter((a) => a.campaign?.brandId === communityId).map((a) => a.id));
   const studentAccounts = toStudentAccounts(connectedAccounts).map((a) => ({
     ...a,
     profileUrl: accountProfileUrls.get(a.id) ?? null,
     needsReauth: reauthIds.has(a.id),
     ...accountFacts.get(a.id)!,
+    // On THIS community's program row (joining put it there): the coach may
+    // move it onto a deal. Another community's program row stays locked.
+    ownProgramRow: ownProgramRowIds.has(a.id),
   }));
   // Legacy PARTNER (boosted) rows: kept out of studentAccounts, listed here so
   // the page can say "boosted, no longer synced".

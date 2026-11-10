@@ -117,8 +117,10 @@ beforeEach(() => {
     // The student's own personal deal, and one on a brand.
     fakeDeal({ id: "d-own", name: "Glow" }),
     fakeDeal({ id: "d-sponsored", name: "Acme Old", brandId: "org-b" }),
-    // The community's own program row: a coach never moves an account off it.
+    // The community's own program row: a coach may move an account off it
+    // (owner, 2026-11-10), never onto it. Another community's is locked.
     fakeDeal({ id: "d-program", name: "UGM Program", brandId: "org-c", masterCampaignId: "m-ugm" }),
+    fakeDeal({ id: "d-program-2", name: "Catalyst Program", brandId: "org-c2", masterCampaignId: "m-comm" }),
   ];
   world.accounts = [
     fakeAccount({ id: "acc-login", username: "maya" }),
@@ -133,6 +135,7 @@ beforeEach(() => {
     fakeAccount({ id: "acc-on-own", platform: "YOUTUBE", username: "mayayt", campaignId: "d-own" }),
     fakeAccount({ id: "acc-on-brand", platform: "YOUTUBE", username: "mayabrand", campaignId: "d-sponsored" }),
     fakeAccount({ id: "acc-on-program", platform: "TIKTOK", username: "mayaugm", campaignId: "d-program" }),
+    fakeAccount({ id: "acc-on-program-2", platform: "INSTAGRAM", username: "mayacat", campaignId: "d-program-2" }),
     fakeAccount({ id: "acc-sam", userId: "creator-2", username: "sam" }),
   ];
 });
@@ -546,7 +549,7 @@ describe("POST join · accounts", () => {
   });
 
   it.each([
-    ["an account on the community's program row", "acc-on-program", 403, ACCOUNT_ON_LOCKED_DEAL],
+    ["an account on another community's program row", "acc-on-program-2", 403, ACCOUNT_ON_LOCKED_DEAL],
     ["another student's account", "acc-sam", 404, "Account not found"],
     ["an unknown id", "acc-nope", 404, "Account not found"],
   ])("%s is refused BEFORE the join, as the create does: nothing joined", async (_l, accountId, status, error) => {
@@ -555,8 +558,17 @@ describe("POST join · accounts", () => {
     expect(res.status).toBe(status);
     expect((await res.json()).error).toBe(error);
     expect(acc("acc-login").campaignId).toBeNull();
-    expect(acc("acc-on-program").campaignId).toBe("d-program");
+    expect(acc("acc-on-program-2").campaignId).toBe("d-program-2");
     nothingJoined();
+  });
+
+  it("an account on THIS community's program row moves to the joined deal (owner, 2026-11-10)", async () => {
+    signIn("org-c", "BRAND");
+    const res = await join({ masterId: "m-open", accountIds: ["acc-on-program"] });
+    expect(res.status).toBe(201);
+    const { deal, bindErrors } = await res.json();
+    expect(bindErrors).toEqual([]);
+    expect(acc("acc-on-program").campaignId).toBe(deal.id);
   });
 
   // 2026-11-04: a coach may link an account to, or move it off, any of the

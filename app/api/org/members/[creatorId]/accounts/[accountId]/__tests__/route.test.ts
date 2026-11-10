@@ -6,7 +6,8 @@
  *
  * Owner, 2026-11-04: "I should be able to connect social medai accounts to
  * camapigns ... from my side". A joined brand-sponsored deal is linkable now,
- * through the student's own bind guards; a community's program row never is.
+ * through the student's own bind guards; a community's program row never is a
+ * target, and only THIS community's may be moved off.
  *
  * Real: the gate, lib/org/member-account-edit.ts, the shared bind guard and
  * public-handle.ts's soft disconnect, against lib/org/__tests__/coach-world.ts.
@@ -479,12 +480,22 @@ describe("PATCH · assign and unassign", () => {
     expect(acc("acc-on-brand").campaignId).toBeNull();
   });
 
-  it("never moves an account off the community's program row", async () => {
+  // Owner, 2026-11-10: "for students attaching accounts on their side ... i
+  // should be able to move it". Joining put it on the program row.
+  it("moves an account off THIS community's program row onto a deal", async () => {
     signIn("org-c", "BRAND");
+    const res = await assign("acc-on-program", "d-own");
+    expect(res.status).toBe(200);
+    expect(acc("acc-on-program").campaignId).toBe("d-own");
+  });
+
+  it("never moves an account off ANOTHER community's program row", async () => {
+    signIn("org-c", "BRAND");
+    acc("acc-on-program").campaignId = "d-program-2";
     const res = await assign("acc-on-program", "d-own");
     expect(res.status).toBe(403);
     expect((await res.json()).error).toBe("This account is on a UGC deal you can't change.");
-    expect(acc("acc-on-program").campaignId).toBe("d-program");
+    expect(acc("acc-on-program").campaignId).toBe("d-program-2");
   });
 
   it("the shared bind guard refuses a token-less row onto an admin-controlled deal", async () => {
@@ -554,13 +565,21 @@ describe("DELETE · remove", () => {
     expect(world.accounts.map((a) => a.id)).toContain("acc-track");
   });
 
-  it("a tracking-only account on the community's program row is 403 and stays", async () => {
+  it("a tracking-only account on ANOTHER community's program row is 403 and stays", async () => {
     signIn("org-c", "BRAND");
-    acc("acc-track").campaignId = "d-program";
+    acc("acc-track").campaignId = "d-program-2";
     const res = await remove("acc-track");
     expect(res.status).toBe(403);
     expect((await res.json()).error).toBe("This account is on a UGC deal you can't change.");
-    expect(acc("acc-track")).toMatchObject({ disconnectedAt: null, campaignId: "d-program" });
+    expect(acc("acc-track")).toMatchObject({ disconnectedAt: null, campaignId: "d-program-2" });
+  });
+
+  it("a tracking-only account on THIS community's program row can be removed", async () => {
+    signIn("org-c", "BRAND");
+    acc("acc-track").campaignId = "d-program";
+    expect((await remove("acc-track")).status).toBe(200);
+    expect(acc("acc-track")).toMatchObject({ campaignId: null });
+    expect(acc("acc-track").disconnectedAt).toBeInstanceOf(Date);
   });
 
   it("a tracking-only account on the student's archived personal deal can be removed", async () => {

@@ -112,6 +112,7 @@ import {
   isFailing,
   PARTNER_NOTE,
   PROGRAM_DEAL_NAME,
+  OTHER_PROGRAM_DEAL_NAME,
   syncAgo,
   syncNote,
   TRACKING_TITLE,
@@ -342,8 +343,10 @@ export function CreatorIdentityBlock({
   // in Archived (n)) and brand ones (not restorable here, never listed there).
   const archivedIds = new Set([...archivedDeals, ...archivedBrandDeals].map((d) => d.id));
   // The server's rule (lib/org/member-account-edit.ts isCoachOwnedOrigin): an
-  // account may move off any active deal and off an archived personal one.
-  const movableDealIds = new Set([...coachDeals.map((d) => d.id), ...archivedIds]);
+  // account may move off any active deal, an archived one, and THIS
+  // community's program row (joining put it there). Another community's stays locked.
+  const ownProgramIds = studentRows.flatMap((a) => (a.ownProgramRow && a.campaignId ? [a.campaignId] : []));
+  const movableDealIds = new Set([...coachDeals.map((d) => d.id), ...archivedIds, ...ownProgramIds]);
   // On no deal, left on an archived one, or on the program row: not on a UGC
   // deal. A twin pair is on one when either row is.
   const onUgcDeal = (a: StudentAccount) => a.campaignId !== null && !archivedIds.has(a.campaignId) && !a.onProgramRow;
@@ -413,9 +416,11 @@ export function CreatorIdentityBlock({
   const firstName = name?.trim().split(/\s+/)[0] || (username ? formatHandle(username) : "them");
   // Every deal name the page knows, to say where an account is. The payload no
   // longer names the program row (it is not a UGC deal), so it is named for
-  // what it is: "On your community's program. Only the student can move it."
+  // what it is: "Moves from your community's program", or, for another
+  // community's, "On another community's program. Only the student can move it."
+  const ownPrograms = new Set(ownProgramIds);
   const dealNames = new Map([
-    ...[...programIds].map((id) => [id, PROGRAM_DEAL_NAME] as const),
+    ...[...programIds].map((id) => [id, ownPrograms.has(id) ? PROGRAM_DEAL_NAME : OTHER_PROGRAM_DEAL_NAME] as const),
     ...[...deals, ...archivedDeals, ...archivedBrandDeals, ...activeDeals].map((d) => [d.id, d.name] as const),
   ]);
   const tracker = now?.tracker;

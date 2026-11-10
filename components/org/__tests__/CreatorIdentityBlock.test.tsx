@@ -671,7 +671,7 @@ describe("CreatorIdentityBlock — the coach's deal chips and deal panel", () =>
     const form = within(dialog).getByTestId("add-by-username-form");
     // No deal picker: it goes on this deal.
     expect(within(form).queryByLabelText(/UGC deal/)).toBeNull();
-    await pickOption(within(form).getByLabelText("Platform"), "TikTok");
+    fireEvent.click(within(within(form).getByRole("group", { name: "Platform" })).getByRole("button", { name: "TikTok" }));
     fireEvent.change(within(form).getByLabelText("Username"), { target: { value: "@francis.ugc" } });
     fireEvent.click(within(form).getByRole("button", { name: "Add account" }));
     const row = await within(within(dialog).getByTestId("deal-accounts")).findByTestId("deal-account-row");

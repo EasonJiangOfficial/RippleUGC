@@ -117,9 +117,11 @@ function seed() {
     // Not on a UGC deal: one on none (never read yet), one left on an archived BRAND deal.
     { id: "a-tt", platform: "TIKTOK", username: "maya.clips", kind: "TRACKING", campaignId: null, sync: synced(null) },
     { id: "a-fb", platform: "FACEBOOK", username: "Maya Chen Studio", kind: "LOGIN", campaignId: "d-fall", sync: synced(30) },
-    // On the community's own program row: only the student moves it, and it is
-    // on no UGC deal (the payload no longer names the row).
-    { id: "a-ugm", platform: "TIKTOK", username: "maya.ugm", kind: "LOGIN", campaignId: "d-ugm", onProgramRow: true, sync: synced(4) },
+    // On THIS community's program row (joining put it there): on no UGC deal,
+    // and the coach may move it onto one (owner, 2026-11-10).
+    { id: "a-ugm", platform: "TIKTOK", username: "maya.ugm", kind: "LOGIN", campaignId: "d-ugm", onProgramRow: true, ownProgramRow: true, sync: synced(4) },
+    // On ANOTHER community's program row: only the student moves it.
+    { id: "a-cat", platform: "INSTAGRAM", username: "maya.catalyst", kind: "LOGIN", campaignId: "d-catalyst", onProgramRow: true, sync: synced(6) },
   ];
   const partners: PartnerAccount[] = [];
   // A brand deal they joined, since archived: never in Archived (n) (restore is

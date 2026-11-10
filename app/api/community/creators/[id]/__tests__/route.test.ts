@@ -597,6 +597,7 @@ describe("GET /api/community/creators/[id] · now facts + needsReauth", () => {
         sync: healthy,
         onProgramRow: false,
         twinGroup: null,
+        ownProgramRow: false,
       },
       {
         id: "acc-t",
@@ -609,10 +610,32 @@ describe("GET /api/community/creators/[id] · now facts + needsReauth", () => {
         sync: healthy,
         onProgramRow: false,
         twinGroup: null,
+        ownProgramRow: false,
       },
     ]);
     const serialized = JSON.stringify(body.studentAccounts);
     for (const field of CONNECTED_ACCOUNT_FORBIDDEN_RESPONSE_FIELDS) expect(serialized).not.toContain(field);
+  });
+
+  // Owner, 2026-11-10: "i should be able to move it". Only THIS community's
+  // program row is one the coach may move an account off.
+  it("studentAccounts: ownProgramRow only on THIS community's program row, never another's", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
+    const program = (id: string, brandId: string) => ({ id, name: `${brandId} Program`, archivedAt: null, brandId, brand: { orgType: "COMMUNITY" } });
+    mockPrisma.connectedAccount.findMany.mockResolvedValueOnce([
+      { id: "acc-own", platform: "TIKTOK", username: "alice.ugm", platformUserId: "tt-1", provider: "POST_FOR_ME", campaignId: "d-prog", needsReauthAt: null, campaign: program("d-prog", "community-1") },
+      { id: "acc-other", platform: "INSTAGRAM", username: "alice.cat", platformUserId: "ig-2", provider: "POST_FOR_ME", campaignId: "d-prog-2", needsReauthAt: null, campaign: program("d-prog-2", "community-2") },
+      { id: "acc-deal", platform: "YOUTUBE", username: "alice.yt", platformUserId: "yt-1", provider: "POST_FOR_ME", campaignId: "d1", needsReauthAt: null, campaign: { id: "d1", name: "Spring Push", archivedAt: null, brandId: null, brand: null } },
+    ]);
+    const body = await (await GET(req(), params("creator-a"))).json();
+    const flags = (body.studentAccounts as { id: string; onProgramRow: boolean; ownProgramRow: boolean }[]).map(
+      ({ id, onProgramRow, ownProgramRow }) => ({ id, onProgramRow, ownProgramRow }),
+    );
+    expect(flags).toEqual([
+      { id: "acc-own", onProgramRow: true, ownProgramRow: true },
+      { id: "acc-other", onProgramRow: true, ownProgramRow: false },
+      { id: "acc-deal", onProgramRow: false, ownProgramRow: false },
+    ]);
   });
 
   // 2026-11-04 (owner: "just have their ugc deals show up and then each ugc

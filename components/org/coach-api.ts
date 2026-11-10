@@ -78,8 +78,10 @@ export interface AccountSyncHealth {
 /** The payload's per-account sync facts. Absent on the brand twin and on a write's `account`. */
 export interface AccountSyncFacts {
   sync?: AccountSyncHealth;
-  /** On the community's own program row: never a UGC deal, only the student moves it. */
+  /** On a community's program row: never a UGC deal. */
   onProgramRow?: boolean;
+  /** On THIS community's program row (joining put it there): the coach may move it onto a deal. */
+  ownProgramRow?: boolean;
   /** The same platform account connected twice: rows sharing this id are one account. */
   twinGroup?: string | null;
 }
