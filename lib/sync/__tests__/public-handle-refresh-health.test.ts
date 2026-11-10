@@ -155,6 +155,23 @@ describe("repeated-failure back-off", () => {
     expect(mocks.refresh.mock.calls.map((c) => c[0].account.id).sort()).toEqual(["tenth-130m", "third-20m"]);
   });
 
+  it("a `payload` failure on a handle that already resolved backs off like a provider hiccup", async () => {
+    // @meer.builds Instagram, 2026-11-10: a reels page we could not parse was
+    // recorded "payload" 8 times and held a day at a time; the handle is fine.
+    const resolved = {
+      v: 1, platform: "TIKTOK", campaignId: null, handle: "x", pageId: "p", phase: "history",
+      cursor: "c", previousCursor: null, startDate: null, completedAt: null,
+      nextSyncAt: hoursAgo(3).toISOString(), retryAfterAt: hoursAgo(3).toISOString(), revision: 3,
+    };
+    mocks.roster = [
+      { ...row("resolved", { syncFailCount: 8, syncErrorAt: hoursAgo(3), syncErrorKind: "payload" }), boostedFeedSyncState: resolved },
+      row("dead", { syncFailCount: 8, syncErrorAt: hoursAgo(3), syncErrorKind: "payload" }),
+    ];
+    scraper.resolve.mockResolvedValue({ id: "x" });
+    await tick();
+    expect(mocks.refresh.mock.calls.map((c) => c[0].account.id)).toEqual(["resolved"]);
+  });
+
   it("a coach's manual refresh is not held by it", async () => {
     mocks.findFirst.mockResolvedValue(row("recent", { syncFailCount: 5, syncErrorAt: hoursAgo(1) }));
     scraper.resolve.mockResolvedValue({ id: "x" });

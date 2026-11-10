@@ -96,6 +96,31 @@ function unique(posts: FacebookPublicPost[]): FacebookPublicPost[] {
   }
   return [...found.values()];
 }
+const SHORTCODE_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+/**
+ * The media id, exactly. Looter2 usually sends a 64-bit `pk` as a string, but
+ * sometimes as a JSON number: 4022532961619944000 is above 2^53, `id()` refused
+ * it, and the WHOLE page failed as "payload" (@meer.builds Instagram, reels page
+ * 2, retried for days, 2026-11-10). The shortcode encodes the same id in base 64
+ * (measured: 47 of 47 string ids on four live pages decode identically), so a
+ * number we cannot trust is recovered from the code instead.
+ */
+function instagramMediaId(m: Obj, code: string): string {
+  const raw = m.pk ?? m.id;
+  if (typeof raw === "string" && /^\d+(_\d+)?$/.test(raw.trim())) return raw.trim().split("_")[0];
+  if (typeof raw === "number" && Number.isSafeInteger(raw) && raw > 0) return String(raw);
+  const base = BigInt(64);
+  let n = BigInt(0);
+  for (const ch of code.slice(0, 11)) {
+    const digit = SHORTCODE_ALPHABET.indexOf(ch);
+    if (digit < 0) throw new BoostedFeedScraperError("payload");
+    n = n * base + BigInt(digit);
+  }
+  if (n <= BigInt(0)) throw new BoostedFeedScraperError("payload");
+  return n.toString();
+}
+
 export function parseBoostedInstagramPage(
   raw: unknown,
   actor: string,
@@ -130,7 +155,7 @@ export function parseBoostedInstagramPage(
           : "IMAGE";
     return {
       id: code,
-      sourceId: id(m.pk ?? m.id).split("_")[0],
+      sourceId: instagramMediaId(m, code),
       url: `https://www.instagram.com/${mediaType === "VIDEO" ? "reel" : "p"}/${code}/`,
       postedAt: date(m.taken_at ?? m.taken_at_timestamp),
       caption:

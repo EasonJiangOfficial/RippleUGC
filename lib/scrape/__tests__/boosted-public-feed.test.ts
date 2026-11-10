@@ -82,6 +82,48 @@ describe("public account identity and history", () => {
     });
     expect(JSON.parse(page.cursor!)).toEqual({ stage: "feed", next: "cursor" });
   });
+  it("recovers a media id the provider sent as a rounded number from its shortcode (a whole page used to fail)", () => {
+    // @meer.builds reels page 2, 2026-11-10: item 5's pk came as the JSON number
+    // 4022532961619944000 (> 2^53) and the page failed as "payload" every retry.
+    const reel = (code: string, pk: unknown) => ({
+      media: {
+        code,
+        pk,
+        id: typeof pk === "string" ? `${pk}_61028852417` : undefined,
+        user: { pk: 61028852417 },
+        taken_at: 1793743526,
+        media_type: 2,
+        product_type: "clips",
+        caption: { text: "Lil Tony fans, does this sound like YOU?" },
+        play_count: 1200,
+      },
+    });
+    const page = parseBoostedInstagramPage(
+      {
+        items: [
+          reel("DfS6GqSqCJA", 4022532961619944000), // unsafe number
+          reel("DfVzgfBqR_W", "4023391549436776534"), // string: used as is
+        ],
+        paging_info: { more_available: false },
+        status: "ok",
+      },
+      "61028852417",
+      "reels",
+    );
+    expect(page.posts.map((p) => [p.id, p.sourceId])).toEqual([
+      ["DfS6GqSqCJA", "4022532961619944000"],
+      ["DfVzgfBqR_W", "4023391549436776534"],
+    ]);
+  });
+  it("still refuses a shortcode that is not one", () => {
+    expect(() =>
+      parseBoostedInstagramPage(
+        { items: [{ media: { code: "bad code!", pk: 1e30, user: { pk: 1 }, taken_at: 1, media_type: 2 } }], paging_info: { more_available: false } },
+        "1",
+        "reels",
+      ),
+    ).toThrow();
+  });
   it("walks the reels feed after the grid and completes only on an explicit terminal", () => {
     expect(
       JSON.parse(
