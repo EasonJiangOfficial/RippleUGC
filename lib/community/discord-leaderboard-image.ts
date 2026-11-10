@@ -8,43 +8,78 @@ import { formatCompactCount } from "@/lib/format-views";
 import { UGM_COMMUNITY_BRAND_ID } from "@/lib/inspiration/ugm-access";
 import { createSignedDownloadUrl, downloadFile } from "@/lib/storage";
 
-// Draw at the Coaching roster's CSS sizes and export at 2× for Discord.
-// app/globals.css supplies the light surface, ink, hairline and type scale;
-// RankedCreatorRows uses 8px padding, 12px gaps and a 32px round avatar.
-const WIDTH = 600;
+// A dark, Discord-native card (Discord's own UI is dark, so a white slab read as
+// a spreadsheet). Drawn at 800 logical px and exported at 2x. The top three get a
+// podium; ranks 4-10 sit in two compact columns, so the image stays wide rather
+// than tall and Discord shows it large. Ripple blue (#0a66ed, app/globals.css
+// --color-primary) is the only brand accent; gold/silver/bronze mark the podium.
+const WIDTH = 800;
 const SCALE = 2;
-const PAD = 24;
-const CARD_Y = 164;
-const CARD_RADIUS = 12;
-const INSET = 8;
-const GAP = 12;
-const ROW_X = PAD + INSET;
-const ROW_WIDTH = WIDTH - 2 * ROW_X;
-const ROW_HEIGHT = 48;
-const ROW_GAP = 6;
-const RANK_START = CARD_Y + INSET;
-const RANK_X = ROW_X + INSET;
-const RANK_COLUMN_WIDTH = 48; // 28px rank chip, 4px gap, 16px medal.
-const AVATAR_RADIUS = 16;
-const AVATAR_CENTER_X = RANK_X + RANK_COLUMN_WIDTH + GAP + AVATAR_RADIUS;
-const NAME_X = AVATAR_CENTER_X + AVATAR_RADIUS + GAP;
-const METRIC_X = WIDTH - RANK_X;
+const PAD = 32;
+const TITLE_Y = 120;
+const SUBTITLE_Y = 144;
+const PODIUM_TOP = 172;
+const PODIUM_STEP = 28; // #2 and #3 sit lower than #1.
+const PODIUM_BOTTOM = 392;
+const PODIUM_GAP = 16;
+const PODIUM_COL = (WIDTH - 2 * PAD - 2 * PODIUM_GAP) / 3;
+const LIST_TOP = PODIUM_BOTTOM + 24;
+const ROW_HEIGHT = 44;
+const ROW_GAP = 8;
+const COL_GAP = 24;
+const LIST_COL = (WIDTH - 2 * PAD - COL_GAP) / 2;
+const EMPTY_HEIGHT = 120;
+const FOOTER_HEIGHT = 52;
+const ROW_AVATAR_RADIUS = 14;
+const AVATAR_PX = 176; // 2x the largest (#1, r=44) avatar.
 const MAX_AVATAR_BYTES = 4 * 1024 * 1024;
 const THEME = {
-  background: "#f7f7f5",
-  surface: "#fbfbfa",
-  secondary: "#ffffff",
-  text: "#08090a",
-  muted: "#6a6866",
-  line: "#deddd9",
+  background: "#0b0e14",
+  text: "#ffffff",
+  brand: "#0a66ed",
+  brandLight: "#5aa9ff",
 } as const;
-// Semantic podium colors requested for the top three rows. Remaining rows
-// retain the Coaching roster's regular surface and neutral rank marker.
+// Gold, silver, bronze: ring gradient (light → deep), badge fill, card tint.
 const PODIUM = [
-  { fill: "#fff4d9", edge: "#e7c686", ink: "#984608" },
-  { fill: "#edf0f5", edge: "#c4ccd9", ink: "#475569" },
-  { fill: "#fbeadf", edge: "#e6bea7", ink: "#874521" },
+  { ringFrom: "#ffe08a", ringTo: "#e5a50a", badge: "#f4c542", tint: "#f4c542", tintOpacity: 0.16, edge: 0.4 },
+  { ringFrom: "#f4f7fb", ringTo: "#a7b1c2", badge: "#d5dce6", tint: "#d5dce6", tintOpacity: 0.08, edge: 0.22 },
+  { ringFrom: "#f6c39d", ringTo: "#b8673f", badge: "#e09a6b", tint: "#e09a6b", tintOpacity: 0.12, edge: 0.3 },
 ] as const;
+// Initials fallback: a deterministic hue per creator, never a blank circle.
+const AVATAR_HUES = ["#0a66ed", "#7c3aed", "#db2777", "#ea580c", "#16a34a", "#0891b2", "#ca8a04", "#4f46e5"] as const;
+
+export interface LeaderboardPodiumSlot { rank: number; x: number; top: number; width: number; cx: number; cy: number; r: number }
+export interface LeaderboardListSlot { rank: number; x: number; y: number; width: number }
+
+/** Every position in the image, from the row count alone. Exported so tests probe
+ * real coordinates instead of hard-coded pixels. */
+export function leaderboardLayout(count: number) {
+  const n = Math.max(0, Math.min(10, count));
+  const podiumRanks = [2, 1, 3].filter((rank) => rank <= n);
+  const podiumWidth = podiumRanks.length * PODIUM_COL + Math.max(0, podiumRanks.length - 1) * PODIUM_GAP;
+  const podiumX = (WIDTH - podiumWidth) / 2;
+  const podium: LeaderboardPodiumSlot[] = podiumRanks.map((rank, i) => {
+    const x = podiumX + i * (PODIUM_COL + PODIUM_GAP);
+    const top = rank === 1 ? PODIUM_TOP : PODIUM_TOP + PODIUM_STEP;
+    const r = rank === 1 ? 44 : 34;
+    return { rank, x, top, width: PODIUM_COL, cx: x + PODIUM_COL / 2, cy: top + 24 + r, r };
+  });
+  const listCount = Math.max(0, n - 3);
+  const leftCount = Math.ceil(listCount / 2);
+  const list: LeaderboardListSlot[] = Array.from({ length: listCount }, (_, i) => {
+    const col = i < leftCount ? 0 : 1;
+    const row = col === 0 ? i : i - leftCount;
+    return { rank: i + 4, x: PAD + col * (LIST_COL + COL_GAP), y: LIST_TOP + row * (ROW_HEIGHT + ROW_GAP), width: LIST_COL };
+  });
+  const contentBottom = n === 0
+    ? PODIUM_TOP + EMPTY_HEIGHT
+    : listCount > 0 ? LIST_TOP + leftCount * ROW_HEIGHT + (leftCount - 1) * ROW_GAP : PODIUM_BOTTOM;
+  // An odd list leaves the right column one row short: that slot shows the total.
+  const summary = listCount % 2 === 1
+    ? { x: PAD + LIST_COL + COL_GAP, y: LIST_TOP + (leftCount - 1) * (ROW_HEIGHT + ROW_GAP), width: LIST_COL }
+    : null;
+  return { width: WIDTH, height: contentBottom + FOOTER_HEIGHT, scale: SCALE, podium, list, summary, footerY: contentBottom + 32 };
+}
 const DATE = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" });
 const publicAsset = (...parts: string[]) => join(process.cwd(), "public", ...parts);
 
@@ -68,8 +103,8 @@ async function imageUri(bytes: Buffer, width: number, height: number, verifyForm
 
 let rippleLogo: Promise<string> | undefined;
 function getRippleLogo() {
-  return rippleLogo ??= readFile(publicAsset("logo-black.webp"))
-    .then((bytes) => imageUri(bytes, 300, 90))
+  return rippleLogo ??= readFile(publicAsset("logo-white.webp"))
+    .then((bytes) => imageUri(bytes, 348, 88))
     .catch((error) => { rippleLogo = undefined; throw error; });
 }
 
@@ -131,7 +166,7 @@ async function avatarImage(row: LeaderboardEntry): Promise<string | null> {
     const pipeline = sharp(Buffer.concat(chunks, size), { limitInputPixels: 6_000_000 });
     const { format } = await pipeline.metadata();
     if (format !== "jpeg" && format !== "png" && format !== "webp") return null;
-    const photo = await pipeline.rotate().resize(104, 104, { fit: "cover" }).png().toBuffer();
+    const photo = await pipeline.rotate().resize(AVATAR_PX, AVATAR_PX, { fit: "cover" }).png().toBuffer();
     return "data:image/png;base64," + photo.toString("base64");
   } catch {
     // A stale/missing photo cannot stop the daily message or expose its URL.
@@ -146,38 +181,99 @@ function imageName(value: string, fallback: string, max: number) {
   return name && /^[\u0020-\u007e\u00a0-\u00ff\u2000-\u206f]*$/u.test(name) ? name : fallback;
 }
 
-function rankedRow(row: LeaderboardEntry, index: number, avatar: string | null) {
-  const y = RANK_START + index * (ROW_HEIGHT + ROW_GAP);
-  const mid = y + ROW_HEIGHT / 2;
-  const value = formatCompactCount(row.views);
-  const rank = index + 1;
-  const name = imageName(row.name, row.imageHandle ? "@" + clean(row.imageHandle, 42) : `Creator #${rank}`, 42);
-  const initial = Array.from(imageName(row.name, row.imageHandle ?? "", 42))[0]?.toUpperCase() ?? "?";
-  const podium = PODIUM[index];
-  const icon = avatar
-    ? `<defs><clipPath id="avatar-${rank}"><circle cx="${AVATAR_CENTER_X}" cy="${mid}" r="${AVATAR_RADIUS}"/></clipPath></defs>
-       <image x="${AVATAR_CENTER_X - AVATAR_RADIUS}" y="${mid - AVATAR_RADIUS}" width="32" height="32"
-              clip-path="url(#avatar-${rank})" xlink:href="${avatar}"/>`
-    : `<circle cx="${AVATAR_CENTER_X}" cy="${mid}" r="${AVATAR_RADIUS}" fill="${THEME.secondary}"/>
-       <text x="${AVATAR_CENTER_X}" y="${mid + 4}" text-anchor="middle" font-size="12" font-weight="700"
-             fill="${THEME.muted}">${xml(initial)}</text>`;
+function hueFor(seed: string) {
+  let h = 0;
+  for (const ch of seed) h = (h * 31 + ch.codePointAt(0)!) >>> 0;
+  return AVATAR_HUES[h % AVATAR_HUES.length];
+}
+
+export function initialsOf(label: string) {
+  const parts = label.replace(/^@/, "").split(/[\s._-]+/u).filter(Boolean);
+  const letters = parts.length > 1 ? [parts[0], parts[parts.length - 1]] : [parts[0] ?? "?"];
+  return letters.map((part) => Array.from(part)[0] ?? "").join("").toUpperCase() || "?";
+}
+
+/** A round photo, or initials on a creator-specific colour. */
+function avatarSvg(id: string, cx: number, cy: number, r: number, photo: string | null, label: string) {
+  // `label` is the FULL name (never the truncated display name), so initials stay real.
+  if (photo) {
+    return `<defs><clipPath id="${id}"><circle cx="${cx}" cy="${cy}" r="${r}"/></clipPath></defs>
+      <image x="${cx - r}" y="${cy - r}" width="${2 * r}" height="${2 * r}" preserveAspectRatio="xMidYMid slice"
+             clip-path="url(#${id})" xlink:href="${photo}"/>`;
+  }
+  const hue = hueFor(label);
+  return `<defs><linearGradient id="${id}-g" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="${hue}"/><stop offset="1" stop-color="${hue}" stop-opacity="0.62"/>
+      </linearGradient></defs>
+      <circle cx="${cx}" cy="${cy}" r="${r}" fill="url(#${id}-g)"/>
+      <text x="${cx}" y="${cy + r * 0.3}" text-anchor="middle" font-size="${Math.round(r * 0.78)}" font-weight="700"
+            fill="${THEME.text}">${xml(initialsOf(label))}</text>`;
+}
+
+function displayName(row: LeaderboardEntry, rank: number, max: number) {
+  return imageName(row.name, row.imageHandle ? "@" + clean(row.imageHandle, max) : `Creator #${rank}`, max);
+}
+
+/** The untruncated label the initials come from (same fallback chain). */
+export function avatarLabel(row: LeaderboardEntry, rank: number) {
+  return displayName(row, rank, 120);
+}
+
+function podiumCard(slot: LeaderboardPodiumSlot, row: LeaderboardEntry, avatar: string | null) {
+  const medal = PODIUM[slot.rank - 1];
+  const id = `podium-${slot.rank}`;
+  const name = displayName(row, slot.rank, 22);
+  const nameY = slot.cy + slot.r + 33;
+  const valueSize = slot.rank === 1 ? 32 : 28;
+  const valueY = nameY + (slot.rank === 1 ? 34 : 32);
+  const posts = `${row.posts} video${row.posts === 1 ? "" : "s"}`;
+  const badgeX = slot.cx + slot.r * 0.72;
+  const badgeY = slot.cy + slot.r * 0.72;
   return `
-    ${podium ? `<rect x="${ROW_X}" y="${y}" width="${ROW_WIDTH}" height="${ROW_HEIGHT}" rx="8"
-      fill="${podium.fill}" stroke="${podium.edge}"/>` : ""}
-    <rect x="${RANK_X}" y="${mid - 14}" width="28" height="28"
-          fill="${podium ? "none" : THEME.surface}" stroke="${podium?.edge ?? THEME.line}"/>
-    <text x="${RANK_X + 14}" y="${mid + 4.5}" text-anchor="middle" font-size="13" font-weight="600"
-          fill="${podium?.ink ?? THEME.muted}">#${rank}</text>
-    ${podium ? `<g transform="translate(${RANK_X + 32} ${mid - 8})" stroke="${podium.ink}" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" fill="none">
-      <path d="M3 1h3l2 4 2-4h3l-3 5H6L3 1Z"/>
-      <circle cx="8" cy="10" r="4"/>
-      <path d="m6.6 10 1 1 1.8-1.8"/>
-    </g>` : ""}
-    ${icon}
-    <text x="${NAME_X}" y="${mid + 5}" font-size="14" font-weight="600" fill="${THEME.text}"
-          clip-path="url(#creator-name)">${xml(name)}</text>
-    <text x="${METRIC_X}" y="${mid + 1}" text-anchor="end" font-size="14" font-weight="700" fill="${THEME.text}">${xml(value)}</text>
-    <text x="${METRIC_X}" y="${mid + 14}" text-anchor="end" font-size="11" fill="${THEME.muted}">views</text>`;
+    <defs>
+      <linearGradient id="${id}-card" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="${medal.tint}" stop-opacity="${medal.tintOpacity}"/>
+        <stop offset="1" stop-color="#ffffff" stop-opacity="0.025"/>
+      </linearGradient>
+      <linearGradient id="${id}-ring" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="${medal.ringFrom}"/><stop offset="1" stop-color="${medal.ringTo}"/>
+      </linearGradient>
+      <clipPath id="${id}-clip"><rect x="${slot.x}" y="${slot.top}" width="${slot.width}" height="${PODIUM_BOTTOM - slot.top}" rx="16"/></clipPath>
+    </defs>
+    <rect x="${slot.x}" y="${slot.top}" width="${slot.width}" height="${PODIUM_BOTTOM - slot.top}" rx="16"
+          fill="url(#${id}-card)" stroke="${medal.tint}" stroke-opacity="${medal.edge}"/>
+    <g clip-path="url(#${id}-clip)">
+      ${slot.rank === 1 ? `<circle cx="${slot.cx}" cy="${slot.cy}" r="${slot.r + 20}" fill="none" stroke="#ffffff" stroke-opacity="0.07"/>` : ""}
+      <circle cx="${slot.cx}" cy="${slot.cy}" r="${slot.r + 5}" fill="none" stroke="url(#${id}-ring)" stroke-width="3"/>
+      ${avatarSvg(`${id}-avatar`, slot.cx, slot.cy, slot.r, avatar, avatarLabel(row, slot.rank))}
+      <circle cx="${badgeX}" cy="${badgeY}" r="13" fill="${medal.badge}" stroke="${THEME.background}" stroke-width="3"/>
+      <text x="${badgeX}" y="${badgeY + 4.5}" text-anchor="middle" font-size="13" font-weight="700" fill="#14110a">${slot.rank}</text>
+      <text x="${slot.cx}" y="${nameY}" text-anchor="middle" font-size="15" font-weight="600" fill="${THEME.text}">${xml(name)}</text>
+      <text x="${slot.cx}" y="${valueY}" text-anchor="middle" font-size="${valueSize}" font-weight="700" letter-spacing="-0.5"
+            fill="${THEME.text}">${xml(formatCompactCount(row.views))}</text>
+      <text x="${slot.cx}" y="${valueY + 20}" text-anchor="middle" font-size="12" fill="${THEME.text}" fill-opacity="0.5">${xml(posts)}</text>
+    </g>`;
+}
+
+function listRow(slot: LeaderboardListSlot, row: LeaderboardEntry, avatar: string | null, maxViews: number) {
+  const id = `row-${slot.rank}`;
+  const mid = slot.y + ROW_HEIGHT / 2;
+  const name = displayName(row, slot.rank, 20);
+  const nameX = slot.x + 82;
+  const valueX = slot.x + slot.width - 16;
+  const barWidth = valueX - nameX;
+  const fill = maxViews > 0 && row.views > 0 ? Math.max(4, Math.round((row.views / maxViews) * barWidth)) : 0;
+  return `
+    <defs><clipPath id="${id}-name"><rect x="${nameX}" y="${slot.y}" width="${valueX - 64 - nameX}" height="${ROW_HEIGHT}"/></clipPath></defs>
+    <rect x="${slot.x}" y="${slot.y}" width="${slot.width}" height="${ROW_HEIGHT}" rx="12"
+          fill="#ffffff" fill-opacity="0.035" stroke="#ffffff" stroke-opacity="0.07"/>
+    <text x="${slot.x + 24}" y="${mid + 4.5}" text-anchor="middle" font-size="13" font-weight="600"
+          fill="${THEME.text}" fill-opacity="0.45">${slot.rank}</text>
+    ${avatarSvg(`${id}-avatar`, slot.x + 56, mid, ROW_AVATAR_RADIUS, avatar, avatarLabel(row, slot.rank))}
+    <text x="${nameX}" y="${mid + 2}" font-size="14" font-weight="600" fill="${THEME.text}" clip-path="url(#${id}-name)">${xml(name)}</text>
+    <text x="${valueX}" y="${mid + 2}" text-anchor="end" font-size="14" font-weight="700" fill="${THEME.text}">${xml(formatCompactCount(row.views))}</text>
+    <rect x="${nameX}" y="${mid + 9}" width="${barWidth}" height="3" rx="1.5" fill="#ffffff" fill-opacity="0.07"/>
+    ${fill ? `<rect x="${nameX}" y="${mid + 9}" width="${fill}" height="3" rx="1.5" fill="url(#bar)"/>` : ""}`;
 }
 
 /** Render the daily ranked image from the same rank order as its Discord links. */
@@ -191,35 +287,55 @@ export async function renderDiscordLeaderboardImage(
   const [fonts, ripple, community, avatars] = await Promise.all([
     loadDigestCardFontFiles(),
     getRippleLogo(),
-    communityLogo ? imageUri(communityLogo, 146, 94, true).catch(() => null) : null,
+    communityLogo ? imageUri(communityLogo, 128, 112, true).catch(() => null) : null,
     Promise.all(rows.map(avatarImage)),
   ]);
-  const listHeight = Math.max(1, rows.length) * (ROW_HEIGHT + ROW_GAP) - ROW_GAP + 2 * INSET;
-  const footer = CARD_Y + listHeight;
-  const height = footer + 44;
+  const layout = leaderboardLayout(rows.length);
   const org = imageName(orgName, "Coaching", 42);
   const initials = org.split(/\s+/u).slice(0, 2).map((part) => Array.from(part)[0]).join("").toUpperCase();
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${WIDTH * SCALE}" height="${height * SCALE}" viewBox="0 0 ${WIDTH} ${height}">
-  <defs><clipPath id="creator-name"><rect x="${NAME_X}" y="${RANK_START}" width="${METRIC_X - 82 - NAME_X}" height="${listHeight}"/></clipPath></defs>
-  <rect width="${WIDTH}" height="${height}" fill="${THEME.background}"/>
+  const listRows = rows.slice(3);
+  const maxListViews = listRows.reduce((max, row) => Math.max(max, row.views), 0);
+  const totalViews = rows.reduce((sum, row) => sum + row.views, 0);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${WIDTH * SCALE}" height="${layout.height * SCALE}" viewBox="0 0 ${WIDTH} ${layout.height}">
+  <defs>
+    <radialGradient id="glow" cx="50%" cy="0%" r="70%">
+      <stop offset="0" stop-color="${THEME.brand}" stop-opacity="0.42"/>
+      <stop offset="1" stop-color="${THEME.brand}" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="bar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="${THEME.brand}"/><stop offset="1" stop-color="${THEME.brandLight}"/>
+    </linearGradient>
+  </defs>
+  <rect width="${WIDTH}" height="${layout.height}" fill="${THEME.background}"/>
+  <rect width="${WIDTH}" height="${Math.min(layout.height, 460)}" fill="url(#glow)"/>
   <g font-family="${DIGEST_CARD_FONT_FAMILY}, sans-serif">
-    <rect x="${PAD}" y="24" width="40" height="32" rx="8" fill="${THEME.secondary}" stroke="${THEME.line}"/>
+    <rect x="${PAD}" y="32" width="40" height="40" rx="10" fill="${community ? "#ffffff" : THEME.brand}"/>
     ${community
-      ? `<image x="${PAD + 4}" y="28" width="32" height="24" preserveAspectRatio="xMidYMid meet" xlink:href="${community}"/>`
-      : `<text x="${PAD + 20}" y="45" text-anchor="middle" font-size="13" font-weight="600" fill="#0a66ed">${xml(initials)}</text>`}
-    <text x="76" y="45" font-size="15" fill="${THEME.muted}" text-anchor="middle">×</text>
-    <image x="88" y="30" width="76" height="20" preserveAspectRatio="xMidYMid meet" xlink:href="${ripple}"/>
-    <rect x="468" y="29" width="108" height="22" rx="4" fill="${THEME.secondary}" stroke="${THEME.line}"/>
-    <text x="522" y="44" text-anchor="middle" font-size="11" font-weight="600" letter-spacing="0.7" fill="${THEME.muted}">LAST 30 DAYS</text>
-    <line x1="${PAD}" y1="72" x2="${WIDTH - PAD}" y2="72" stroke="${THEME.line}"/>
-    <text x="${PAD}" y="96" font-size="11" letter-spacing="1.54" font-weight="600" fill="${THEME.muted}">${xml(org.toUpperCase())}</text>
-    <text x="${PAD}" y="126" font-size="24" font-weight="400" letter-spacing="-0.288" fill="${THEME.text}">Creator <tspan fill="${THEME.muted}">leaderboard</tspan></text>
-    <text x="${PAD}" y="148" font-size="13" fill="${THEME.muted}">Daily rankings · ${xml(DATE.format(slot))} (UTC)</text>
-    <rect x="${PAD}" y="${CARD_Y}" width="${WIDTH - 2 * PAD}" height="${listHeight}" rx="${CARD_RADIUS}" fill="${THEME.surface}" stroke="${THEME.line}"/>
-    ${rows.length
-      ? rows.map((row, index) => rankedRow(row, index, avatars[index])).join("")
-      : `<text x="${RANK_X}" y="${RANK_START + 29}" font-size="14" fill="${THEME.muted}">No synced videos in this window yet.</text>`}
-    <text x="${PAD}" y="${footer + 26}" font-size="11" fill="${THEME.muted}">Views on videos posted in this period · best platform per video</text>
+      ? `<image x="${PAD + 4}" y="36" width="32" height="32" preserveAspectRatio="xMidYMid meet" xlink:href="${community}"/>`
+      : `<text x="${PAD + 20}" y="57" text-anchor="middle" font-size="14" font-weight="700" fill="${THEME.text}">${xml(initials)}</text>`}
+    <text x="${PAD + 56}" y="57" text-anchor="middle" font-size="15" fill="${THEME.text}" fill-opacity="0.4">×</text>
+    <image x="${PAD + 70}" y="41" width="88" height="22" preserveAspectRatio="xMinYMid meet" xlink:href="${ripple}"/>
+    <rect x="${WIDTH - PAD - 116}" y="40" width="116" height="24" rx="12" fill="#ffffff" fill-opacity="0.05" stroke="#ffffff" stroke-opacity="0.16"/>
+    <text x="${WIDTH - PAD - 58}" y="56" text-anchor="middle" font-size="11" font-weight="600" letter-spacing="1"
+          fill="${THEME.text}" fill-opacity="0.75">LAST 30 DAYS</text>
+    <text x="${PAD}" y="${TITLE_Y}" font-size="30" font-weight="600" letter-spacing="-0.6" fill="${THEME.text}">Top creators</text>
+    <text x="${PAD}" y="${SUBTITLE_Y}" font-size="13" fill="${THEME.text}" fill-opacity="0.55">${xml(org)} · Ranked by views · ${xml(DATE.format(slot))}</text>
+    ${rows.length === 0
+      ? `<rect x="${PAD}" y="${PODIUM_TOP}" width="${WIDTH - 2 * PAD}" height="${EMPTY_HEIGHT}" rx="16" fill="#ffffff" fill-opacity="0.03" stroke="#ffffff" stroke-opacity="0.08"/>
+         <text x="${WIDTH / 2}" y="${PODIUM_TOP + EMPTY_HEIGHT / 2 + 5}" text-anchor="middle" font-size="15" fill="${THEME.text}" fill-opacity="0.6">No synced videos in the last 30 days yet.</text>`
+      : ""}
+    ${layout.podium.map((slotPos) => podiumCard(slotPos, rows[slotPos.rank - 1], avatars[slotPos.rank - 1])).join("")}
+    ${layout.list.map((slotPos) => listRow(slotPos, rows[slotPos.rank - 1], avatars[slotPos.rank - 1], maxListViews)).join("")}
+    ${layout.summary
+      ? `<rect x="${layout.summary.x}" y="${layout.summary.y}" width="${layout.summary.width}" height="${ROW_HEIGHT}" rx="12"
+              fill="${THEME.brand}" fill-opacity="0.12" stroke="${THEME.brandLight}" stroke-opacity="0.28"/>
+         <text x="${layout.summary.x + 18}" y="${layout.summary.y + ROW_HEIGHT / 2 + 4}" font-size="11" font-weight="600" letter-spacing="1"
+               fill="${THEME.text}" fill-opacity="0.7">TOP ${rows.length} TOTAL</text>
+         <text x="${layout.summary.x + layout.summary.width - 16}" y="${layout.summary.y + ROW_HEIGHT / 2 + 5}" text-anchor="end"
+               font-size="15" font-weight="700" fill="${THEME.text}">${xml(formatCompactCount(totalViews))} views</text>`
+      : ""}
+    <text x="${PAD}" y="${layout.footerY}" font-size="11" fill="${THEME.text}" fill-opacity="0.4">Views on videos posted in the last 30 days · best platform per video</text>
+    <text x="${WIDTH - PAD}" y="${layout.footerY}" text-anchor="end" font-size="11" font-weight="600" fill="${THEME.text}" fill-opacity="0.45">rippleugc.com</text>
   </g>
 </svg>`;
   return Buffer.from(new Resvg(svg, {
