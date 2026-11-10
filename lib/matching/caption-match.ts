@@ -57,7 +57,7 @@ interface MatchResult {
 }
 
 /** Normalize a caption for comparison: lowercase, strip whitespace/emoji/hashtags. */
-function normalizeCaption(caption: string | null): string {
+export function normalizeCaption(caption: string | null): string {
   if (!caption) return "";
   return caption
     .toLowerCase()
@@ -81,7 +81,7 @@ const CAPTION_SIMILARITY_THRESHOLD = 0.2;
  * Jaccard similarity on word sets: |intersection| / |union|.
  * Returns 0–1 (1 = identical word sets).
  */
-function wordSimilarity(a: string, b: string): number {
+export function wordSimilarity(a: string, b: string): number {
   const wordsA = new Set(a.split(" ").filter(Boolean));
   const wordsB = new Set(b.split(" ").filter(Boolean));
   if (wordsA.size === 0 && wordsB.size === 0) return 0;
