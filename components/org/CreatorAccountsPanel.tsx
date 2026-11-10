@@ -38,10 +38,10 @@
 import { forwardRef, useEffect, useId, useRef, useState } from "react";
 import { Link2, Plus, UserRoundCog } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
-import { SelectField } from "@/components/ui/SelectField";
 import { Button } from "@/components/ui/Button";
 import { DealSectionHeader } from "@/components/campaigns/RevenueTrackingCard";
 import { PlatformMark } from "@/components/org/CreatorPostSlideout";
+import { PlatformGlyph } from "@/components/marketplace/PlatformGlyph";
 import {
   formatHandle,
   getPlatformProfileUrl,
@@ -71,8 +71,6 @@ export const TRACKING_CHIP =
   "inline-flex shrink-0 items-center rounded-full border border-themed px-1.5 py-px text-[11px] font-medium leading-4 text-themed-muted";
 const REAUTH_CHIP =
   "inline-flex shrink-0 items-center rounded-full bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] px-1.5 py-px text-[11px] font-medium leading-4 text-[var(--color-warning)]";
-
-const PLATFORM_OPTIONS = TRACKABLE_HANDLE_PLATFORMS.map((p) => ({ value: p, label: platformDisplayName(p) }));
 
 /**
  * The name an account goes by on the coach's surfaces:
@@ -157,6 +155,8 @@ export function syncNote(
 
 /** The name an account on the program row says it is on, when the payload does not name the row. */
 export const PROGRAM_DEAL_NAME = "your community's program";
+/** The same, for another community's program row (the student is in two). */
+export const OTHER_PROGRAM_DEAL_NAME = "another community's program";
 
 export const TWIN_TITLE = "The student connected this account twice. It is shown once.";
 
@@ -223,8 +223,8 @@ export type AccountState =
 
 /**
  * `movable`: the deals a coach may move an account off (the server's rule:
- * every active deal but a community's program row, and the archived personal
- * ones). `sponsored`: the deal it would go on is a brand's. `archived`: the
+ * every active deal, the archived ones, and this community's own program
+ * row; never another community's). `sponsored`: the deal it would go on is a brand's. `archived`: the
  * archived deals. An account left on one is on no UGC deal (the line under
  * the chips counts it so), not "on" a deal it would move from.
  */
@@ -724,44 +724,68 @@ function AddByUsername({
           void submit();
         }}
       >
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-[9rem_minmax(0,1fr)]">
-          <div>
-            <label htmlFor={`${ids}-platform`} className={FIELD_LABEL}>
-              Platform
-            </label>
-            <SelectField
-              id={`${ids}-platform`}
-              value={platform}
-              onValueChange={(v) => {
-                setPlatform(v);
-                setError(null);
-              }}
-              options={PLATFORM_OPTIONS}
-              className="h-10 w-full text-body-sm"
-            />
+        {/* Every platform in view, not behind a dropdown: owner, 2026-11-10,
+            "allow me to add youtube ... by username too" (it was there, hidden). */}
+        <div>
+          <span id={`${ids}-platform`} className={FIELD_LABEL}>
+            Platform
+          </span>
+          {/* One row of equal tiles at every width: on a phone the icon sits
+              over the label, so no platform wraps onto a row of its own. */}
+          <div
+            role="group"
+            aria-labelledby={`${ids}-platform`}
+            className="grid gap-1 rounded-lg border border-themed p-1"
+            style={{ gridTemplateColumns: `repeat(${TRACKABLE_HANDLE_PLATFORMS.length}, minmax(0, 1fr))` }}
+          >
+            {TRACKABLE_HANDLE_PLATFORMS.map((p) => {
+              const on = p === platform;
+              return (
+                <button
+                  key={p}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => {
+                    setPlatform(p);
+                    setError(null);
+                  }}
+                  className={`flex min-w-0 flex-col items-center justify-center gap-1 whitespace-nowrap rounded-md px-1 py-1.5 text-caption transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-8 sm:flex-row sm:gap-1.5 sm:py-0 sm:text-body-sm ${
+                    on
+                      ? "bg-[var(--color-primary)] font-medium text-[var(--color-primary-foreground)]"
+                      : "text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed"
+                  }`}
+                  data-testid={`add-platform-${p}`}
+                >
+                  <span aria-hidden className="inline-flex">
+                    <PlatformGlyph platform={p} className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+                  </span>
+                  {platformDisplayName(p)}
+                </button>
+              );
+            })}
           </div>
-          <div className="min-w-0">
-            <label htmlFor={`${ids}-handle`} className={FIELD_LABEL}>
-              Username
-            </label>
-            <input
-              id={`${ids}-handle`}
-              value={raw}
-              autoFocus
-              onChange={(e) => {
-                setRaw(e.target.value);
-                setError(null);
-              }}
-              onBlur={() => setTouched(true)}
-              placeholder="@username or profile link"
-              autoCapitalize="none"
-              autoCorrect="off"
-              spellCheck={false}
-              aria-invalid={invalid ? true : undefined}
-              aria-describedby={invalid ? `${ids}-handle-error` : undefined}
-              className="glass-input h-10 w-full px-3 text-body-sm"
-            />
-          </div>
+        </div>
+        <div className="min-w-0">
+          <label htmlFor={`${ids}-handle`} className={FIELD_LABEL}>
+            Username
+          </label>
+          <input
+            id={`${ids}-handle`}
+            value={raw}
+            autoFocus
+            onChange={(e) => {
+              setRaw(e.target.value);
+              setError(null);
+            }}
+            onBlur={() => setTouched(true)}
+            placeholder="@username or profile link"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            aria-invalid={invalid ? true : undefined}
+            aria-describedby={invalid ? `${ids}-handle-error` : undefined}
+            className="glass-input h-10 w-full px-3 text-body-sm"
+          />
         </div>
         {invalid && (
           <p id={`${ids}-handle-error`} className="text-body-sm text-[var(--color-danger)]" data-testid="handle-error">

@@ -13,6 +13,9 @@
  *  - link or unlink ANY live account of the student to and from ANY of the
  *    student's active UGC deals ({@link coachLinkableDealWhere}: personal,
  *    joined and brand-sponsored alike, never a community's own program row),
+ *    and move one OFF this community's program row onto a deal (joining binds
+ *    the student's accounts there; owner, 2026-11-10: "i should be able to
+ *    move it"),
  *    and put picked accounts on a deal made or joined for the student
  *    (lib/org/member-deal-join.ts). A tracking-only account never goes on a
  *    brand-sponsored deal (refusesTrackingOnlyOnBrandDeal);
@@ -152,12 +155,22 @@ export function coachLinkableDealWhere(gate: DealGate, creatorId: string): Prism
  * The deals an account may be moved OFF (or removed from): the same deals in
  * any state, archived included, a brand's too. Archiving does not unbind
  * accounts, so without the archived half an account left on an archived deal
- * could never be moved again. Still never a community's program row.
+ * could never be moved again.
+ *
+ * Plus THIS community's own program row (brandId = the coach's community):
+ * joining binds the student's accounts there, so without it a coach could
+ * never put them on a deal. Owner, 2026-11-10: "for students attaching
+ * accounts on their side ... i should be able to move it". Never ANOTHER
+ * community's program row, and never ONTO a program row
+ * ({@link coachLinkableDealWhere} still refuses it as a target).
  */
 function coachMovableOffWhere(gate: DealGate, creatorId: string): Prisma.CampaignWhereInput {
-  const { archivedAt: _active, ...anyState } = coachLinkableDealWhere(gate, creatorId);
-  void _active;
-  return anyState;
+  if (gate.orgKind !== "COMMUNITY") return { userId: { in: [] } };
+  return {
+    userId: creatorId,
+    isMaster: false,
+    OR: [{ NOT: [{ brand: { is: { orgType: "COMMUNITY" } } }] }, { brandId: gate.orgId }],
+  };
 }
 
 /** One of the student's active UGC deals, as the coach's deal panel shows it. */
@@ -237,6 +250,8 @@ export async function coachArchivedBrandDeals(gate: DealGate, creatorId: string)
       ...coachMovableOffWhere(gate, creatorId),
       archivedAt: { not: null },
       brandId: { not: null },
+      // The program row is movable-off, but it is not an archived brand deal.
+      NOT: [{ brand: { is: { orgType: "COMMUNITY" } } }],
       connectedAccounts: { some: studentAccountWhere(creatorId) },
     },
     select: { id: true, name: true },
@@ -443,7 +458,7 @@ const findStudentAccount = (creatorId: string, accountId: string) =>
     select: STUDENT_ACCOUNT_SELECT,
   });
 
-/** The account sits on a deal a coach can't change (a community's program row). */
+/** The account sits on a deal a coach can't change (another community's program row, a master). */
 async function onLockedDeal(gate: DealGate, creatorId: string, account: AccountRow): Promise<boolean> {
   return account.campaignId !== null && !(await isCoachOwnedOrigin(gate, creatorId, account.campaignId));
 }
@@ -451,8 +466,8 @@ async function onLockedDeal(gate: DealGate, creatorId: string, account: AccountR
 /**
  * Move one live account of the student onto `campaignId` (a deal matching
  * `targetWhere`), or off its deal (`null`). The account's CURRENT deal must be
- * one a coach may move it off ({@link coachMovableOffWhere}): a coach never
- * moves an account off a community's program row. A tracking-only account
+ * one a coach may move it off ({@link coachMovableOffWhere}): this
+ * community's own program row is, another community's never is. A tracking-only account
  * never goes on a brand-sponsored deal (refusesTrackingOnlyOnBrandDeal). Both
  * ends ask the shared bind guard. A Facebook Page keeps the one-Page-per-deal
  * rule the student's own attach has (the shared campaignPlatformHolderWhere,

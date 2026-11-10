@@ -260,7 +260,7 @@ describe("the program row", () => {
   const PROGRAM = "d-ugm";
   const ugm = row({ id: "a-ugm", platform: "TIKTOK", username: "maya.ugm", campaignId: PROGRAM, onProgramRow: true, sync: ok(4) });
 
-  it("counts as not on a UGC deal and is locked in Link an account", async () => {
+  it("another community's program row: not on a UGC deal, and locked in Link an account", async () => {
     installFetch();
     render(<CreatorIdentityBlock {...props({ studentAccounts: [row({ id: "a1", username: "maya.chen" }), ugm] })} />);
     expect(screen.getByRole("button", { name: "1 account not on a UGC deal" })).toBeInTheDocument();
@@ -268,8 +268,33 @@ describe("the program row", () => {
     const locked = within(within(panel).getByTestId("deal-link")).getByText("@maya.ugm").closest("li")!;
     expect(locked).toHaveAttribute("data-state", "locked");
     // The payload no longer names the row: it says what it is.
-    expect(locked).toHaveTextContent("On your community's program. Only the student can move it. · Synced 4h ago");
+    expect(locked).toHaveTextContent("On another community's program. Only the student can move it. · Synced 4h ago");
     expect(within(locked).queryByRole("button")).toBeNull();
+  });
+
+  // Owner, 2026-11-10: "for students attaching accounts on their side ... i
+  // should be able to move it". THIS community's program row (ownProgramRow).
+  it("on THIS community's program row: it moves onto the deal, still never a chip", async () => {
+    const calls = installFetch((c) => (c.method === "PATCH" ? new Response(JSON.stringify({ account: {} })) : undefined));
+    const onStale = vi.fn();
+    render(
+      <CreatorIdentityBlock
+        {...props({ studentAccounts: [row({ id: "a1", username: "maya.chen" }), { ...ugm, ownProgramRow: true }], onStale })}
+      />,
+    );
+    // Still not on a UGC deal, and the program row is still no chip.
+    expect(screen.getByRole("button", { name: "1 account not on a UGC deal" })).toBeInTheDocument();
+    const chips = within(screen.getByRole("list", { name: "UGC deals" })).getAllByTestId("deal-chip");
+    expect(chips.map((c) => c.textContent).join(" ")).not.toMatch(/program/i);
+    const panel = await openDeal(/^Spring Push/);
+    const moves = within(within(panel).getByTestId("deal-link")).getByText("@maya.ugm").closest("li")!;
+    expect(moves).toHaveAttribute("data-state", "moves");
+    expect(moves).toHaveTextContent("Moves from your community's program");
+    fireEvent.click(within(moves).getByRole("button", { name: "Link @maya.ugm" }));
+    await waitFor(() => expect(onStale).toHaveBeenCalledTimes(1));
+    expect(calls.filter((c) => c.method === "PATCH").map((c) => [c.url, c.body])).toEqual([
+      ["/api/org/members/maya-1/accounts/a-ugm?orgKind=community", { campaignId: "d1" }],
+    ]);
   });
 
   it("is never a chip, even from a stale payload that lists it as a deal (whose name it then uses)", async () => {
@@ -375,14 +400,14 @@ describe("twins: one platform account connected twice", () => {
     ]);
   });
 
-  it("a locked row (the program row) locks the whole entry, with the locked reason", async () => {
+  it("a locked row (another community's program row) locks the whole entry, with the locked reason", async () => {
     installFetch();
     const onProgram = { ...stale, sync: ok(40), campaignId: "d-ugm", onProgramRow: true };
     render(<CreatorIdentityBlock {...props({ studentAccounts: [onProgram, { ...fresh, campaignId: null }] })} />);
     const panel = await openDeal(/^Spring Push/);
     const entry = within(within(panel).getByTestId("deal-link")).getByTestId("link-account-row");
     expect(entry).toHaveAttribute("data-state", "locked");
-    expect(entry).toHaveTextContent("On your community's program. Only the student can move it.");
+    expect(entry).toHaveTextContent("On another community's program. Only the student can move it.");
     expect(within(entry).queryByRole("button")).toBeNull();
   });
 

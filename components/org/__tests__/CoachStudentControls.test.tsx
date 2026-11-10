@@ -15,7 +15,6 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, within, fireEvent, waitFor } from "@testing-library/react";
-import { pickOption } from "@/__tests__/helpers/select-field";
 import type { StudentAccount } from "@/components/org/coach-api";
 import { activeDeal, coachDeal } from "./coach-fixtures";
 
@@ -215,6 +214,20 @@ describe("A deal's accounts: link, move, delete, add by username", () => {
     expect(writes()).toHaveLength(0);
   });
 
+  // Owner, 2026-11-10: "allow me to add youtube ... by username too". It was a
+  // dropdown option; every platform is a visible button now.
+  it("Add by username shows every trackable platform as a button, Instagram first", async () => {
+    installFetch(() => undefined);
+    render(<CreatorIdentityBlock {...props({})} />);
+    const { form } = await openUsernameAdd();
+    const group = within(form).getByRole("group", { name: "Platform" });
+    const buttons = within(group).getAllByRole("button");
+    expect(buttons.map((b) => b.textContent)).toEqual(["Instagram", "TikTok", "YouTube"]);
+    expect(buttons.map((b) => b.getAttribute("aria-pressed"))).toEqual(["true", "false", "false"]);
+    fireEvent.click(buttons[2]);
+    expect(buttons.map((b) => b.getAttribute("aria-pressed"))).toEqual(["false", "false", "true"]);
+  });
+
   it("a pasted profile link adds the username onto this deal; the server's warning sits on the new row", async () => {
     const warning = "We couldn't find @maya.ugc on TikTok. Check the spelling.";
     const { writes } = installFetch((c) =>
@@ -225,7 +238,7 @@ describe("A deal's accounts: link, move, delete, add by username", () => {
     const onStale = vi.fn();
     render(<CreatorIdentityBlock {...props({ onStale })} />);
     const { panel, form } = await openUsernameAdd();
-    await pickOption(within(form).getByLabelText("Platform"), "TikTok");
+    fireEvent.click(within(within(form).getByRole("group", { name: "Platform" })).getByRole("button", { name: "TikTok" }));
     fireEvent.change(within(form).getByLabelText("Username"), { target: { value: "https://www.tiktok.com/@maya.ugc" } });
     expect(within(form).getByText("Adds @maya.ugc.")).toBeInTheDocument();
     fireEvent.click(within(form).getByRole("button", { name: "Add account" }));
