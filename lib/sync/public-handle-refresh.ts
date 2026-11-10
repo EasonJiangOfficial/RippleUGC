@@ -260,7 +260,11 @@ function logAccount(
  * goes: the hourly gate bounds those.
  */
 function backingOff(row: RosterRow, nowMs: number, health = false): boolean {
-  if (health && healthBackoffActive(row, nowMs)) return true;
+  // A "payload" failure on a handle that already resolved (it has a checkpoint)
+  // is a page we could not read, not a dead handle: the short back-off applies.
+  // Rows recorded before that distinction carry "payload" either way.
+  const kind = row.syncErrorKind === "payload" && row.boostedFeedSyncState ? "provider" : row.syncErrorKind;
+  if (health && healthBackoffActive({ ...row, syncErrorKind: kind }, nowMs)) return true;
   try {
     const state = readBoostedFeedSyncState(row.boostedFeedSyncState);
     if (!state || state.campaignId !== row.campaignId || state.handle !== row.username || state.platform !== row.platform)
@@ -376,7 +380,9 @@ async function attemptAccount(
  */
 const HEALTH_KIND: Partial<Record<PublicHandleOutcome, SyncErrorKind>> = {
   "not-found": "payload",
-  "error:payload": "payload",
+  // A page we could not read mid-scan is not a dead handle (that is "not-found"
+  // at resolve): it backs off like a provider hiccup, not for a day.
+  "error:payload": "provider",
   "error:transient": "provider",
   "error:persistence": "unknown",
 };
