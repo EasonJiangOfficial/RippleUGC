@@ -62,15 +62,21 @@ export async function runUserMatching(
   const now = opts.now ?? new Date();
   const { input } = await loadPlanInput(prisma, userId, now);
   const plan = planGroups(input);
-  const counters = await applyPlan(userId, input, plan);
-  const followUp = plan.followUp || counters.capped > 0;
-  if (followUp) {
+  // Persist recovery before any detach can commit. A process death between
+  // phases cannot reach the post-apply follow-up decision.
+  const changed = new Set(plan.changed);
+  const recovery = input.posts.some((post) => post.groupId && changed.has(post.id));
+  async function queueFollowUp() {
     const { matchQueue } = await import("@/lib/queue");
     await matchQueue.add("match-videos", { userId }, {
       delay: 10 * 60_000,
       jobId: `match-followup-${userId}-${Math.floor(now.getTime() / 600_000)}`,
     });
   }
+  if (recovery) await queueFollowUp();
+  const counters = await applyPlan(userId, input, plan);
+  const followUp = recovery || plan.followUp || counters.capped > 0 || counters.skippedStale > 0;
+  if (followUp && !recovery) await queueFollowUp();
   console.log(
     `[match-plan] user=${userId} mode=planner changed=${plan.changed.length} applied=${counters.clustersApplied}`
     + ` stale=${counters.skippedStale} created=${counters.linksCreated} moved=${counters.linksMoved}`

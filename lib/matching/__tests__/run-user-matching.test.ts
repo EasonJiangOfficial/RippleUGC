@@ -134,6 +134,31 @@ describe("runUserMatching", () => {
     ]);
   });
 
+  it("queues a follow-up for stale clusters without pending hashes or a cap", async () => {
+    mocks.apply.mockResolvedValue({ ...counters, skippedStale: 1 });
+    expect((await runUserMatching("creator", { now })).followUp).toBe(true);
+    expect(mocks.add).toHaveBeenCalledExactlyOnceWith("match-videos", { userId: "creator" }, {
+      delay: 600_000, jobId: `match-followup-creator-${Math.floor(now.getTime() / 600_000)}`,
+    });
+  });
+
+  it("persists recovery before a writer death between detach and attach", async () => {
+    mocks.load.mockResolvedValue({ input: { ...input, posts: [{ id: "a", groupId: "source" }] } });
+    mocks.apply.mockRejectedValue(new Error("process interrupted between phases"));
+    await expect(runUserMatching("creator", { now })).rejects.toThrow("process interrupted");
+    expect(mocks.add).toHaveBeenCalledExactlyOnceWith("match-videos", { userId: "creator" }, {
+      delay: 600_000, jobId: `match-followup-creator-${Math.floor(now.getTime() / 600_000)}`,
+    });
+    expect(mocks.add.mock.invocationCallOrder[0]).toBeLessThan(mocks.apply.mock.invocationCallOrder[0]);
+  });
+
+  it("does not detach if the recovery job cannot be persisted", async () => {
+    mocks.load.mockResolvedValue({ input: { ...input, posts: [{ id: "a", groupId: "source" }] } });
+    mocks.add.mockRejectedValue(new Error("queue unavailable"));
+    await expect(runUserMatching("creator", { now })).rejects.toThrow("queue unavailable");
+    expect(mocks.apply).not.toHaveBeenCalled();
+  });
+
   it("queues the same delayed follow-up when capped even without pending hashes", async () => {
     mocks.apply.mockResolvedValue({ ...counters, capped: 1 });
     const result = await runUserMatching("creator", { now, lane: "nightly" });

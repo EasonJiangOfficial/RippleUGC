@@ -57,10 +57,12 @@ export async function loadPlanInput(
   );
   const groups = await db.unifiedVideo.findMany({
     where: { id: { in: groupIds } },
+    orderBy: { id: "asc" },
     select: { id: true, label: true, videoId: true },
   });
   const exclusions = await db.matchExclusion.findMany({
     where: { userId },
+    orderBy: { id: "asc" },
     select: { platformPostIdA: true, platformPostIdB: true },
   });
 
@@ -78,7 +80,7 @@ export async function loadPlanInput(
     createdAt: p.createdAt.getTime(),
     groupId: p.unifiedVideoLink?.unifiedVideoId ?? null,
     manual: !!p.unifiedVideoLink?.manualOverride,
-    locked: p.manualEarningsOverride !== null || p.excludeFromEarnings || p.markedIrrelevantAt !== null,
+    locked: p.scheduledPostTargetId !== null || p.manualEarningsOverride !== null || p.excludeFromEarnings || p.markedIrrelevantAt !== null,
   }));
   return {
     input: {
