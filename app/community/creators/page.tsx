@@ -44,6 +44,8 @@ import { CreatorTracker } from "@/components/org/CreatorTracker";
 import { CreatorsSectionHeader } from "@/components/org/CreatorsSectionHeader";
 import type { TrackerPhasePayload } from "@/lib/org/tracker";
 import type { OrgRosterCreator } from "@/lib/org/roster-row";
+import { refreshStudent } from "@/components/org/coach-api";
+import { refreshAllCreators, refreshAllMessage } from "@/components/org/refresh-all";
 
 /**
  * The roster row is the SHARED contract now (lib/org/roster-row.ts) — the SAME
@@ -79,6 +81,8 @@ export default function CommunityCreatorsPage() {
   const [phaseOptions, setPhaseOptions] = useState<TrackerPhasePayload[]>([]);
   // Roster (card grid) vs. the traffic-light progress Tracker view.
   const [view, setView] = useState<"roster" | "tracker">("roster");
+  // "Refresh all": how far the run is (null when idle).
+  const [refreshAll, setRefreshAll] = useState<{ finished: number; total: number } | null>(null);
 
   // The toast CONTEXT object changes identity every time a toast is added or
   // auto-dismissed (its value carries the toasts array), so depending on the
@@ -123,6 +127,23 @@ export default function CommunityCreatorsPage() {
   useEffect(() => {
     load();
   }, [load]);
+
+  // Owner, 2026-11-12: "also add a refresh all creators on my creators page
+  // for community". Each creator runs the coach's own per-creator refresh
+  // (every account, then the matching), three at a time: see
+  // components/org/refresh-all.ts for why not one community-wide request.
+  const runRefreshAll = useCallback(async () => {
+    if (refreshAll || creators.length === 0) return;
+    const ids = creators.map((c) => c.id);
+    setRefreshAll({ finished: 0, total: ids.length });
+    const summary = await refreshAllCreators(ids, refreshStudent, (finished, total) =>
+      setRefreshAll({ finished, total }),
+    );
+    setRefreshAll(null);
+    const message = refreshAllMessage(summary);
+    toast[message.tone](message.text);
+    void load({ silent: true });
+  }, [refreshAll, creators, toast, load]);
 
   // Load the org's status definitions once (secondary data — a failure just
   // leaves the empty-state settings link; no toast).
@@ -257,6 +278,24 @@ export default function CommunityCreatorsPage() {
       <PageHeader
         title="Your creators"
         description="Every creator in your community, aggregated across all their brands."
+        actions={
+          // Hidden under "View as": the acting session is the member's.
+          !readOnly && creators.length > 0 ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="border border-themed"
+              onClick={() => void runRefreshAll()}
+              isLoading={refreshAll !== null}
+              disabled={refreshAll !== null}
+              title="Refresh every creator's videos and views"
+              data-testid="refresh-all-creators"
+            >
+              {refreshAll === null && <RefreshCw className="mr-2 h-4 w-4" aria-hidden />}
+              {refreshAll === null ? "Refresh all" : `Refreshing ${refreshAll.finished} of ${refreshAll.total}…`}
+            </Button>
+          ) : undefined
+        }
       />
 
       {/* Hero KPI band — the SAME component /brand/creators renders

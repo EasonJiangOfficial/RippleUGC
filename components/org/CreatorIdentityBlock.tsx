@@ -71,7 +71,7 @@
  *    "· Boosted · no longer synced", last.
  */
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   Building2,
@@ -744,10 +744,20 @@ function plural(n: number, one: string, many: string): string {
  * POST /api/org/members/[id]/refresh). The title says when it last ran and,
  * once the server has said, how many refreshes are left today.
  */
+/** When the matching outlasts the refresh request, the page reads the videos again this much later. */
+export const MATCH_SETTLE_MS = 30_000;
+
 function RefreshButton({ creatorId, onRefreshed }: { creatorId: string; onRefreshed?: () => void }) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<CoachRefreshStatus | null>(null);
+  // Owner, 2026-11-12: "make sure right after refresh of any creator the
+  // matching algorithm is working". The server waits for the matching; when it
+  // is still running (matched: false), read the videos once more after it.
+  const settle = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (settle.current) clearTimeout(settle.current);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -767,10 +777,16 @@ function RefreshButton({ creatorId, onRefreshed }: { creatorId: string; onRefres
     setBusy(false);
     if (r.kind === "ok") {
       setStatus({ remainingToday: r.body.remainingToday, lastRefreshedAt: r.body.refreshedAt });
+      const matching = r.body.matched === false;
       toast.success(
-        `Updated ${plural(r.body.synced, "video", "videos")} across ${plural(r.body.accounts, "account", "accounts")}`,
+        `Updated ${plural(r.body.synced, "video", "videos")} across ${plural(r.body.accounts, "account", "accounts")}` +
+          (matching ? ". Matching the copies now." : ""),
       );
       onRefreshed?.();
+      if (matching) {
+        if (settle.current) clearTimeout(settle.current);
+        settle.current = setTimeout(() => onRefreshed?.(), MATCH_SETTLE_MS);
+      }
     } else if (r.kind === "limited") {
       // The server's own count: 0 on the daily limit, the real count on the spacing one.
       setStatus((s) => ({ remainingToday: r.remainingToday, lastRefreshedAt: s?.lastRefreshedAt ?? null }));

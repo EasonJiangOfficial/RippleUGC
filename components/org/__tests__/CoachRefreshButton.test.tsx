@@ -13,7 +13,7 @@ import { retryAfterLabel } from "@/components/org/coach-api";
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }));
 vi.mock("@/lib/toast-context", () => ({ useToast: () => toast }));
 
-import { CreatorIdentityBlock, type CreatorIdentityBlockProps } from "@/components/org/CreatorIdentityBlock";
+import { CreatorIdentityBlock, MATCH_SETTLE_MS, type CreatorIdentityBlockProps } from "@/components/org/CreatorIdentityBlock";
 
 const REFRESH_URL = "/api/org/members/c%201/refresh?orgKind=community";
 
@@ -144,6 +144,40 @@ describe("Refresh — the request and its states", () => {
     await waitFor(() => expect(onRefreshed).toHaveBeenCalledTimes(1));
     expect(toast.success).toHaveBeenCalledWith("Updated 42 videos across 6 accounts");
     expect(screen.getByTestId("refresh-student").title).toMatch(/^Last refreshed .* · 2 refreshes left today$/);
+  });
+
+  // Owner, 2026-11-12: "make sure right after refresh of any creator the
+  // matching algorithm is working".
+  it("matched: false — says so, and reads the videos again once the matching has had time", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      installFetch(() => json({ ...OK, matched: false }));
+      const onRefreshed = vi.fn();
+      render(<CreatorIdentityBlock {...props({ onRefreshed })} />);
+      fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+      await waitFor(() => expect(onRefreshed).toHaveBeenCalledTimes(1));
+      expect(toast.success).toHaveBeenCalledWith("Updated 42 videos across 6 accounts. Matching the copies now.");
+      await vi.advanceTimersByTimeAsync(MATCH_SETTLE_MS);
+      expect(onRefreshed).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("matched: true — one read, no follow-up", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      installFetch(() => json({ ...OK, matched: true }));
+      const onRefreshed = vi.fn();
+      render(<CreatorIdentityBlock {...props({ onRefreshed })} />);
+      fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+      await waitFor(() => expect(onRefreshed).toHaveBeenCalledTimes(1));
+      expect(toast.success).toHaveBeenCalledWith("Updated 42 videos across 6 accounts");
+      await vi.advanceTimersByTimeAsync(MATCH_SETTLE_MS * 2);
+      expect(onRefreshed).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("success with one of each says it in the singular", async () => {

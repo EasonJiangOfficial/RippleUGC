@@ -131,6 +131,12 @@ export interface CoachRefreshOk {
   accounts: number;
   refreshedAt: string;
   remainingToday: number;
+  /**
+   * The cross-platform matching that follows the refresh finished before the
+   * response (absent from an older server). false: it is still running, so the
+   * page reads the videos again shortly.
+   */
+  matched?: boolean;
 }
 
 /** GET .../refresh. */
