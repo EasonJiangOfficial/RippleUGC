@@ -68,9 +68,6 @@ import { prisma } from "@/lib/prisma";
 import { syncPostsForAccount } from "@/lib/providers";
 import { PfmFeedRetryDeferred } from "@/lib/providers/pfm-feed-retry";
 import { deferFailedAccount } from "@/lib/refresh/account-retry";
-import { generateHashes } from "@/lib/matching/hash";
-import { matchByCaption } from "@/lib/matching/caption-match";
-import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
 import { sameRailWhere } from "@/lib/connected-account/rails";
 import { withCronLock, addDailyProgress, readDailyProgress, isCronLockShuttingDown } from "@/lib/cron-lock";
 import { ensureFreshAccountToken } from "@/lib/token-refresh";
@@ -462,19 +459,10 @@ async function runAutoRefreshViewsJob(
     }
 
     try {
-      await generateHashes(user.id);
+      const { runUserMatching } = await import("@/lib/matching/run-user-matching");
+      await runUserMatching(user.id, { lane: "nightly" });
     } catch (e) {
-      console.error("[auto-refresh-views] Hash generation error:", e);
-    }
-    try {
-      await matchByCaption(user.id);
-    } catch (e) {
-      console.error("[auto-refresh-views] Caption match error:", e);
-    }
-    try {
-      await linkFromScheduledPosts(user.id);
-    } catch (e) {
-      console.error("[auto-refresh-views] Scheduled post linking error:", e);
+      console.error("[auto-refresh-views] Matching error:", e);
     }
 
     await addDailyProgress(AUTO_REFRESH_VIEWS_LOCK_NAME, day, user.id);

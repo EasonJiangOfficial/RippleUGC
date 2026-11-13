@@ -98,9 +98,8 @@ const {
     >(async () => ({ synced: 1, errors: 0 })),
   },
   matchingMock: {
-    generateHashes: vi.fn(async () => undefined),
-    matchByCaption: vi.fn(async () => undefined),
-    linkFromScheduledPosts: vi.fn(async () => undefined),
+    // The nightly lane runs the one matching pipeline (lib/matching/run-user-matching.ts).
+    runUserMatching: vi.fn(async (_userId: string, _opts?: { lane: "nightly" }) => ({ mode: "planner" as const })),
   },
 }));
 
@@ -140,15 +139,8 @@ vi.mock("@/lib/providers", () => ({
   syncPostsForAccount: (...a: unknown[]) =>
     providersMock.syncPostsForAccount(...(a as [])),
 }));
-vi.mock("@/lib/matching/hash", () => ({
-  generateHashes: (...a: unknown[]) => matchingMock.generateHashes(...(a as [])),
-}));
-vi.mock("@/lib/matching/caption-match", () => ({
-  matchByCaption: (...a: unknown[]) => matchingMock.matchByCaption(...(a as [])),
-}));
-vi.mock("@/lib/matching/link-scheduled", () => ({
-  linkFromScheduledPosts: (...a: unknown[]) =>
-    matchingMock.linkFromScheduledPosts(...(a as [])),
+vi.mock("@/lib/matching/run-user-matching", () => ({
+  runUserMatching: (userId: string, opts?: { lane: "nightly" }) => matchingMock.runUserMatching(userId, opts),
 }));
 
 import {
@@ -825,7 +817,7 @@ describe("view-sync lane — selects live login accounts, not deal-bound ones", 
     expect(
       (providersMock.syncPostsForAccount.mock.calls[0] as unknown[])[0],
     ).toMatchObject({ id: "yt-1" });
-    expect(matchingMock.generateHashes).toHaveBeenCalledWith("meer");
+    expect(matchingMock.runUserMatching).toHaveBeenCalledWith("meer", { lane: "nightly" });
     // And the query itself never routes through campaigns.
     const args = findManyArgs();
     expect(JSON.stringify(args)).not.toContain("campaign");
@@ -921,11 +913,9 @@ describe("view-sync recovery", () => {
     await runAutoRefreshViewsTick({ sleep: noopSleep });
     expect(cronLockMock.readDailyProgress).toHaveBeenCalledWith(AUTO_REFRESH_VIEWS_LOCK_NAME, "2026-07-26");
     expect(providersMock.syncPostsForAccount).toHaveBeenCalledExactlyOnceWith(user("c").connectedAccounts[0], { viewFreezeDays: 30 });
-    expect(matchingMock.generateHashes).toHaveBeenCalledExactlyOnceWith("c");
-    expect(matchingMock.matchByCaption).toHaveBeenCalledExactlyOnceWith("c");
-    expect(matchingMock.linkFromScheduledPosts).toHaveBeenCalledExactlyOnceWith("c");
+    expect(matchingMock.runUserMatching).toHaveBeenCalledExactlyOnceWith("c", { lane: "nightly" });
     expect(cronLockMock.addDailyProgress).toHaveBeenCalledExactlyOnceWith(AUTO_REFRESH_VIEWS_LOCK_NAME, "2026-07-26", "c");
-    expect(cronLockMock.addDailyProgress.mock.invocationCallOrder[0]).toBeGreaterThan(matchingMock.linkFromScheduledPosts.mock.invocationCallOrder[0]);
+    expect(cronLockMock.addDailyProgress.mock.invocationCallOrder[0]).toBeGreaterThan(matchingMock.runUserMatching.mock.invocationCallOrder[0]);
     expect(writesFor("auto-refresh-views")[0].message).toContain("1 users, 1 posts synced");
     expect(writesFor("auto-refresh-views")[0].message).toContain("2 users already done today");
   });
@@ -934,7 +924,7 @@ describe("view-sync recovery", () => {
     vi.setSystemTime(new Date("2026-07-26T23:59:59Z"));
     prismaMock.user.findMany.mockResolvedValue([user("a")]);
     let finish!: () => void;
-    matchingMock.linkFromScheduledPosts.mockImplementationOnce(() => new Promise<undefined>(resolve => { finish = () => resolve(undefined); }));
+    matchingMock.runUserMatching.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({ mode: "planner" }); }));
     const run = runAutoRefreshViewsTick({ sleep: noopSleep });
     await flushMicrotasks();
     expect(cronLockMock.addDailyProgress).not.toHaveBeenCalled();

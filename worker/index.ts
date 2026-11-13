@@ -264,10 +264,6 @@ import { loadNewPostRequireApproval } from "@/lib/posts/load-new-post-approval-d
 import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
 import { stampPremiumRail } from "@/lib/plan/publish-routing";
 import { sameRailWhere } from "@/lib/connected-account/rails";
-import { generateHashes } from "@/lib/matching/hash";
-import { matchByHash } from "@/lib/matching/match";
-import { matchByCaption } from "@/lib/matching/caption-match";
-import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
 import { trackPublishedPost } from "@/lib/sync/track-published-post";
 // Sync now flows through syncPostsForAccount (provider-routed). The
 // platform-specific helpers (YouTube/IG/TikTok) are reached via the
@@ -2344,35 +2340,8 @@ const matchWorker = roles.has("publish") ? new Worker<MatchJobData>(
     const { userId, force } = job.data;
     console.log(`[match-worker] Starting match job for user ${userId}`);
 
-    // Deterministic Ripple grouping FIRST: link all platform posts that share
-    // a ScheduledPost (we know they're the same video) before the fuzzy
-    // matchers run. Combined with the matchers' scheduledPostTargetId:null
-    // scope, this guarantees Ripple-published legs are grouped by the
-    // authoritative signal and never mis-grouped/split by hash/caption.
-    const linkResult = await linkFromScheduledPosts(userId);
-    console.log(
-      `[match-worker] Scheduled post groups: ${linkResult.groupsCreated}, links: ${linkResult.linksCreated}`
-    );
-
-    const hashResult = await generateHashes(userId, { force });
-    console.log(`[match-worker] Hashed: ${hashResult.hashed}, failed: ${hashResult.failed}`);
-
-    const matchResult = await matchByHash(userId);
-    console.log(
-      `[match-worker] Groups: ${matchResult.groupsCreated}, links: ${matchResult.linksCreated}, merges: ${matchResult.groupsMerged}`
-    );
-
-    // Caption-based matcher catches pairs the hash matcher misses —
-    // IG and TikTok routinely serve different thumbnails for the same
-    // video (different crops, cover frames, watermarks), so dHash
-    // alone leaves most cross-platform pairs unlinked. matchByCaption
-    // requires (within 20 min) AND (40% caption Jaccard OR hash match);
-    // it only links posts that aren't already in a UnifiedVideo, so
-    // running after matchByHash is safe — no double-grouping.
-    const captionResult = await matchByCaption(userId);
-    console.log(
-      `[match-worker] Caption-match groups: ${captionResult.groupsCreated}, links: ${captionResult.linksCreated}`
-    );
+    const { runUserMatching } = await import("@/lib/matching/run-user-matching");
+    await runUserMatching(userId, { force, lane: "job" });
   },
   ),
   { connection: getRedisConnection(), prefix: getQueuePrefix(), concurrency: 3, stalledInterval: 5 * 60 * 1000, maxStalledCount: 2 }
