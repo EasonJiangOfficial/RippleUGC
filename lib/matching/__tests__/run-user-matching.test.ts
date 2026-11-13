@@ -25,7 +25,7 @@ const counters = { clustersApplied: 1, skippedStale: 0, groupsCreated: 1, groups
 
 beforeEach(() => {
   vi.resetAllMocks();
-  vi.stubEnv("MATCH_PLANNER", undefined);
+  vi.stubEnv("MATCH_PLANNER", "on");
   vi.spyOn(console, "log").mockImplementation(() => {});
   mocks.order = [];
   mocks.link.mockImplementation(async () => { mocks.order.push("link"); });
@@ -39,8 +39,8 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
 describe("runUserMatching", () => {
-  it("MATCH_PLANNER=off runs legacy, scheduled links then hashes then hash and caption match", async () => {
-    vi.stubEnv("MATCH_PLANNER", "off");
+  it.each([undefined, "off", "yes"])("MATCH_PLANNER=%s runs legacy, scheduled links then hashes then hash and caption match", async (value) => {
+    vi.stubEnv("MATCH_PLANNER", value);
     expect(await runUserMatching("creator", { force: true, now })).toEqual({ mode: "legacy" });
     expect(mocks.order).toEqual(["link", "hash", "hashMatch", "captionMatch"]);
     expect(mocks.link).toHaveBeenCalledExactlyOnceWith("creator");
@@ -52,7 +52,8 @@ describe("runUserMatching", () => {
     expect(mocks.add).not.toHaveBeenCalled();
   });
 
-  it("defaults to the planner in both lanes and logs the required counters", async () => {
+  it("MATCH_PLANNER=on runs the planner and logs the required counters", async () => {
+    vi.stubEnv("MATCH_PLANNER", "on");
     expect(await runUserMatching("creator", { force: false, now })).toEqual({ mode: "planner", counters, followUp: false });
     expect(mocks.order).toEqual(["link", "hash", "load", "plan", "apply"]);
     expect(mocks.hash).toHaveBeenCalledExactlyOnceWith("creator", { force: false });
