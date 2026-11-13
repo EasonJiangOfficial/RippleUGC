@@ -15,7 +15,8 @@ import { syncPostsForAccount } from "@/lib/providers";
 import { ensureFreshAccountToken } from "@/lib/token-refresh";
 import { syncFollowerCount } from "@/lib/sync/follower-sync";
 import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
-import { matchQueue } from "@/lib/queue";
+import { matchQueue, matchJobId } from "@/lib/queue";
+import { enqueueFreshMatch } from "@/lib/matching/after-refresh";
 import { formatHandle } from "@/lib/platform-display";
 import { PUBLIC_HANDLE_PROVIDER } from "@/lib/connected-account/rails";
 import { createManualRefreshContext } from "@/lib/sync/manual-account-refresh";
@@ -32,6 +33,7 @@ export interface BrandRosterSyncResult {
   accountsSynced: number;
   creatorsAffected: number;
   syncErrors: string[];
+  matchJobIds: string[];
 }
 
 /** Human label for sync error messages, covering every platform. */
@@ -89,7 +91,7 @@ export async function syncBrandRoster(
     opts.accounts ?? (await resolveBrandRosterAccounts(brandId));
 
   if (accounts.length === 0) {
-    return { synced: 0, accountsSynced: 0, creatorsAffected: 0, syncErrors: [] };
+    return { synced: 0, accountsSynced: 0, creatorsAffected: 0, syncErrors: [], matchJobIds: [] };
   }
 
   const settings = await getSiteSettings();
@@ -172,10 +174,12 @@ export async function syncBrandRoster(
     }
   }
 
-  // Per affected creator: link known same-video scheduled pairs, then enqueue
-  // hash/caption matching (deduped by jobId) so cross-platform copies group
-  // into one UnifiedVideo and the dashboard stops double-counting them.
-  for (const creatorId of affectedCreators) {
+  // Manual refreshes match every visited creator, including zero-post syncs.
+  const matchJobIds: string[] = [];
+  const creatorsToMatch = opts.manual
+    ? new Set(toSync.map((account) => account.userId))
+    : affectedCreators;
+  for (const creatorId of creatorsToMatch) {
     try {
       await linkFromScheduledPosts(creatorId);
     } catch (err) {
@@ -184,12 +188,19 @@ export async function syncBrandRoster(
         err,
       );
     }
+    if (opts.manual) {
+      const id = await enqueueFreshMatch(creatorId, "match-after-brand-refresh");
+      if (id) matchJobIds.push(id);
+      continue;
+    }
     try {
+      const id = matchJobId(creatorId);
       await matchQueue.add(
         "match-after-brand-refresh",
         { userId: creatorId },
-        { jobId: `match-user-${creatorId}` },
+        { jobId: id },
       );
+      matchJobIds.push(id);
     } catch (err) {
       console.error(
         `[BrandRosterSync] match enqueue failed for ${creatorId}:`,
@@ -203,5 +214,6 @@ export async function syncBrandRoster(
     accountsSynced: toSync.length,
     creatorsAffected: affectedCreators.size,
     syncErrors,
+    matchJobIds,
   };
 }

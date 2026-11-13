@@ -61,6 +61,7 @@ vi.mock("@/lib/sync/youtube-sync", () => ({
   syncYouTubePosts: (...a: unknown[]) => mocks.syncYouTubePosts(...a),
 }));
 vi.mock("@/lib/queue", () => ({
+  matchJobId: (id: string) => `match-user-${id}-${Math.floor(Date.now() / 60_000)}`,
   matchQueue: { add: (...a: unknown[]) => mocks.matchQueueAdd(...a) },
 }));
 // Happy path: the channel is not already claimed by another RippleUGC user.
@@ -191,7 +192,7 @@ describe("YouTube OAuth callback — initial sync wiring", () => {
     expect(mocks.matchQueueAdd).toHaveBeenCalledWith(
       "match-after-oauth",
       { userId: "u1" },
-      { jobId: "match-user-u1" },
+      { jobId: expect.stringMatching(/^match-user-u1-\d+$/) },
     );
   });
 

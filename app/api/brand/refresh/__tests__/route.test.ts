@@ -252,8 +252,8 @@ describe("POST /api/brand/refresh", () => {
     expect(linkFromScheduledPostsMock).toHaveBeenCalledTimes(2);
     expect(matchQueueAddMock).toHaveBeenCalledTimes(2);
     const jobIds = matchQueueAddMock.mock.calls.map((c) => c[2]?.jobId);
-    expect(jobIds).toContain("match-user-c1");
-    expect(jobIds).toContain("match-user-c2");
+    expect(jobIds).toContainEqual(expect.stringMatching(/^match-refresh-c1-\d+-[a-f0-9]{8}$/));
+    expect(jobIds).toContainEqual(expect.stringMatching(/^match-refresh-c2-\d+-[a-f0-9]{8}$/));
   });
 
   it("scopes the account query to THIS brand's campaign", async () => {

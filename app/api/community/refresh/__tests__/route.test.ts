@@ -40,10 +40,14 @@ vi.mock("@/lib/brand-roster-sync", () => ({
   syncBrandRoster: (...a: unknown[]) => syncBrandRosterMock(...a),
 }));
 
+const waitMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/matching/after-refresh", () => ({ awaitMatchJobs: (...a: unknown[]) => waitMock(...a) }));
+
 import { POST, GET } from "@/app/api/community/refresh/route";
 
 beforeEach(() => {
   vi.clearAllMocks();
+  waitMock.mockResolvedValue({ completed: 1, failed: 0, pending: 0 });
   requireCommunityLeaderMock.mockResolvedValue({
     error: null,
     communityId: COMMUNITY,
@@ -64,10 +68,46 @@ beforeEach(() => {
     accountsSynced: 1,
     creatorsAffected: 1,
     syncErrors: [],
+    matchJobIds: ["match-refresh-m1-1-12345678"],
   });
 });
 
 describe("POST /api/community/refresh", () => {
+  it.each([{ completed: 0, failed: 1, pending: 0 }, { completed: 0, failed: 0, pending: 1 }])("reports incomplete matching: %j", async (result) => {
+    waitMock.mockResolvedValue(result);
+    expect(await (await POST({} as never)).json()).toMatchObject({ matched: false });
+  });
+
+  it("waits for all three member jobs with a deadline measured from request start", async () => {
+    const startedAt = 1_000_000;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(startedAt);
+    try {
+      const ids = ["job-1", "job-2", "job-3"];
+      findManyAccountMock.mockResolvedValue(["m1", "m2", "m3"].map((userId) => ({ id: userId, userId, platform: "TIKTOK" })));
+      syncBrandRosterMock.mockImplementationOnce(async () => {
+        clock.mockReturnValue(startedAt + 260_000);
+        return { synced: 2, accountsSynced: 3, creatorsAffected: 2, syncErrors: [], matchJobIds: ids };
+      });
+      waitMock.mockResolvedValue({ completed: 3, failed: 0, pending: 0 });
+      expect(await (await POST({} as never)).json()).toMatchObject({ matched: true });
+      expect(waitMock).toHaveBeenCalledWith(ids, { timeoutMs: 45_000, deadline: startedAt + 270_000 });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("reports unmatched when a member's match enqueue failed", async () => {
+    syncBrandRosterMock.mockResolvedValue({ synced: 0, accountsSynced: 1, creatorsAffected: 0, syncErrors: [], matchJobIds: [] });
+    waitMock.mockResolvedValue({ completed: 0, failed: 0, pending: 0 });
+    expect(await (await POST({} as never)).json()).toMatchObject({ matched: false });
+  });
+
+  it("reports unmatched when only some member jobs were enqueued", async () => {
+    findManyAccountMock.mockResolvedValue(["m1", "m2"].map((userId) => ({ id: userId, userId, platform: "TIKTOK" })));
+    syncBrandRosterMock.mockResolvedValue({ synced: 0, accountsSynced: 2, creatorsAffected: 0, syncErrors: [], matchJobIds: ["job-1"] });
+    expect(await (await POST({} as never)).json()).toMatchObject({ matched: false });
+  });
+
   it("returns the leader-auth error when not a community leader", async () => {
     requireCommunityLeaderMock.mockResolvedValue({
       error: NextResponse.json({ error: "Forbidden" }, { status: 403 }),
@@ -97,6 +137,7 @@ describe("POST /api/community/refresh", () => {
     const body = await res.json();
     expect(res.status).toBe(200);
     expect(body.synced).toBe(0);
+    expect(body.matched).toBe(true);
     expect(claimDailyRefreshMock).not.toHaveBeenCalled();
   });
 
@@ -120,6 +161,8 @@ describe("POST /api/community/refresh", () => {
       includeTrackingOnly: true,
     });
     expect(body.synced).toBe(3);
+    expect(body.matched).toBe(true);
+    expect(waitMock).toHaveBeenCalledWith(["match-refresh-m1-1-12345678"], { timeoutMs: 45_000, deadline: expect.any(Number) });
     expect(body.accountsSynced).toBe(1);
     expect(body.refreshesUsed).toBe(1);
   });

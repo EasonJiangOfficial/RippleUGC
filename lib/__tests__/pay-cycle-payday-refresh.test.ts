@@ -28,6 +28,7 @@ beforeEach(() => {
     accountsSynced: 2,
     creatorsAffected: 1,
     syncErrors: [],
+    matchJobIds: [],
   });
 });
 
