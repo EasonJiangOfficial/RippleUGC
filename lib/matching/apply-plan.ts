@@ -116,7 +116,7 @@ export async function applyPlan(
         `;
         const members = await tx.platformPost.findMany({
           where: { id: { in: ids }, connectedAccount: { userId } },
-          select: { id: true, ...flags, unifiedVideoLink: true, connectedAccount: { select: { campaignId: true } } },
+          select: { id: true, platform: true, ...flags, unifiedVideoLink: true, connectedAccount: { select: { campaignId: true } } },
         });
         if (members.length !== ids.length || members.some((p) =>
           (p.unifiedVideoLink?.unifiedVideoId ?? null) !== expectedGroups.get(p.id)
@@ -148,6 +148,12 @@ export async function applyPlan(
         if (members.some((p) => p.unifiedVideoLink
           && (p.unifiedVideoLink.unifiedVideoId !== destination)
           && liveGroups.find((g) => g.id === p.unifiedVideoLink!.unifiedVideoId)?.videoId)) return null;
+        // A crosspost has no reliable parent relation: any leaving Instagram
+        // member could be its parent, even if another Instagram member stays.
+        if (members.some((p) => p.platform === "INSTAGRAM" && p.unifiedVideoLink
+          && p.unifiedVideoLink.unifiedVideoId !== destination
+          && liveGroups.find((g) => g.id === p.unifiedVideoLink!.unifiedVideoId)?.links.some((l) =>
+            l.platformPost.platform === "FACEBOOK" && l.platformPost.connectedAccount.platform === "INSTAGRAM"))) return null;
         const liveDestination = liveGroups.find((g) => g.id === destination);
         const idsSet = new Set(ids);
         // Recheck the crosspost rule under the destination lock before either
@@ -270,7 +276,7 @@ export async function applyPlan(
               } },
             } } },
           });
-          if (!group || group.label || group.videoId
+          if (!group || group.label
             || group.links.some((l) => l.manualOverride || locked(l.platformPost))) return false;
           const expected = new Set(input.posts.filter((p) => p.groupId === original && !removedPosts.has(p.id)).map((p) => p.id));
           const live = group.links.filter((l) => !(l.platformPost.platform === "FACEBOOK"
@@ -302,6 +308,24 @@ export async function applyPlan(
         }
       } catch (error) {
         console.error(`[match-plan] user=${userId} compensation-stale=${id}`, error);
+        if (typeof error === "object" && error !== null && "code" in error && error.code === "P2002") {
+          // A competing restore can win the unique link. Read after rollback:
+          // a uniqueness error alone does not prove the post is linked.
+          try {
+            const [member] = await prisma.platformPost.findMany({
+              where: { id: { in: [id] }, connectedAccount: { userId } },
+              select: { unifiedVideoLink: { select: { unifiedVideoId: true } } },
+            });
+            const current = member?.unifiedVideoLink?.unifiedVideoId;
+            if (current) {
+              counters.linksRemoved--;
+              expectedGroups.set(id, current);
+              if (current === original) removedPosts.delete(id);
+            }
+          } catch (readError) {
+            console.error(`[match-plan] user=${userId} compensation-read-error=${id}`, readError);
+          }
+        }
       }
     }
   }

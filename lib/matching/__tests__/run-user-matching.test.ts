@@ -18,7 +18,7 @@ vi.mock("../plan-groups", () => ({ planGroups: mocks.plan }));
 vi.mock("../apply-plan", () => ({ applyPlan: mocks.apply }));
 vi.mock("@/lib/queue", () => ({ matchQueue: { add: mocks.add, client: Promise.resolve({ defineCommand: mocks.defineCommand, runCommand: mocks.runCommand }) } }));
 
-import { runUserMatching } from "../run-user-matching";
+import { MatchPlanLockedError, runUserMatching, waitForMatchPlanLock } from "../run-user-matching";
 
 const now = new Date("2026-11-12T12:05:00Z");
 const input = { posts: [], groups: [], exclusions: [], now: now.getTime() };
@@ -56,7 +56,7 @@ beforeEach(() => {
   mocks.plan.mockImplementation(() => { mocks.order.push("plan"); return plan; });
   mocks.apply.mockImplementation(async () => { mocks.order.push("apply"); return counters; });
 });
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
 describe("runUserMatching", () => {
   it.each([undefined, "off", "yes"])("MATCH_PLANNER=%s runs legacy, scheduled links then hashes then hash and caption match", async (value) => {
@@ -92,6 +92,55 @@ describe("runUserMatching", () => {
     expect(console.log).toHaveBeenCalledExactlyOnceWith(
       "[match-plan] user=creator mode=planner changed=2 applied=1 stale=0 created=2 moved=0 removed=0 groupsCreated=1 groupsDeleted=0 capped=0 followUp=false",
     );
+  });
+
+  it("runs all pre-steps before acquiring the lock and loading the plan", async () => {
+    mocks.set.mockImplementation(async () => { mocks.order.push("acquire"); return "OK"; });
+    mocks.release.mockImplementation(async () => { mocks.order.push("release"); return 1; });
+    await runUserMatching("creator", { now });
+    expect(mocks.order).toEqual(["link", "hash", "split", "acquire", "load", "plan", "apply", "release"]);
+  });
+
+  it("retries a held lock every two seconds and throws after sixty seconds", async () => {
+    let elapsed = 0;
+    const sleep = vi.fn(async (ms: number) => { elapsed += ms; });
+    const acquire = vi.fn(async () => elapsed >= 90_000 ? "OK" : null);
+    await expect(waitForMatchPlanLock("creator", acquire, { sleep, clock: () => elapsed }))
+      .rejects.toBeInstanceOf(MatchPlanLockedError);
+    expect(elapsed).toBe(60_000);
+    expect(sleep).toHaveBeenCalledTimes(30);
+    expect(sleep.mock.calls.every(([ms]) => ms === 2_000)).toBe(true);
+    expect(acquire).toHaveBeenCalledTimes(31);
+    expect(console.log).toHaveBeenCalledWith("[match-plan] user=creator locked");
+  });
+
+  it("acquires on the third retry with an injected sleep and clock", async () => {
+    let elapsed = 0;
+    const sleep = vi.fn(async (ms: number) => { elapsed += ms; });
+    const acquire = vi.fn(async () => elapsed >= 6_000 ? "OK" : null);
+    await waitForMatchPlanLock("creator", acquire, { sleep, clock: () => elapsed });
+    expect(elapsed).toBe(6_000);
+    expect(acquire).toHaveBeenCalledTimes(4);
+    expect(sleep).toHaveBeenCalledTimes(3);
+  });
+
+  it("runs the planner when the lock is acquired on the third retry", async () => {
+    vi.useFakeTimers();
+    mocks.set.mockResolvedValueOnce(null).mockResolvedValueOnce(null).mockResolvedValueOnce(null);
+    const running = runUserMatching("creator", { now });
+    await vi.waitFor(() => expect(mocks.set).toHaveBeenCalledTimes(1));
+    expect(mocks.load).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(6_000);
+    await expect(running).resolves.toEqual({ mode: "planner", counters, followUp: false });
+    expect(mocks.set).toHaveBeenCalledTimes(4);
+    expect(mocks.apply).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns the result even when releasing the lock rejects", async () => {
+    const error = new Error("redis unavailable");
+    mocks.release.mockRejectedValue(error);
+    await expect(runUserMatching("creator", { now })).resolves.toEqual({ mode: "planner", counters, followUp: false });
+    expect(console.error).toHaveBeenCalledWith("[match-plan] user=creator Lock release error:", error);
   });
 
   it("followUp enqueues a delayed job with the ten-minute user bucket", async () => {
@@ -177,6 +226,7 @@ describe("runUserMatching", () => {
   });
 
   it("serializes concurrent job and nightly applies until compensation and sweep finish", async () => {
+    vi.useFakeTimers();
     let entered!: () => void, finish!: () => void;
     const applying = new Promise<void>(resolve => { entered = resolve; });
     const pending = new Promise<void>(resolve => { finish = resolve; });
@@ -184,12 +234,14 @@ describe("runUserMatching", () => {
     const first = runUserMatching("creator", { now, lane: "job" });
     await applying;
     try {
-      expect(await runUserMatching("creator", { now, lane: "nightly" })).toEqual({ mode: "planner", followUp: true });
+      const second = runUserMatching("creator", { now, lane: "nightly" });
+      const rejected = expect(second).rejects.toBeInstanceOf(MatchPlanLockedError);
+      await vi.waitFor(() => expect(mocks.set).toHaveBeenCalledTimes(2));
+      await vi.advanceTimersByTimeAsync(60_000);
+      await rejected;
       expect(mocks.apply).toHaveBeenCalledTimes(1);
       expect(console.log).toHaveBeenCalledWith("[match-plan] user=creator locked");
-      expect(mocks.add).toHaveBeenCalledExactlyOnceWith("match-videos", { userId: "creator", followUpAttempt: 1 }, {
-        delay: 600_000, jobId: `match-followup-creator-${Math.floor(now.getTime() / 600_000)}`,
-      });
+      expect(mocks.add).not.toHaveBeenCalled();
       expect(mocks.release).not.toHaveBeenCalled();
       expect(mocks.set).toHaveBeenCalledWith("match-plan-lock:creator", expect.any(String));
       expect(mocks.set.mock.calls[0][1]).not.toBe(mocks.set.mock.calls[1][1]);

@@ -43,6 +43,22 @@ export async function runUserMatching(
     return { mode: "legacy" };
   }
 
+  try {
+    await linkFromScheduledPosts(userId);
+  } catch (error) {
+    console.error(`[match-plan] user=${userId} Scheduled post linking error:`, error);
+  }
+  try {
+    await generateHashes(userId, { force: opts.force });
+  } catch (error) {
+    console.error(`[match-plan] user=${userId} Hash generation error:`, error);
+  }
+  try {
+    await splitMixedBucketGroups(userId);
+  } catch (error) {
+    console.error(`[match-plan] user=${userId} Multi-deal split error:`, error);
+  }
+
   const { matchQueue } = await import("@/lib/queue");
   const redis = await matchQueue.client;
   // BullMQ exposes its adapter API, rather than raw ioredis varargs.
@@ -64,28 +80,8 @@ export async function runUserMatching(
       jobId: `match-followup-${userId}-${Math.floor(now.getTime() / 600_000)}`,
     });
   }
-  if (await redis.runCommand("acquireMatchPlanLock", [lockKey, token]) !== "OK") {
-    console.log(`[match-plan] user=${userId} locked`);
-    await queueFollowUp(opts.now ?? new Date());
-    return { mode: "planner", followUp: true };
-  }
+  await waitForMatchPlanLock(userId, () => redis.runCommand("acquireMatchPlanLock", [lockKey, token]));
   try {
-    try {
-      await linkFromScheduledPosts(userId);
-    } catch (error) {
-      console.error(`[match-plan] user=${userId} Scheduled post linking error:`, error);
-    }
-    try {
-      await generateHashes(userId, { force: opts.force });
-    } catch (error) {
-      console.error(`[match-plan] user=${userId} Hash generation error:`, error);
-    }
-    try {
-      await splitMixedBucketGroups(userId);
-    } catch (error) {
-      console.error(`[match-plan] user=${userId} Multi-deal split error:`, error);
-    }
-
     const now = opts.now ?? new Date();
     const { input } = await loadPlanInput(prisma, userId, now);
     const plan = planGroups(input);
@@ -108,6 +104,37 @@ export async function runUserMatching(
     );
     return { mode: "planner", counters, followUp };
   } finally {
-    await redis.runCommand("releaseMatchPlanLock", [lockKey, token]);
+    try {
+      await redis.runCommand("releaseMatchPlanLock", [lockKey, token]);
+    } catch (error) {
+      console.error(`[match-plan] user=${userId} Lock release error:`, error);
+    }
+  }
+}
+
+export class MatchPlanLockedError extends Error {
+  constructor(userId: string) {
+    super(`Match plan lock held for user ${userId}`);
+    this.name = "MatchPlanLockedError";
+  }
+}
+
+/** Wait only for the planner lock; expensive preparation is already complete. */
+export async function waitForMatchPlanLock(
+  userId: string,
+  acquire: () => Promise<unknown>,
+  {
+    sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
+    clock = () => performance.now(),
+  }: { sleep?: (ms: number) => Promise<void>; clock?: () => number } = {},
+): Promise<void> {
+  const deadline = clock() + 60_000;
+  while (await acquire() !== "OK") {
+    const remaining = deadline - clock();
+    if (remaining <= 0) {
+      console.log(`[match-plan] user=${userId} locked`);
+      throw new MatchPlanLockedError(userId);
+    }
+    await sleep(Math.min(2_000, remaining));
   }
 }
