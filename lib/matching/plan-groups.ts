@@ -110,6 +110,7 @@ interface Node {
   postedAt: number;
   hashPending: boolean;
   groupId: string | null;
+  groupIds: Set<string>;
   frozen: boolean;
   /** A member of a Ripple-published group (its own spread is not ours to judge). */
   kept: boolean;
@@ -129,10 +130,13 @@ export function captionScore(a: string, b: string): number {
 export function planGroups(input: PlanInput): PlanResult {
   const groupMeta = new Map(input.groups.map((g) => [g.id, g]));
   const excluded = new Set(input.exclusions.map(([a, b]) => pair(a, b)));
+  // Provider payloads may disagree. Use the lowest row id for caption/time
+  // and the first available hash, with all flags and memberships aggregated.
+  const posts = [...input.posts].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
   // ── Nodes: provider twins (same platform + platformPostId) collapse. ──
   const byTwin = new Map<string, Node>();
-  for (const p of input.posts) {
+  for (const p of posts) {
     const key = `${p.platform}:${p.platformPostId}`;
     const meta = p.groupId ? groupMeta.get(p.groupId) : undefined;
     const frozen = p.locked || p.manual || !!meta?.closed;
@@ -141,6 +145,10 @@ export function planGroups(input: PlanInput): PlanResult {
       existing.ids.push(p.id);
       existing.accountIds.add(p.accountId);
       existing.frozen ||= frozen;
+      existing.kept ||= !!meta?.keepMembers;
+      if (p.groupId) existing.groupIds.add(p.groupId);
+      existing.groupId ??= p.groupId;
+      if (existing.groupIds.size > 1) existing.frozen = true;
       // A no-deal twin does not erase a deal; conflicting deals freeze the node.
       if (p.bucket !== null) {
         if (existing.bucket !== null && existing.bucket !== p.bucket) existing.frozen = true;
@@ -161,13 +169,31 @@ export function planGroups(input: PlanInput): PlanResult {
       postedAt: p.postedAt,
       hashPending: p.hashMissing && input.now - p.createdAt < HASH_PENDING_MS,
       groupId: p.groupId,
+      groupIds: new Set(p.groupId ? [p.groupId] : []),
       frozen,
       kept: !!meta?.keepMembers,
     });
   }
   const nodes = [...byTwin.values()].sort((x, y) => (x.key < y.key ? -1 : 1));
-  const nodeOfPost = new Map<string, Node>();
-  for (const n of nodes) for (const id of n.ids) nodeOfPost.set(id, n);
+  const nodesByGroup = new Map<string, Node[]>();
+  for (const n of nodes) {
+    for (const gid of n.groupIds) (nodesByGroup.get(gid) ?? nodesByGroup.set(gid, []).get(gid)!).push(n);
+  }
+  // A frozen twin pins ALL its groups. Propagate across other twins too.
+  const frozenGroups = new Set<string>();
+  const frozenQueue = nodes.filter((n) => n.frozen);
+  for (let i = 0; i < frozenQueue.length; i++) {
+    for (const gid of frozenQueue[i].groupIds) {
+      if (frozenGroups.has(gid)) continue;
+      frozenGroups.add(gid);
+      for (const n of nodesByGroup.get(gid)!) {
+        if (!n.frozen) {
+          n.frozen = true;
+          frozenQueue.push(n);
+        }
+      }
+    }
+  }
   const followUp = nodes.some((n) => n.hashPending);
 
   const isExcluded = (x: Node, y: Node) => x.ids.some((a) => y.ids.some((b) => excluded.has(pair(a, b))));
@@ -177,6 +203,8 @@ export function planGroups(input: PlanInput): PlanResult {
   // ── Edges ──
   let hardRule = 0;
   const edges: PlanEdge[] = [];
+  const ambiguityEdges: PlanEdge[] = [];
+  const evidenceScores = new Map<PlanEdge, number>();
   const edgeByPair = new Map<string, PlanEdge>();
   for (let i = 0; i < nodes.length; i++) {
     for (let j = i + 1; j < nodes.length; j++) {
@@ -198,42 +226,48 @@ export function planGroups(input: PlanInput): PlanResult {
       const c = captionScore(x.caption, y.caption);
       const h = d === null ? 0 : Math.max(0, 1 - d / 16);
       const t = Math.exp(-gapMs / (120 * MINUTE));
-      let score = 2 * c + 3 * h + t;
+      const evidence = 2 * c + 3 * h + t;
+      const score = evidence + (incumbent ? INCUMBENT_BONUS : 0);
+      const e: PlanEdge = { a: x.key, b: y.key, score, gapMs, c, d, incumbent };
+      evidenceScores.set(e, evidence);
+      // Even an incumbent-only candidate may disappear after a write. Keep
+      // its evidence in the guard so that removing it cannot resolve a tie.
+      ambiguityEdges.push(e);
       if (!incumbent) {
         if (x.hashPending || y.hashPending) continue;
         if (gapMs > (strongHash ? HASH_GAP_LIMIT_MS : GAP_LIMIT_MS)) continue;
         const hashHit = d !== null && d <= HASH_HIT;
         if (!(c >= 0.2 || hashHit || gapMs <= TIME_ONLY_MS)) continue;
-      } else score += INCUMBENT_BONUS;
-      const e: PlanEdge = { a: x.key, b: y.key, score, gapMs, c, d, incumbent };
+      }
       edges.push(e);
       edgeByPair.set(pair(x.key, y.key), e);
     }
   }
 
-  // ── Ambiguity guard: a node with two allowed edges to one platform within
-  // the margin keeps NEITHER (unless one is the incumbent and still wins). ──
+  // ── Ambiguity guard: two hard-rule-valid candidates on one platform within
+  // the margin keeps NEITHER. Hysteresis must not change ambiguity. ──
   const nodeByKey = new Map(nodes.map((n) => [n.key, n]));
   const dropped = new Set<PlanEdge>();
   const byNodePlatform = new Map<string, PlanEdge[]>();
-  for (const e of edges) {
+  for (const e of ambiguityEdges) {
     for (const [self, other] of [[e.a, e.b], [e.b, e.a]] as const) {
       const k = `${self}→${nodeByKey.get(other)!.platform}`;
       (byNodePlatform.get(k) ?? byNodePlatform.set(k, []).get(k)!).push(e);
     }
   }
+  const evidenceScore = (e: PlanEdge) => evidenceScores.get(e)!;
   for (const list of byNodePlatform.values()) {
     if (list.length < 2) continue;
-    list.sort((p, q) => q.score - p.score);
-    if (list[0].score - list[1].score < AMBIGUITY_MARGIN) {
-      for (const e of list) if (list[0].score - e.score < AMBIGUITY_MARGIN) dropped.add(e);
+    list.sort((p, q) => evidenceScore(q) - evidenceScore(p));
+    if (evidenceScore(list[0]) - evidenceScore(list[1]) < AMBIGUITY_MARGIN) {
+      for (const e of list) if (evidenceScore(list[0]) - evidenceScore(e) < AMBIGUITY_MARGIN && edgeByPair.has(pair(e.a, e.b))) dropped.add(e);
     }
   }
   const usable = edges
     .filter((e) => !dropped.has(e))
     .sort((p, q) => q.score - p.score || p.gapMs - q.gapMs || (p.a + p.b < q.a + q.b ? -1 : 1));
 
-  // ── Clusters: frozen nodes stay with their current group; a Ripple-published
+  // ── Clusters: frozen rows stay with their current group; a Ripple-published
   // group starts as one cluster that may gain open platforms; every other node
   // starts alone and joins best-edge-first. ──
   const clusterOf = new Map<string, Set<Node>>();
@@ -241,20 +275,11 @@ export function planGroups(input: PlanInput): PlanResult {
     const set = new Set(members);
     for (const m of members) clusterOf.set(m.key, set);
   };
-  const frozenGroups = new Map<string, Node[]>();
   const keptGroups = new Map<string, Node[]>();
   for (const n of nodes) {
-    const meta = n.groupId ? groupMeta.get(n.groupId) : undefined;
-    if (n.groupId && (n.frozen || meta?.closed)) (frozenGroups.get(n.groupId) ?? frozenGroups.set(n.groupId, []).get(n.groupId)!).push(n);
-    else if (n.groupId && meta?.keepMembers) (keptGroups.get(n.groupId) ?? keptGroups.set(n.groupId, []).get(n.groupId)!).push(n);
+    if (!n.frozen && n.groupId && n.kept) (keptGroups.get(n.groupId) ?? keptGroups.set(n.groupId, []).get(n.groupId)!).push(n);
   }
-  // A frozen node pins its whole current group (its partners stay put too).
-  for (const [gid, members] of frozenGroups) {
-    const all = nodes.filter((n) => n.groupId === gid);
-    seed(all.length ? all : members);
-    for (const n of all) n.frozen = true;
-  }
-  for (const [, members] of keptGroups) if (!members.some((m) => m.frozen)) seed(members);
+  for (const [, members] of keptGroups) seed(members);
   for (const n of nodes) if (!clusterOf.has(n.key)) seed([n]);
 
   // Every new pairing must be close in time. A Ripple-published group's own
@@ -271,25 +296,44 @@ export function planGroups(input: PlanInput): PlanResult {
     }
     return true;
   };
-  for (const e of usable) {
-    const A = clusterOf.get(e.a)!, B = clusterOf.get(e.b)!;
-    if (A === B) continue;
-    if ([...A].some((n) => n.frozen) || [...B].some((n) => n.frozen)) continue;
-    const platformsA = new Set([...A].map((n) => n.platform));
-    if ([...B].some((n) => platformsA.has(n.platform))) continue;
-    if (A.size + B.size > PLAN_MAX_GROUP_SIZE) continue;
-    if (!oneBucket([...A, ...B].map((n) => n.bucket))) continue;
-    if ([...A].some((x) => [...B].some((y) => isExcluded(x, y)))) continue;
-    if (!withinGap(A, B, e.d !== null && e.d <= STRONG_HASH)) continue;
-    const merged = new Set([...A, ...B]);
-    for (const m of merged) clusterOf.set(m.key, merged);
-  }
+  // Gaining a kept member can admit an earlier rejected edge. Revisit edges
+  // after growth; each successful pass reduces the number of clusters.
+  let grew: boolean;
+  do {
+    grew = false;
+    for (const e of usable) {
+      const A = clusterOf.get(e.a)!, B = clusterOf.get(e.b)!;
+      if (A === B) continue;
+      if ([...A].some((n) => n.frozen) || [...B].some((n) => n.frozen)) continue;
+      if ([...A].some((x) => x.kept && [...B].some((y) => y.kept && x.groupId !== y.groupId))) continue;
+      const platformsA = new Set([...A].map((n) => n.platform));
+      if ([...B].some((n) => platformsA.has(n.platform))) continue;
+      if (A.size + B.size > PLAN_MAX_GROUP_SIZE) continue;
+      if (!oneBucket([...A, ...B].map((n) => n.bucket))) continue;
+      if ([...A].some((x) => [...B].some((y) => isExcluded(x, y)))) continue;
+      if (!withinGap(A, B, e.d !== null && e.d <= STRONG_HASH)) continue;
+      const merged = new Set([...A, ...B]);
+      for (const m of merged) clusterOf.set(m.key, merged);
+      grew = true;
+    }
+  } while (grew);
 
   // ── Diff against the current groups ──
   const seen = new Set<Set<Node>>();
   const clusters: string[][] = [];
   const target = new Map<string, string>(); // post id → canonical cluster key
+  // Frozen provider twins can belong to different groups. Emit those groups
+  // by row membership, preserving each one rather than joining them by node.
+  for (const gid of [...frozenGroups].sort()) {
+    const ids = posts.filter((p) => p.groupId === gid).map((p) => p.id);
+    for (const id of ids) target.set(id, ids[0]);
+    if (ids.length >= 2) clusters.push(ids);
+  }
   for (const n of nodes) {
+    if (n.frozen) {
+      for (const id of n.ids) if (!target.has(id)) target.set(id, `solo:${id}`);
+      continue;
+    }
     const set = clusterOf.get(n.key)!;
     if (seen.has(set)) continue;
     seen.add(set);
@@ -298,14 +342,12 @@ export function planGroups(input: PlanInput): PlanResult {
     for (const id of ids) target.set(id, set.size >= 2 ? key : `solo:${id}`);
     if (set.size >= 2) clusters.push(ids);
   }
-  const currentKey = new Map<string, string>();
-  for (const p of input.posts) currentKey.set(p.id, p.groupId ?? `solo:${p.id}`);
   // Members that share a current group should share a target cluster and vice versa.
   const changed: string[] = [];
   let linksMoved = 0, linksRemoved = 0, linksCreated = 0;
-  for (const p of input.posts) {
-    const sameNow = input.posts.filter((q) => q.id !== p.id && q.groupId && q.groupId === p.groupId).map((q) => q.id).sort();
-    const sameTarget = input.posts.filter((q) => q.id !== p.id && target.get(q.id) === target.get(p.id)).map((q) => q.id).sort();
+  for (const p of posts) {
+    const sameNow = posts.filter((q) => q.id !== p.id && q.groupId && q.groupId === p.groupId).map((q) => q.id);
+    const sameTarget = posts.filter((q) => q.id !== p.id && target.get(q.id) === target.get(p.id)).map((q) => q.id);
     if (sameNow.join() === sameTarget.join()) continue;
     changed.push(p.id);
     const isSoloTarget = target.get(p.id)!.startsWith("solo:");
