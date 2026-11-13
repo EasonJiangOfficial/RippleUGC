@@ -29,7 +29,10 @@ vi.mock("@/lib/prisma", () => ({
   prisma: { brandMembership: { findMany: async () => [] }, campaign: { findFirst: async () => null } },
 }));
 vi.mock("@/lib/sync/youtube-sync", () => ({ syncYouTubePosts: vi.fn() }));
-vi.mock("@/lib/queue", () => ({ matchQueue: { add: vi.fn() } }));
+vi.mock("@/lib/queue", () => ({
+  matchJobId: (id: string) => `match-user-${id}-${Math.floor(Date.now() / 60_000)}`,
+  matchQueue: { add: vi.fn() },
+}));
 vi.mock("@/lib/matching/migrate-links", () => ({ migrateLinksAfterReconnect: vi.fn() }));
 vi.mock("@/lib/brand-inspiration", () => ({
   syncBrandInspirationForCreator: vi.fn(),

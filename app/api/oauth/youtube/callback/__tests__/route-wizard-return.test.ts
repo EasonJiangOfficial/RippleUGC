@@ -60,6 +60,7 @@ vi.mock("@/lib/sync/youtube-sync", () => ({
   syncYouTubePosts: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("@/lib/queue", () => ({
+  matchJobId: (id: string) => `match-user-${id}-${Math.floor(Date.now() / 60_000)}`,
   matchQueue: { add: vi.fn().mockResolvedValue(undefined) },
 }));
 vi.mock("@/lib/matching/migrate-links", () => ({

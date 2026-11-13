@@ -48,6 +48,7 @@ vi.mock("@/lib/token-refresh", () => ({
     mocks.ensureFreshAccountToken(...a),
 }));
 vi.mock("@/lib/queue", () => ({
+  matchJobId: (id: string) => `match-user-${id}-${Math.floor(Date.now() / 60_000)}`,
   matchQueue: { add: (...a: unknown[]) => mocks.matchQueueAdd(...a) },
 }));
 vi.mock("@/lib/matching/link-scheduled", () => ({

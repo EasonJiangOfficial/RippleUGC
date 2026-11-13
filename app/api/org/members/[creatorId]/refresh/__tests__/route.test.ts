@@ -24,6 +24,7 @@ const m = vi.hoisted(() => ({
   followers: vi.fn(),
   link: vi.fn(),
   match: vi.fn(),
+  state: vi.fn(),
   clock: 0,
   redisDown: false,
   windows: new Map<string, number[]>(),
@@ -72,8 +73,7 @@ vi.mock("@/lib/token-refresh", () => ({ ensureFreshAccountToken: async (a: unkno
 vi.mock("@/lib/sync/follower-sync", () => ({ syncFollowerCount: (...a: unknown[]) => m.followers(...a) }));
 vi.mock("@/lib/matching/link-scheduled", () => ({ linkFromScheduledPosts: (...a: unknown[]) => m.link(...a) }));
 vi.mock("@/lib/queue", () => ({
-  matchQueue: { add: (...a: unknown[]) => m.match(...a) },
-  matchJobId: (u: string) => `match-user-${u}-${Math.floor(Date.now() / 60_000)}`,
+  matchQueue: { add: (...a: unknown[]) => m.match(...a), getJob: async () => ({ getState: m.state }) },
 }));
 vi.mock("@/lib/sync/public-handle-refresh", () => ({
   refreshOnePublicHandleAccount: (...a: unknown[]) => m.publicHandle(...a),
@@ -120,6 +120,8 @@ beforeEach(() => {
   m.sync.mockResolvedValue({ synced: 7, errors: 0 });
   m.publicHandle.mockResolvedValue({ outcome: "ok", discovered: 48, updated: 2 });
   m.followers.mockResolvedValue(100);
+  m.state.mockResolvedValue("completed");
+  m.match.mockResolvedValue(undefined);
 });
 
 describe("POST · gate", () => {
@@ -160,10 +162,29 @@ describe("POST · gate", () => {
 });
 
 describe("POST · the refresh", () => {
+  it("reports failed matching as unmatched", async () => {
+    m.state.mockResolvedValue("failed");
+    expect((await post()).body.matched).toBe(false);
+  });
+
+  it("reports a pending job as unmatched when the wait budget runs out", async () => {
+    m.state.mockImplementation(async () => {
+      advance(45_000);
+      return "active";
+    });
+    expect((await post()).body.matched).toBe(false);
+  });
+
+  it("reports an enqueue failure as unmatched", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    m.match.mockRejectedValueOnce(new Error("queue down"));
+    expect((await post()).body.matched).toBe(false);
+  });
+
   it("refreshes EVERY account of the student: login through the provider, tracking-only through the public feed", async () => {
     const { status, body } = await post();
     expect(status).toBe(200);
-    expect(body).toEqual({ synced: 7 + 48 + 2, accounts: 2, refreshedAt: new Date(T0).toISOString(), remainingToday: 4 });
+    expect(body).toEqual({ synced: 7 + 48 + 2, accounts: 2, refreshedAt: new Date(T0).toISOString(), remainingToday: 4, matched: true });
     // The student's live accounts, partner rows excluded.
     expect(m.accountFindMany.mock.calls[0][0].where).toEqual({ userId: "brent", disconnectedAt: null, provider: { not: "PARTNER" } });
     expect(m.sync).toHaveBeenCalledTimes(1);
@@ -177,7 +198,7 @@ describe("POST · the refresh", () => {
       ["acc-track", { tier: "interactive" }],
     ]);
     expect(m.link).toHaveBeenCalledWith("brent");
-    expect(m.match).toHaveBeenCalledWith("match-after-refresh", { userId: "brent" }, { jobId: `match-user-brent-${Math.floor(T0 / 60_000)}` });
+    expect(m.match).toHaveBeenCalledWith("match-after-refresh", { userId: "brent" }, { jobId: expect.stringMatching(/^match-refresh-brent-\d+-[a-f0-9]{8}$/) });
   });
 
   it("one failing account never stops the others", async () => {
@@ -193,7 +214,7 @@ describe("POST · the refresh", () => {
     m.accountCount.mockResolvedValue(0);
     const { status, body } = await post();
     expect(status).toBe(200);
-    expect(body).toMatchObject({ synced: 0, accounts: 0, remainingToday: 5 });
+    expect(body).toMatchObject({ synced: 0, accounts: 0, remainingToday: 5, matched: true });
     expect(m.sync).not.toHaveBeenCalled();
     expect(m.windows.get("coach-refresh:brent") ?? []).toHaveLength(0);
     expect(m.windows.get("coach-refresh-spacing:brent") ?? []).toHaveLength(0);
