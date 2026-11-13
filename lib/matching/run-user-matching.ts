@@ -11,7 +11,7 @@ import { applyPlan, type ApplyCounters } from "./apply-plan";
 /** Shared entry point; preserve each legacy lane until the planner is enabled. */
 export async function runUserMatching(
   userId: string,
-  opts: { force?: boolean; now?: Date; lane?: "job" | "nightly" } = {},
+  opts: { force?: boolean; now?: Date; lane?: "job" | "nightly"; followUpAttempt?: number } = {},
 ): Promise<{ mode: "planner" | "legacy"; counters?: ApplyCounters; followUp?: boolean }> {
   if (process.env.MATCH_PLANNER !== "on") {
     if (opts.lane === "nightly") {
@@ -43,45 +43,71 @@ export async function runUserMatching(
     return { mode: "legacy" };
   }
 
-  try {
-    await linkFromScheduledPosts(userId);
-  } catch (error) {
-    console.error(`[match-plan] user=${userId} Scheduled post linking error:`, error);
-  }
-  try {
-    await generateHashes(userId, { force: opts.force });
-  } catch (error) {
-    console.error(`[match-plan] user=${userId} Hash generation error:`, error);
-  }
-  try {
-    await splitMixedBucketGroups(userId);
-  } catch (error) {
-    console.error(`[match-plan] user=${userId} Multi-deal split error:`, error);
-  }
-
-  const now = opts.now ?? new Date();
-  const { input } = await loadPlanInput(prisma, userId, now);
-  const plan = planGroups(input);
-  // Persist recovery before any detach can commit. A process death between
-  // phases cannot reach the post-apply follow-up decision.
-  const changed = new Set(plan.changed);
-  const recovery = input.posts.some((post) => post.groupId && changed.has(post.id));
-  async function queueFollowUp() {
-    const { matchQueue } = await import("@/lib/queue");
-    await matchQueue.add("match-videos", { userId }, {
+  const { matchQueue } = await import("@/lib/queue");
+  const redis = await matchQueue.client;
+  // BullMQ exposes its adapter API, rather than raw ioredis varargs.
+  redis.defineCommand("acquireMatchPlanLock", {
+    numberOfKeys: 1,
+    lua: 'return redis.call("set", KEYS[1], ARGV[1], "NX", "PX", 600000)',
+  });
+  redis.defineCommand("releaseMatchPlanLock", {
+    numberOfKeys: 1,
+    lua: 'if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end',
+  });
+  const token = (await import("node:crypto")).randomUUID();
+  const lockKey = `match-plan-lock:${userId}`;
+  const attempt = Number.isFinite(opts.followUpAttempt)
+    ? Math.max(0, Math.floor(opts.followUpAttempt!)) : 0;
+  async function queueFollowUp(now: Date) {
+    await matchQueue.add("match-videos", { userId, followUpAttempt: attempt + 1 }, {
       delay: 10 * 60_000,
       jobId: `match-followup-${userId}-${Math.floor(now.getTime() / 600_000)}`,
     });
   }
-  if (recovery) await queueFollowUp();
-  const counters = await applyPlan(userId, input, plan);
-  const followUp = recovery || plan.followUp || counters.capped > 0 || counters.skippedStale > 0;
-  if (followUp && !recovery) await queueFollowUp();
-  console.log(
-    `[match-plan] user=${userId} mode=planner changed=${plan.changed.length} applied=${counters.clustersApplied}`
-    + ` stale=${counters.skippedStale} created=${counters.linksCreated} moved=${counters.linksMoved}`
-    + ` removed=${counters.linksRemoved} groupsCreated=${counters.groupsCreated} groupsDeleted=${counters.groupsDeleted}`
-    + ` capped=${counters.capped} followUp=${followUp}`,
-  );
-  return { mode: "planner", counters, followUp };
+  if (await redis.runCommand("acquireMatchPlanLock", [lockKey, token]) !== "OK") {
+    console.log(`[match-plan] user=${userId} locked`);
+    await queueFollowUp(opts.now ?? new Date());
+    return { mode: "planner", followUp: true };
+  }
+  try {
+    try {
+      await linkFromScheduledPosts(userId);
+    } catch (error) {
+      console.error(`[match-plan] user=${userId} Scheduled post linking error:`, error);
+    }
+    try {
+      await generateHashes(userId, { force: opts.force });
+    } catch (error) {
+      console.error(`[match-plan] user=${userId} Hash generation error:`, error);
+    }
+    try {
+      await splitMixedBucketGroups(userId);
+    } catch (error) {
+      console.error(`[match-plan] user=${userId} Multi-deal split error:`, error);
+    }
+
+    const now = opts.now ?? new Date();
+    const { input } = await loadPlanInput(prisma, userId, now);
+    const plan = planGroups(input);
+    // Persist recovery before any detach can commit. A process death between
+    // phases cannot reach the post-apply follow-up decision.
+    const changed = new Set(plan.changed);
+    const recovery = input.posts.some((post) => post.groupId && changed.has(post.id));
+    let followUp = recovery && (attempt < 3 || plan.followUp);
+    if (followUp) await queueFollowUp(now);
+    const counters = await applyPlan(userId, input, plan);
+    const shouldFollowUp = plan.followUp || counters.capped > 0
+      || (attempt < 3 && (recovery || counters.skippedStale > 0));
+    if (shouldFollowUp && !followUp) await queueFollowUp(now);
+    followUp = shouldFollowUp;
+    console.log(
+      `[match-plan] user=${userId} mode=planner changed=${plan.changed.length} applied=${counters.clustersApplied}`
+      + ` stale=${counters.skippedStale} created=${counters.linksCreated} moved=${counters.linksMoved}`
+      + ` removed=${counters.linksRemoved} groupsCreated=${counters.groupsCreated} groupsDeleted=${counters.groupsDeleted}`
+      + ` capped=${counters.capped} followUp=${followUp}`,
+    );
+    return { mode: "planner", counters, followUp };
+  } finally {
+    await redis.runCommand("releaseMatchPlanLock", [lockKey, token]);
+  }
 }

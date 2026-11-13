@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
   order: [] as string[],
   link: vi.fn(), hash: vi.fn(), hashMatch: vi.fn(), captionMatch: vi.fn(),
   split: vi.fn(), load: vi.fn(), plan: vi.fn(), apply: vi.fn(), add: vi.fn(),
+  defineCommand: vi.fn(), runCommand: vi.fn(), set: vi.fn(), release: vi.fn(), held: new Map<string, string>(),
   db: {},
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.db }));
@@ -15,7 +16,7 @@ vi.mock("../split-mixed-groups", () => ({ splitMixedBucketGroups: mocks.split })
 vi.mock("../plan-input", () => ({ loadPlanInput: mocks.load }));
 vi.mock("../plan-groups", () => ({ planGroups: mocks.plan }));
 vi.mock("../apply-plan", () => ({ applyPlan: mocks.apply }));
-vi.mock("@/lib/queue", () => ({ matchQueue: { add: mocks.add } }));
+vi.mock("@/lib/queue", () => ({ matchQueue: { add: mocks.add, client: Promise.resolve({ defineCommand: mocks.defineCommand, runCommand: mocks.runCommand }) } }));
 
 import { runUserMatching } from "../run-user-matching";
 
@@ -30,6 +31,22 @@ beforeEach(() => {
   vi.spyOn(console, "log").mockImplementation(() => {});
   vi.spyOn(console, "error").mockImplementation(() => {});
   mocks.order = [];
+  mocks.held.clear();
+  mocks.runCommand.mockImplementation(async (name, [key, token]) => {
+    if (name === "acquireMatchPlanLock") return mocks.set(key, token);
+    if (name === "releaseMatchPlanLock") return mocks.release(key, token);
+    throw new Error(`Unknown command ${name}`);
+  });
+  mocks.set.mockImplementation(async (key, token) => {
+    if (mocks.held.has(key)) return null;
+    mocks.held.set(key, token);
+    return "OK";
+  });
+  mocks.release.mockImplementation(async (key, token) => {
+    if (mocks.held.get(key) !== token) return 0;
+    mocks.held.delete(key);
+    return 1;
+  });
   mocks.link.mockImplementation(async () => { mocks.order.push("link"); return { groupsCreated: 1, linksCreated: 2 }; });
   mocks.hash.mockImplementation(async () => { mocks.order.push("hash"); return { hashed: 3, failed: 4 }; });
   mocks.hashMatch.mockImplementation(async () => { mocks.order.push("hashMatch"); return { groupsCreated: 5, linksCreated: 6, groupsMerged: 7 }; });
@@ -81,7 +98,7 @@ describe("runUserMatching", () => {
     mocks.plan.mockReturnValue({ ...plan, followUp: true });
     const result = await runUserMatching("creator", { now });
     expect(result.followUp).toBe(true);
-    expect(mocks.add).toHaveBeenCalledExactlyOnceWith("match-videos", { userId: "creator" }, {
+    expect(mocks.add).toHaveBeenCalledExactlyOnceWith("match-videos", { userId: "creator", followUpAttempt: 1 }, {
       delay: 600_000, jobId: `match-followup-creator-${Math.floor(now.getTime() / 600_000)}`,
     });
     expect(mocks.add.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.apply.mock.invocationCallOrder[0]);
@@ -137,7 +154,7 @@ describe("runUserMatching", () => {
   it("queues a follow-up for stale clusters without pending hashes or a cap", async () => {
     mocks.apply.mockResolvedValue({ ...counters, skippedStale: 1 });
     expect((await runUserMatching("creator", { now })).followUp).toBe(true);
-    expect(mocks.add).toHaveBeenCalledExactlyOnceWith("match-videos", { userId: "creator" }, {
+    expect(mocks.add).toHaveBeenCalledExactlyOnceWith("match-videos", { userId: "creator", followUpAttempt: 1 }, {
       delay: 600_000, jobId: `match-followup-creator-${Math.floor(now.getTime() / 600_000)}`,
     });
   });
@@ -146,7 +163,7 @@ describe("runUserMatching", () => {
     mocks.load.mockResolvedValue({ input: { ...input, posts: [{ id: "a", groupId: "source" }] } });
     mocks.apply.mockRejectedValue(new Error("process interrupted between phases"));
     await expect(runUserMatching("creator", { now })).rejects.toThrow("process interrupted");
-    expect(mocks.add).toHaveBeenCalledExactlyOnceWith("match-videos", { userId: "creator" }, {
+    expect(mocks.add).toHaveBeenCalledExactlyOnceWith("match-videos", { userId: "creator", followUpAttempt: 1 }, {
       delay: 600_000, jobId: `match-followup-creator-${Math.floor(now.getTime() / 600_000)}`,
     });
     expect(mocks.add.mock.invocationCallOrder[0]).toBeLessThan(mocks.apply.mock.invocationCallOrder[0]);
@@ -159,11 +176,72 @@ describe("runUserMatching", () => {
     expect(mocks.apply).not.toHaveBeenCalled();
   });
 
+  it("serializes concurrent job and nightly applies until compensation and sweep finish", async () => {
+    let entered!: () => void, finish!: () => void;
+    const applying = new Promise<void>(resolve => { entered = resolve; });
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    mocks.apply.mockImplementationOnce(async () => { entered(); await pending; return counters; });
+    const first = runUserMatching("creator", { now, lane: "job" });
+    await applying;
+    try {
+      expect(await runUserMatching("creator", { now, lane: "nightly" })).toEqual({ mode: "planner", followUp: true });
+      expect(mocks.apply).toHaveBeenCalledTimes(1);
+      expect(console.log).toHaveBeenCalledWith("[match-plan] user=creator locked");
+      expect(mocks.add).toHaveBeenCalledExactlyOnceWith("match-videos", { userId: "creator", followUpAttempt: 1 }, {
+        delay: 600_000, jobId: `match-followup-creator-${Math.floor(now.getTime() / 600_000)}`,
+      });
+      expect(mocks.release).not.toHaveBeenCalled();
+      expect(mocks.set).toHaveBeenCalledWith("match-plan-lock:creator", expect.any(String));
+      expect(mocks.set.mock.calls[0][1]).not.toBe(mocks.set.mock.calls[1][1]);
+      expect(mocks.defineCommand).toHaveBeenCalledWith("acquireMatchPlanLock", {
+        numberOfKeys: 1, lua: 'return redis.call("set", KEYS[1], ARGV[1], "NX", "PX", 600000)',
+      });
+      expect(mocks.defineCommand).toHaveBeenCalledWith("releaseMatchPlanLock", {
+        numberOfKeys: 1, lua: 'if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end',
+      });
+    } finally { finish(); await first; }
+    expect(mocks.release).toHaveBeenCalledExactlyOnceWith("match-plan-lock:creator", mocks.set.mock.calls[0][1]);
+    expect(mocks.held.size).toBe(0);
+  });
+
+  it.each(["recovery", "stale"])("stops the %s-only chain after three follow-ups", async (reason) => {
+    if (reason === "recovery") mocks.load.mockResolvedValue({ input: { ...input, posts: [{ id: "a", groupId: "source" }] } });
+    mocks.apply.mockResolvedValue({ ...counters, skippedStale: reason === "stale" ? 1 : 0 });
+    let followUpAttempt = 0;
+    for (let attempt = 0; attempt <= 3; attempt++) {
+      mocks.add.mockClear();
+      const result = await runUserMatching("creator", { now: new Date(now.getTime() + attempt * 600_000), followUpAttempt });
+      expect(result.followUp).toBe(attempt < 3);
+      if (attempt < 3) {
+        expect(mocks.add).toHaveBeenCalledTimes(1);
+        followUpAttempt = mocks.add.mock.calls[0][1].followUpAttempt;
+        expect(followUpAttempt).toBe(attempt + 1);
+      } else expect(mocks.add).not.toHaveBeenCalled();
+    }
+  });
+
+  it.each(["hash", "cap"])("keeps %s follow-ups beyond the recovery limit", async (reason) => {
+    if (reason === "hash") mocks.plan.mockReturnValue({ ...plan, followUp: true });
+    if (reason === "cap") mocks.apply.mockResolvedValue({ ...counters, capped: 1 });
+    expect((await runUserMatching("creator", { now, followUpAttempt: 3 })).followUp).toBe(true);
+    expect(mocks.add.mock.calls[0][1]).toEqual({ userId: "creator", followUpAttempt: 4 });
+  });
+
+  it("releases the lock on writer failure without deleting a successor's lock", async () => {
+    mocks.apply.mockImplementation(async () => {
+      mocks.held.set("match-plan-lock:creator", "successor");
+      throw new Error("writer failed");
+    });
+    await expect(runUserMatching("creator", { now })).rejects.toThrow("writer failed");
+    expect(mocks.release).toHaveBeenCalledTimes(1);
+    expect(mocks.held.get("match-plan-lock:creator")).toBe("successor");
+  });
+
   it("queues the same delayed follow-up when capped even without pending hashes", async () => {
     mocks.apply.mockResolvedValue({ ...counters, capped: 1 });
     const result = await runUserMatching("creator", { now, lane: "nightly" });
     expect(result.followUp).toBe(true);
-    expect(mocks.add).toHaveBeenCalledExactlyOnceWith("match-videos", { userId: "creator" }, {
+    expect(mocks.add).toHaveBeenCalledExactlyOnceWith("match-videos", { userId: "creator", followUpAttempt: 1 }, {
       delay: 600_000, jobId: `match-followup-creator-${Math.floor(now.getTime() / 600_000)}`,
     });
   });

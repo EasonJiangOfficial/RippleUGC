@@ -61,6 +61,20 @@ export async function applyPlan(
   const reserved = new Set<string>();
   const maxClusters = Math.max(0, Math.floor(opts.maxClusters ?? 200));
 
+  // Crossposts are omitted from PlanInput. Reuse their group only when this
+  // target keeps an Instagram member already linked there; otherwise leave
+  // the crosspost behind and create a fresh destination.
+  const destinationGroups = await prisma.unifiedVideo.findMany({
+    where: { id: { in: [...groups.keys()] }, userId },
+    select: { id: true, links: { select: {
+      platformPostId: true,
+      platformPost: { select: { platform: true, connectedAccount: { select: { platform: true } } } },
+    } } },
+  });
+  const crosspostGroups = new Map(destinationGroups.filter((g) => g.links.some((l) =>
+    l.platformPost.platform === "FACEBOOK" && l.platformPost.connectedAccount.platform === "INSTAGRAM",
+  )).map((g) => [g.id, new Set(g.links.filter((l) => l.platformPost.platform === "INSTAGRAM").map((l) => l.platformPostId))]));
+
   // A group can survive as only ONE target. Without reservation, two pieces
   // of a split would both select their original group and silently rejoin.
   const targets = plan.clusters.map((ids) => [...ids].sort())
@@ -69,7 +83,10 @@ export async function applyPlan(
       const counts = new Map<string, number>();
       for (const id of ids) {
         const gid = posts.get(id)?.groupId;
-        if (gid && !reserved.has(gid)) counts.set(gid, (counts.get(gid) ?? 0) + 1);
+        if (gid && !reserved.has(gid)
+          && (!crosspostGroups.has(gid) || ids.some((memberId) => crosspostGroups.get(gid)!.has(memberId)))) {
+          counts.set(gid, (counts.get(gid) ?? 0) + 1);
+        }
       }
       const destination = [...counts.keys()].sort((a, b) =>
         Number(!!groups.get(b)?.keepMembers) - Number(!!groups.get(a)?.keepMembers)
@@ -131,9 +148,15 @@ export async function applyPlan(
         if (members.some((p) => p.unifiedVideoLink
           && (p.unifiedVideoLink.unifiedVideoId !== destination)
           && liveGroups.find((g) => g.id === p.unifiedVideoLink!.unifiedVideoId)?.videoId)) return null;
+        const liveDestination = liveGroups.find((g) => g.id === destination);
+        const idsSet = new Set(ids);
+        // Recheck the crosspost rule under the destination lock before either
+        // phase writes; a newly changed group must not absorb a foreign video.
+        if (liveDestination?.links.some((l) => l.platformPost.platform === "FACEBOOK"
+          && l.platformPost.connectedAccount.platform === "INSTAGRAM")
+          && !liveDestination.links.some((l) => l.platformPost.platform === "INSTAGRAM"
+            && idsSet.has(l.platformPostId))) return null;
         if (!remove) {
-          const liveDestination = liveGroups.find((g) => g.id === destination);
-          const idsSet = new Set(ids);
           if (liveDestination?.links.some((l) =>
             !(l.platformPost.platform === "FACEBOOK" && l.platformPost.connectedAccount.platform === "INSTAGRAM")
             && !idsSet.has(l.platformPostId))) return null;
@@ -223,50 +246,63 @@ export async function applyPlan(
   }
 
   async function compensate(ids: string[]) {
-    const detached = ids.filter((id) => removedPosts.has(id));
-    if (!detached.length) return;
-    try {
-      const restored = await prisma.$transaction(async (tx) => {
-        const lockIds = [...new Set(detached.map((id) => posts.get(id)!.groupId!))].sort();
-        const held = await tx.$queryRaw<{ id: string; userId: string }[]>`
-          SELECT "id", "userId" FROM "UnifiedVideo"
-          WHERE "id" = ANY(${lockIds}) ORDER BY "id" FOR UPDATE
-        `;
-        await tx.$queryRaw`
-          SELECT "id" FROM "PlatformPost"
-          WHERE "id" = ANY(${detached.sort()}) ORDER BY "id" FOR NO KEY UPDATE
-        `;
-        const originals = await tx.unifiedVideo.findMany({
-          where: { id: { in: held.filter((g) => g.userId === userId).map((g) => g.id) } },
-          select: { id: true, label: true, videoId: true, links: { select: {
-            manualOverride: true, platformPost: { select: flags },
-          } } },
-        });
-        const eligible = new Set(originals.filter((g) => !g.label && !g.videoId
-          && !g.links.some((l) => l.manualOverride || locked(l.platformPost))).map((g) => g.id));
-        const members = await tx.platformPost.findMany({
-          where: { id: { in: detached }, connectedAccount: { userId } },
-          select: { id: true, ...flags, unifiedVideoLink: true },
-        });
-        const restored: string[] = [];
-        for (const member of members) {
-          const original = posts.get(member.id)!.groupId!;
+    for (const id of ids.filter((id) => removedPosts.has(id)).sort()) {
+      const original = posts.get(id)!.groupId!;
+      try {
+        // Each restore commits independently. A P2002 for one member must not
+        // abort its siblings, and each sibling rechecks the latest membership.
+        const restored = await prisma.$transaction(async (tx) => {
+          const held = await tx.$queryRaw<{ id: string; userId: string }[]>`
+            SELECT "id", "userId" FROM "UnifiedVideo"
+            WHERE "id" = ${original} ORDER BY "id" FOR UPDATE
+          `;
+          if (held.length !== 1 || held[0].userId !== userId) return false;
+          await tx.$queryRaw`
+            SELECT "id" FROM "PlatformPost"
+            WHERE "id" = ANY(${[id]}) ORDER BY "id" FOR NO KEY UPDATE
+          `;
+          const group = await tx.unifiedVideo.findUnique({
+            where: { id: original },
+            select: { label: true, videoId: true, links: { select: {
+              platformPostId: true, manualOverride: true,
+              platformPost: { select: { ...flags, platform: true,
+                connectedAccount: { select: { platform: true, campaignId: true } },
+              } },
+            } } },
+          });
+          if (!group || group.label || group.videoId
+            || group.links.some((l) => l.manualOverride || locked(l.platformPost))) return false;
+          const expected = new Set(input.posts.filter((p) => p.groupId === original && !removedPosts.has(p.id)).map((p) => p.id));
+          const live = group.links.filter((l) => !(l.platformPost.platform === "FACEBOOK"
+            && l.platformPost.connectedAccount.platform === "INSTAGRAM"));
+          if (live.length !== expected.size || live.some((l) => !expected.has(l.platformPostId))) return false;
+          const [member] = await tx.platformPost.findMany({
+            where: { id: { in: [id] }, connectedAccount: { userId } },
+            select: { id: true, ...flags, unifiedVideoLink: true, connectedAccount: { select: { campaignId: true } } },
+          });
           // CAS: never overwrite a concurrent relink or a newly protected post.
-          if (!eligible.has(original) || member.unifiedVideoLink || locked(member)) continue;
+          if (!member || member.unifiedVideoLink || locked(member)) return false;
+          if (!oneBucket([member.connectedAccount.campaignId,
+            ...group.links.map((l) => l.platformPost.connectedAccount.campaignId)])) return false;
+          const restoredIds = [id, ...group.links.map((l) => l.platformPostId)];
+          const exclusions = await tx.matchExclusion.findMany({
+            where: { userId, platformPostIdA: { in: restoredIds }, platformPostIdB: { in: restoredIds } },
+            select: { platformPostIdA: true, platformPostIdB: true },
+          });
+          if (exclusions.length) return false;
           await tx.unifiedVideoLink.create({ data: {
-            platformPostId: member.id, unifiedVideoId: original, manualOverride: false,
+            platformPostId: id, unifiedVideoId: original, manualOverride: false,
           } });
-          restored.push(member.id);
+          return true;
+        });
+        if (restored) {
+          expectedGroups.set(id, original);
+          removedPosts.delete(id);
+          counters.linksRemoved--;
         }
-        return restored;
-      });
-      for (const id of restored) {
-        expectedGroups.set(id, posts.get(id)!.groupId);
-        removedPosts.delete(id);
-        counters.linksRemoved--;
+      } catch (error) {
+        console.error(`[match-plan] user=${userId} compensation-stale=${id}`, error);
       }
-    } catch (error) {
-      console.error(`[match-plan] user=${userId} compensation-stale=${ids[0]}`, error);
     }
   }
 
