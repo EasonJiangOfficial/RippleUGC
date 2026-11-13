@@ -46,7 +46,7 @@ vi.mock("next/navigation", () => ({
 // too. A fresh `{ error: vi.fn() }` per render lies about that contract and
 // re-arms the page's load effect on every render.
 const { stableToast } = vi.hoisted(() => ({
-  stableToast: { error: vi.fn(), success: vi.fn() },
+  stableToast: { error: vi.fn(), success: vi.fn(), warning: vi.fn() },
 }));
 vi.mock("@/lib/toast-context", () => ({
   useToast: () => stableToast,
@@ -721,5 +721,114 @@ describe("CommunityCreatorsPage · View as lands on Analytics", () => {
     await waitFor(() =>
       expect(routerPush).toHaveBeenCalledWith("/dashboard"),
     );
+  });
+});
+
+/**
+ * "Refresh all" (owner, 2026-11-12: "also add a refresh all creators on my
+ * creators page for community"): each creator's own coach refresh, then a
+ * silent roster reload and one summary toast. Hidden under View-as.
+ */
+describe("CommunityCreatorsPage · Refresh all", () => {
+  beforeEach(() => {
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+    readOnly.value = false;
+  });
+
+  function refreshFetch(answer: (creatorId: string) => { status: number; body: unknown }) {
+    const calls: { url: string; method: string }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        calls.push({ url, method });
+        const m = url.match(/^\/api\/org\/members\/([^/]+)\/refresh\?orgKind=community$/);
+        if (m && method === "POST") {
+          const { status, body } = answer(decodeURIComponent(m[1]));
+          return { ok: status < 400, status, json: async () => body };
+        }
+        if (url === "/api/community/creators") {
+          return { ok: true, status: 200, json: async () => ({ creators: [creatorRow(), creatorRow({ id: "c2", creatorId: "c2", name: "Bea" })] }) };
+        }
+        return { ok: true, status: 200, json: async () => ({ statuses: [], phases: [] }) };
+      }),
+    );
+    return calls;
+  }
+
+  it("refreshes every creator through its own refresh, then reloads the roster silently and says how it went", async () => {
+    const calls = refreshFetch(() => ({
+      status: 200,
+      body: { synced: 4, accounts: 2, refreshedAt: "2026-11-12T00:00:00.000Z", remainingToday: 4, matched: true },
+    }));
+    render(<CommunityCreatorsPage />);
+    const button = await screen.findByTestId("refresh-all-creators");
+    expect(button).toHaveTextContent("Refresh all");
+    fireEvent.click(button);
+    await waitFor(() => expect(stableToast.success).toHaveBeenCalledWith("Refreshed 2 creators."));
+    expect(calls.filter((c) => c.method === "POST").map((c) => c.url).sort()).toEqual([
+      "/api/org/members/c1/refresh?orgKind=community",
+      "/api/org/members/c2/refresh?orgKind=community",
+    ]);
+    // The initial load plus the silent reload after the run.
+    await waitFor(() => expect(calls.filter((c) => c.url === "/api/community/creators")).toHaveLength(2));
+    expect(screen.getByTestId("refresh-all-creators")).toHaveTextContent("Refresh all");
+  });
+
+  it("a creator refreshed minutes ago is counted, not an error", async () => {
+    refreshFetch((id) =>
+      id === "c2"
+        ? { status: 429, body: { error: "This student was refreshed a moment ago.", retryAfterSec: 300, remainingToday: 3 } }
+        : { status: 200, body: { synced: 1, accounts: 1, refreshedAt: "2026-11-12T00:00:00.000Z", remainingToday: 4 } },
+    );
+    render(<CommunityCreatorsPage />);
+    fireEvent.click(await screen.findByTestId("refresh-all-creators"));
+    await waitFor(() =>
+      expect(stableToast.warning).toHaveBeenCalledWith(
+        "Refreshed 1 creator. 1 creator was refreshed recently. Try them again later.",
+      ),
+    );
+  });
+
+  it("says how far it is while it runs, and a second click sends nothing", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (init?.method === "POST") {
+          calls.push(url);
+          await gate;
+          return { ok: true, status: 200, json: async () => ({ synced: 0, accounts: 0, refreshedAt: "x", remainingToday: 5 }) };
+        }
+        if (url === "/api/community/creators") return { ok: true, status: 200, json: async () => ({ creators: [creatorRow()] }) };
+        return { ok: true, status: 200, json: async () => ({ statuses: [], phases: [] }) };
+      }),
+    );
+    render(<CommunityCreatorsPage />);
+    fireEvent.click(await screen.findByTestId("refresh-all-creators"));
+    const running = await screen.findByText("Refreshing 0 of 1…");
+    fireEvent.click(running.closest("button")!);
+    expect(calls).toHaveLength(1);
+    release();
+    await waitFor(() => expect(screen.getByTestId("refresh-all-creators")).toHaveTextContent("Refresh all"));
+  });
+
+  it("is hidden under View-as, and with no creators", async () => {
+    readOnly.value = true;
+    refreshFetch(() => ({ status: 200, body: {} }));
+    const { unmount } = render(<CommunityCreatorsPage />);
+    await screen.findAllByRole("button", { name: /analytics/i });
+    expect(screen.queryByTestId("refresh-all-creators")).toBeNull();
+    unmount();
+    readOnly.value = false;
+    mockFetch([]);
+    render(<CommunityCreatorsPage />);
+    await waitFor(() => expect(screen.queryByText(/Failed/)).toBeNull());
+    expect(screen.queryByTestId("refresh-all-creators")).toBeNull();
   });
 });
