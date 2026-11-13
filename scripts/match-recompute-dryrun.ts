@@ -12,92 +12,20 @@
  *     node_modules/.bin/tsx scripts/match-recompute-dryrun.ts <userId>
  */
 import { prisma } from "@/lib/prisma";
-import { PLAN_WINDOW_DAYS, planGroups, type PlanPost } from "@/lib/matching/plan-groups";
-
-const VIDEO_TYPES = ["VIDEO", "REELS", "REEL"];
+import { planGroups } from "@/lib/matching/plan-groups";
+import { loadPlanInput } from "@/lib/matching/plan-input";
 
 async function main() {
   const userId = process.argv[2];
   const asJson = process.argv.includes("--json");
   if (!userId) throw new Error("usage: match-recompute-dryrun.ts <userId> [--json]");
   const now = new Date();
-  const since = new Date(now.getTime() - PLAN_WINDOW_DAYS * 24 * 60 * 60 * 1000);
 
   await prisma.$transaction(async (tx) => {
     await tx.$executeRawUnsafe("SET TRANSACTION READ ONLY");
-    const select = {
-      id: true,
-      platform: true,
-      platformPostId: true,
-      caption: true,
-      postedAt: true,
-      createdAt: true,
-      viewCount: true,
-      mediaType: true,
-      connectedAccountId: true,
-      facebookCrosspostTargetId: true,
-      scheduledPostTargetId: true,
-      manualEarningsOverride: true,
-      excludeFromEarnings: true,
-      markedIrrelevantAt: true,
-      connectedAccount: { select: { platform: true, campaignId: true, username: true } },
-      hash: { select: { hashValue: true, hashFailed: true } },
-      unifiedVideoLink: { select: { unifiedVideoId: true, manualOverride: true } },
-    } as const;
-    const recent = await tx.platformPost.findMany({
-      where: {
-        connectedAccount: { userId },
-        mediaType: { in: VIDEO_TYPES },
-        postedAt: { gte: since },
-        scheduledPostTargetId: null,
-        facebookCrosspostTargetId: null,
-      },
-      select,
-    });
-    // Every group touching the window is loaded whole.
-    const groupIds = [...new Set(recent.map((p) => p.unifiedVideoLink?.unifiedVideoId).filter((id): id is string => !!id))];
-    const outside = groupIds.length
-      ? await tx.platformPost.findMany({
-          where: { unifiedVideoLink: { unifiedVideoId: { in: groupIds } }, id: { notIn: recent.map((p) => p.id) } },
-          select,
-        })
-      : [];
-    const all = [...recent, ...outside].filter(
-      (p) => !(p.platform === "FACEBOOK" && p.connectedAccount.platform === "INSTAGRAM"),
-    );
-    const groups = await tx.unifiedVideo.findMany({
-      where: { id: { in: groupIds } },
-      select: { id: true, label: true, videoId: true },
-    });
-    const exclusions = await tx.matchExclusion.findMany({
-      where: { userId },
-      select: { platformPostIdA: true, platformPostIdB: true },
-    });
+    const { input, rows: byId } = await loadPlanInput(tx, userId, now);
+    const plan = planGroups(input);
 
-    const manualGroups = new Set(all.filter((p) => p.unifiedVideoLink?.manualOverride).map((p) => p.unifiedVideoLink!.unifiedVideoId));
-    const posts: PlanPost[] = all.map((p) => ({
-      id: p.id,
-      platform: p.platform,
-      platformPostId: p.platformPostId,
-      accountId: p.connectedAccountId,
-      bucket: p.connectedAccount.campaignId,
-      caption: p.caption,
-      hash: p.hash && !p.hash.hashFailed && p.hash.hashValue ? p.hash.hashValue : null,
-      hashMissing: !p.hash && VIDEO_TYPES.includes(p.mediaType ?? ""),
-      postedAt: p.postedAt.getTime(),
-      createdAt: p.createdAt.getTime(),
-      groupId: p.unifiedVideoLink?.unifiedVideoId ?? null,
-      manual: !!p.unifiedVideoLink?.manualOverride,
-      locked: p.manualEarningsOverride !== null || p.excludeFromEarnings || p.markedIrrelevantAt !== null,
-    }));
-    const plan = planGroups({
-      posts,
-      groups: groups.map((g) => ({ id: g.id, closed: !!g.label || manualGroups.has(g.id), keepMembers: !!g.videoId })),
-      exclusions: exclusions.map((e) => [e.platformPostIdA, e.platformPostIdB] as const),
-      now: now.getTime(),
-    });
-
-    const byId = new Map(all.map((p) => [p.id, p]));
     const label = (id: string) => {
       const p = byId.get(id)!;
       const when = p.postedAt.toISOString().slice(5, 16).replace("T", " ");
@@ -108,7 +36,7 @@ async function main() {
       console.log(JSON.stringify({ userId, counters: plan.counters, followUp: plan.followUp, clusters: plan.clusters, changed: plan.changed }));
       return;
     }
-    console.log(`[match-recompute] user=${userId} mode=dry-run posts=${all.length} groupsNow=${groupIds.length} clustersPlanned=${plan.clusters.length} ` +
+    console.log(`[match-recompute] user=${userId} mode=dry-run posts=${input.posts.length} groupsNow=${input.groups.length} clustersPlanned=${plan.clusters.length} ` +
       Object.entries(plan.counters).map(([k, v]) => `${k}=${v}`).join(" ") + ` followUp=${plan.followUp}`);
     const changed = new Set(plan.changed);
     console.log("\n== Planned groups that differ from today (every member listed) ==");
