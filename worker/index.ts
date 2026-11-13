@@ -2337,11 +2337,11 @@ const matchWorker = roles.has("publish") ? new Worker<MatchJobData>(
       }),
     },
     async (job: Job<MatchJobData>) => {
-    const { userId, force } = job.data;
+    const { userId, force, followUpAttempt } = job.data;
     console.log(`[match-worker] Starting match job for user ${userId}`);
 
     const { runUserMatching } = await import("@/lib/matching/run-user-matching");
-    await runUserMatching(userId, { force, lane: "job" });
+    await runUserMatching(userId, { force, lane: "job", followUpAttempt });
   },
   ),
   { connection: getRedisConnection(), prefix: getQueuePrefix(), concurrency: 3, stalledInterval: 5 * 60 * 1000, maxStalledCount: 2 }

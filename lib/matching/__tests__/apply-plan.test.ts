@@ -17,6 +17,7 @@ const store = vi.hoisted(() => ({
   exclusions: [] as { platformPostIdA: string; platformPostIdB: string }[],
   locks: new Map<string, Promise<void>>(), lockOrder: [] as string[],
   onLock: null as ((id: string) => void) | null,
+  onCreateLink: null as ((data: Omit<Link, "id">) => void) | null,
   failWrite: 0, writes: 0, sequence: 0,
 }));
 
@@ -122,6 +123,7 @@ vi.mock("@/lib/prisma", () => {
       unifiedVideoLink: {
         count: async ({ where }: any) => linksOf(where.unifiedVideoId).length,
         create: async ({ data }: any) => {
+          store.onCreateLink?.(data);
           if (store.links.has(data.platformPostId)) throw Object.assign(new Error("unique"), { code: "P2002" });
           write();
           const link = { id: `link-${++store.sequence}`, ...data };
@@ -163,7 +165,7 @@ vi.mock("@/lib/prisma", () => {
 });
 vi.mock("../hash", () => ({ generateHashes: vi.fn() }));
 vi.mock("../link-scheduled", () => ({ linkFromScheduledPosts: vi.fn() }));
-vi.mock("@/lib/queue", () => ({ matchQueue: { add: vi.fn() } }));
+vi.mock("@/lib/queue", () => ({ matchQueue: { add: vi.fn(), client: Promise.resolve({ defineCommand: vi.fn(), runCommand: vi.fn(async () => "OK") }) } }));
 
 import { prisma } from "@/lib/prisma";
 import { loadPlanInput } from "../plan-input";
@@ -209,7 +211,7 @@ function explicitPlan(clusters: string[][], changed: string[]): PlanResult {
 
 beforeEach(() => {
   store.groups.clear(); store.posts.clear(); store.links.clear(); store.locks.clear();
-  store.exclusions = []; store.lockOrder = []; store.onLock = null;
+  store.exclusions = []; store.lockOrder = []; store.onLock = null; store.onCreateLink = null;
   store.writes = 0; store.failWrite = 0; store.sequence = 0;
   vi.stubEnv("MATCH_PLANNER", "on");
   vi.spyOn(console, "log").mockImplementation(() => {});
@@ -263,6 +265,25 @@ describe("applyPlan runtime acceptance", () => {
     expect(store.links.get("partner")!.unifiedVideoId).toBe("source");
   });
 
+  it("restores a member into its source when the source is published between detach and compensation", async () => {
+    post("a", "INSTAGRAM", "target"); post("b", "YOUTUBE", "target");
+    post("move", "TIKTOK", "source"); post("partner", "FACEBOOK", "source");
+    const input = await snapshot();
+    let locks = 0;
+    store.onLock = id => {
+      if (id === "target" && ++locks === 2) {
+        expect(store.links.has("move")).toBe(false);
+        store.groups.get("source")!.videoId = "published-mid-run";
+        store.failWrite = 1;
+      }
+    };
+    const result = await applyPlan(USER, input, explicitPlan([["a", "b", "move"]], ["move"]));
+    expect(result).toMatchObject({ clustersApplied: 0, skippedStale: 1, linksRemoved: 0, groupsDeleted: 0 });
+    expect(store.groups.get("source")!.videoId).toBe("published-mid-run");
+    expect(store.links.get("move")?.unifiedVideoId).toBe("source");
+    expect(store.links.get("partner")?.unifiedVideoId).toBe("source");
+  });
+
   it("rolls back every removal when a leaving sibling's CAS fails", async () => {
     post("a", "INSTAGRAM", "target"); post("b", "YOUTUBE", "target"); post("c", "FACEBOOK", "target");
     post("x", "TIKTOK", "source"); post("y", "TIKTOK", "source");
@@ -298,7 +319,7 @@ describe("applyPlan runtime acceptance", () => {
     expect(store.writes).toBe(0);
   });
 
-  it.each(["deal", "exclusion"])("rechecks a new %s after detach and compensates", async (change) => {
+  it.each(["deal", "exclusion"])("rechecks a new %s after detach and restores only a compatible source", async (change) => {
     post("a", "INSTAGRAM", "target"); post("b", "YOUTUBE", "target");
     post("move", "TIKTOK", "source"); post("partner", "FACEBOOK", "source");
     const input = await snapshot();
@@ -310,8 +331,107 @@ describe("applyPlan runtime acceptance", () => {
       }
     };
     const result = await applyPlan(USER, input, explicitPlan([["a", "b", "move"]], ["move"]));
-    expect(result).toMatchObject({ skippedStale: 1, linksRemoved: 0, clustersApplied: 0 });
-    expect(store.links.get("move")!.unifiedVideoId).toBe("source");
+    expect(result).toMatchObject({ skippedStale: 1, linksRemoved: change === "deal" ? 1 : 0, clustersApplied: 0 });
+    expect(store.links.get("move")?.unifiedVideoId).toBe(change === "deal" ? undefined : "source");
+  });
+
+  it.each([false, true])("does not compensate m into G after G gains b (excluded=%s)", async (excluded) => {
+    post("a", "INSTAGRAM", "G"); post("m", "TIKTOK", "G");
+    post("b", "YOUTUBE"); post("n", "FACEBOOK");
+    if (excluded) store.exclusions.push({ platformPostIdA: "b", platformPostIdB: "m" });
+    const input = await snapshot();
+    let locks = 0;
+    store.onLock = id => {
+      if (id === "n" && ++locks === 2) store.posts.get("n")!.excludeFromEarnings = true;
+    };
+    const result = await applyPlan(USER, input, explicitPlan([["a", "b"], ["m", "n"]], ["b", "m", "n"]));
+    expect(result).toMatchObject({ clustersApplied: 1, skippedStale: 1, linksRemoved: 1 });
+    expect(memberships()).toEqual([["a", "b"]]);
+    expect(store.links.has("m")).toBe(false);
+  });
+
+  it("rechecks exclusions against the source's live members before compensation", async () => {
+    post("a", "INSTAGRAM", "target"); post("b", "YOUTUBE", "target");
+    post("move", "TIKTOK", "source"); post("partner", "FACEBOOK", "source");
+    const input = await snapshot();
+    let locks = 0;
+    store.onLock = id => {
+      if (id === "target" && ++locks === 2) {
+        store.exclusions.push({ platformPostIdA: "move", platformPostIdB: "partner" });
+        store.failWrite = 1;
+      }
+    };
+    const result = await applyPlan(USER, input, explicitPlan([["a", "b", "move"]], ["move"]));
+    expect(result).toMatchObject({ skippedStale: 1, linksRemoved: 1 });
+    expect(store.links.has("move")).toBe(false);
+  });
+
+  it("a P2002 restoring one member does not roll back or skip its siblings", async () => {
+    post("a", "INSTAGRAM", "target"); post("b", "YOUTUBE", "target"); post("c", "FACEBOOK", "target");
+    for (const id of ["x", "y", "z"]) post(id, "TIKTOK", "source");
+    group("target", { videoId: "published" }); // Prefer target over an equal-size source.
+    const input = await snapshot();
+    let locks = 0;
+    store.onLock = id => {
+      if (id === "target" && ++locks === 2) {
+        post("intruder", "FACEBOOK", "target"); // Reject attach without a write.
+        store.failWrite = 2; // Restore x, fail y, then restore z.
+      }
+    };
+    const result = await applyPlan(USER, input, explicitPlan([["a", "b", "c", "x", "y", "z"]], ["x", "y", "z"]));
+    expect(result).toMatchObject({ skippedStale: 1, linksRemoved: 1, groupsDeleted: 0 });
+    expect(store.links.get("x")?.unifiedVideoId).toBe("source");
+    expect(store.links.has("y")).toBe(false);
+    expect(store.links.get("z")?.unifiedVideoId).toBe("source");
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("compensation-stale="), expect.objectContaining({ code: "P2002" }));
+  });
+
+  it.each(["source", "elsewhere"])("reconciles the removed count when a P2002 restore finds a concurrent link in %s", async (destination) => {
+    post("a", "INSTAGRAM", "target"); post("b", "YOUTUBE", "target"); post("c", "FACEBOOK", "target");
+    for (const id of ["x", "y", "z"]) post(id, "TIKTOK", "source");
+    group("target", { videoId: "published" });
+    group("elsewhere", { videoId: "another-video" });
+    const input = await snapshot();
+    let locks = 0;
+    store.onLock = id => {
+      if (id === "target" && ++locks === 2) post("intruder", "FACEBOOK", "target");
+    };
+    store.onCreateLink = data => {
+      if (data.platformPostId === "y" && data.unifiedVideoId === "source") {
+        store.onCreateLink = null;
+        store.links.set("y", { id: "concurrent-y", platformPostId: "y", unifiedVideoId: destination, manualOverride: false });
+      }
+    };
+    const result = await applyPlan(USER, input, explicitPlan([["a", "b", "c", "x", "y", "z"]], ["x", "y", "z"]));
+    expect(result).toMatchObject({ skippedStale: 1, linksRemoved: 0, linksMoved: 0, linksCreated: 0, groupsDeleted: 0 });
+    expect(store.links.get("x")?.unifiedVideoId).toBe("source");
+    expect(store.links.get("y")?.unifiedVideoId).toBe(destination);
+    expect(store.links.get("z")?.unifiedVideoId).toBe("source");
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("compensation-stale=y"), expect.objectContaining({ code: "P2002" }));
+  });
+
+  it.each(["snapshot", "after-lock"])("skips an Instagram split from a crosspost group detected at %s", async (timing) => {
+    post("i1", "INSTAGRAM", "G"); post("i2", "INSTAGRAM", "G");
+    post("a", "TIKTOK", "target"); post("b", "YOUTUBE", "target");
+    const addCrosspost = () => { post("fb2", "FACEBOOK", "G").connectedAccount.platform = "INSTAGRAM"; };
+    if (timing === "snapshot") addCrosspost();
+    const input = await snapshot();
+    if (timing === "after-lock") store.onLock = () => { store.onLock = null; addCrosspost(); };
+    const result = await applyPlan(USER, input, explicitPlan([["a", "b", "i2"]], ["i2"]));
+    expect(result).toMatchObject({ skippedStale: 1, clustersApplied: 0, linksRemoved: 0, linksMoved: 0 });
+    expect(memberships()).toEqual([["a", "b"], ["fb2", "i1", "i2"]]);
+    expect(store.writes).toBe(0);
+  });
+
+  it("creates a new group instead of reusing a foreign crosspost destination", async () => {
+    post("a", "TIKTOK", "G"); post("b", "INSTAGRAM");
+    const hidden = post("hidden", "FACEBOOK", "G");
+    hidden.connectedAccount.platform = "INSTAGRAM";
+    const result = await applyPlan(USER, await snapshot(), explicitPlan([["a", "b"]], ["b"]));
+    expect(result).toMatchObject({ clustersApplied: 1, groupsCreated: 1, linksMoved: 1, groupsDeleted: 0 });
+    expect(store.links.get("a")?.unifiedVideoId).toBe(store.links.get("b")?.unifiedVideoId);
+    expect(store.links.get("a")?.unifiedVideoId).not.toBe("G");
+    expect(store.links.get("hidden")?.unifiedVideoId).toBe("G");
   });
 
   it("an all-ungrouped cluster applies without an empty raw lock query", async () => {
@@ -327,8 +447,10 @@ describe("applyPlan runtime acceptance", () => {
     const hidden = post("hidden", "FACEBOOK", "source");
     hidden.connectedAccount.platform = "INSTAGRAM";
     const result = await applyPlan(USER, await snapshot(), explicitPlan([["a", "b", "ig"]], ["ig"]));
-    expect(result).toMatchObject({ clustersApplied: 1, groupsDeleted: 0 });
+    expect(result).toMatchObject({ clustersApplied: 0, skippedStale: 1, groupsDeleted: 0 });
+    expect(store.links.get("ig")!.unifiedVideoId).toBe("source");
     expect(store.links.get("hidden")!.unifiedVideoId).toBe("source");
+    expect(store.writes).toBe(0);
   });
 
   it("silently skips frozen clusters before applying the cap", async () => {

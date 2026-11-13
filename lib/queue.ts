@@ -88,6 +88,8 @@ export const matchQueue = new Queue("match-videos", {
 export interface MatchJobData {
   userId: string;
   force?: boolean; // re-hash even if hash exists
+  /** Planner path only: how many recovery/stale follow-ups led here (lib/matching/run-user-matching.ts stops at 3). */
+  followUpAttempt?: number;
 }
 
 /**
