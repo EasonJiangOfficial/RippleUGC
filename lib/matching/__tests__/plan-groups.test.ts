@@ -181,6 +181,55 @@ describe("planGroups rules", () => {
     expect(together(plan.clusters, "tt-row1", "tt-row2", "ig")).toBe(true);
   });
 
+  it("clusters YouTube on deal D with both TikTok twins when one has no deal, in either input order", () => {
+    const cap = "same video across connections";
+    const youtube = post({ id: "yt", platform: "YOUTUBE", postedAt: at("2026-11-05T12:03:00Z"), caption: cap });
+    const dealTwin = post({ id: "tt-deal", platform: "TIKTOK", platformPostId: "741", postedAt: at("2026-11-05T12:00:00Z"), caption: cap, accountId: "tt-deal-account" });
+    const noDealTwin = { ...dealTwin, id: "tt-no-deal", accountId: "tt-no-deal-account", bucket: null };
+    const plans = [
+      [youtube, dealTwin, noDealTwin],
+      [youtube, noDealTwin, dealTwin],
+    ].map((posts) => planGroups({ posts, groups: [], exclusions: [], now: NOW }));
+    for (const plan of plans) {
+      expect(plan.clusters).toEqual([["tt-deal", "tt-no-deal", "yt"]]);
+      expect([...plan.changed].sort()).toEqual(["tt-deal", "tt-no-deal", "yt"]);
+    }
+    // The diff lists changed posts in input order; compare membership, too.
+    expect({ ...plans[1], changed: [...plans[1].changed].sort() }).toEqual({ ...plans[0], changed: [...plans[0].changed].sort() });
+  });
+
+  it("freezes twins on different non-null deals with no edges and preserves their current group", () => {
+    for (const groupId of [null, "G"]) {
+      const cap = "same video across connections";
+      const dealTwin = post({ id: "tt-deal", platform: "TIKTOK", platformPostId: "741", postedAt: at("2026-11-05T12:00:00Z"), caption: cap, accountId: "tt-deal-account", groupId });
+      const otherDealTwin = { ...dealTwin, id: "tt-other-deal", accountId: "tt-other-account", bucket: "other-deal" };
+      const candidate = post({ id: "ig", platform: "INSTAGRAM", postedAt: at("2026-11-05T12:03:00Z"), caption: cap });
+      const partner = post({ id: "yt", platform: "YOUTUBE", postedAt: at("2026-10-25T12:00:00Z"), groupId });
+      for (const twins of [[dealTwin, otherDealTwin], [otherDealTwin, dealTwin]]) {
+        const posts = [...twins, candidate, ...(groupId ? [partner] : [])];
+        const groups = groupId ? [{ id: groupId, closed: false, keepMembers: false }] : [];
+        const plan = planGroups({ posts, groups, exclusions: [], now: NOW });
+        expect(plan.edges).toEqual([]);
+        expect(plan.changed).toEqual([]);
+        expect(plan.clusters).toEqual(groupId ? [["tt-deal", "tt-other-deal", "yt"]] : []);
+      }
+    }
+  });
+
+  it("keeps all-no-deal twins in a null bucket so they never pair with a deal node", () => {
+    const cap = "same video across connections";
+    const twin = post({ id: "tt-1", platform: "TIKTOK", platformPostId: "741", postedAt: at("2026-11-05T12:00:00Z"), caption: cap, bucket: null });
+    const posts = [
+      twin,
+      { ...twin, id: "tt-2", accountId: "tt-other-account" },
+      post({ id: "yt-deal", platform: "YOUTUBE", postedAt: at("2026-11-05T12:03:00Z"), caption: cap }),
+      post({ id: "ig-no-deal", platform: "INSTAGRAM", postedAt: at("2026-11-05T12:03:00Z"), caption: cap, bucket: null }),
+    ];
+    const plan = planGroups({ posts, groups: [], exclusions: [], now: NOW });
+    expect(plan.clusters).toEqual([["ig-no-deal", "tt-1", "tt-2"]]);
+    expect(alone(plan.clusters, "yt-deal")).toBe(true);
+  });
+
   it("waits for a fresh post's cover hash instead of linking it blind", () => {
     const cap = "fresh video caption";
     const posts = [

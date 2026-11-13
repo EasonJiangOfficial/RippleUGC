@@ -141,6 +141,11 @@ export function planGroups(input: PlanInput): PlanResult {
       existing.ids.push(p.id);
       existing.accountIds.add(p.accountId);
       existing.frozen ||= frozen;
+      // A no-deal twin does not erase a deal; conflicting deals freeze the node.
+      if (p.bucket !== null) {
+        if (existing.bucket !== null && existing.bucket !== p.bucket) existing.frozen = true;
+        existing.bucket ??= p.bucket;
+      }
       existing.hashPending ||= p.hashMissing && input.now - p.createdAt < HASH_PENDING_MS;
       if (!existing.hash && p.hash) existing.hash = p.hash;
       continue;
