@@ -451,10 +451,17 @@ describe("applyPlan runtime acceptance", () => {
     expect(results.reduce((n, r) => n + r.skippedStale, 0)).toBe(1);
   });
 
-  it("keeps provider twin rows together when joining another platform", async () => {
+  // Twin rows (one provider post) in two DIFFERENT groups freeze their node on
+  // the first pass (plan-groups.ts: never guess between two groups). The sweep
+  // removes the two singleton auto groups; the next pass joins all three; the
+  // one after changes nothing.
+  it("twin rows split across two singleton groups: frozen first, joined once swept, then stable", async () => {
     post("ig", "INSTAGRAM"); post("tt1", "TIKTOK", "G1");
     post("tt2", "TIKTOK", "G2", { platformPostId: "provider-tt1" });
-    const input = await snapshot();
+    let input = await snapshot();
+    await applyPlan(USER, input, planGroups(input));
+    expect(memberships()).toEqual([]);
+    input = await snapshot();
     await applyPlan(USER, input, planGroups(input));
     expect(memberships()).toEqual([["ig", "tt1", "tt2"]]);
     expect(planGroups(await snapshot()).changed).toEqual([]);
