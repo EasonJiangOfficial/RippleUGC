@@ -18,10 +18,8 @@ vi.mock("@/lib/providers", () => ({ syncPostsForAccount: (...a: unknown[]) => m.
 vi.mock("@/lib/token-refresh", () => ({ ensureFreshAccountToken: (...a: unknown[]) => m.fresh(...a) }));
 vi.mock("@/lib/sync/follower-sync", () => ({ syncFollowerCount: (...a: unknown[]) => m.followers(...a) }));
 vi.mock("@/lib/matching/link-scheduled", () => ({ linkFromScheduledPosts: (...a: unknown[]) => m.link(...a) }));
-// matchJobId keeps lib/queue.ts's shape: a per-user, per-minute bucket.
 vi.mock("@/lib/queue", () => ({
   matchQueue: { add: (...a: unknown[]) => m.match(...a) },
-  matchJobId: (u: string) => `match-user-${u}-${Math.floor(Date.now() / 60_000)}`,
 }));
 vi.mock("@/lib/sync/public-handle-refresh", () => ({
   refreshOnePublicHandleAccount: (...a: unknown[]) => m.publicHandle(...a),
@@ -50,9 +48,9 @@ describe("refreshCreatorAccounts", () => {
     expect(m.sync.mock.calls[0]).toEqual([{ ...LOGIN, fresh: true }, { viewFreezeDays: 30, manualContext: ctx }]);
     expect(m.publicHandle).not.toHaveBeenCalled();
     expect(m.followers.mock.calls.map((c) => c[1])).toEqual([{ tier: "interactive" }, { tier: "interactive" }]);
-    expect(r).toEqual({ synced: 8, accounts: 2 });
+    expect(r).toEqual({ synced: 8, accounts: 2, matchJobId: expect.any(String) });
     expect(m.link).toHaveBeenCalledWith("u1");
-    expect(m.match).toHaveBeenCalledWith("match-after-refresh", { userId: "u1" }, { jobId: expect.stringMatching(/^match-user-u1-\d+$/) });
+    expect(m.match).toHaveBeenCalledWith("match-after-refresh", { userId: "u1" }, { jobId: expect.stringMatching(/^match-refresh-u1-\d+-[a-f0-9]{8}$/) });
   });
 
   it("includeTrackingOnly: a tracking-only row is read by the public-feed step, a login row by the provider", async () => {
@@ -75,7 +73,7 @@ describe("refreshCreatorAccounts", () => {
     try {
       vi.setSystemTime(Date.parse("2026-11-05T06:00:00Z"));
       await refreshCreatorAccounts("u1", { manualContext: ctx });
-      vi.setSystemTime(Date.parse("2026-11-05T06:11:00Z")); // the next refresh, 11 minutes later
+      vi.setSystemTime(Date.parse("2026-11-05T06:00:00Z")); // same millisecond
       await refreshCreatorAccounts("u1", { manualContext: ctx });
     } finally {
       vi.useRealTimers();
@@ -83,16 +81,16 @@ describe("refreshCreatorAccounts", () => {
     expect(ran).toHaveLength(2);
   });
 
-  it("nothing synced: no match job", async () => {
+  it("nothing synced: still enqueues exactly one match job", async () => {
     m.sync.mockResolvedValue({ synced: 0, errors: 0 });
     await refreshCreatorAccounts("u1", { manualContext: ctx });
-    expect(m.match).not.toHaveBeenCalled();
+    expect(m.match).toHaveBeenCalledTimes(1);
   });
 
   it("a link or match failure never throws", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     m.link.mockRejectedValue(new Error("db"));
     m.match.mockRejectedValue(new Error("redis"));
-    await expect(refreshCreatorAccounts("u1", { manualContext: ctx })).resolves.toEqual({ synced: 8, accounts: 2 });
+    await expect(refreshCreatorAccounts("u1", { manualContext: ctx })).resolves.toEqual({ synced: 8, accounts: 2, matchJobId: null });
   });
 });

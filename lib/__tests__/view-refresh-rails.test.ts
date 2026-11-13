@@ -64,6 +64,7 @@ vi.mock("@/lib/matching/link-scheduled", () => ({
 
 const mockQueueAdd = vi.fn(async () => undefined);
 vi.mock("@/lib/queue", () => ({
+  matchJobId: (id: string) => `match-user-${id}-${Math.floor(Date.now() / 60_000)}`,
   matchQueue: { add: (...a: unknown[]) => mockQueueAdd(...(a as [])) },
 }));
 

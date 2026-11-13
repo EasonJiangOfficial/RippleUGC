@@ -10,7 +10,7 @@ import { requireSession } from "@/lib/session";
 import { consumeConnectStart } from "@/lib/oauth-connect-start";
 import { prisma } from "@/lib/prisma";
 import { syncYouTubePosts } from "@/lib/sync/youtube-sync";
-import { matchQueue } from "@/lib/queue";
+import { matchQueue, matchJobId } from "@/lib/queue";
 import { migrateLinksAfterReconnect } from "@/lib/matching/migrate-links";
 import { requireDefined } from "@/lib/guards";
 import { verifyOAuthNonce } from "@/lib/oauth-state";
@@ -279,7 +279,7 @@ async function youtubeCallbackHandler(req: NextRequest) {
           await matchQueue.add(
             "match-after-oauth",
             { userId: userId! },
-            { jobId: `match-user-${userId}` },
+            { jobId: matchJobId(userId) },
           );
         } catch (err: unknown) {
           console.error(

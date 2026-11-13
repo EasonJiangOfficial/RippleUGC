@@ -23,6 +23,7 @@ import { requireCommunityLeader } from "@/lib/community/auth";
 import { prisma } from "@/lib/prisma";
 import { isSameUtcDay } from "@/lib/date-utc";
 import { claimDailyRefresh, flooredRemaining } from "@/lib/refresh-cap";
+import { awaitMatchJobs } from "@/lib/matching/after-refresh";
 import { syncBrandRoster } from "@/lib/brand-roster-sync";
 import { getCommunityMemberIds } from "../dashboard/aggregate";
 import { routeHandler } from "@/lib/api/json-boundary";
@@ -52,6 +53,7 @@ async function getStatus(
 }
 
 async function postHandler(_req: NextRequest) {
+  const startedAt = Date.now();
   const leader = await requireCommunityLeader();
   if (leader.error) return leader.error;
   const communityId = leader.communityId;
@@ -96,6 +98,7 @@ async function postHandler(_req: NextRequest) {
   // Nothing to sync → return status WITHOUT consuming a daily slot.
   if (accounts.length === 0) {
     return NextResponse.json({
+      matched: true,
       synced: 0,
       accountsSynced: 0,
       creatorsAffected: 0,
@@ -131,7 +134,7 @@ async function postHandler(_req: NextRequest) {
   // follower sync, then per-creator cross-platform link + match). Passing the
   // resolved member accounts means resolveBrandRosterAccounts is skipped, so the
   // campaign.brandId scope never applies — `communityId` is used only for logs.
-  const { synced, accountsSynced, creatorsAffected, syncErrors } =
+  const { synced, accountsSynced, creatorsAffected, syncErrors, matchJobIds } =
     await syncBrandRoster(communityId, {
       accounts,
       manual: true,
@@ -139,9 +142,14 @@ async function postHandler(_req: NextRequest) {
       includeTrackingOnly: true,
     });
 
+  const matchResult = await awaitMatchJobs(matchJobIds, { timeoutMs: 45_000, deadline: startedAt + 270_000 });
+  // An enqueue failure must not turn an incomplete roster match into success.
+  const visitedCreators = new Set(accounts.slice(0, accountsSynced).map((account) => account.userId)).size;
+  const matched = matchResult.completed === visitedCreators && matchResult.pending === 0 && matchResult.failed === 0;
   const newUsed = claimCount ?? usedToday + 1;
 
   return NextResponse.json({
+    matched,
     synced,
     accountsSynced,
     creatorsAffected,
