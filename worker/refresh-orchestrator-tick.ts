@@ -460,7 +460,7 @@ async function runAutoRefreshViewsJob(
 
     try {
       const { runUserMatching } = await import("@/lib/matching/run-user-matching");
-      await runUserMatching(user.id);
+      await runUserMatching(user.id, { lane: "nightly" });
     } catch (e) {
       console.error("[auto-refresh-views] Matching error:", e);
     }

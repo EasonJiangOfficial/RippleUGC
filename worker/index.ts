@@ -264,10 +264,6 @@ import { loadNewPostRequireApproval } from "@/lib/posts/load-new-post-approval-d
 import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
 import { stampPremiumRail } from "@/lib/plan/publish-routing";
 import { sameRailWhere } from "@/lib/connected-account/rails";
-import { generateHashes } from "@/lib/matching/hash";
-import { matchByHash } from "@/lib/matching/match";
-import { matchByCaption } from "@/lib/matching/caption-match";
-import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
 import { trackPublishedPost } from "@/lib/sync/track-published-post";
 // Sync now flows through syncPostsForAccount (provider-routed). The
 // platform-specific helpers (YouTube/IG/TikTok) are reached via the
@@ -2345,7 +2341,7 @@ const matchWorker = roles.has("publish") ? new Worker<MatchJobData>(
     console.log(`[match-worker] Starting match job for user ${userId}`);
 
     const { runUserMatching } = await import("@/lib/matching/run-user-matching");
-    await runUserMatching(userId, { force });
+    await runUserMatching(userId, { force, lane: "job" });
   },
   ),
   { connection: getRedisConnection(), prefix: getQueuePrefix(), concurrency: 3, stalledInterval: 5 * 60 * 1000, maxStalledCount: 2 }

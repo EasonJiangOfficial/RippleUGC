@@ -23,7 +23,7 @@ async function main() {
 
   await prisma.$transaction(async (tx) => {
     await tx.$executeRawUnsafe("SET TRANSACTION READ ONLY");
-    const { input, rows: byId } = await loadPlanInput(tx, userId, now);
+    const { input, rows: byId, groupsNow } = await loadPlanInput(tx, userId, now);
     const plan = planGroups(input);
 
     const label = (id: string) => {
@@ -36,7 +36,7 @@ async function main() {
       console.log(JSON.stringify({ userId, counters: plan.counters, followUp: plan.followUp, clusters: plan.clusters, changed: plan.changed }));
       return;
     }
-    console.log(`[match-recompute] user=${userId} mode=dry-run posts=${input.posts.length} groupsNow=${input.groups.length} clustersPlanned=${plan.clusters.length} ` +
+    console.log(`[match-recompute] user=${userId} mode=dry-run posts=${input.posts.length} groupsNow=${groupsNow} clustersPlanned=${plan.clusters.length} ` +
       Object.entries(plan.counters).map(([k, v]) => `${k}=${v}`).join(" ") + ` followUp=${plan.followUp}`);
     const changed = new Set(plan.changed);
     console.log("\n== Planned groups that differ from today (every member listed) ==");

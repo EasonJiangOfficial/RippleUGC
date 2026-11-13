@@ -42,6 +42,17 @@ export async function applyPlan(
   const changed = new Set(plan.changed);
   const clustered = new Set(plan.clusters.flat());
   const lost = new Set<string>();
+  // Only successful phase-one removals change this run's CAS expectation.
+  const expectedGroups = new Map(input.posts.map((p) => [p.id, p.groupId]));
+  const removedPosts = new Set<string>();
+  const failedRemovals = new Set<string>();
+  const frozenGroups = new Set(input.posts.filter((p) => p.manual || p.locked)
+    .flatMap((p) => p.groupId ? [p.groupId] : []));
+  const frozen = (ids: string[]) => ids.some((id) => {
+    const p = posts.get(id);
+    return p && (p.manual || p.locked || (p.groupId &&
+      (groups.get(p.groupId)?.closed || frozenGroups.has(p.groupId))));
+  });
   const reserved = new Set<string>();
   const maxClusters = Math.max(0, Math.floor(opts.maxClusters ?? 200));
 
@@ -64,12 +75,11 @@ export async function applyPlan(
       return { ids, destination };
     });
 
-  async function applyTarget(ids: string[], destination: string | null, standalone: boolean) {
-    try {
-      const result = await prisma.$transaction(async (tx) => {
+  async function writeTarget(ids: string[], destination: string | null, remove: boolean) {
+    return prisma.$transaction(async (tx) => {
         const expected = ids.map((id) => posts.get(id));
         if (expected.some((p) => !p || p.manual || p.locked || (p.groupId && groups.get(p.groupId)?.closed))) return null;
-        const lockIds = [...new Set(expected.flatMap((p) => p?.groupId ? [p.groupId] : [])
+        const lockIds = [...new Set(ids.flatMap((id) => expectedGroups.get(id) ? [expectedGroups.get(id)!] : [])
           .concat(destination ? [destination] : []))].sort();
         const currentGroups = await tx.$queryRaw<{ id: string; userId: string }[]>`
           SELECT "id", "userId" FROM "UnifiedVideo"
@@ -80,21 +90,24 @@ export async function applyPlan(
         // serialize two plans creating links for previously ungrouped posts.
         await tx.$queryRaw`
           SELECT "id" FROM "PlatformPost"
-          WHERE "id" = ANY(${ids}) ORDER BY "id" FOR UPDATE
+          WHERE "id" = ANY(${ids}) ORDER BY "id" FOR NO KEY UPDATE
         `;
         const members = await tx.platformPost.findMany({
           where: { id: { in: ids }, connectedAccount: { userId } },
           select: { id: true, ...flags, unifiedVideoLink: true },
         });
         if (members.length !== ids.length || members.some((p) =>
-          (p.unifiedVideoLink?.unifiedVideoId ?? null) !== posts.get(p.id)!.groupId
+          (p.unifiedVideoLink?.unifiedVideoId ?? null) !== expectedGroups.get(p.id)
           || p.unifiedVideoLink?.manualOverride || locked(p),
         )) return null;
         const liveGroups = await tx.unifiedVideo.findMany({
           where: { id: { in: lockIds } },
           select: {
             id: true, label: true, videoId: true,
-            links: { select: { manualOverride: true, platformPost: { select: flags } } },
+            links: { select: {
+              platformPostId: true, manualOverride: true,
+              platformPost: { select: { ...flags, platform: true, connectedAccount: { select: { platform: true } } } },
+            } },
           },
         });
         // A newly frozen partner pins the whole group, even outside this target.
@@ -102,74 +115,132 @@ export async function applyPlan(
           || !!g.videoId !== !!groups.get(g.id)?.keepMembers
           || g.links.some((l) => l.manualOverride || locked(l.platformPost)))) return null;
 
+        // A published group may gain members, but never lose one, even when
+        // the snapshot already knew it was published. Check before ANY write.
+        if (members.some((p) => p.unifiedVideoLink
+          && (remove || p.unifiedVideoLink.unifiedVideoId !== destination)
+          && liveGroups.find((g) => g.id === p.unifiedVideoLink!.unifiedVideoId)?.videoId)) return null;
+        if (!remove) {
+          const liveDestination = liveGroups.find((g) => g.id === destination);
+          const idsSet = new Set(ids);
+          if (liveDestination?.links.some((l) =>
+            !(l.platformPost.platform === "FACEBOOK" && l.platformPost.connectedAccount.platform === "INSTAGRAM")
+            && !idsSet.has(l.platformPostId))) return null;
+          // Phase one must have removed every link that needs to move.
+          if (members.some((p) => p.unifiedVideoLink && p.unifiedVideoLink.unifiedVideoId !== destination)) return null;
+        }
+
         let groupId = destination;
         let groupsCreated = 0, linksCreated = 0, linksMoved = 0, linksRemoved = 0;
         const lostGroups = new Set<string>();
-        if (!standalone && !groupId) {
+        if (!remove && !groupId) {
           groupId = (await tx.unifiedVideo.create({ data: { userId } })).id;
           groupsCreated++;
         }
         for (const member of members) {
           const link = member.unifiedVideoLink;
-          if (standalone) {
+          if (remove) {
             if (!link) continue;
             const deleted = await tx.unifiedVideoLink.deleteMany({
               where: { id: link.id, unifiedVideoId: link.unifiedVideoId, manualOverride: false },
             });
-            if (deleted.count !== 1) throw new Error("Link changed during standalone CAS");
+            if (deleted.count !== 1) throw new Error("Link changed during removal CAS");
             lostGroups.add(link.unifiedVideoId);
             linksRemoved++;
           } else if (!link) {
             await tx.unifiedVideoLink.create({
               data: { platformPostId: member.id, unifiedVideoId: groupId!, manualOverride: false },
             });
-            linksCreated++;
-          } else if (link.unifiedVideoId !== groupId) {
-            const moved = await tx.unifiedVideoLink.updateMany({
-              where: { id: link.id, unifiedVideoId: link.unifiedVideoId, manualOverride: false },
-              data: { unifiedVideoId: groupId!, manualOverride: false },
-            });
-            if (moved.count !== 1) throw new Error("Link changed during move CAS");
-            lostGroups.add(link.unifiedVideoId);
-            linksMoved++;
+            if (removedPosts.has(member.id)) {
+              linksMoved++;
+              linksRemoved--; // Completed move, rather than a post left unlinked.
+            } else linksCreated++;
           }
         }
         return { groupsCreated, linksCreated, linksMoved, linksRemoved, lostGroups };
       });
-      if (!result) {
-        counters.skippedStale++;
-        console.log(`[match-plan] user=${userId} stale=${ids[0]}`);
-        return;
-      }
-      counters.clustersApplied++;
-      counters.groupsCreated += result.groupsCreated;
-      counters.linksCreated += result.linksCreated;
-      counters.linksMoved += result.linksMoved;
-      counters.linksRemoved += result.linksRemoved;
-      for (const id of result.lostGroups) lost.add(id);
+  }
+
+  function record(result: NonNullable<Awaited<ReturnType<typeof writeTarget>>>) {
+    counters.groupsCreated += result.groupsCreated;
+    counters.linksCreated += result.linksCreated;
+    counters.linksMoved += result.linksMoved;
+    counters.linksRemoved += result.linksRemoved;
+    for (const id of result.lostGroups) lost.add(id);
+  }
+  function stale(id: string) {
+    counters.skippedStale++;
+    console.log(`[match-plan] user=${userId} stale=${id}`);
+  }
+
+  const work = targets.filter(({ ids }) => ids.some((id) => changed.has(id)) && !frozen(ids))
+    .sort((a, b) => Math.max(...b.ids.map((id) => posts.get(id)?.postedAt ?? 0))
+      - Math.max(...a.ids.map((id) => posts.get(id)?.postedAt ?? 0))
+      || (a.ids[0] < b.ids[0] ? -1 : a.ids[0] > b.ids[0] ? 1 : 0));
+  const standalone = [...changed].filter((id) => !clustered.has(id) && !frozen([id])).sort();
+  const destinations = new Map<string, string | null>(work.flatMap(({ ids, destination }) => ids.map((id) => [id, destination] as const)));
+  for (const id of standalone) destinations.set(id, null);
+
+  // Phase one: each outgoing auto link is independently removed under CAS.
+  // Even capped targets are detached: interruption leaves unlinked posts,
+  // never a mixture of two videos in a surviving destination.
+  for (const [id, destination] of [...destinations].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
+    const current = posts.get(id)?.groupId;
+    if (!changed.has(id) || !current || current === destination) continue;
+    try {
+      const result = await writeTarget([id], null, true);
+      if (!result) { failedRemovals.add(id); continue; }
+      record(result);
+      expectedGroups.set(id, null);
+      removedPosts.add(id);
     } catch (error) {
-      // Includes P2002: the entire transaction rolled back; retry next pass.
-      counters.skippedStale++;
-      console.error(`[match-plan] user=${userId} stale=${ids[0]}`, error);
+      failedRemovals.add(id);
+      console.error(`[match-plan] user=${userId} removal-stale=${id}`, error);
     }
   }
 
-  let attempted = 0;
-  for (const { ids, destination } of targets) {
-    if (!ids.some((id) => changed.has(id))) continue;
-    if (attempted++ >= maxClusters) {
+  // Phase two: no target may absorb leftovers from a skipped sibling.
+  for (const [index, { ids, destination }] of work.entries()) {
+    if (index >= maxClusters) {
       counters.capped++;
       console.log(`[match-plan] user=${userId} capped=${ids[0]}`);
       continue;
     }
-    await applyTarget(ids, destination, false);
+    if (ids.some((id) => failedRemovals.has(id))) { stale(ids[0]); continue; }
+    try {
+      const result = await writeTarget(ids, destination, false);
+      if (!result) { stale(ids[0]); continue; }
+      record(result);
+      counters.clustersApplied++;
+    } catch (error) {
+      // Includes P2002: the whole cluster rolled back; retry next pass.
+      counters.skippedStale++;
+      console.error(`[match-plan] user=${userId} stale=${ids[0]}`, error);
+    }
   }
-  for (const id of [...changed].filter((id) => !clustered.has(id)).sort()) {
-    await applyTarget([id], null, true);
+  for (const id of standalone) {
+    if (failedRemovals.has(id)) stale(id);
+    else if (removedPosts.has(id)) counters.clustersApplied++;
   }
 
   // Wait until all targets are written: an apparent singleton can still be
   // the destination of a later target. Count ALL DB links, including crossposts.
+  // Include leftovers from earlier interrupted runs, even outside the window.
+  const leftovers = await prisma.unifiedVideo.findMany({
+    where: {
+      userId, label: null, videoId: null,
+      links: { none: { OR: [
+        { manualOverride: true },
+        { platformPost: { OR: [
+          { manualEarningsOverride: { not: null } },
+          { excludeFromEarnings: true },
+          { markedIrrelevantAt: { not: null } },
+        ] } },
+      ] } },
+    },
+    select: { id: true, _count: { select: { links: true } } },
+  });
+  for (const group of leftovers) if (group._count.links < 2) lost.add(group.id);
   for (const id of [...lost].sort()) {
     try {
       const removed = await prisma.$transaction(async (tx) => {

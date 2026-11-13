@@ -3,37 +3,68 @@ import { linkFromScheduledPosts } from "./link-scheduled";
 import { generateHashes } from "./hash";
 import { matchByHash } from "./match";
 import { matchByCaption } from "./caption-match";
+import { splitMixedBucketGroups } from "./split-mixed-groups";
 import { loadPlanInput } from "./plan-input";
 import { planGroups } from "./plan-groups";
 import { applyPlan, type ApplyCounters } from "./apply-plan";
 
-/**
- * The same matcher for queued refreshes and the nightly refresh lane.
- *
- * The evidence-ranked planner is OPT-IN (`MATCH_PLANNER=on`). A production dry
- * run (2026-11-12, 53 creators) would regroup 26% of recent posts, and it split
- * real YouTube + TikTok twins: plan-groups.ts collapses provider twin rows into
- * one node with the FIRST row's deal bucket, so a twin row on a second account
- * with no deal makes the pair look cross-deal. Until that is fixed and
- * re-measured, every lane runs the legacy matchers.
- */
+/** Shared entry point; preserve each legacy lane until the planner is enabled. */
 export async function runUserMatching(
   userId: string,
-  opts: { force?: boolean; now?: Date } = {},
+  opts: { force?: boolean; now?: Date; lane?: "job" | "nightly" } = {},
 ): Promise<{ mode: "planner" | "legacy"; counters?: ApplyCounters; followUp?: boolean }> {
-  await linkFromScheduledPosts(userId);
-  await generateHashes(userId, { force: opts.force });
   if (process.env.MATCH_PLANNER !== "on") {
-    await matchByHash(userId);
-    await matchByCaption(userId);
+    if (opts.lane === "nightly") {
+      try {
+        await generateHashes(userId);
+      } catch (error) {
+        console.error("[auto-refresh-views] Hash generation error:", error);
+      }
+      try {
+        await matchByCaption(userId);
+      } catch (error) {
+        console.error("[auto-refresh-views] Caption match error:", error);
+      }
+      try {
+        await linkFromScheduledPosts(userId);
+      } catch (error) {
+        console.error("[auto-refresh-views] Scheduled post linking error:", error);
+      }
+    } else {
+      const scheduled = await linkFromScheduledPosts(userId);
+      console.log(`[match-worker] Scheduled post groups: ${scheduled.groupsCreated}, links: ${scheduled.linksCreated}`);
+      const hashes = await generateHashes(userId, { force: opts.force });
+      console.log(`[match-worker] Hashed: ${hashes.hashed}, failed: ${hashes.failed}`);
+      const hashMatch = await matchByHash(userId);
+      console.log(`[match-worker] Groups: ${hashMatch.groupsCreated}, links: ${hashMatch.linksCreated}, merges: ${hashMatch.groupsMerged}`);
+      const captions = await matchByCaption(userId);
+      console.log(`[match-worker] Caption-match groups: ${captions.groupsCreated}, links: ${captions.linksCreated}`);
+    }
     return { mode: "legacy" };
+  }
+
+  try {
+    await linkFromScheduledPosts(userId);
+  } catch (error) {
+    console.error(`[match-plan] user=${userId} Scheduled post linking error:`, error);
+  }
+  try {
+    await generateHashes(userId, { force: opts.force });
+  } catch (error) {
+    console.error(`[match-plan] user=${userId} Hash generation error:`, error);
+  }
+  try {
+    await splitMixedBucketGroups(userId);
+  } catch (error) {
+    console.error(`[match-plan] user=${userId} Multi-deal split error:`, error);
   }
 
   const now = opts.now ?? new Date();
   const { input } = await loadPlanInput(prisma, userId, now);
   const plan = planGroups(input);
   const counters = await applyPlan(userId, input, plan);
-  if (plan.followUp) {
+  const followUp = plan.followUp || counters.capped > 0;
+  if (followUp) {
     const { matchQueue } = await import("@/lib/queue");
     await matchQueue.add("match-videos", { userId }, {
       delay: 10 * 60_000,
@@ -44,7 +75,7 @@ export async function runUserMatching(
     `[match-plan] user=${userId} mode=planner changed=${plan.changed.length} applied=${counters.clustersApplied}`
     + ` stale=${counters.skippedStale} created=${counters.linksCreated} moved=${counters.linksMoved}`
     + ` removed=${counters.linksRemoved} groupsCreated=${counters.groupsCreated} groupsDeleted=${counters.groupsDeleted}`
-    + ` capped=${counters.capped} followUp=${plan.followUp}`,
+    + ` capped=${counters.capped} followUp=${followUp}`,
   );
-  return { mode: "planner", counters, followUp: plan.followUp };
+  return { mode: "planner", counters, followUp };
 }

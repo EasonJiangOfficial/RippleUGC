@@ -31,12 +31,24 @@ vi.mock("@/lib/prisma", () => {
     }
     const linksOf = (id: string) => [...store.links.values()].filter(l => l.unifiedVideoId === id);
     const groupRow = (g: Group) => ({ ...g, links: linksOf(g.id).map(l => ({ ...l, platformPost: store.posts.get(l.platformPostId)! })) });
-    const matches = (l: Link, w: any) => (!w.id || l.id === w.id)
+    const matches = (l: Link, w: any) => (!w.id || (typeof w.id === "string" ? l.id === w.id : w.id.in.includes(l.id)))
       && (!w.unifiedVideoId || l.unifiedVideoId === w.unifiedVideoId)
       && (w.manualOverride === undefined || l.manualOverride === w.manualOverride);
     return {
       $queryRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        const sql = strings.join("?");
+        if (sql.includes('FROM "UnifiedVideoLink"')) {
+          if (sql.includes("GROUP BY")) return [...store.groups.values()]
+            .filter(g => g.userId === values[0] && new Set(linksOf(g.id)
+              .map(l => store.posts.get(l.platformPostId)!.connectedAccount.campaignId).filter(Boolean)).size > 1)
+            .map(g => ({ id: g.id }));
+          return linksOf(values[0] as string).map(l => ({ ...l,
+            manualEarningsOverride: store.posts.get(l.platformPostId)!.manualEarningsOverride,
+            overrideSource: null, campaignId: store.posts.get(l.platformPostId)!.connectedAccount.campaignId,
+          }));
+        }
         if (!held) throw new Error("lock outside transaction");
+        if (sql.includes('FROM "PlatformPost"')) expect(sql).toContain("FOR NO KEY UPDATE");
         const isGroup = strings.join("?").includes('FROM "UnifiedVideo"');
         const ids = (Array.isArray(values[0]) ? values[0] : [values[0]]) as string[];
         for (const id of [...ids].sort()) {
@@ -55,8 +67,11 @@ vi.mock("@/lib/prisma", () => {
           return row ? [{ ...row }] : [];
         });
       },
+      $executeRawUnsafe: async (sql: string) => { expect(sql).toBe("SET TRANSACTION READ ONLY"); },
       platformPost: {
-        findMany: async ({ where }: any) => [...store.posts.values()].filter(p => {
+        findMany: async ({ where, orderBy }: any) => {
+          if (!where.id?.in) expect(orderBy).toEqual({ id: "asc" });
+          return [...store.posts.values()].sort((a, b) => a.id.localeCompare(b.id)).filter(p => {
           const link = store.links.get(p.id);
           return (!where.id?.in || where.id.in.includes(p.id))
             && (!where.id?.notIn || !where.id.notIn.includes(p.id))
@@ -66,11 +81,15 @@ vi.mock("@/lib/prisma", () => {
             && (where.scheduledPostTargetId !== null || p.scheduledPostTargetId === null)
             && (where.facebookCrosspostTargetId !== null || p.facebookCrosspostTargetId === null)
             && (!where.unifiedVideoLink || where.unifiedVideoLink.unifiedVideoId.in.includes(link?.unifiedVideoId));
-        }).map(p => ({ ...p, unifiedVideoLink: store.links.has(p.id) ? { ...store.links.get(p.id)! } : null })),
+        }).map(p => ({ ...p, unifiedVideoLink: store.links.has(p.id) ? { ...store.links.get(p.id)! } : null }));
+        },
       },
       matchExclusion: { findMany: async () => store.exclusions },
       unifiedVideo: {
-        findMany: async ({ where }: any) => [...store.groups.values()].filter(g => where.id.in.includes(g.id)).map(groupRow),
+        findMany: async ({ where }: any) => [...store.groups.values()].filter(g =>
+          (!where.id || where.id.in.includes(g.id)) && (!where.userId || where.userId === g.userId)
+          && (where.label !== null || g.label === null) && (where.videoId !== null || g.videoId === null))
+          .map(g => ({ ...groupRow(g), _count: { links: linksOf(g.id).length } })),
         findUnique: async ({ where }: any) => store.groups.has(where.id) ? groupRow(store.groups.get(where.id)!) : null,
         create: async ({ data }: any) => {
           write();
@@ -125,6 +144,7 @@ vi.mock("@/lib/prisma", () => {
   }
   return { prisma: {
     ...client(null, []),
+    $disconnect: vi.fn(async () => {}),
     $transaction: async (fn: (tx: any) => Promise<unknown>) => {
       const held: (() => void)[] = [], undo: (() => void)[] = [];
       try { return await fn(client(held, undo)); }
@@ -190,6 +210,44 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
 describe("applyPlan runtime acceptance", () => {
+  it.each(["move", "standalone"])("a kept group never loses a member: %s", async (kind) => {
+    post("a", "INSTAGRAM", "kept");
+    post("stay", "YOUTUBE", "kept");
+    group("kept", { videoId: "published" });
+    post("b", "TIKTOK", "dest"); post("c", "FACEBOOK", "dest");
+    group("dest", { videoId: "other-video" });
+    const input = await snapshot();
+    const before = structuredClone(links());
+    const plan = kind === "move" ? explicitPlan([["a", "b", "c"]], ["a"])
+      : explicitPlan([], ["a"]);
+    const result = await applyPlan(USER, input, plan);
+    expect(result.skippedStale).toBe(1);
+    expect(links()).toEqual(before);
+    expect(store.writes).toBe(0);
+  });
+
+  it("rejects a destination whose sibling could not be removed", async () => {
+    post("a", "INSTAGRAM", "G"); post("b", "TIKTOK", "G");
+    post("c", "YOUTUBE", "G"); post("d", "FACEBOOK");
+    const input = await snapshot();
+    store.failWrite = 1; // The sibling's phase-one unlink fails.
+    const result = await applyPlan(USER, input, explicitPlan([["a", "b", "d"]], ["c", "d"]));
+    expect(result.skippedStale).toBe(2);
+    expect(store.links.has("d")).toBe(false);
+    expect(memberships()).toEqual([["a", "b", "c"]]);
+    expect(store.writes).toBe(0);
+  });
+
+  it("silently skips frozen clusters before applying the cap", async () => {
+    post("a", "INSTAGRAM", "frozen", { excludeFromEarnings: true });
+    post("b", "TIKTOK", "frozen");
+    post("c", "INSTAGRAM"); post("d", "TIKTOK");
+    const result = await applyPlan(USER, await snapshot(), explicitPlan([["a", "b"], ["c", "d"]], ["a", "c"]), { maxClusters: 1 });
+    expect(result).toMatchObject({ skippedStale: 0, capped: 0, clustersApplied: 1 });
+    expect(store.links.get("a")!.unifiedVideoId).toBe("frozen");
+    expect(store.links.get("c")!.unifiedVideoId).toBe(store.links.get("d")!.unifiedVideoId);
+  });
+
   it("crossed group fixed, then a second run is a no-op", async () => {
     crossed();
     const result = await runUserMatching(USER, { now: NOW });
@@ -212,18 +270,19 @@ describe("applyPlan runtime acceptance", () => {
     if (protection === "excluded") p.excludeFromEarnings = true;
     if (protection === "irrelevant") p.markedIrrelevantAt = NOW;
     const before = structuredClone(links());
-    await runUserMatching(USER, { now: NOW });
+    const result = await runUserMatching(USER, { now: NOW });
+    expect(result.counters!.skippedStale).toBe(0);
     expect(links()).toEqual(before);
     expect(store.writes).toBe(0);
   });
 
   it("stale CAS skipped using the onLock hook, with no partial cluster writes", async () => {
-    post("a", "INSTAGRAM", "G1"); post("b", "TIKTOK"); group("other");
+    post("a", "INSTAGRAM", "G1"); post("b", "TIKTOK"); group("other", { label: "replacement" });
     const input = await snapshot();
     store.onLock = () => { store.onLock = null; store.links.get("a")!.unifiedVideoId = "other"; };
     const result = await applyPlan(USER, input, planGroups(input));
-    expect(result).toMatchObject({ skippedStale: 1, clustersApplied: 0 });
-    expect(store.writes).toBe(0);
+    expect(result).toMatchObject({ skippedStale: 1, clustersApplied: 0, groupsDeleted: 1 });
+    expect(store.writes).toBe(1); // The now-empty original group is swept.
     expect(store.links.has("b")).toBe(false);
   });
 
@@ -265,7 +324,7 @@ describe("applyPlan runtime acceptance", () => {
     post("cross-stay", "INSTAGRAM", "cross");
     const crosspost = post("cross-hidden", "FACEBOOK", "cross");
     crosspost.connectedAccount.platform = "INSTAGRAM";
-    // Explicit targets isolate cleanup, including an emptied published group.
+    // Explicit targets isolate cleanup and protect the published source group.
     const input = await snapshot();
     expect(input.posts.some(p => p.id === "cross-hidden")).toBe(false);
     // Destination videoIds ensure they win the specified preference.
@@ -281,21 +340,23 @@ describe("applyPlan runtime acceptance", () => {
     expect(store.links.get("cross-stay")!.unifiedVideoId).toBe("cross");
   });
 
-  it("a non-frozen auto group mixing two deals is split by deal, while a LABELLED group is untouched", async () => {
+  it("planner runs the legacy splitter before loading, including LABELLED mixed-deal groups", async () => {
     for (const gid of ["auto", "labelled"]) {
       for (const [suffix, platform, deal] of [["a-ig", "INSTAGRAM", "a"], ["a-tt", "TIKTOK", "a"], ["b-ig", "INSTAGRAM", "b"], ["b-tt", "TIKTOK", "b"]]) {
         const p = post(`${gid}-${suffix}`, platform, gid);
         p.connectedAccount.campaignId = deal;
+        if (gid === "labelled") p.postedAt = new Date("2026-11-01");
       }
     }
     store.groups.get("labelled")!.label = "Human selection";
-    const before = structuredClone(links().filter(l => l.unifiedVideoId === "labelled"));
-    const input = await snapshot();
-    const result = await applyPlan(USER, input, planGroups(input));
-    expect(result.skippedStale).toBe(0);
+    const result = await runUserMatching(USER, { now: NOW });
+    expect(result.counters!.skippedStale).toBe(0);
+    expect(console.error).not.toHaveBeenCalled();
     expect(memberships()).toContainEqual(["auto-a-ig", "auto-a-tt"]);
     expect(memberships()).toContainEqual(["auto-b-ig", "auto-b-tt"]);
-    expect(links().filter(l => l.unifiedVideoId === "labelled")).toEqual(before);
+    expect(memberships()).toContainEqual(["labelled-a-ig", "labelled-a-tt"]);
+    expect(memberships()).toContainEqual(["labelled-b-ig", "labelled-b-tt"]);
+    expect(links().filter(l => l.unifiedVideoId === "labelled")).toHaveLength(2);
     expect(planGroups(await snapshot()).changed).toEqual([]);
   });
 
@@ -306,6 +367,66 @@ describe("applyPlan runtime acceptance", () => {
     expect(memberships()).toEqual([["a", "b"]]);
     expect(console.log).toHaveBeenCalledWith(`[match-plan] user=${USER} capped=c`);
     expect(console.log).toHaveBeenCalledWith(`[match-plan] user=${USER} capped=e`);
+  });
+
+  it("applies the newest cluster first using its latest member, then breaks ties by smallest id", async () => {
+    for (const id of ["a", "b", "c", "d", "e", "f"]) post(id, "INSTAGRAM");
+    store.posts.get("d")!.postedAt = NOW;
+    store.posts.get("f")!.postedAt = NOW;
+    const result = await applyPlan(USER, await snapshot(), explicitPlan([["f", "e"], ["b", "a"], ["d", "c"]], ["a", "c", "e"]), { maxClusters: 1 });
+    expect(result).toMatchObject({ capped: 2, clustersApplied: 1 });
+    expect(memberships()).toEqual([["c", "d"]]);
+    expect(vi.mocked(console.log).mock.calls.map(([line]) => line)).toEqual([
+      `[match-plan] user=${USER} capped=e`, `[match-plan] user=${USER} capped=a`,
+    ]);
+  });
+
+  it("detaches a capped sibling before adding to the surviving destination", async () => {
+    post("a", "INSTAGRAM", "G"); post("b", "TIKTOK", "G");
+    post("c", "YOUTUBE", "G", { postedAt: new Date("2026-11-01") });
+    post("d", "FACEBOOK", null, { postedAt: new Date("2026-11-01") });
+    post("e", "FACEBOOK");
+    const result = await applyPlan(USER, await snapshot(), explicitPlan([["a", "b", "e"], ["c", "d"]], ["a", "b", "c", "d", "e"]), { maxClusters: 1 });
+    expect(result).toMatchObject({ capped: 1, skippedStale: 0, clustersApplied: 1 });
+    expect(memberships()).toEqual([["a", "b", "e"]]);
+    expect(store.links.has("c")).toBe(false);
+    expect(store.links.has("d")).toBe(false);
+  });
+
+  it("sweeps old singleton auto groups but keeps labelled, published, manual, locked and other-user groups", async () => {
+    for (const id of ["auto", "labelled", "video", "manual", "earnings", "excluded", "irrelevant", "other"]) {
+      post(id, "INSTAGRAM", id, { postedAt: new Date("2026-01-01") });
+    }
+    group("labelled", { label: "keep" });
+    group("video", { videoId: "published" });
+    group("other", { userId: "someone-else" });
+    store.links.get("manual")!.manualOverride = true;
+    store.posts.get("earnings")!.manualEarningsOverride = 0;
+    store.posts.get("excluded")!.excludeFromEarnings = true;
+    store.posts.get("irrelevant")!.markedIrrelevantAt = NOW;
+    const input = await snapshot();
+    expect(input.posts).toEqual([]);
+    const result = await applyPlan(USER, input, explicitPlan([], []));
+    expect(result).toMatchObject({ groupsDeleted: 1, linksRemoved: 1, skippedStale: 0 });
+    expect([...store.groups.keys()].sort()).toEqual(["earnings", "excluded", "irrelevant", "labelled", "manual", "other", "video"]);
+  });
+
+  it("rechecks sweep candidates under the group lock", async () => {
+    post("old", "INSTAGRAM", "G", { postedAt: new Date("2026-01-01") });
+    store.onLock = () => { store.onLock = null; store.posts.get("old")!.excludeFromEarnings = true; };
+    const result = await applyPlan(USER, await snapshot(), explicitPlan([], []));
+    expect(result.groupsDeleted).toBe(0);
+    expect(store.links.has("old")).toBe(true);
+    expect(store.writes).toBe(0);
+  });
+
+  it("allows a destination's filtered Instagram-to-Facebook crosspost", async () => {
+    post("a", "INSTAGRAM", "G"); post("b", "TIKTOK");
+    const hidden = post("hidden", "FACEBOOK", "G");
+    hidden.connectedAccount.platform = "INSTAGRAM";
+    const result = await applyPlan(USER, await snapshot(), explicitPlan([["a", "b"]], ["b"]));
+    expect(result).toMatchObject({ clustersApplied: 1, skippedStale: 0, linksCreated: 1 });
+    expect(memberships()).toEqual([["a", "b", "hidden"]]);
   });
 
   it("two concurrent applyPlan runs for one user end in the same links as one run", async () => {
@@ -352,7 +473,7 @@ describe("applyPlan runtime acceptance", () => {
   });
 
   it("a stale standalone link is skipped without deleting its replacement", async () => {
-    post("a", "INSTAGRAM", "old"); group("replacement");
+    post("a", "INSTAGRAM", "old"); group("replacement", { label: "replacement" });
     const input = await snapshot();
     store.onLock = () => {
       store.onLock = null;
@@ -361,7 +482,7 @@ describe("applyPlan runtime acceptance", () => {
     const result = await applyPlan(USER, input, explicitPlan([], ["a"]));
     expect(result).toMatchObject({ skippedStale: 1, linksRemoved: 0 });
     expect(store.links.get("a")!.unifiedVideoId).toBe("replacement");
-    expect(store.writes).toBe(0);
+    expect(store.writes).toBe(1); // Only the empty old group is swept.
   });
 
   it("cleanup preserves a singleton that becomes locked after its partner moves", async () => {
@@ -403,4 +524,23 @@ it("loadPlanInput preserves the dry-run window, full groups, exclusions and cros
   expect(input.posts.map(p => p.id).sort()).toEqual(["outside", "recent"]);
   expect(input.exclusions).toEqual([["recent", "outside"]]);
   expect(input.groups).toEqual([{ id: "G1", closed: false, keepMembers: false }]);
+});
+
+it("dry-run groupsNow counts distinct group ids on window posts even when group metadata is missing", async () => {
+  post("a", "INSTAGRAM", "present");
+  post("b", "TIKTOK", "present");
+  post("c", "YOUTUBE", "missing");
+  store.groups.delete("missing");
+  const loaded = await loadPlanInput(prisma, USER, NOW);
+  expect(loaded.groupsNow).toBe(2);
+  expect(loaded.input.groups).toHaveLength(1);
+  const argv = process.argv;
+  vi.useFakeTimers();
+  vi.setSystemTime(NOW);
+  try {
+    process.argv = ["node", "match-recompute-dryrun.ts", USER];
+    await import("../../../scripts/match-recompute-dryrun");
+    await vi.waitFor(() => expect(console.log).toHaveBeenCalledWith(expect.stringContaining("groupsNow=2")));
+    expect(store.writes).toBe(0);
+  } finally { process.argv = argv; vi.useRealTimers(); }
 });

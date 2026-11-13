@@ -30,7 +30,7 @@ export async function loadPlanInput(
   db: Prisma.TransactionClient | PrismaClient,
   userId: string,
   now: Date,
-): Promise<{ input: PlanInput; rows: Map<string, LoadedRow> }> {
+): Promise<{ input: PlanInput; rows: Map<string, LoadedRow>; groupsNow: number }> {
   const since = new Date(now.getTime() - PLAN_WINDOW_DAYS * 24 * 60 * 60 * 1000);
   const recent = await db.platformPost.findMany({
     where: {
@@ -40,6 +40,7 @@ export async function loadPlanInput(
       scheduledPostTargetId: null,
       facebookCrosspostTargetId: null,
     },
+    orderBy: { id: "asc" },
     select,
   });
   // Every group touching the window is loaded whole.
@@ -47,6 +48,7 @@ export async function loadPlanInput(
   const outside = groupIds.length
     ? await db.platformPost.findMany({
         where: { unifiedVideoLink: { unifiedVideoId: { in: groupIds } }, id: { notIn: recent.map((p) => p.id) } },
+        orderBy: { id: "asc" },
         select,
       })
     : [];
@@ -85,6 +87,7 @@ export async function loadPlanInput(
       exclusions: exclusions.map((e) => [e.platformPostIdA, e.platformPostIdB] as const),
       now: now.getTime(),
     },
+    groupsNow: groupIds.length,
     rows: new Map(all.map((p) => [p.id, p])),
   };
 }

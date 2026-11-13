@@ -99,7 +99,7 @@ const {
   },
   matchingMock: {
     // The nightly lane runs the one matching pipeline (lib/matching/run-user-matching.ts).
-    runUserMatching: vi.fn(async (_userId: string) => ({ mode: "planner" as const })),
+    runUserMatching: vi.fn(async (_userId: string, _opts?: { lane: "nightly" }) => ({ mode: "planner" as const })),
   },
 }));
 
@@ -140,7 +140,7 @@ vi.mock("@/lib/providers", () => ({
     providersMock.syncPostsForAccount(...(a as [])),
 }));
 vi.mock("@/lib/matching/run-user-matching", () => ({
-  runUserMatching: (userId: string) => matchingMock.runUserMatching(userId),
+  runUserMatching: (userId: string, opts?: { lane: "nightly" }) => matchingMock.runUserMatching(userId, opts),
 }));
 
 import {
@@ -817,7 +817,7 @@ describe("view-sync lane — selects live login accounts, not deal-bound ones", 
     expect(
       (providersMock.syncPostsForAccount.mock.calls[0] as unknown[])[0],
     ).toMatchObject({ id: "yt-1" });
-    expect(matchingMock.runUserMatching).toHaveBeenCalledWith("meer");
+    expect(matchingMock.runUserMatching).toHaveBeenCalledWith("meer", { lane: "nightly" });
     // And the query itself never routes through campaigns.
     const args = findManyArgs();
     expect(JSON.stringify(args)).not.toContain("campaign");
@@ -913,7 +913,7 @@ describe("view-sync recovery", () => {
     await runAutoRefreshViewsTick({ sleep: noopSleep });
     expect(cronLockMock.readDailyProgress).toHaveBeenCalledWith(AUTO_REFRESH_VIEWS_LOCK_NAME, "2026-07-26");
     expect(providersMock.syncPostsForAccount).toHaveBeenCalledExactlyOnceWith(user("c").connectedAccounts[0], { viewFreezeDays: 30 });
-    expect(matchingMock.runUserMatching).toHaveBeenCalledExactlyOnceWith("c");
+    expect(matchingMock.runUserMatching).toHaveBeenCalledExactlyOnceWith("c", { lane: "nightly" });
     expect(cronLockMock.addDailyProgress).toHaveBeenCalledExactlyOnceWith(AUTO_REFRESH_VIEWS_LOCK_NAME, "2026-07-26", "c");
     expect(cronLockMock.addDailyProgress.mock.invocationCallOrder[0]).toBeGreaterThan(matchingMock.runUserMatching.mock.invocationCallOrder[0]);
     expect(writesFor("auto-refresh-views")[0].message).toContain("1 users, 1 posts synced");
