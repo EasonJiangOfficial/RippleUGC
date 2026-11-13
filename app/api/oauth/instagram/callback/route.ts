@@ -33,7 +33,7 @@ import { recordFingerprintAndEnforce } from "@/lib/connected-account/trial-finge
 import { isReviewer } from "@/lib/feature-flags";
 import { syncInstagramPosts } from "@/lib/sync/instagram-sync";
 import { syncProfileForAccount } from "@/lib/instagram/profile";
-import { matchQueue } from "@/lib/queue";
+import { matchQueue, matchJobId } from "@/lib/queue";
 import { migrateLinksAfterReconnect } from "@/lib/matching/migrate-links";
 import {
   syncAllGroupInspirationsForCreator,
@@ -437,7 +437,7 @@ async function igCallbackHandler(req: NextRequest): Promise<NextResponse> {
         await matchQueue.add(
           "match-after-oauth",
           { userId: userId! },
-          { jobId: `match-user-${userId}` },
+          { jobId: matchJobId(userId) },
         );
       } catch (err: unknown) {
         console.error(

@@ -25,7 +25,7 @@ import { syncPostsForAccount } from "@/lib/providers";
 import type { ManualRefreshContext } from "@/lib/sync/manual-account-refresh";
 import { ensureFreshAccountToken } from "@/lib/token-refresh";
 import { syncFollowerCount } from "@/lib/sync/follower-sync";
-import { matchQueue, matchJobId } from "@/lib/queue";
+import { enqueueFreshMatch } from "@/lib/matching/after-refresh";
 import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
 import { PUBLIC_HANDLE_PROVIDER } from "@/lib/connected-account/rails";
 
@@ -34,6 +34,7 @@ export interface CreatorRefreshResult {
   synced: number;
   /** Accounts the loop visited. */
   accounts: number;
+  matchJobId: string | null;
 }
 
 export async function refreshCreatorAccounts(
@@ -108,22 +109,8 @@ export async function refreshCreatorAccounts(
     console.error(`[${label}] Scheduled post linking failed:`, err);
   }
 
-  // Trigger hash + caption matching for any new PlatformPost rows. The
-  // worker's match-after-oauth job runs generateHashes + matchByHash;
-  // hashes are cached on PlatformPostHash so it only processes posts
-  // that don't yet have a hash (i.e. ones synced this refresh). Without
-  // this, IG + TikTok copies of the same video remain unlinked and
-  // metrics double-count.
-  if (totalSynced > 0) {
-    try {
-      // Bucketed id (lib/queue.ts matchJobId): a static `match-user-<id>`
-      // collapsed every later refresh onto the retained COMPLETED job, so a
-      // second refresh never regrouped anything.
-      await matchQueue.add("match-after-refresh", { userId }, { jobId: matchJobId(userId) });
-    } catch (err) {
-      console.error(`[${label}] match enqueue failed:`, err);
-    }
-  }
+  // A refresh must match even when the provider returned no new posts.
+  const matchJobId = await enqueueFreshMatch(userId, "match-after-refresh");
 
-  return { synced: totalSynced, accounts: accounts.length };
+  return { synced: totalSynced, accounts: accounts.length, matchJobId };
 }

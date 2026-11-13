@@ -23,7 +23,7 @@
  * An admin (adminRole ADMIN) bypasses both, as on every other refresh.
  *
  * Order: `requireOrgMemberGate` (400 orgKind, 401, 403 staff seat / wrong org
- * kind / the student themself / not a member), `guardAdminImpersonation` (403
+ * kind / not a member), `guardAdminImpersonation` (403
  * under "View as"; the middleware 403s this POST too), a brand org 403, the
  * student re-read on the roster (404), then the quota. In-request, like
  * /api/community/refresh. SILENT: nothing is sent to the student.
@@ -37,6 +37,7 @@ import { rosterUserWhere } from "@/lib/org/member-deal-edit";
 import { studentAccountWhere } from "@/lib/org/member-account-edit";
 import { refreshCreatorAccounts } from "@/lib/refresh/creator-accounts";
 import { createManualRefreshContext } from "@/lib/sync/manual-account-refresh";
+import { awaitMatchJobs } from "@/lib/matching/after-refresh";
 import { getSiteSettings } from "@/lib/site-settings";
 
 export const maxDuration = 300;
@@ -55,7 +56,7 @@ const SPACING = { maxRequests: 1, windowSec: COACH_REFRESH_SPACING_SEC, failClos
 type Params = { params: Promise<{ creatorId: string }> };
 
 async function coachGate(req: NextRequest, creatorId: string) {
-  const gated = await requireOrgMemberGate(req, creatorId);
+  const gated = await requireOrgMemberGate(req, creatorId, { allowSelf: true });
   if (gated.error) return { error: gated.error } as const;
   if (gated.gate.orgKind !== "COMMUNITY") {
     return { error: NextResponse.json({ error: "Forbidden" }, { status: 403 }) } as const;
@@ -103,6 +104,7 @@ export async function GET(req: NextRequest, { params }: Params) {
 }
 
 export async function POST(req: NextRequest, { params }: Params) {
+  const startedAt = Date.now();
   const { creatorId } = await params;
   const gated = await coachGate(req, creatorId);
   if (gated.error) return gated.error;
@@ -124,6 +126,7 @@ export async function POST(req: NextRequest, { params }: Params) {
   // Nothing to read: no slot is spent.
   if ((await prisma.connectedAccount.count({ where: accountWhere })) === 0) {
     return NextResponse.json({
+      matched: true,
       synced: 0,
       accounts: 0,
       refreshedAt: new Date().toISOString(),
@@ -170,10 +173,15 @@ export async function POST(req: NextRequest, { params }: Params) {
     includeTrackingOnly: true,
     label: "coach-refresh",
   });
+  const matchResult = result.matchJobId
+    ? await awaitMatchJobs([result.matchJobId], { timeoutMs: 45_000, deadline: startedAt + 270_000 })
+    : null;
+  const matched = matchResult !== null && matchResult.pending === 0 && matchResult.failed === 0;
   console.info(
     `[coach-refresh] org=${gate.orgId} coach=${gate.userId} creator=${creatorId} accounts=${result.accounts} synced=${result.synced}`,
   );
   return NextResponse.json({
+    matched,
     synced: result.synced,
     accounts: result.accounts,
     refreshedAt: new Date().toISOString(),

@@ -26,7 +26,7 @@ import { syncPostsForAccount } from "@/lib/providers";
 import { ensureFreshAccountToken } from "@/lib/token-refresh";
 import { syncFollowerCount } from "@/lib/sync/follower-sync";
 import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
-import { matchQueue } from "@/lib/queue";
+import { matchQueue, matchJobId } from "@/lib/queue";
 import { isSameUtcDay } from "@/lib/date-utc";
 import { claimDailyRefresh } from "@/lib/refresh-cap";
 import { formatHandle } from "@/lib/platform-display";
@@ -246,7 +246,7 @@ export async function POST(_req: NextRequest, { params }: Params) {
       await matchQueue.add(
         "match-after-refresh",
         { userId: userId! },
-        { jobId: `match-user-${userId}` },
+        { jobId: matchJobId(userId) },
       );
     } catch (err) {
       console.error("[Campaign Refresh] match enqueue failed:", err);

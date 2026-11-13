@@ -13,7 +13,8 @@
  *    (requireCommunityLeader's re-check). `requireOrgSession` trusts a
  *    BRAND-role token for the org kind, and the account lens below widens for
  *    a COMMUNITY, so a brand asking with `orgKind=community` is refused here;
- *  - the creator themself, and a creator not on this org's roster, 403;
+ *  - the creator themself (unless the refresh-only allowSelf option is set),
+ *    and a creator not on this org's roster, 403;
  *  - the post must sit on an account in this org's DISPLAY lens
  *    (`orgVisibleAccountWhere`), else 404.
  *
@@ -59,13 +60,14 @@ function refuse(status: number, message: string): GateResult {
 export async function requireOrgMemberGate(
   req: NextRequest,
   creatorId: string,
+  opts?: { allowSelf?: boolean },
 ): Promise<GateResult> {
   const kind = parseOrgKindParam(req.nextUrl.searchParams.getAll("orgKind"));
   if (kind.error !== null) return refuse(400, kind.error);
 
   const org = await requireOrgSession(kind.orgKind);
   if (org.error) return { gate: null, error: org.error };
-  if (org.userId === creatorId) return refuse(403, "Forbidden");
+  if (!opts?.allowSelf && org.userId === creatorId) return refuse(403, "Forbidden");
 
   const [orgRow, membership] = await Promise.all([
     prisma.user.findUnique({

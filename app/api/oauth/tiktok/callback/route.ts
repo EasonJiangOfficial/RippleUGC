@@ -10,7 +10,7 @@ import { prisma } from "@/lib/prisma";
 import { addSeconds } from "date-fns";
 import { encrypt } from "@/lib/encrypt";
 import { syncTikTokPosts } from "@/lib/sync/tiktok-sync";
-import { matchQueue } from "@/lib/queue";
+import { matchQueue, matchJobId } from "@/lib/queue";
 import { migrateLinksAfterReconnect } from "@/lib/matching/migrate-links";
 import { requireDefined } from "@/lib/guards";
 import { verifyOAuthNonce, consumePkceVerifier } from "@/lib/oauth-state";
@@ -343,7 +343,7 @@ async function tiktokCallbackHandler(req: NextRequest) {
           await matchQueue.add(
             "match-after-oauth",
             { userId: userId! },
-            { jobId: `match-user-${userId}` },
+            { jobId: matchJobId(userId) },
           );
         } catch (err: unknown) {
           console.error(
