@@ -1,25 +1,5 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`snapshots published rows with PlatformPost ids 1`] = `
-{
-  "nextCursor": null,
-  "posts": [
-    {
-      "caption": "",
-      "likes": null,
-      "permalink": null,
-      "platform": "INSTAGRAM",
-      "platformPostId": "platform-post-1",
-      "postedAt": null,
-      "postedAtLocal": null,
-      "username": null,
-      "views": null,
-    },
-  ],
-  "total": 1,
-}
-`;
-
 exports[`snapshots creator read tools through the real SDK, including hints, security schemes and schemas 1`] = `
 [
   {
@@ -602,4 +582,24 @@ exports[`snapshots creator read tools through the real SDK, including hints, sec
     "title": "Your earnings",
   },
 ]
+`;
+
+exports[`snapshots published rows with PlatformPost ids 1`] = `
+{
+  "nextCursor": null,
+  "posts": [
+    {
+      "caption": "",
+      "likes": null,
+      "permalink": null,
+      "platform": "INSTAGRAM",
+      "platformPostId": "platform-post-1",
+      "postedAt": null,
+      "postedAtLocal": null,
+      "username": null,
+      "views": null,
+    },
+  ],
+  "total": 1,
+}
 `;
