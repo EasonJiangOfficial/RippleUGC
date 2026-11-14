@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 const mocks = vi.hoisted(() => ({
-  redis: { get: vi.fn(), getdel: vi.fn(), set: vi.fn() },
+  redis: { eval: vi.fn(), get: vi.fn(), getdel: vi.fn(), set: vi.fn() },
   afterCbs: [] as Array<() => unknown>, enqueueEmail: vi.fn(),
   rate: vi.fn(), settings: vi.fn(), session: vi.fn(), requireSession: vi.fn(), impersonation: vi.fn(),
   actor: vi.fn(), runActor: vi.fn(), staff: vi.fn(), creator: vi.fn(), coach: vi.fn(), plan: vi.fn(),
@@ -36,7 +36,28 @@ export function setupOAuth() {
   const store = new Map<string, string>();
   mocks.redis.get.mockImplementation(async key => store.get(key) ?? null);
   mocks.redis.getdel.mockImplementation(async key => { const value = store.get(key) ?? null; store.delete(key); return value; });
-  mocks.redis.set.mockImplementation(async (key, value) => { store.set(key, value); return "OK"; });
+  mocks.redis.set.mockImplementation(async (key, value, ...args) => {
+    const previous = store.get(key) ?? null;
+    store.set(key, value);
+    return args.includes("GET") ? previous : "OK";
+  });
+  mocks.redis.eval.mockImplementation(async (_script, keyCount, codeKey, usedKey, clientId) => {
+    if (keyCount !== 2) throw new Error("Unexpected Redis script");
+    const code = store.get(codeKey);
+    if (code) {
+      store.delete(codeKey);
+      store.set(usedKey, JSON.stringify({ state: "pending", clientId: JSON.parse(code).clientId }));
+      return [code, ""];
+    }
+    const used = store.get(usedKey);
+    if (!used) return ["", ""];
+    if (used.startsWith("{")) {
+      const pending = JSON.parse(used);
+      if (pending.clientId === clientId) store.set(usedKey, JSON.stringify({ ...pending, state: "reused" }));
+      return ["", ""];
+    }
+    return ["", used];
+  });
   mocks.rate.mockResolvedValue({ allowed: true });
   mocks.settings.mockResolvedValue({ mcpConnectorMode: "ALL" });
   const session = { user: { id: user.id }, expires: "2099-01-01" };
@@ -58,6 +79,7 @@ export function setupOAuth() {
   mocks.prisma.mcpToken.deleteMany.mockResolvedValue({ count: 0 });
   mocks.prisma.$transaction.mockImplementation(fn => fn(mocks.prisma));
   vi.spyOn(console, "info").mockImplementation(() => {});
+  vi.spyOn(console, "error").mockImplementation(() => {});
   return store;
 }
 export function form(path: string, fields: Record<string, string>) {

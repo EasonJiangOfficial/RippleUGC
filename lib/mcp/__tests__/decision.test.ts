@@ -1,7 +1,7 @@
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { setupOAuth, mocks, issuer, clientId, redirectUri } from "./oauth-fixture";
 import { POST } from "@/app/api/mcp-oauth/decision/route";
-import { storeAuthRequest } from "../authorize";
+import { readAuthRequest, storeAuthRequest } from "../authorize";
 let store: Map<string, string>;
 let rid: string;
 beforeEach(async () => {
@@ -10,11 +10,12 @@ beforeEach(async () => {
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 function decision(body: unknown = { rid, approve: true, write: true }, headers: Record<string, string> = {}) {
-  return POST(new Request(`${issuer}/api/mcp-oauth/decision`, { method: "POST", headers: { origin: issuer, "content-type": "application/json", ...headers }, body: JSON.stringify(body) }));
+  return POST(new Request(`${issuer}/api/mcp-oauth/decision`, { method: "POST", headers: { origin: issuer, "content-type": "application/json", cookie: `mcp_ar=${rid}`, ...headers }, body: JSON.stringify(body) }));
 }
 it("SR-15 consumes the request once and binds a 60-second code to the raw user", async () => {
   const response = await decision();
   expect(response.status).toBe(200);
+  expect(response.headers.get("set-cookie")).toBe("mcp_ar=; HttpOnly; SameSite=Lax; Path=/; Secure; Max-Age=0");
   const redirect = new URL((await response.json()).redirectTo);
   expect(redirect.searchParams.get("iss")).toBe(issuer);
   expect(redirect.searchParams.get("state")).toBe("a +&☃");
@@ -27,6 +28,7 @@ it("SR-15 consumes the request once and binds a 60-second code to the raw user",
 });
 it("SR-7 denies with state and iss and issues no code", async () => {
   const response = await decision({ rid, approve: false, write: false });
+  expect(response.headers.get("set-cookie")).toBe("mcp_ar=; HttpOnly; SameSite=Lax; Path=/; Secure; Max-Age=0");
   const redirect = new URL((await response.json()).redirectTo);
   expect(redirect.searchParams.get("error")).toBe("access_denied");
   expect(redirect.searchParams.get("iss")).toBe(issuer);
@@ -71,6 +73,23 @@ it.each([null, {}, { approve: true, write: true }, { rid: "short", approve: true
   expect((await decision(body)).status).toBe(400);
 });
 it("fails closed on Redis state errors and enforces the decision limit", async () => {
-  mocks.redis.getdel.mockRejectedValue(new Error("redis")); expect((await decision()).status).toBe(503);
+  mocks.redis.getdel.mockRejectedValue(new Error("redis rmcp_ac_secret rmcp_at_secret rmcp_rt_secret")); expect((await decision()).status).toBe(503);
+  expect(console.error).toHaveBeenCalledExactlyOnceWith(JSON.stringify({ evt: "mcp.as_error", route: "decision", error: "Error" }));
+  expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain("rmcp_");
   mocks.rate.mockResolvedValue({ allowed: false }); expect((await decision()).status).toBe(429);
+});
+
+it.each(["", `mcp_ar=${"z".repeat(22)}`, `other=${"z".repeat(22)}`])("requires the initiating browser cookie without consuming the rid: %s", async cookie => {
+  const response = await decision(undefined, { cookie });
+  expect(response.status).toBe(400);
+  expect(await response.json()).toEqual({ error: "invalid_request" });
+  expect(mocks.redis.getdel).not.toHaveBeenCalled();
+  expect(await readAuthRequest(rid)).not.toBeNull();
+  expect(response.headers.has("set-cookie")).toBe(false);
+});
+it.each([false, true])("keeps read on a write-only request with write toggle %s", async write => {
+  const pending = JSON.parse(store.get(`mcp:authreq:${rid}`)!);
+  store.set(`mcp:authreq:${rid}`, JSON.stringify({ ...pending, scopes: ["ripple:write"] }));
+  expect((await decision({ rid, approve: true, write })).status).toBe(200);
+  expect(JSON.parse(mocks.redis.set.mock.lastCall![1]).scopes).toEqual(write ? ["ripple:read", "ripple:write"] : ["ripple:read"]);
 });

@@ -20,5 +20,11 @@ it.each([false, true])("all OAuth Redis key commands inherit the environment pre
   }
   expect(commands).toHaveLength(12);
   for (const command of commands) expect(command.args[0]).toMatch(production ? /^mcp:/ : /^dev:mcp:/);
+  await redis.eval("return {redis.call('GETDEL', KEYS[1]), redis.call('GET', KEYS[2])}", 2, "mcp:code:hash", "mcp:codeused:hash", "client-id");
+  const evalCommand = commands[12];
+  expect(evalCommand.name).toBe("eval");
+  expect(evalCommand.args.slice(1)).toEqual(["2", `${getKeyPrefix()}mcp:code:hash`, `${getKeyPrefix()}mcp:codeused:hash`, "client-id"]);
+  await redis.set("mcp:codeused:hash", "grant-id", "EX", 600, "GET");
+  expect(commands[13]).toEqual({ name: "set", args: [`${getKeyPrefix()}mcp:codeused:hash`, "grant-id", "EX", "600", "GET"] });
   redis.disconnect();
 });

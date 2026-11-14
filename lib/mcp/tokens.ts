@@ -23,6 +23,26 @@ export async function mintCode(data: AuthorizationCode): Promise<string> {
   await sharedRedis().set(`mcp:code:${hashToken(code)}`, JSON.stringify(data), "EX", 60);
   return code;
 }
+// Both keys must be KEYS arguments so ioredis applies the environment prefix.
+const CLAIM_CODE_LUA = `
+local code = redis.call('GETDEL', KEYS[1])
+if code then
+  local pending = { state = 'pending', clientId = cjson.decode(code).clientId }
+  redis.call('SET', KEYS[2], cjson.encode(pending), 'EX', 600)
+  return {code, ''}
+end
+local used = redis.call('GET', KEYS[2])
+if not used then return {'', ''} end
+if string.sub(used, 1, 1) == '{' then
+  local pending = cjson.decode(used)
+  if pending.clientId == ARGV[1] then
+    pending.state = 'reused'
+    redis.call('SET', KEYS[2], cjson.encode(pending), 'KEEPTTL')
+  end
+  return {'', ''}
+end
+return {'', used}
+`;
 export async function revokeGrant(grantId: string, reason: string, client: Prisma.TransactionClient = prisma): Promise<void> {
   await client.mcpGrant.updateMany({ where: { id: grantId, revokedAt: null }, data: { revokedAt: new Date(), revokedReason: reason } });
   await client.mcpToken.deleteMany({ where: { grantId } });
@@ -41,10 +61,10 @@ export async function exchangeCode(params: URLSearchParams) {
   const raw = params.get("code") ?? "";
   if (!/^rmcp_ac_[A-Za-z0-9_-]{43}$/.test(raw)) throw new OAuthError("invalid_grant");
   const redis = sharedRedis(), hash = hashToken(raw);
-  const stored = await redis.getdel(`mcp:code:${hash}`);
+  const [stored, grantId] = await redis.eval(CLAIM_CODE_LUA, 2, `mcp:code:${hash}`, `mcp:codeused:${hash}`, params.get("client_id") ?? "") as [string, string];
   if (!stored) {
-    const grantId = await redis.get(`mcp:codeused:${hash}`);
-    if (grantId) await revokeGrant(grantId, "code_reuse");
+    const grant = grantId ? await prisma.mcpGrant.findUnique({ where: { id: grantId } }) : null;
+    if (grant && grant.clientId === params.get("client_id")) await revokeGrant(grant.id, "code_reuse");
     throw new OAuthError("invalid_grant");
   }
   const code: AuthorizationCode = JSON.parse(stored);
@@ -59,7 +79,10 @@ export async function exchangeCode(params: URLSearchParams) {
     } });
     return { grant, tokens: await mintPair(tx, grant) };
   });
-  try { await redis.set(`mcp:codeused:${hash}`, result.grant.id, "EX", 600); }
+  try {
+    const previous = await redis.set(`mcp:codeused:${hash}`, result.grant.id, "EX", 600, "GET");
+    if (!previous || JSON.parse(previous).state !== "pending") throw new OAuthError("invalid_grant");
+  }
   catch (error) {
     // Never release a pair if reuse detection was not durably recorded.
     await revokeGrant(result.grant.id, "code_reuse");
@@ -95,7 +118,8 @@ export async function rotateRefreshToken(params: URLSearchParams) {
   if (!(await rateLimit(`rf:${token.grantId}`, 30))) throw new OAuthError("slow_down", 429);
   if (!(await principalValid(token.grant, token.grant.user))) throw new OAuthError("invalid_grant");
   const requestedScopes = params.has("scope") ? parseScopes(params.get("scope")) : undefined;
-  if (requestedScopes === null) throw new OAuthError("invalid_scope");
+  if (requestedScopes === null || requestedScopes?.length === 0) throw new OAuthError("invalid_scope");
+  if (requestedScopes && !requestedScopes.includes("ripple:read")) requestedScopes.unshift("ripple:read");
   const result = await prisma.$transaction(async tx => {
     // Lock the live grant row. Refresh scope narrowing and revocation serialize on
     // this row; a concurrent rotation cannot restore a scope that was removed.

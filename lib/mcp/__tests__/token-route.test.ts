@@ -18,7 +18,7 @@ it("runs authorize → consent decision → code exchange with actual route hand
   const authorization = await authorize(new Request(`${issuer}/api/mcp-oauth/authorize?${new URLSearchParams({ client_id: clientId, redirect_uri: redirectUri, response_type: "code", code_challenge_method: "S256", code_challenge: createHash("sha256").update(verifier).digest("base64url"), state: "round-trip" })}`));
   expect(authorization.status).toBe(302);
   const rid = new URL(authorization.headers.get("location")!).searchParams.get("req");
-  const decision = await decide(new Request(`${issuer}/api/mcp-oauth/decision`, { method: "POST", headers: { origin: issuer, "content-type": "application/json" }, body: JSON.stringify({ rid, approve: true, write: true }) }));
+  const decision = await decide(new Request(`${issuer}/api/mcp-oauth/decision`, { method: "POST", headers: { origin: issuer, "content-type": "application/json", cookie: authorization.headers.get("set-cookie")!.split(";")[0] }, body: JSON.stringify({ rid, approve: true, write: true }) }));
   expect(decision.status).toBe(200);
   const destination = new URL((await decision.json()).redirectTo);
   expect(destination.searchParams.get("state")).toBe("round-trip");
@@ -32,7 +32,7 @@ it("SR-18/20 exchanges a code with public PKCE, ignores assertions, writes the t
   expect(await response.json()).toEqual({ access_token: expect.stringMatching(/^rmcp_at_[A-Za-z0-9_-]{43}$/), token_type: "Bearer", expires_in: 3600, refresh_token: expect.stringMatching(/^rmcp_rt_[A-Za-z0-9_-]{43}$/), scope: "ripple:read ripple:write" });
   expect(mocks.prisma.$transaction).toHaveBeenCalledTimes(1);
   expect(store.get(`mcp:codeused:${hashToken(code)}`)).toBe(grant.id);
-  expect(mocks.redis.set).toHaveBeenLastCalledWith(`mcp:codeused:${hashToken(code)}`, grant.id, "EX", 600);
+  expect(mocks.redis.set).toHaveBeenLastCalledWith(`mcp:codeused:${hashToken(code)}`, grant.id, "EX", 600, "GET");
   const logs = vi.mocked(console.info).mock.calls.flat().join(" ");
   expect(logs).toContain('"clientAuth":"assertion_ignored"'); expect(logs).not.toContain("SECRET_ASSERTION"); expect(logs).not.toContain(code); expect(logs).not.toContain(verifier);
   expect(mocks.rate).toHaveBeenCalledWith("mcp:tk:unknown", { maxRequests: 300, windowSec: 60 });
@@ -86,17 +86,21 @@ it.each(["staff", "no_lens", "missing_user", "plan"])("SR-14 code exchange refus
   expect((await token()).status).toBe(400); expect(mocks.prisma.mcpGrant.create).not.toHaveBeenCalled();
 });
 it("Redis failure before exchange fails closed", async () => {
-  mocks.redis.getdel.mockRejectedValue(new Error("redis"));
+  mocks.redis.eval.mockRejectedValue(new Error("redis rmcp_ac_secret rmcp_at_secret rmcp_rt_secret"));
   expect((await token()).status).toBe(503); expect(mocks.prisma.mcpGrant.create).not.toHaveBeenCalled();
+  expect(console.error).toHaveBeenCalledExactlyOnceWith(JSON.stringify({ evt: "mcp.as_error", route: "token", error: "Error" }));
+  expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain("rmcp_");
 });
 it("tombstone write failure revokes minted credentials and releases no token", async () => {
   mocks.redis.set.mockRejectedValue(new Error("redis"));
   const response = await token(); expect(response.status).toBe(503); expect(await response.json()).toEqual({ error: "temporarily_unavailable" });
   expect(mocks.prisma.mcpGrant.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { revokedAt: expect.any(Date), revokedReason: "code_reuse" } }));
 });
-it("a failed DB transaction releases no token or tombstone", async () => {
+it("a failed DB transaction releases no token and leaves only the pending marker", async () => {
   mocks.prisma.$transaction.mockRejectedValue(new Error("db"));
-  expect((await token()).status).toBe(503); expect(store.has(`mcp:codeused:${hashToken(code)}`)).toBe(false);
+  expect((await token()).status).toBe(503);
+  expect(JSON.parse(store.get(`mcp:codeused:${hashToken(code)}`)!)).toEqual({ state: "pending", clientId });
+  expect(mocks.afterCbs).toHaveLength(0);
 });
 it("SR-16 enqueues the new-connection mail after the response, once per grant", async () => {
   const response = await token();
@@ -115,4 +119,62 @@ it("SR-16 a failed enqueue never surfaces; refresh and failed exchanges send not
   mocks.afterCbs.length = 0;
   expect((await token()).status).toBe(400);
   expect(mocks.afterCbs).toHaveLength(0);
+});
+
+it.each([clientId, "https://chatgpt.com/metadata"])("code replay during the grant transaction is bound to client %s", async replayClient => {
+  let entered!: () => void, release!: () => void;
+  const inTransaction = new Promise<void>(resolve => { entered = resolve; });
+  const continueTransaction = new Promise<void>(resolve => { release = resolve; });
+  mocks.prisma.$transaction.mockImplementationOnce(async fn => {
+    entered();
+    await continueTransaction;
+    return fn(mocks.prisma);
+  });
+  const winner = token();
+  await inTransaction;
+  const usedKey = `mcp:codeused:${hashToken(code)}`;
+  expect(store.has(`mcp:code:${hashToken(code)}`)).toBe(false);
+  expect(JSON.parse(store.get(usedKey)!)).toEqual({ state: "pending", clientId });
+  const replay = await token({ client_id: replayClient });
+  expect(replay.status).toBe(400);
+  expect(await replay.json()).toEqual({ error: "invalid_grant" });
+  expect(mocks.prisma.mcpGrant.updateMany).not.toHaveBeenCalled();
+  const sameClient = replayClient === clientId;
+  expect(JSON.parse(store.get(usedKey)!).state).toBe(sameClient ? "reused" : "pending");
+  release();
+  const response = await winner;
+  expect(response.status).toBe(sameClient ? 400 : 200);
+  if (sameClient) {
+    expect(await response.json()).toEqual({ error: "invalid_grant" });
+    expect(mocks.prisma.mcpGrant.updateMany).toHaveBeenCalledExactlyOnceWith({ where: { id: grant.id, revokedAt: null }, data: { revokedAt: expect.any(Date), revokedReason: "code_reuse" } });
+    expect(mocks.prisma.mcpToken.deleteMany).toHaveBeenCalledExactlyOnceWith({ where: { grantId: grant.id } });
+    expect(mocks.afterCbs).toHaveLength(0);
+  } else {
+    expect(mocks.prisma.mcpGrant.updateMany).not.toHaveBeenCalled();
+    expect(mocks.prisma.mcpToken.deleteMany).not.toHaveBeenCalled();
+  }
+});
+it("a used code replay from a different client does not revoke the grant", async () => {
+  expect((await token()).status).toBe(200);
+  const response = await token({ client_id: "https://chatgpt.com/metadata" });
+  expect(response.status).toBe(400);
+  expect(await response.json()).toEqual({ error: "invalid_grant" });
+  expect(mocks.prisma.mcpGrant.updateMany).not.toHaveBeenCalled();
+  expect(mocks.prisma.mcpToken.deleteMany).not.toHaveBeenCalled();
+});
+it("a random well-formed code writes no tombstone and revokes nothing", async () => {
+  const before = [...store.entries()];
+  mocks.redis.set.mockClear();
+  const response = await token({ code: mintToken("CODE") });
+  expect(response.status).toBe(400);
+  expect(await response.json()).toEqual({ error: "invalid_grant" });
+  expect([...store.entries()]).toEqual(before);
+  expect(mocks.redis.set).not.toHaveBeenCalled();
+  expect(mocks.prisma.mcpGrant.updateMany).not.toHaveBeenCalled();
+  expect(mocks.prisma.mcpToken.deleteMany).not.toHaveBeenCalled();
+});
+it("claims the code and pending marker with both keys passed to one eval", async () => {
+  await token();
+  expect(mocks.redis.eval).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("redis.call('GETDEL', KEYS[1])"), 2, `mcp:code:${hashToken(code)}`, `mcp:codeused:${hashToken(code)}`, clientId);
+  expect(mocks.redis.eval.mock.calls[0][0]).toContain("redis.call('SET', KEYS[2]");
 });

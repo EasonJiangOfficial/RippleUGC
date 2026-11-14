@@ -52,3 +52,11 @@ it("Redis failures do not get disguised as stale network failures", async () => 
   mocks.redis.set.mockRejectedValue(new Error("redis"));
   await expect(fetchClientMetadata(clientId)).rejects.toThrow("redis");
 });
+
+it("logs only the client host when metadata fetch fails without a cache", async () => {
+  const url = "https://claude.ai/rmcp_ac_private?secret=rmcp_at_private";
+  vi.mocked(fetch).mockRejectedValue(new Error(`failed ${url} rmcp_rt_private`));
+  expect(await fetchClientMetadata(url)).toBeNull();
+  expect(console.error).toHaveBeenCalledExactlyOnceWith(JSON.stringify({ evt: "mcp.cimd_fail", client_id: "claude.ai" }));
+  expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain("rmcp_");
+});

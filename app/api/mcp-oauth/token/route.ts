@@ -4,7 +4,7 @@ import { enqueueMcpNewConnectionEmail } from "@/lib/email/mcp-new-connection";
 import { oauthError, oauthJson, plainError, rateLimit, requestIp } from "@/lib/mcp/authorize";
 import { readCappedText } from "@/lib/mcp/cimd";
 import { exchangeCode, OAuthError, rotateRefreshToken } from "@/lib/mcp/tokens";
-import { logMcpAuth } from "@/lib/mcp/redact";
+import { logMcpAuth, redactMcpSecrets } from "@/lib/mcp/redact";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export async function POST(request: Request) {
@@ -25,6 +25,7 @@ export async function POST(request: Request) {
     after(() => enqueueMcpNewConnectionEmail(result.grant));
     return oauthJson(result.tokens);
   } catch (error) {
+    console.error(redactMcpSecrets({ evt: "mcp.as_error", route: "token", error: error instanceof Error ? error.constructor.name : "Unknown" }));
     return error instanceof OAuthError ? oauthError(error.error, error.status) : oauthError("temporarily_unavailable", 503);
   }
 }

@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { Session } from "next-auth";
 import { checkRateLimit, sharedRedis } from "@/lib/rate-limit";
 import { requireSession } from "@/lib/session";
@@ -13,6 +13,15 @@ export interface AuthRequest {
   codeChallenge: string; scopes: McpScope[]; resource: string; state: string | null;
 }
 export type AuthorizationCode = Omit<AuthRequest, "state"> & { userId: string };
+export const MCP_AUTH_REQUEST_COOKIE = "mcp_ar";
+export const MCP_AUTH_REQUEST_TTL = 900;
+export function authRequestBoundTo(cookieValue: string | undefined, rid: string): boolean {
+  if (!cookieValue || !/^[A-Za-z0-9_-]{22}$/.test(cookieValue) || !/^[A-Za-z0-9_-]{22}$/.test(rid)) return false;
+  return timingSafeEqual(Buffer.from(cookieValue), Buffer.from(rid));
+}
+export function authRequestCookie(rid: string, maxAge = MCP_AUTH_REQUEST_TTL): string {
+  return `${MCP_AUTH_REQUEST_COOKIE}=${rid}; HttpOnly; SameSite=Lax; Path=/;${new URL(mcpIssuer()!).protocol === "https:" ? " Secure;" : ""} Max-Age=${maxAge}`;
+}
 export const NO_STORE = { "Cache-Control": "no-store", Pragma: "no-cache" };
 export function oauthJson(body: unknown, status = 200) { return Response.json(body, { status, headers: NO_STORE }); }
 export function oauthError(error: string, status = 400) { return oauthJson({ error }, status); }
@@ -71,11 +80,11 @@ export function validateAuthorizationRequest(params: URLSearchParams): { scopes:
   const resource = normalizeResource(params.get("resource"));
   if (resource !== mcpResource()) return { error: "invalid_target" };
   const scopes = parseScopes(params.get("scope"));
-  return scopes === null ? { error: "invalid_scope" } : { scopes, resource: resource! };
+  return scopes === null ? { error: "invalid_scope" } : { scopes: scopes.length ? scopes : ["ripple:read"], resource: resource! };
 }
 export async function storeAuthRequest(request: AuthRequest): Promise<string> {
   const rid = randomBytes(16).toString("base64url");
-  await sharedRedis().set(`mcp:authreq:${rid}`, JSON.stringify(request), "EX", 900);
+  await sharedRedis().set(`mcp:authreq:${rid}`, JSON.stringify(request), "EX", MCP_AUTH_REQUEST_TTL);
   return rid;
 }
 export async function readAuthRequest(rid: string): Promise<AuthRequest | null> {

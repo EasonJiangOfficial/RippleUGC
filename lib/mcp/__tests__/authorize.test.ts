@@ -1,7 +1,7 @@
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { setupOAuth, mocks, issuer, clientId, redirectUri } from "./oauth-fixture";
 import { GET } from "@/app/api/mcp-oauth/authorize/route";
-import { readAuthRequest, refusalFor, validateRedirect, redirectUrisMatch } from "../authorize";
+import { authRequestBoundTo, readAuthRequest, refusalFor, validateRedirect, redirectUrisMatch } from "../authorize";
 const challenge = "a".repeat(43);
 let store: Map<string, string>;
 beforeEach(() => {
@@ -28,6 +28,7 @@ it("SR-10/12 stores a pending request for 15 min and exposes only a random id to
   expect(location.pathname).toBe("/connect/ai");
   const rid = location.searchParams.get("req")!;
   expect(rid).toMatch(/^[A-Za-z0-9_-]{22}$/);
+  expect(response.headers.get("set-cookie")).toBe(`mcp_ar=${rid}; HttpOnly; SameSite=Lax; Path=/; Secure; Max-Age=900`);
   expect([...location.searchParams.keys()]).toEqual(["req"]);
   expect(await readAuthRequest(rid)).toMatchObject({ clientId, clientKind: "claude", redirectUri, resource: `${issuer}/api/mcp`, scopes: ["ripple:read"], state: " +☃&=%" });
   expect(mocks.redis.set).toHaveBeenLastCalledWith(`mcp:authreq:${rid}`, expect.any(String), "EX", 900);
@@ -82,9 +83,33 @@ it("SR-3 ADMIN defers user checks to consent; OFF refuses", async () => {
 it("Redis failure closes authorization, while limiter failure alone stays open", async () => {
   mocks.rate.mockRejectedValue(new Error("unavailable"));
   expect((await authorize()).status).toBe(302);
-  mocks.redis.get.mockRejectedValue(new Error("unavailable"));
+  mocks.redis.get.mockRejectedValue(new Error("redis rmcp_ac_secret rmcp_at_secret rmcp_rt_secret"));
   expect((await authorize()).status).toBe(503);
+  expect(console.error).toHaveBeenCalledExactlyOnceWith(JSON.stringify({ evt: "mcp.as_error", route: "authorize", error: "Error" }));
+  expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain("rmcp_");
 });
 it.each(["admin_impersonation", "rc_impersonate", "rc_preview_role", "rc_student_view"])("SR-13 refuses cookie %s", async cookie => {
   expect(await refusalFor({ session: { user: { id: "user-1" }, expires: "" } as never, userId: "user-1", cookieNames: [cookie] })).toBe("impersonating");
+});
+
+it.each(["", "offline_access", "   "])("defaults an empty Ripple scope set to read: %j", async scope => {
+  const response = await authorize({ scope });
+  expect(response.status).toBe(302);
+  const rid = new URL(response.headers.get("location")!).searchParams.get("req")!;
+  expect((await readAuthRequest(rid))?.scopes).toEqual(["ripple:read"]);
+});
+it("uses a non-Secure binding cookie only for an HTTP issuer", async () => {
+  vi.stubEnv("MCP_ISSUER", "http://localhost:3000");
+  const response = await authorize();
+  expect(response.status).toBe(302);
+  const rid = new URL(response.headers.get("location")!).searchParams.get("req")!;
+  expect(response.headers.get("set-cookie")).toBe(`mcp_ar=${rid}; HttpOnly; SameSite=Lax; Path=/; Max-Age=900`);
+});
+it("compares only well-formed browser binding ids", () => {
+  const rid = "a".repeat(22);
+  expect(authRequestBoundTo(rid, rid)).toBe(true);
+  expect(authRequestBoundTo(undefined, rid)).toBe(false);
+  expect(authRequestBoundTo("b".repeat(22), rid)).toBe(false);
+  expect(authRequestBoundTo("a", rid)).toBe(false);
+  expect(authRequestBoundTo("é".repeat(22), rid)).toBe(false);
 });

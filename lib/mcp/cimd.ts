@@ -1,3 +1,4 @@
+import { redactMcpSecrets } from "./redact";
 import { createHash } from "node:crypto";
 import { sharedRedis } from "@/lib/rate-limit";
 
@@ -66,6 +67,7 @@ export async function fetchClientMetadata(url: string): Promise<ClientMetadata |
     doc = validated;
   } catch {
     if (stale) console.info(JSON.stringify({ evt: "mcp.cimd_stale" }));
+    else console.error(redactMcpSecrets({ evt: "mcp.cimd_fail", client_id: new URL(url).host }));
     return stale;
   }
   await redis.set(key, JSON.stringify({ doc, fetchedAt: Date.now() }), "EX", MAX_AGE_MS / 1000);

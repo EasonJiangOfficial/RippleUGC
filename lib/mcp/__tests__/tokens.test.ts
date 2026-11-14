@@ -95,3 +95,16 @@ it("does not rotate a grant revoked while waiting for its row lock", async () =>
   mocks.prisma.mcpToken.findUnique.mockResolvedValue(row("REFRESH")); mocks.prisma.mcpGrant.updateMany.mockResolvedValue({ count: 0 });
   await expect(rotate()).rejects.toMatchObject({ error: "invalid_grant" }); expect(mocks.prisma.mcpToken.createMany).not.toHaveBeenCalled();
 });
+
+it.each(["", "offline_access", "   "])("rejects refresh with an empty Ripple scope set without changing the grant: %j", async scope => {
+  mocks.prisma.mcpToken.findUnique.mockResolvedValue(row("REFRESH"));
+  await expect(rotate(scope)).rejects.toMatchObject({ error: "invalid_scope" });
+  expect(mocks.prisma.$transaction).not.toHaveBeenCalled();
+  expect(mocks.prisma.mcpGrant.updateMany).not.toHaveBeenCalled();
+  expect(mocks.prisma.mcpToken.updateMany).not.toHaveBeenCalled();
+  expect(mocks.prisma.mcpToken.createMany).not.toHaveBeenCalled();
+});
+it("keeps mandatory read when refreshing with write alone", async () => {
+  mocks.prisma.mcpToken.findUnique.mockResolvedValue(row("REFRESH"));
+  expect((await rotate("ripple:write")).scope).toBe("ripple:read ripple:write");
+});
