@@ -119,6 +119,8 @@ interface UserProfile {
   autoEditingEnabled: boolean;
   /** "Require approval by default" (owner 2026-10-23). Defaults false. */
   requireApprovalByDefault?: boolean;
+  /** Auto-add empty planner rows from each deal's daily target. Defaults ON. */
+  autoDailyRowsEnabled?: boolean;
   _count: {
     connectedAccounts: number;
     scheduledPosts: number;
@@ -681,6 +683,7 @@ export function CreatorSettingsSections() {
         hideRoadmap={profile?.hideDashboardRoadmap ?? false}
         hideTodos={profile?.hideDashboardTodos ?? false}
         requireApprovalByDefault={profile?.requireApprovalByDefault ?? false}
+        autoDailyRowsEnabled={profile?.autoDailyRowsEnabled ?? true}
       />
 
       {/* ── Preferences — rule 3, a share row of three short cards. NOT

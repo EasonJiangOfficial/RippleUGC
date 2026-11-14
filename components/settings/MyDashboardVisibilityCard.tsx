@@ -39,6 +39,10 @@
  * whether a NEW post starts with Require approval on; every "Require approval
  * before publishing" switch links here (`/settings#require-approval-default`),
  * so this card scrolls to and focuses it on that hash. Read-only under View-as.
+ *
+ * ⛳ "Auto-add rows from my daily target" (owner 2026-11-14): checked =
+ * `User.autoDailyRowsEnabled`, default ON. Off stops `ensureDailyRows` from
+ * creating the empty daily-target rows. Read-only under View-as.
  */
 import { useEffect, useState } from "react";
 import { Card } from "@/components/shadcn/card";
@@ -53,7 +57,8 @@ import { SettingsCardHeader } from "@/components/settings/SettingsCardHeader";
 type HideField =
   | "hideDashboardRoadmap"
   | "hideDashboardTodos"
-  | "requireApprovalByDefault";
+  | "requireApprovalByDefault"
+  | "autoDailyRowsEnabled";
 
 interface MyDashboardVisibilityCardProps {
   /** Current persisted "hidden" state for the Roadmap block. */
@@ -62,12 +67,15 @@ interface MyDashboardVisibilityCardProps {
   hideTodos: boolean;
   /** Current persisted `User.requireApprovalByDefault`. Defaults false. */
   requireApprovalByDefault?: boolean;
+  /** Current persisted `User.autoDailyRowsEnabled`. `undefined` reads as ON. */
+  autoDailyRowsEnabled?: boolean;
 }
 
 export function MyDashboardVisibilityCard({
   hideRoadmap,
   hideTodos,
   requireApprovalByDefault = false,
+  autoDailyRowsEnabled = true,
 }: MyDashboardVisibilityCardProps) {
   const toast = useToast();
   // View-as is read-only (middleware 403s every write).
@@ -76,6 +84,7 @@ export function MyDashboardVisibilityCard({
     hideDashboardRoadmap: hideRoadmap,
     hideDashboardTodos: hideTodos,
     requireApprovalByDefault,
+    autoDailyRowsEnabled,
   });
   // Per-field in-flight markers. A scalar would let toggling the SECOND row
   // while the FIRST is still saving overwrite the marker (re-enabling the
@@ -92,8 +101,9 @@ export function MyDashboardVisibilityCard({
       hideDashboardRoadmap: hideRoadmap,
       hideDashboardTodos: hideTodos,
       requireApprovalByDefault,
+      autoDailyRowsEnabled,
     });
-  }, [hideRoadmap, hideTodos, requireApprovalByDefault]);
+  }, [hideRoadmap, hideTodos, requireApprovalByDefault, autoDailyRowsEnabled]);
 
   // Deep link from every "Require approval before publishing" switch: bring
   // the row into view and focus its switch.
@@ -105,7 +115,7 @@ export function MyDashboardVisibilityCard({
   }, []);
 
   // `nextHide` is the value to PERSIST. The two "Show …" toggles pass `!show`;
-  // the approval default passes its checked state as is.
+  // the approval default and auto rows pass their checked state as is.
   const handleToggle = async (field: HideField, nextHide: boolean) => {
     // Ignore a same-field toggle while THAT field's PATCH is still pending —
     // exactly one request per field is in flight at a time. The other field
@@ -183,6 +193,17 @@ export function MyDashboardVisibilityCard({
           id={REQUIRE_APPROVAL_DEFAULT_SETTINGS_ID}
           testId="require-approval-default-toggle"
           label="Require approval by default"
+        />
+        <Toggle
+          checked={hidden.autoDailyRowsEnabled}
+          onChange={(on) => handleToggle("autoDailyRowsEnabled", on)}
+          tone="blue"
+          size="sm"
+          className="min-h-11 rounded-lg border border-themed px-2.5 py-2 !mx-0"
+          disabled={readOnly || savingFields.has("autoDailyRowsEnabled")}
+          testId="auto-daily-rows-toggle"
+          label="Auto-add rows from my daily target"
+          description="Each day, adds empty rows to your planner for every deal's daily video target. Turn off to add rows yourself."
         />
       </div>
     </Card>

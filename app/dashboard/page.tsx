@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Confetti } from "@/components/ui/Confetti";
 import { ConsistencyHeatmap } from "@/components/dashboard/ConsistencyHeatmap";
+import { PipelineStatusSection } from "@/components/dashboard/PipelineStatusSection";
 import { HiddenCampaignDisclosure } from "@/components/dashboard/HiddenCampaignDisclosure";
 import { AnimatedNumber, formatCompactNumber } from "@/app/dashboard/animated-number";
 import { fmtCompact } from "@/app/dashboard/format";
@@ -1022,6 +1023,16 @@ export default function DashboardPage() {
         </Card>
       </motion.div>
 
+      {/* Videos by status (owner 2026-11-14) — every planner video by its
+          creative phase, filterable by deal. Full-width, own row. */}
+      <motion.div
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ delay: 0.2 }}
+      >
+        <PipelineStatusSection campaignOptions={campaignOptions} />
+      </motion.div>
+
       {/* Posting consistency (GitHub-style heatmap) — also full-width, own
           row. The 52-week grid now gets the whole content width instead of
           squeezing into 3-of-5 columns and relying on its own
@@ -1029,7 +1040,7 @@ export default function DashboardPage() {
       <motion.div
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.2 }}
+        transition={{ delay: 0.25 }}
       >
         <ConsistencyHeatmap />
       </motion.div>

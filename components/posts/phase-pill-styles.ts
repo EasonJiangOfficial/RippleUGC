@@ -135,3 +135,21 @@ export const PHASE_PILL_STYLES: Readonly<Record<CreativePhase, PhasePillStyle>> 
       "bg-[color-mix(in_srgb,var(--color-success)_12%,var(--surface))] text-[var(--color-success)]",
   },
 };
+
+/**
+ * Solid fill per phase for bar charts (the dashboard's "Videos by status").
+ * A pill's 5-13% wash is invisible as a bar segment, so a bar takes the pill's
+ * TEXT colour instead: the same tokens, in the same order, so the dashboard
+ * and the planner name and colour a phase the same way. Filming is the pill's
+ * blue at reduced strength, which keeps it apart from Editing without a new hue.
+ * Inline-style values, not Tailwind classes, so the scan rule above does not
+ * apply to them.
+ */
+export const PHASE_BAR_FILL: Readonly<Record<CreativePhase, string>> = {
+  NOT_STARTED: "var(--glass-text-muted)",
+  FILMING: "color-mix(in srgb, var(--link) 45%, var(--surface))",
+  EDITING: "var(--link)",
+  FEEDBACK: "var(--color-warning)",
+  ERROR: "var(--color-danger)",
+  POSTED: "var(--color-success)",
+};
