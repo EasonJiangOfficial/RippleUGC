@@ -1,6 +1,7 @@
 import { vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   redis: { get: vi.fn(), getdel: vi.fn(), set: vi.fn() },
+  afterCbs: [] as Array<() => unknown>, enqueueEmail: vi.fn(),
   rate: vi.fn(), settings: vi.fn(), session: vi.fn(), requireSession: vi.fn(), impersonation: vi.fn(),
   actor: vi.fn(), runActor: vi.fn(), staff: vi.fn(), creator: vi.fn(), coach: vi.fn(), plan: vi.fn(),
   prisma: {
@@ -11,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   },
 }));
 export { mocks };
+vi.mock("next/server", async () => ({ ...(await vi.importActual<typeof import("next/server")>("next/server")), after: (cb: () => unknown) => { mocks.afterCbs.push(cb); } }));
+vi.mock("@/lib/email/outbox", () => ({ enqueueEmail: mocks.enqueueEmail }));
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 vi.mock("@/lib/rate-limit", () => ({ sharedRedis: () => mocks.redis, checkRateLimit: mocks.rate }));
 vi.mock("@/lib/site-settings", () => ({ getSiteSettings: mocks.settings }));
@@ -27,6 +30,8 @@ export const user = { id: "user-1", email: "test@example.invalid", sessionsValid
 export const grant = { id: "grant-1", userId: user.id, clientId, clientKind: "claude", redirectUri, scopes: ["ripple:read", "ripple:write"], resource: `${issuer}/api/mcp`, createdAt: new Date("2026-11-13T00:00:00Z"), lastUsedAt: null, revokedAt: null, revokedReason: null };
 export function setupOAuth() {
   vi.resetAllMocks();
+  mocks.afterCbs.length = 0;
+  mocks.enqueueEmail.mockResolvedValue({ outboxId: "o1", deduped: false });
   vi.stubEnv("MCP_ISSUER", issuer);
   const store = new Map<string, string>();
   mocks.redis.get.mockImplementation(async key => store.get(key) ?? null);

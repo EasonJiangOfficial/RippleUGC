@@ -98,3 +98,21 @@ it("a failed DB transaction releases no token or tombstone", async () => {
   mocks.prisma.$transaction.mockRejectedValue(new Error("db"));
   expect((await token()).status).toBe(503); expect(store.has(`mcp:codeused:${hashToken(code)}`)).toBe(false);
 });
+it("SR-16 enqueues the new-connection mail after the response, once per grant", async () => {
+  const response = await token();
+  expect(response.status).toBe(200);
+  expect(mocks.enqueueEmail).not.toHaveBeenCalled();
+  expect(mocks.afterCbs).toHaveLength(1);
+  await mocks.afterCbs[0]();
+  expect(mocks.enqueueEmail).toHaveBeenCalledWith(expect.objectContaining({ messageKey: `mcp-new-connection:${grant.id}`, to: user.email, costOwnerUserId: user.id, subject: "Claude was connected to your RippleUGC account" }));
+  expect(mocks.enqueueEmail.mock.calls[0][0].html).toContain(`${issuer}/settings#ai`);
+});
+it("SR-16 a failed enqueue never surfaces; refresh and failed exchanges send nothing", async () => {
+  mocks.enqueueEmail.mockRejectedValue(new Error("db down"));
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  expect((await token()).status).toBe(200);
+  await expect(mocks.afterCbs[0]()).resolves.toBeUndefined();
+  mocks.afterCbs.length = 0;
+  expect((await token()).status).toBe(400);
+  expect(mocks.afterCbs).toHaveLength(0);
+});

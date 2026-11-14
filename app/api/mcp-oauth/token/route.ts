@@ -1,4 +1,6 @@
+import { after } from "next/server";
 import { mcpIssuer, mcpMode } from "@/lib/mcp/config";
+import { enqueueMcpNewConnectionEmail } from "@/lib/email/mcp-new-connection";
 import { oauthError, oauthJson, plainError, rateLimit, requestIp } from "@/lib/mcp/authorize";
 import { readCappedText } from "@/lib/mcp/cimd";
 import { exchangeCode, OAuthError, rotateRefreshToken } from "@/lib/mcp/tokens";
@@ -19,8 +21,8 @@ export async function POST(request: Request) {
     if (params.get("grant_type") !== "authorization_code") return oauthError("unsupported_grant_type");
     if (await mcpMode() === "OFF") return oauthError("temporarily_unavailable", 503);
     const result = await exchangeCode(params);
-    // UI handback: enqueue the new-connection email via after() here once its
-    // template is supplied. Builder mode forbids authoring email UI.
+    // SR-16: the new-connection mail never delays the token response.
+    after(() => enqueueMcpNewConnectionEmail(result.grant));
     return oauthJson(result.tokens);
   } catch (error) {
     return error instanceof OAuthError ? oauthError(error.error, error.status) : oauthError("temporarily_unavailable", 503);
