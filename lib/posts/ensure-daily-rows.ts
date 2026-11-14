@@ -69,6 +69,7 @@ import { createScheduledPostRows } from "@/lib/scheduling/create";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { loadNewPostRequireApproval } from "@/lib/posts/load-new-post-approval-default";
+import { loadAutoDailyRowsEnabled } from "@/lib/posts/load-auto-daily-rows-enabled";
 import { sameRailWhere } from "@/lib/connected-account/rails";
 
 /**
@@ -278,6 +279,9 @@ export async function ensureDailyRows(
     // Malformed date — the route validates this, but defend in depth.
     return { created: 0 };
   }
+
+  // Opting out skips generation and shell hygiene, leaving existing rows alone.
+  if (!(await loadAutoDailyRowsEnabled(userId))) return { created: 0 };
 
   const campaigns = (await prisma.campaign.findMany({
     // Communities (owning brand orgType === COMMUNITY) are metrics-only — you

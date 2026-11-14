@@ -73,6 +73,8 @@ const updateSchema = z
     // Settings -> My planner -> "Require approval by default" (owner
     // 2026-10-23). Seeds `creatorRequireApproval` on NEW posts only.
     requireApprovalByDefault: z.boolean().optional(),
+    // Settings -> My planner -> template rows from daily targets (owner 2026-11-14).
+    autoDailyRowsEnabled: z.boolean().optional(),
     // Permanent cross-device dismissal of the sidebar Join Discord promo
     // card (components/layout/JoinDiscordCard.tsx) — write-once true, never
     // sent back to false by any client surface today.
@@ -146,6 +148,7 @@ const updateSchema = z
       v.hideDashboardTodos !== undefined ||
       v.autoEditingEnabled !== undefined ||
       v.requireApprovalByDefault !== undefined ||
+      v.autoDailyRowsEnabled !== undefined ||
       v.joinDiscordDismissed !== undefined ||
       v.postingPausedBannerDismissed !== undefined ||
       v.reconnectBannerDismissed !== undefined ||
@@ -200,6 +203,7 @@ export async function PATCH(req: NextRequest) {
     hideDashboardTodos?: boolean;
     autoEditingEnabled?: boolean;
     requireApprovalByDefault?: boolean;
+    autoDailyRowsEnabled?: boolean;
     joinDiscordDismissed?: boolean;
     postingPausedBannerDismissed?: boolean;
     reconnectBannerDismissed?: boolean;
@@ -245,6 +249,8 @@ export async function PATCH(req: NextRequest) {
     data.autoEditingEnabled = parsed.data.autoEditingEnabled;
   if (parsed.data.requireApprovalByDefault !== undefined)
     data.requireApprovalByDefault = parsed.data.requireApprovalByDefault;
+  if (parsed.data.autoDailyRowsEnabled !== undefined)
+    data.autoDailyRowsEnabled = parsed.data.autoDailyRowsEnabled;
   if (parsed.data.joinDiscordDismissed !== undefined)
     data.joinDiscordDismissed = parsed.data.joinDiscordDismissed;
   if (parsed.data.postingPausedBannerDismissed !== undefined)
@@ -316,6 +322,7 @@ export async function PATCH(req: NextRequest) {
       hideDashboardTodos: true,
       autoEditingEnabled: true,
       requireApprovalByDefault: true,
+      autoDailyRowsEnabled: true,
       joinDiscordDismissed: true,
       postingPausedBannerDismissed: true,
       reconnectBannerDismissed: true,
@@ -398,6 +405,7 @@ export async function GET() {
       hideDashboardTodos: true,
       autoEditingEnabled: true,
       requireApprovalByDefault: true,
+      autoDailyRowsEnabled: true,
       joinDiscordDismissed: true,
       // Served so Settings -> Setup Guide can offer "Bring onboarding back".
       // The /roadmap page used to host its own undo; it cannot any more,
