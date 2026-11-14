@@ -20,13 +20,20 @@
  * `test.use({ storageState: { cookies: [], origins: [] } })` — see
  * e2e/auth.spec.ts, e2e/security.spec.ts and the unauthenticated half of
  * e2e/admin-security.spec.ts.
+ *
+ * On a fresh lane the creator's roadmap is unfinished, so sign-in lands on
+ * /roadmap, not /dashboard. Accept either, finish the roadmap, then prove
+ * /dashboard opens before saving the state (see CREATOR_SIGNED_IN_URL).
  */
 import { test as setup } from '@playwright/test';
 import { login, TEST_USER_EMAIL, TEST_USER_PASSWORD, STORAGE_STATE } from './helpers';
-import { completeCreatorSetup } from './helpers/onboarding';
+import { completeCreatorSetup, CREATOR_SIGNED_IN_URL, expectDashboardOpen } from './helpers/onboarding';
 
 setup('authenticate once for the whole suite', async ({ page }) => {
-  await login(page, TEST_USER_EMAIL, TEST_USER_PASSWORD);
+  await login(page, TEST_USER_EMAIL, TEST_USER_PASSWORD, '/dashboard', {
+    expectURL: CREATOR_SIGNED_IN_URL,
+  });
   await completeCreatorSetup(page);
+  await expectDashboardOpen(page);
   await page.context().storageState({ path: STORAGE_STATE });
 });

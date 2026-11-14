@@ -24,3 +24,17 @@ export async function completeCreatorSetup(page: Page): Promise<void> {
   const updated = await readback.json() as typeof roadmap;
   expect(updated.steps.filter((step) => !step.skipped && step.state !== 'done')).toEqual([]);
 }
+
+/** Where a creator lands after sign-in. A creator whose roadmap is unfinished
+ * (every fresh lane) is sent from /dashboard to /roadmap: server-side by
+ * app/dashboard/layout.tsx (redirectIfCreatorNavLocked -> CREATOR_ROADMAP_PATH),
+ * then client-side by AppLayout as /roadmap?from=%2Fdashboard. */
+export const CREATOR_SIGNED_IN_URL = /\/(dashboard|roadmap)(?:[/?#]|$)/;
+
+/** The invariant every spec that reuses the saved state needs: after setup,
+ * /dashboard opens instead of bouncing to /roadmap. Without it a setup can
+ * save a session that still bounces. */
+export async function expectDashboardOpen(page: Page): Promise<void> {
+  await page.goto('/dashboard');
+  await expect(page, 'Creator setup must unlock /dashboard').toHaveURL(/\/dashboard(?:[?#]|$)/);
+}

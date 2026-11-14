@@ -1,5 +1,5 @@
 import { type Page } from "@playwright/test";
-import { login } from "../helpers";
+import { login, type LoginOptions } from "../helpers";
 
 // ─── Seeded test credentials ────────────────────────────────────────────────
 // These are created by the brand-platform seed script. Tests assume they
@@ -81,6 +81,8 @@ export async function loginAsBrand(page: Page): Promise<void> {
 export async function loginAsCreator(
   page: Page,
   email: string = CREATOR_EMAILS[0],
+  /** `expectURL` only: a setup project on a fresh lane lands on /roadmap. */
+  opts: Pick<LoginOptions, "expectURL"> = {},
 ): Promise<void> {
   if (await alreadySignedInAs(page, email)) return;
   // ⚠️ `clearCookies` is required, not tidiness. `login()` short-circuits on
@@ -91,5 +93,6 @@ export async function loginAsCreator(
   // then failed looking for creator-only UI.
   await login(page, email, CREATOR_PASSWORD, "/dashboard", {
     clearCookies: true,
+    ...opts,
   });
 }
