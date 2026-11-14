@@ -51,6 +51,11 @@ You can do every job here. What good work looks like is a method, and this is th
   `max@ripple.local`. Production database read-only for agents. `.env.local` pairs the local
   database with LIVE Stripe, PRODUCTION S3 and Redis: never a purchase path, never delete S3
   objects, never write the staff sheet, never print secrets.
+- MCP connector (Claude / ChatGPT, `docs/plans/mcp-connector-spec.md`): `/api/mcp` authenticates
+  itself (OAuth bearer; it refuses Ripple cookies). MCP tokens are sha256-hashed, not `encrypt.ts`.
+  Only `lib/mcp/tools/*` import app route handlers, by named import of allowlisted methods
+  (`lib/mcp/__tests__/guards.test.ts` enforces it). `MCP_ISSUER` unset = connector off everywhere;
+  `SiteSettings.mcpConnectorMode` OFF | ADMIN | ALL is the runtime switch (refresh keeps working).
 
 ## The post-merge canary (`scripts/main-canary.sh`)
 - **The local gate has a hole and this closes it.** Only ONE full suite may run at a time on
