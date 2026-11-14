@@ -78,7 +78,7 @@
  * here with its `?success=` toast instead of on a 404.
  */
 
-import { useState, useEffect, useCallback, useMemo, useRef, Suspense, type CSSProperties } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef, Suspense, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Button } from "@/components/ui/Button";
@@ -678,6 +678,24 @@ function AutoPosterPageInner() {
   // should show up in this navbar. It shouldn't be hidden Then remove it from
   // the organizing orgnaize button"). Board and Calendar carry no Organize
   // button: Group & Sort is List-only, inside PostPlannerTable.
+  // WAI-ARIA tabs: Left/Right wrap, Home/End jump; the new tab takes focus and
+  // is activated through its own click, so a locked tab refuses it as before.
+  const onTabListKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    const tabs = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+    const from = tabs.indexOf(document.activeElement as HTMLButtonElement);
+    if (from < 0) return;
+    const to =
+      e.key === "ArrowRight" ? (from + 1) % tabs.length
+      : e.key === "ArrowLeft" ? (from - 1 + tabs.length) % tabs.length
+      : e.key === "Home" ? 0
+      : e.key === "End" ? tabs.length - 1
+      : -1;
+    if (to < 0) return;
+    e.preventDefault();
+    tabs[to].focus();
+    tabs[to].click();
+  };
+
   const plannerBody = plannerView === "board" ? (
     <PlannerBoard
       refreshKey={plannerKey}
@@ -769,6 +787,7 @@ function AutoPosterPageInner() {
           <div
             role="tablist"
             aria-label="Auto Poster"
+            onKeyDown={onTabListKeyDown}
             className="order-last flex w-full flex-wrap items-center gap-0.5 sm:order-none sm:w-fit max-w-full"
           >
           {/* FIVE tabs since 2026-11-14. "Planner" is the List view; Board and
@@ -826,7 +845,7 @@ function AutoPosterPageInner() {
                       : "text-themed-muted hover:text-themed hover:bg-[var(--surface-hover)]"
                 }`}
                 aria-selected={isActive}
-                aria-pressed={isActive}
+                tabIndex={isActive ? 0 : -1}
               >
                 {lock ? (
                   <Lock className="w-3.5 h-3.5" aria-hidden="true" />

@@ -1114,3 +1114,65 @@ describe("Auto Poster · posting and planning gate on a connected account", () =
     );
   });
 });
+
+/* ═══════════════════════════════════════════════════════════════════════════
+ * Tab semantics (review m6, 2026-11-14): `role="tab"` carries `aria-selected`
+ * only (no `aria-pressed`), a roving tabindex, and Left/Right/Home/End move
+ * focus AND activate. A locked tab keeps refusing activation.
+ * ═══════════════════════════════════════════════════════════════════════════ */
+describe("Auto Poster · tab bar keyboard", () => {
+  it("has no aria-pressed and a roving tabindex on the selected tab", async () => {
+    await renderPage();
+    const tabs = screen.getAllByRole("tab");
+    for (const t of tabs) expect(t).not.toHaveAttribute("aria-pressed");
+    expect(tabs.map((t) => t.getAttribute("tabindex"))).toEqual(["0", "-1", "-1", "-1", "-1"]);
+  });
+
+  it("ArrowRight / ArrowLeft / End / Home move focus and activate, wrapping at the ends", async () => {
+    const { rerender } = await renderPage();
+    const tab = (name: string) => screen.getByRole("tab", { name });
+
+    tab("New video").focus();
+    fireEvent.keyDown(tab("New video"), { key: "ArrowRight" });
+    expect(document.activeElement).toBe(tab("Planner"));
+    expect(replaceSpy).toHaveBeenLastCalledWith("/posts/create?tab=planner&view=list", { scroll: false });
+    applyLastReplace(rerender);
+    expect(tab("Planner").getAttribute("aria-selected")).toBe("true");
+    expect(tab("Planner").getAttribute("tabindex")).toBe("0");
+    expect(tab("New video").getAttribute("tabindex")).toBe("-1");
+
+    fireEvent.keyDown(tab("Planner"), { key: "End" });
+    expect(document.activeElement).toBe(tab("UGC Deals"));
+    applyLastReplace(rerender);
+    expect(tab("UGC Deals").getAttribute("aria-selected")).toBe("true");
+
+    // Right from the last tab wraps to the first.
+    fireEvent.keyDown(tab("UGC Deals"), { key: "ArrowRight" });
+    expect(document.activeElement).toBe(tab("New video"));
+    applyLastReplace(rerender);
+    expect(tab("New video").getAttribute("aria-selected")).toBe("true");
+
+    // Left from the first wraps to the last; Home goes back to the first.
+    fireEvent.keyDown(tab("New video"), { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(tab("UGC Deals"));
+    applyLastReplace(rerender);
+    fireEvent.keyDown(tab("UGC Deals"), { key: "Home" });
+    expect(document.activeElement).toBe(tab("New video"));
+  });
+
+  it("an arrow onto a locked tab moves focus but does not activate it", async () => {
+    mockRoadmap.value = buildCreatorOnboardingRoadmap({
+      campaignCount: 1,
+      accountCount: 0,
+      plannedPostCount: 0,
+      publishedPostCount: 0,
+    });
+    await renderPage();
+    const tab = (name: RegExp) => screen.getByRole("tab", { name });
+    tab(/ugc deals/i).focus();
+    replaceSpy.mockClear();
+    fireEvent.keyDown(tab(/ugc deals/i), { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(tab(/^calendar$/i));
+    expect(replaceSpy).not.toHaveBeenCalled();
+  });
+});

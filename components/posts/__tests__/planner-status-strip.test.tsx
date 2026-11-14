@@ -5,9 +5,10 @@
  * videos in each status, some graphical representation of that"*).
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import { act, render, screen, waitFor, fireEvent } from "@testing-library/react";
 import { PlannerStatusStrip } from "@/components/posts/PlannerStatusStrip";
 import { PHASE_ORDER } from "@/lib/planner/creative-phase";
+import { notifyPlannerPhaseChanged } from "@/lib/planner/refresh";
 
 const COUNTS = { NOT_STARTED: 5, FILMING: 3, EDITING: 0, FEEDBACK: 2, ERROR: 1, POSTED: 4 };
 
@@ -139,5 +140,57 @@ describe("PlannerStatusStrip", () => {
     expect(screen.queryByTestId("planner-status-strip-loading")).toBeNull();
     await waitFor(() => expect(screen.getByTestId("planner-status-FILMING").textContent).toBe("Filming7"));
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("PlannerStatusStrip · a phase change on the page (M2)", () => {
+  it("re-reads the counts after a phase-changed event, debounced: three quick moves make ONE request", async () => {
+    renderStrip({ refreshKey: 0 });
+    await screen.findByTestId("planner-status-strip");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    vi.useFakeTimers();
+    try {
+      response = { ok: true, body: { counts: { ...COUNTS, FILMING: 0, EDITING: 3 }, total: 15 } };
+      act(() => {
+        notifyPlannerPhaseChanged();
+        notifyPlannerPhaseChanged();
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(200);
+      });
+      act(() => notifyPlannerPhaseChanged());
+      await act(async () => {
+        vi.advanceTimersByTime(299);
+      });
+      // Still inside the window of the LAST move: nothing yet.
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      await act(async () => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+    await waitFor(() => expect(screen.getByTestId("planner-status-EDITING").textContent).toBe("Editing3"));
+    expect(String(fetchMock.mock.calls[1][0])).toBe("/api/dashboard/pipeline");
+  });
+
+  it("stops listening when unmounted", async () => {
+    const { unmount } = renderStrip();
+    await screen.findByTestId("planner-status-strip");
+    unmount();
+    vi.useFakeTimers();
+    try {
+      notifyPlannerPhaseChanged();
+      vi.advanceTimersByTime(1000);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

@@ -28,6 +28,7 @@ import {
   type DragStartEvent,
 } from "@dnd-kit/core";
 import { AlertTriangle, ArrowRightLeft, Image as ImageIcon } from "lucide-react";
+import { useImpersonation } from "@/components/ImpersonationBanner";
 import { DealTag, type DealTagCampaign } from "@/components/posts/DealTag";
 import { StatusPicker } from "@/components/posts/StatusPicker";
 import { VideoThumbnail } from "@/components/posts/VideoThumbnail";
@@ -52,7 +53,7 @@ import {
 } from "@/lib/planner/creative-phase-picker";
 import { deriveSlideoutArgs, platformsForPost, type PlannerPost } from "@/lib/planner/grouping";
 import { derivePostTitle } from "@/lib/planner/post-title";
-import { PLANNER_REFRESH_EVENT } from "@/lib/planner/refresh";
+import { PLANNER_REFRESH_EVENT, notifyPlannerPhaseChanged } from "@/lib/planner/refresh";
 import { PLANNER_HIDDEN_HEADER, PLANNER_ROW_CAP } from "@/lib/planner/window";
 import { useToast } from "@/lib/toast-context";
 
@@ -133,6 +134,8 @@ function bucketByPhase(posts: ReadonlyArray<BoardPost>): Record<CreativePhase, B
 
 export function PlannerBoard({ refreshKey, focusPhase, onCardClick }: PlannerBoardProps) {
   const toast = useToast();
+  // View-as is read-only: the server 403s every write, so no control offers one.
+  const { readOnly } = useImpersonation();
   const [posts, setPosts] = useState<BoardPost[] | null>(null);
   const [campaigns, setCampaigns] = useState<ReadonlyArray<DealTagCampaign>>([]);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -144,6 +147,10 @@ export function PlannerBoard({ refreshKey, focusPhase, onCardClick }: PlannerBoa
   // pending map makes the local phase win in the merge.
   const fetchSeq = useRef(0);
   const pending = useRef<Map<string, CreativePhase>>(new Map());
+  // The newest move per post. Two quick moves of one card: the first move's
+  // settle must not clear the second's pending entry or roll it back.
+  const moveSeq = useRef(0);
+  const latestMove = useRef<Map<string, number>>(new Map());
   const columnRefs = useRef<Partial<Record<CreativePhase, HTMLElement | null>>>({});
 
   const load = useCallback(async () => {
@@ -173,15 +180,18 @@ export function PlannerBoard({ refreshKey, focusPhase, onCardClick }: PlannerBoa
     void load();
   }, [load, refreshKey]);
 
+  // With a `refreshKey` the page already turns the refresh event into a key
+  // bump; listening as well would fetch twice per event.
+  const listensForRefresh = refreshKey === undefined;
   useEffect(() => {
     const onRefresh = () => void load();
-    window.addEventListener(PLANNER_REFRESH_EVENT, onRefresh);
+    if (listensForRefresh) window.addEventListener(PLANNER_REFRESH_EVENT, onRefresh);
     window.addEventListener("focus", onRefresh);
     return () => {
       window.removeEventListener(PLANNER_REFRESH_EVENT, onRefresh);
       window.removeEventListener("focus", onRefresh);
     };
-  }, [load]);
+  }, [load, listensForRefresh]);
 
   useEffect(() => {
     if (!focusPhase) return;
@@ -197,9 +207,12 @@ export function PlannerBoard({ refreshKey, focusPhase, onCardClick }: PlannerBoa
 
   const changePhase = useCallback(
     async (postId: string, next: CreativePhase) => {
-      if (!posts) return;
+      if (!posts || readOnly) return;
       const { posts: optimistic, previousPhase } = applyOptimisticPhase(posts, postId, next);
       if (previousPhase === null) return;
+      const myMove = ++moveSeq.current;
+      latestMove.current.set(postId, myMove);
+      const isLatest = () => latestMove.current.get(postId) === myMove;
       pending.current.set(postId, previousPhase);
       setPosts(optimistic);
       fetchSeq.current += 1;
@@ -211,17 +224,25 @@ export function PlannerBoard({ refreshKey, focusPhase, onCardClick }: PlannerBoa
         });
         if (!res.ok) {
           const body: unknown = await res.json().catch(() => null);
-          setPosts((prev) => (prev ? rollbackPhase(prev, postId, previousPhase) : prev));
+          if (isLatest()) setPosts((prev) => (prev ? rollbackPhase(prev, postId, previousPhase) : prev));
           toast.error(toastMessageForError(body));
+        } else {
+          notifyPlannerPhaseChanged();
         }
       } catch (err) {
-        setPosts((prev) => (prev ? rollbackPhase(prev, postId, previousPhase) : prev));
+        if (isLatest()) setPosts((prev) => (prev ? rollbackPhase(prev, postId, previousPhase) : prev));
         toast.error(err instanceof Error ? err.message : "Network error changing phase");
       } finally {
-        pending.current.delete(postId);
+        if (isLatest()) {
+          latestMove.current.delete(postId);
+          pending.current.delete(postId);
+        }
+        // Bump again on completion, as the table does: a fetch that was in
+        // flight DURING the PATCH carries the old phase and must be dropped.
+        fetchSeq.current += 1;
       }
     },
-    [posts, toast],
+    [posts, readOnly, toast],
   );
 
   const sensors = useSensors(
@@ -318,6 +339,7 @@ export function PlannerBoard({ refreshKey, focusPhase, onCardClick }: PlannerBoa
                     phase={phase}
                     onOpen={openCard}
                     onPhaseChange={changePhase}
+                    readOnly={readOnly}
                   />
                 ))}
               </BoardColumn>
@@ -414,20 +436,23 @@ function BoardCard({
   phase,
   onOpen,
   onPhaseChange,
+  readOnly,
 }: {
   readonly post: BoardPost;
   readonly campaign: DealTagCampaign | null;
   readonly phase: CreativePhase;
   readonly onOpen: (post: BoardPost) => void;
   readonly onPhaseChange: (postId: string, next: CreativePhase) => void;
+  readonly readOnly: boolean;
 }) {
-  const { setNodeRef, listeners, isDragging } = useDraggable({ id: post.id });
+  const { setNodeRef, listeners, isDragging } = useDraggable({ id: post.id, disabled: readOnly });
   const stop = (e: React.SyntheticEvent) => e.stopPropagation();
   return (
     <div
       ref={setNodeRef}
-      {...listeners}
+      {...(readOnly ? {} : listeners)}
       data-testid={`board-card-${post.id}`}
+      data-draggable={readOnly ? "false" : "true"}
       onClick={() => onOpen(post)}
       className={`touch-manipulation ${isDragging ? "opacity-40" : ""}`}
     >
@@ -438,10 +463,18 @@ function BoardCard({
         onOpen={() => onOpen(post)}
         mover={
           <span onClick={stop} onMouseDown={stop} onTouchStart={stop} onKeyDown={stop}>
-            <StatusPicker current={phase} onSelect={(next) => onPhaseChange(post.id, next)}>
+            <StatusPicker
+              current={phase}
+              disabled={readOnly}
+              onSelect={(next) => onPhaseChange(post.id, next)}
+            >
               <span
-                className="flex h-6 w-6 items-center justify-center rounded text-themed-dim transition-colors group-hover/phase:bg-[var(--surface-hover)] group-hover/phase:text-themed"
-                title="Move to…"
+                className={`flex h-6 w-6 items-center justify-center rounded text-themed-dim transition-colors ${
+                  readOnly
+                    ? "opacity-40"
+                    : "group-hover/phase:bg-[var(--surface-hover)] group-hover/phase:text-themed"
+                }`}
+                title={readOnly ? "Read-only while viewing as" : "Move to…"}
               >
                 <ArrowRightLeft aria-hidden className="h-3.5 w-3.5" />
               </span>

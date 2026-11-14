@@ -65,6 +65,8 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { useToast } from "@/lib/toast-context";
 import { StatusPicker } from "@/components/posts/StatusPicker";
+import { useImpersonation } from "@/components/ImpersonationBanner";
+import { notifyPlannerPhaseChanged } from "@/lib/planner/refresh";
 import { FootageWorkflowActions } from "@/components/posts/FootageWorkflowActions";
 import {
   applyOptimisticPhase,
@@ -2204,6 +2206,9 @@ export function PostPlannerTable({
           }
           setPosts((prev) => rollbackPhase(prev, postId, previousPhase));
           toast.error(toastMessageForError(body));
+        } else {
+          // The page's status strip counts phases; tell it this one moved.
+          notifyPlannerPhaseChanged();
         }
       } catch (err) {
         setPosts((prev) => rollbackPhase(prev, postId, previousPhase));
@@ -3732,8 +3737,10 @@ function Row({
   const phase: CreativePhase = coerceCreativePhase(post.creativePhase);
   const phasePill = PHASE_PILL_STYLES[phase];
   // A pill that cannot be changed must not advertise that it can — the hover
-  // ring and the chevron are suppressed for both locked cases.
-  const phaseLocked = isPending || isPlaceholder;
+  // ring and the chevron are suppressed for every locked case. View-as is
+  // read-only (the server 403s the PATCH), so it locks the pill too.
+  const { readOnly } = useImpersonation();
+  const phaseLocked = isPending || isPlaceholder || readOnly;
   const thumb = post.video?.thumbnailUrl ?? null;
   // "Drive fills your plan" row states. Placeholders are synthetic (not
   // ScheduledPost rows) so they never show the chip/marker.

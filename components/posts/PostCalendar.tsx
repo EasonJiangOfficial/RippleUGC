@@ -33,6 +33,7 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Badge } from "@/components/ui/Badge";
 import { FacebookIcon, InstagramIcon, SnapchatIcon, TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
 import { tabClass } from "@/components/ui/Tabs";
+import { useImpersonation } from "@/components/ImpersonationBanner";
 import { DealTag, type DealTagCampaign } from "@/components/posts/DealTag";
 import { PhaseTag } from "@/components/posts/PhaseTag";
 import { VideoThumbnail } from "@/components/posts/VideoThumbnail";
@@ -209,12 +210,17 @@ async function readMonthEarnings(month: string, signal: AbortSignal): Promise<Da
 }
 
 /**
- * Per-day earnings for the visible months, or `null` while loading, when
- * disabled, or when ANY month's read failed. Null hides the earnings and
- * nothing else: the calendar never waits on, or breaks over, this read.
+ * Per-day earnings for the visible months, or `null` while a month's FIRST
+ * read is loading, when disabled, or when ANY month's read failed. Null hides
+ * the earnings and nothing else: the calendar never waits on, or breaks over,
+ * this read.
+ *
+ * One entry per month, stamped with the `refreshKey` it was read under. A
+ * refresh re-reads a month whose stamp is stale but keeps showing its last
+ * figures until the new ones land, so a save never blanks every day amount.
  */
 function useDayEarnings(months: readonly string[], enabled: boolean, refreshKey: number): DayMoney | null {
-  const cache = useRef(new Map<string, DayMoney | "error">());
+  const cache = useRef(new Map<string, { readonly key: number; readonly money: DayMoney | "error" }>());
   const [, rerender] = useReducer((n: number) => n + 1, 0);
   const monthsKey = months.join(",");
 
@@ -222,16 +228,15 @@ function useDayEarnings(months: readonly string[], enabled: boolean, refreshKey:
     if (!enabled) return;
     const ctrl = new AbortController();
     for (const m of monthsKey.split(",")) {
-      const key = `${refreshKey}:${m}`;
-      if (cache.current.has(key)) continue;
+      if (cache.current.get(m)?.key === refreshKey) continue;
       readMonthEarnings(m, ctrl.signal).then(
         (money) => {
-          cache.current.set(key, money);
+          cache.current.set(m, { key: refreshKey, money });
           rerender();
         },
         () => {
           if (ctrl.signal.aborted) return;
-          cache.current.set(key, "error");
+          cache.current.set(m, { key: refreshKey, money: "error" });
           rerender();
         },
       );
@@ -242,7 +247,7 @@ function useDayEarnings(months: readonly string[], enabled: boolean, refreshKey:
   if (!enabled) return null;
   const merged = new Map<string, number | null>();
   for (const m of months) {
-    const money = cache.current.get(`${refreshKey}:${m}`);
+    const money = cache.current.get(m)?.money;
     if (!money || money === "error") return null;
     for (const [day, amount] of money) merged.set(day, amount);
   }
@@ -370,14 +375,15 @@ interface CardProps {
   readonly post: CalendarPost;
   readonly campaign: DealTagCampaign | null;
   readonly dimmed: boolean;
+  /** `canDragPost`, and false under read-only View-as. */
+  readonly draggable: boolean;
   readonly onOpen: (post: CalendarPost) => void;
   readonly onDragStart: (e: React.DragEvent, post: CalendarPost) => void;
 }
 
 // ─── Card (week, day, agenda) ───────────────────────────────────────────────
 
-function CalendarPostCard({ post, campaign, dimmed, onOpen, onDragStart, showStatus = false }: CardProps & { readonly showStatus?: boolean }) {
-  const draggable = canDragPost(post);
+function CalendarPostCard({ post, campaign, dimmed, draggable, onOpen, onDragStart, showStatus = false }: CardProps & { readonly showStatus?: boolean }) {
   const phase = coerceCreativePhase(post.creativePhase);
   return (
     <div
@@ -442,7 +448,7 @@ function CalendarPostCard({ post, campaign, dimmed, onOpen, onDragStart, showSta
 
 // ─── Chip (month) ───────────────────────────────────────────────────────────
 
-function CalendarMonthChip({ post, campaign, dimmed, onOpen, onDragStart }: CardProps) {
+function CalendarMonthChip({ post, campaign, dimmed, draggable, onOpen, onDragStart }: CardProps) {
   const phase = coerceCreativePhase(post.creativePhase);
   const time = format(new Date(post.scheduledAt), "h:mmaaaaa");
   // Same derivation the List view uses, so the two never disagree about the
@@ -453,7 +459,7 @@ function CalendarMonthChip({ post, campaign, dimmed, onOpen, onDragStart }: Card
     <div
       role="button"
       tabIndex={0}
-      draggable={canDragPost(post)}
+      draggable={draggable}
       data-testid={`calendar-post-${post.id}`}
       data-dimmed={dimmed ? "true" : undefined}
       onDragStart={(e) => onDragStart(e, post)}
@@ -464,7 +470,7 @@ function CalendarMonthChip({ post, campaign, dimmed, onOpen, onDragStart }: Card
       onKeyDown={onActivate(() => onOpen(post))}
       title={`${time} · ${label} · ${campaign?.name ?? NO_DEAL_LABEL} · ${PHASE_PILL_STYLES[phase].label}${freeze ? ` · ${freeze}` : ""}`}
       className={`min-w-0 w-full overflow-hidden rounded px-1 py-0.5 text-left text-[11px] leading-4 transition-[opacity,background-color] hover:bg-[var(--surface-hover)] ${FOCUS_RING} ${
-        canDragPost(post) ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"
+        draggable ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"
       } ${dimmed ? "opacity-40" : ""}`}
     >
       <span className="flex min-w-0 items-center gap-1">
@@ -516,11 +522,14 @@ export function PostCalendar({
   onPostClick,
   showEarnings = false,
   focusPhase = null,
-  refreshKey = 0,
+  refreshKey: refreshKeyProp,
   toolbarEnd,
 }: PostCalendarProps = {}) {
+  const refreshKey = refreshKeyProp ?? 0;
   const router = useRouter();
   const toast = useToast();
+  // View-as is read-only: the server 403s the reschedule PATCH, so no drag.
+  const { readOnly } = useImpersonation();
   const today = new Date();
   const narrow = useNarrow();
   const [currentDate, setCurrentDate] = useState<Date>(today);
@@ -533,7 +542,17 @@ export function PostCalendar({
   // Below 640px the agenda list replaces every view; it steps by week.
   const viewMode: ViewMode = narrow ? "week" : chosenView;
 
+  // Latest request wins: an older read that lands late is dropped.
+  const fetchSeq = useRef(0);
+  // After one good load, a failed REFETCH keeps the posts on screen (the
+  // board does the same); the error card is only for a calendar with nothing.
+  const hasLoaded = useRef(false);
+
   const fetchPosts = useCallback(async () => {
+    const mySeq = ++fetchSeq.current;
+    const fail = (message: string) => {
+      if (mySeq === fetchSeq.current && !hasLoaded.current) setFetchError(message);
+    };
     setFetchError(null);
     try {
       // /api/posts is read FIRST: the deal join is a nice-to-have that must
@@ -544,17 +563,19 @@ export function PostCalendar({
         .catch(() => null);
       const [res, campaignsData] = await Promise.all([postsRead, campaignsRead]);
       if (!res.ok) {
-        setFetchError("Failed to load posts. Please try again.");
+        fail("Failed to load posts. Please try again.");
         return;
       }
       const data = await res.json();
+      if (mySeq !== fetchSeq.current) return;
+      hasLoaded.current = true;
       setPosts(Array.isArray(data) ? data : []);
       setCampaigns(parseCampaigns(campaignsData));
     } catch (err) {
       console.error("Failed to fetch posts:", err);
-      setFetchError("Could not connect to the server. Please check your connection and try again.");
+      fail("Could not connect to the server. Please check your connection and try again.");
     } finally {
-      setIsLoading(false);
+      if (mySeq === fetchSeq.current) setIsLoading(false);
     }
   }, []);
 
@@ -562,13 +583,17 @@ export function PostCalendar({
     fetchPosts();
   }, [fetchPosts]);
 
+  // With a `refreshKey` the page already turns the refresh event into a key
+  // bump; listening as well would fetch twice per event.
+  const listensForRefresh = refreshKeyProp === undefined;
   useEffect(() => {
+    if (!listensForRefresh) return;
     const handler = () => {
       void fetchPosts();
     };
     window.addEventListener(PLANNER_REFRESH_EVENT, handler);
     return () => window.removeEventListener(PLANNER_REFRESH_EVENT, handler);
-  }, [fetchPosts]);
+  }, [fetchPosts, listensForRefresh]);
 
   // The page bumps `refreshKey` after a slide-out save. The mount read above
   // already covers the first value.
@@ -622,7 +647,7 @@ export function PostCalendar({
   // ─── Drag handlers ─────────────────────────────────────────────────────
 
   const handleDragStart = (e: React.DragEvent, post: CalendarPost) => {
-    if (!canDragPost(post)) { e.preventDefault(); setDraggedPost(null); return; }
+    if (readOnly || !canDragPost(post)) { e.preventDefault(); setDraggedPost(null); return; }
     setDraggedPost(post);
   };
 
@@ -789,6 +814,7 @@ export function PostCalendar({
     post: p,
     campaign: (p.campaignId && campaigns.get(p.campaignId)) || null,
     dimmed: dimmed(p),
+    draggable: !readOnly && canDragPost(p),
     onOpen: openPost,
     onDragStart: handleDragStart,
   });
@@ -1003,7 +1029,11 @@ export function PostCalendar({
                   key={d.toISOString()}
                   onDragOver={handleDragOver}
                   onDrop={() => handleDropOnDate(d)}
-                  onDoubleClick={() => handleCreateOnDate(d)}
+                  onDoubleClick={(e) => {
+                    // The cell's own empty space only: a chip, the day
+                    // number or "+N more" opens something else.
+                    if (e.target === e.currentTarget) handleCreateOnDate(d);
+                  }}
                   className={`flex min-h-[7.5rem] min-w-0 flex-col gap-0.5 border-[var(--hairline)] p-1 ${
                     i % 7 !== 6 ? "border-r" : ""
                   } ${i >= 7 ? "border-t" : ""}`}

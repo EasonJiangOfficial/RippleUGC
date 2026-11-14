@@ -22,6 +22,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { PHASE_BAR_FILL, PHASE_PILL_STYLES } from "@/components/posts/phase-pill-styles";
 import { PHASE_ORDER, type CreativePhase } from "@/lib/planner/creative-phase";
 import type { CreatorPipelineResponse, PipelineCounts } from "@/lib/dashboard/pipeline-types";
+import { PLANNER_PHASE_CHANGED_EVENT } from "@/lib/planner/refresh";
+
+/** Three quick drags make one read, not three. */
+export const PHASE_CHANGE_REFETCH_DEBOUNCE_MS = 300;
 
 /** The pill's TEXT colour only (the strip has no pill plate). */
 function phaseTextClass(phase: CreativePhase): string {
@@ -66,6 +70,24 @@ export function PlannerStatusStrip({ refreshKey = 0, focusPhase, onPhaseClick }:
   useEffect(() => {
     void load();
   }, [load, refreshKey]);
+
+  // A phase move on the Board or the List changes these counts without a
+  // refreshKey bump, so the strip re-reads on the narrower event too.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const onPhaseChanged = () => {
+      if (timer !== null) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        void load();
+      }, PHASE_CHANGE_REFETCH_DEBOUNCE_MS);
+    };
+    window.addEventListener(PLANNER_PHASE_CHANGED_EVENT, onPhaseChanged);
+    return () => {
+      window.removeEventListener(PLANNER_PHASE_CHANGED_EVENT, onPhaseChanged);
+      if (timer !== null) clearTimeout(timer);
+    };
+  }, [load]);
 
   if (failed) return null;
 
