@@ -192,6 +192,9 @@ export interface SiteSettingsData {
   // trending-video drop costs nothing, so the safe direction is closed. See
   // lib/site-settings.ts's getTrendingDropsEnabled.
   trendingDropsEnabled: boolean;
+  // MCP connector rollout + kill switch (SiteSettings.mcpConnectorMode,
+  // docs/plans/mcp-connector-spec.md C15). OFF | ADMIN | ALL; absent = OFF.
+  mcpConnectorMode?: "OFF" | "ADMIN" | "ALL";
   inspirationAutoRefresh: boolean;
   inspirationRefreshHour: number;
   inspirationMaxScrapePerRun: number;
