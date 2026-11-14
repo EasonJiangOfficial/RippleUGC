@@ -1,6 +1,5 @@
-import { getServerSession } from "next-auth";
+import { getAppSession } from "@/lib/auth/app-session";
 import { NextResponse } from "next/server";
-import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { resolveEffectiveSession } from "@/lib/admin/effective-user";
@@ -118,7 +117,7 @@ function sessionError(status: 401 | 403, message: string): BrandSessionError {
 export async function requireOrgSession(
   orgKind?: OrgKind,
 ): Promise<BrandSessionResult> {
-  const realSession = await getServerSession(authOptions);
+  const realSession = await getAppSession();
 
   if (!realSession?.user) {
     return sessionError(401, "Unauthorized");
@@ -279,7 +278,7 @@ export type OrgStaffSessionResult =
   | BrandSessionError;
 
 export async function requireOrgStaffSession(): Promise<OrgStaffSessionResult> {
-  const realSession = await getServerSession(authOptions);
+  const realSession = await getAppSession();
   if (!realSession?.user) {
     return sessionError(401, "Unauthorized");
   }

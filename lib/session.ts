@@ -2,8 +2,17 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { resolveEffectiveSession } from "@/lib/admin/effective-user";
+import { currentMcpActor } from "@/lib/mcp/actor";
 
 export async function requireSession() {
+  const actor = currentMcpActor();
+  if (actor)
+    return {
+      session: actor.session,
+      userId: actor.userId,
+      actingAsTarget: false,
+      error: null,
+    };
   const session = await getServerSession(authOptions);
   if (!session?.user) {
     return {
