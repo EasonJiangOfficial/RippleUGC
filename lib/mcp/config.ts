@@ -27,9 +27,21 @@ export async function mcpMode(): Promise<McpMode> {
   return mode === "ADMIN" || mode === "ALL" ? mode : "OFF";
 }
 
-/** Rollout availability only; callers separately enforce lenses and plan. */
+/**
+ * Rollout availability only; callers separately enforce lenses and plan.
+ * A malformed MCP_ISSUER reads as "not available" here (logged), so the
+ * Settings card and nav bubble hide instead of failing every request; the
+ * OAuth and MCP routes call mcpIssuer() directly and still fail loudly.
+ */
 export async function mcpAvailableFor(userId: string): Promise<boolean> {
-  if (!mcpIssuer()) return false;
+  let issuer: string | null;
+  try {
+    issuer = mcpIssuer();
+  } catch (error) {
+    console.error("[mcp] invalid MCP_ISSUER; connector unavailable:", error instanceof Error ? error.message : error);
+    return false;
+  }
+  if (!issuer) return false;
   const mode = await mcpMode();
   if (mode === "OFF") return false;
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { adminRole: true } });

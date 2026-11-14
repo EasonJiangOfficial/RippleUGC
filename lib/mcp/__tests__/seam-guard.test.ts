@@ -3,7 +3,12 @@ import { resolve } from "node:path";
 import { expect, it } from "vitest";
 
 it.each(["lib/admin-auth.ts", "lib/va/auth.ts", "lib/plan.ts", "lib/admin/impersonation.ts"])("keeps %s outside the app-session seam", (file) => {
-  expect(readFileSync(resolve(process.cwd(), file), "utf8")).not.toMatch(/app-session/);
+  const src = readFileSync(resolve(process.cwd(), file), "utf8");
+  // Neither the module, a re-export of it, nor the actor itself.
+  expect(src).not.toMatch(/app-session/);
+  expect(src).not.toMatch(/mcp\/actor/);
+  expect(src).not.toMatch(/\bcurrentMcpActor\b/);
+  expect(src).not.toMatch(/\bgetAppSession\b/);
 });
 
 it("uses run-only async context and keeps the requireSession branch within eight lines", () => {

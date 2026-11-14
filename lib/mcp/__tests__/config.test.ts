@@ -62,3 +62,12 @@ it("ALL admits existing users only and rereads mode", async () => {
   mocks.settings.mockResolvedValue({ mcpConnectorMode: "OFF" });
   expect(await mcpAvailableFor("user")).toBe(false);
 });
+
+it("a malformed MCP_ISSUER reads as unavailable instead of throwing (the Settings GET stays up)", async () => {
+  vi.stubEnv("MCP_ISSUER", "ftp://not-an-https-origin");
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  await expect(mcpAvailableFor("u1")).resolves.toBe(false);
+  expect(mocks.user).not.toHaveBeenCalled();
+  error.mockRestore();
+  vi.unstubAllEnvs();
+});

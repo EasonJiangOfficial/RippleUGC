@@ -17,6 +17,13 @@ async function withActor(userId: string, check: (session: McpActorSession) => bo
   return runAsMcpActor({ userId, grantId: null, clientKind: "local", scopes: [], session }, () => check(session));
 }
 
+/**
+ * Creator identity. `isCreatorEnabled` wins first, on purpose: a staff seat or
+ * coach that an admin creator-enabled IS a creator (middleware.ts lets them
+ * through the creator surfaces, and SR-14's staff table expects it). The
+ * Sidebar's coach-only nav does not consult the flag; that is a nav choice,
+ * not an identity rule.
+ */
 export function hasCreatorIdentity(userId: string): Promise<boolean> {
   return withActor(userId, ({ user }) => {
     if (user.isCreatorEnabled) return true;

@@ -1,4 +1,5 @@
 import { getAppSession } from "@/lib/auth/app-session";
+import { currentMcpActor } from "@/lib/mcp/actor";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
@@ -126,8 +127,12 @@ export async function requireOrgSession(
   // Admin "Log in as": when a fully validated act-as claim is live, resolve
   // the org for the TARGET user (shared chokepoint — see
   // lib/admin/effective-user.ts). With no claim the original session is
-  // returned untouched, so behavior is byte-identical.
-  const { session } = await resolveEffectiveSession(realSession);
+  // returned untouched, so behavior is byte-identical. An MCP actor (Claude /
+  // ChatGPT connector) is never acting-as: its identity is the token's user,
+  // never a cookie's, exactly as requireSession treats it (lib/session.ts).
+  const session = currentMcpActor()
+    ? realSession
+    : (await resolveEffectiveSession(realSession)).session;
 
   const user = session.user as { id?: string; role?: string };
   const userId = user.id;
@@ -282,7 +287,9 @@ export async function requireOrgStaffSession(): Promise<OrgStaffSessionResult> {
   if (!realSession?.user) {
     return sessionError(401, "Unauthorized");
   }
-  const { session } = await resolveEffectiveSession(realSession);
+  const session = currentMcpActor()
+    ? realSession
+    : (await resolveEffectiveSession(realSession)).session;
   const user = session.user as { id?: string; role?: string };
   const userId = user.id;
   if (!userId || user.role === "BRAND") {
