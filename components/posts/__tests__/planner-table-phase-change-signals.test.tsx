@@ -147,3 +147,26 @@ describe("read-only View-as locks the row's phase picker (m1)", () => {
     expect(screen.getByTestId("phase-pill").querySelector("svg")).not.toBeNull();
   });
 });
+
+describe("one fetch per planner refresh (m5, table)", () => {
+  const postsGets = () =>
+    fetchMock.mock.calls.filter(
+      (c) => String(c[0]).includes("/api/posts") && ((c[1] as RequestInit | undefined)?.method ?? "GET") === "GET",
+    ).length;
+
+  it("mounted with a refreshKey (the page), the table ignores the event; the page's key bump drives the refetch", async () => {
+    render(<PostPlannerTable onRowClick={vi.fn()} refreshKey={0} />);
+    await waitFor(() => expect(screen.getAllByTestId("planner-row").length).toBeGreaterThan(0));
+    const before = postsGets();
+    window.dispatchEvent(new Event("ripple:planner-refresh"));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(postsGets()).toBe(before);
+  });
+
+  it("mounted without a refreshKey, the table still refetches on the event", async () => {
+    await renderTable();
+    const before = postsGets();
+    window.dispatchEvent(new Event("ripple:planner-refresh"));
+    await waitFor(() => expect(postsGets()).toBeGreaterThan(before));
+  });
+});

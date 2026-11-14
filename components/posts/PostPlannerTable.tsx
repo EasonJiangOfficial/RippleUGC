@@ -828,11 +828,17 @@ export function PostPlannerTable({
     return () => clearInterval(id);
   }, [fetchData]);
 
+  // The page turns `ripple:planner-refresh` into a `refreshKey` bump, so a
+  // mounted-with-refreshKey table listening too would fetch twice per event
+  // (same rule as PlannerBoard and PostCalendar). Listen only when no
+  // refreshKey is passed.
+  const listensForRefreshEvent = refreshKey === undefined;
   useEffect(() => {
+    if (!listensForRefreshEvent) return;
     const handler = () => fetchData();
     window.addEventListener("ripple:planner-refresh", handler);
     return () => window.removeEventListener("ripple:planner-refresh", handler);
-  }, [fetchData]);
+  }, [fetchData, listensForRefreshEvent]);
 
   useEffect(() => {
     const id = setInterval(() => {
