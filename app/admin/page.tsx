@@ -838,6 +838,7 @@ export default function AdminPage() {
                 settingsForm={settingsForm}
                 saving={saving}
                 saveSuccess={saveSuccess}
+                savedSettings={settings}
                 onSetSettingsForm={setSettingsForm}
                 onSaveSettings={handleSaveSettings}
               />

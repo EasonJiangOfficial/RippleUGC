@@ -1,12 +1,12 @@
 # V2 DEPLOY RUNBOOK
 
-**Latest verified snapshot — 2026-11-14 04:10 UTC, read-only:**
-The production ledger has 422 distinct successful migrations and zero unresolved.
-214 of the 215 candidate migration directories are applied, including
-`20261109160000_discord_coaching_leaderboard` (finished 2026-11-09T22:07:07Z). Only
-`20261113220000_mcp_connector` is pending. This additive migration
-must finish before the MCP connector code reads its new tables (§1). No production
-write was performed. Repeat §6 before applying.
+**Latest verified snapshot — 2026-11-14 10:54 UTC, read-only:**
+The production ledger has 423 distinct successful migrations and zero unresolved.
+215 of the 216 candidate migration directories are applied, including
+`20261113220000_mcp_connector` (finished 2026-11-14T04:44:15Z). Only
+`20261114120000_user_auto_daily_rows` is pending. This additive migration
+(one defaulted boolean) must finish before the auto template rows switch is read (§1).
+No production write was performed. Repeat §6 before applying.
 
 **Current snapshot — 2026-09-10 00:29 UTC:** V2 has launched. The
 prior Swello and planner properties migrations, including the approved
@@ -145,9 +145,9 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **The current local candidate carries 215 migration
-   directories and 1 pending** against the 2026-11-14 04:10 UTC read-only
-   production ledger check: `20261113220000_mcp_connector`.
+   both move. **The current local candidate carries 216 migration
+   directories and 1 pending** against the 2026-11-14 10:54 UTC read-only
+   production ledger check: `20261114120000_user_auto_daily_rows`.
    §1 and the constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING`
    in `prisma/__tests__/deploy-runbook-migration-drift.test.ts` pin these figures.
    ⚠️ **These numbers move again before deploy day.** Migration
@@ -156,10 +156,11 @@ on `main`):
    §6's live `_prisma_migrations` query on the day, and update §1's
    prose and the drift-test constants in the same commit as the
    merge. Do not bump the number alone.
-2. **The current pending migration in §1** (1 as of 2026-11-14):
-   `20261113220000_mcp_connector` adds the `McpGrant` / `McpToken` tables (RLS
-   enabled in the same migration) and `SiteSettings.mcpConnectorMode` (default
-   `OFF`). Apply it before shipping any Prisma readers.
+2. **The current pending migration in §1** (1 as of 2026-11-14 10:54 UTC):
+   `20261114120000_user_auto_daily_rows` adds `User.autoDailyRowsEnabled BOOLEAN
+   NOT NULL DEFAULT true` (Settings -> My planner, auto template rows switch).
+   Apply it before shipping any Prisma readers.
+   `20261113220000_mcp_connector` is applied (finished 2026-11-14T04:44:15Z).
    `20261109160000_discord_coaching_leaderboard` is applied (finished 2026-11-09T22:07:07Z).
    `20261029100000_higgs_consolidation` is applied (read-only `_prisma_migrations` read on 2026-11-05: finished 2026-10-29T04:28:01Z, not rolled back; 418 applied rows). The three credits migrations (`20261029000100_monthly_edit_limits`,
    `20261029000200_plan_credits_expiry`, `20261029000300_lite_legacy_limits`) are applied (#1867, 2026-10-29).
@@ -453,22 +454,25 @@ After (still not cutover):
 
 ## 1. The exact ordered migration list
 
-### Current production snapshot — 2026-11-14 04:10 UTC read-only refresh
+### Current production snapshot — 2026-11-14 10:54 UTC read-only refresh
 
-`prisma/migrations/` has **215** migration directories in this branch. The
-production ledger has 422 distinct successful migrations and zero unresolved.
-All 214 prior local names are applied. **1 is pending** in the local candidate:
+`prisma/migrations/` has **216** migration directories in this branch. The
+production ledger has 423 distinct successful migrations and zero unresolved.
+All 215 prior local names are applied. **1 is pending** in the local candidate:
 
 ```text
-20261113220000_mcp_connector
+20261114120000_user_auto_daily_rows
 ```
 
-`20261113220000_mcp_connector` is ADDITIVE ONLY: the `McpTokenKind` enum, the
-`McpGrant` and `McpToken` tables (cascade from `User`; RLS enabled and anon /
-authenticated revoked in the same migration) and `SiteSettings.mcpConnectorMode
-TEXT NOT NULL DEFAULT 'OFF'`. No backfill. The Vercel production build applies
-it; nothing reads the tables until the MCP connector code ships, and that code
-stays off until an admin sets the mode. Railway workers do not apply migrations.
+`20261114120000_user_auto_daily_rows` is ADDITIVE ONLY: `User.autoDailyRowsEnabled
+BOOLEAN NOT NULL DEFAULT true`, `IF NOT EXISTS`, no backfill, no index. Default true
+is today's behaviour. The Vercel production build applies it; a Railway worker that
+runs before it reads the column through `loadAutoDailyRowsEnabled`, which treats a
+missing column (P2022) as ON.
+
+(Applied, kept for history.) `20261113220000_mcp_connector` adds the `McpTokenKind`
+enum, the `McpGrant` and `McpToken` tables and `SiteSettings.mcpConnectorMode`. The
+read-only check above found it applied at 2026-11-14T04:44:15Z.
 
 (Applied, kept for history.) `20261109160000_discord_coaching_leaderboard` adds
 eight nullable channel configuration and delivery columns on

@@ -280,8 +280,10 @@ export async function ensureDailyRows(
     return { created: 0 };
   }
 
-  // Opting out skips generation and shell hygiene, leaving existing rows alone.
-  if (!(await loadAutoDailyRowsEnabled(userId))) return { created: 0 };
+  // Settings -> My planner's switch. Opting out skips only row CREATION
+  // (below, per campaign); the shell hygiene still runs, so a dangling folder
+  // id is cleared for a creator who later turns the rows back on.
+  const autoRowsEnabled = await loadAutoDailyRowsEnabled(userId);
 
   const campaigns = (await prisma.campaign.findMany({
     // Communities (owning brand orgType === COMMUNITY) are metrics-only — you
@@ -494,6 +496,8 @@ export async function ensureDailyRows(
           await tx.scheduledPost.updateMany({ where: { AND: [unassigned, { id: { in: ids } }] }, data: { driveWatchFolderId: folderId } });
         }
       }
+
+      if (!autoRowsEnabled) continue;
 
       // Today's slot occupancy: ANY real row (any status/phase) in the window
       // counts so a filled-or-posted slot never re-grows the deficit.

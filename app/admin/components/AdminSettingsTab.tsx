@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { motion } from "framer-motion";
 import { Card } from "@/components/shadcn/card";
 import { Button } from "@/components/ui/Button";
@@ -42,8 +42,33 @@ interface AdminSettingsTabProps {
   settingsForm: SiteSettingsData | null;
   saving: boolean;
   saveSuccess: boolean;
+  /**
+   * The settings as the server last returned them (GET on load, PATCH response
+   * on save). "Unsaved site settings" means the form differs from THIS, so a
+   * value the server rewrites on save (updatedAt, a canonicalised email list)
+   * can never make a successful save look unsaved.
+   */
+  savedSettings?: SiteSettingsData | null;
   onSetSettingsForm: (form: SiteSettingsData) => void;
   onSaveSettings: () => void;
+}
+
+/**
+ * Keys the dirty check ignores: the three fields that save from their own
+ * card, the roadmap blob (its own tab saves it), and what the server writes
+ * itself. Keys are sorted so the GET and PATCH key order cannot matter.
+ */
+const UNTRACKED_SITE_KEYS = new Set([
+  "brandSeatPriceUsd", "brandCalendlyUrl", "partnerCallBookingUrl",
+  "creatorRoadmapOverrides", "updatedAt", "droppedKeys",
+]);
+
+function siteSnapshotOf(settings: SiteSettingsData): string {
+  return JSON.stringify(
+    Object.entries(settings)
+      .filter(([key]) => !UNTRACKED_SITE_KEYS.has(key))
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+  );
 }
 
 // ─── Sub-card ───────────────────────────────────────────────────────────────
@@ -458,30 +483,12 @@ export default function AdminSettingsTab({
   settingsForm,
   saving,
   saveSuccess,
+  savedSettings,
   onSetSettingsForm,
   onSaveSettings,
 }: AdminSettingsTabProps) {
-  const savedSiteSnapshot = useRef<string | null>(null);
-  const pendingSiteSnapshot = useRef<string | null>(null);
-  const lastSaveSuccess = useRef(false);
-  const siteSnapshot = settingsForm ? JSON.stringify(Object.fromEntries(
-    Object.entries(settingsForm).filter(([key]) => ![
-      "brandSeatPriceUsd", "brandCalendlyUrl", "partnerCallBookingUrl",
-    ].includes(key)),
-  )) : null;
-  if (savedSiteSnapshot.current === null && siteSnapshot) savedSiteSnapshot.current = siteSnapshot;
-  const saveJustCompleted = saveSuccess && !lastSaveSuccess.current;
-  const comparisonSnapshot = saveJustCompleted
-    ? pendingSiteSnapshot.current ?? savedSiteSnapshot.current
-    : savedSiteSnapshot.current;
-  useEffect(() => {
-    if (saveJustCompleted && pendingSiteSnapshot.current) {
-      savedSiteSnapshot.current = pendingSiteSnapshot.current;
-      pendingSiteSnapshot.current = null;
-    }
-    lastSaveSuccess.current = saveSuccess;
-  }, [saveJustCompleted, saveSuccess]);
-  const siteDirty = comparisonSnapshot !== null && siteSnapshot !== comparisonSnapshot;
+  const siteDirty = Boolean(settingsForm && savedSettings) &&
+    siteSnapshotOf(settingsForm!) !== siteSnapshotOf(savedSettings!);
   return (
     <motion.div
       key="settings"
@@ -508,14 +515,14 @@ export default function AdminSettingsTab({
             accent="blue"
           />
 
-          <Card className="sticky top-2 z-20 flex flex-wrap items-center justify-between gap-3 border-themed bg-[var(--surface-primary)] px-4 py-3">
+          <Card className="sticky top-2 z-20 flex flex-wrap items-center justify-between gap-3 border-themed px-4 py-3">
             <div>
               <p className="text-sm text-themed">Site settings</p>
               <p className="text-xs text-themed-muted">Save the site controls below here. Brand billing, creator onboarding, and Discord feed each save in their own card.</p>
             </div>
             <div className="flex items-center gap-3">
               {siteDirty ? <span role="status" className="text-xs text-themed-muted">Unsaved site settings</span> : saveSuccess && <span role="status" className="inline-flex items-center gap-1 text-xs text-[var(--color-success)]"><CheckCircle2 className="h-4 w-4" />Site settings saved</span>}
-              <Button type="button" variant="primary" size="sm" onClick={() => { pendingSiteSnapshot.current = siteSnapshot; onSaveSettings(); }} isLoading={saving} disabled={saving}>
+              <Button type="button" variant="primary" size="sm" onClick={onSaveSettings} isLoading={saving} disabled={saving}>
                 <Save className="mr-2 h-4 w-4" />Save site settings
               </Button>
             </div>

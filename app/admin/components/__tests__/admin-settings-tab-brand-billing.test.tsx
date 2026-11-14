@@ -119,22 +119,38 @@ describe("AdminSettingsTab — Brand billing defaults group", () => {
     const { rerender } = renderTab(form);
     expect(screen.getByRole("button", { name: "Save site settings" })).toBeInTheDocument();
     expect(screen.getByText(/Save each field here; Save site settings does not save these fields/)).toBeInTheDocument();
-    rerender(<AdminSettingsTab settingsForm={{ ...form, brandSeatPriceUsd: 59 }} saving={false} saveSuccess={false} onSetSettingsForm={() => {}} onSaveSettings={() => {}} />);
+    rerender(<AdminSettingsTab settingsForm={{ ...form, brandSeatPriceUsd: 59 }} savedSettings={form} saving={false} saveSuccess={false} onSetSettingsForm={() => {}} onSaveSettings={() => {}} />);
     expect(screen.queryByText("Unsaved site settings")).not.toBeInTheDocument();
-    rerender(<AdminSettingsTab settingsForm={{ ...form, maxFreeRefreshes: 8 }} saving={false} saveSuccess={false} onSetSettingsForm={() => {}} onSaveSettings={() => {}} />);
+    rerender(<AdminSettingsTab settingsForm={{ ...form, maxFreeRefreshes: 8 }} savedSettings={form} saving={false} saveSuccess={false} onSetSettingsForm={() => {}} onSaveSettings={() => {}} />);
     expect(screen.getByText("Unsaved site settings")).toBeInTheDocument();
   });
   it("shows later site edits as unsaved while the last save success is still visible", () => {
     const form = baseForm();
     const onSaveSettings = vi.fn();
-    const props = { saving: false, onSetSettingsForm: () => {}, onSaveSettings };
+    const props = { saving: false, onSetSettingsForm: () => {}, onSaveSettings, savedSettings: form };
     const { rerender } = render(<AdminSettingsTab {...props} settingsForm={form} saveSuccess={false} />);
     fireEvent.click(screen.getByRole("button", { name: "Save site settings" }));
+    expect(onSaveSettings).toHaveBeenCalledTimes(1);
     rerender(<AdminSettingsTab {...props} settingsForm={form} saveSuccess />);
     expect(screen.getByText("Site settings saved")).toBeInTheDocument();
     rerender(<AdminSettingsTab {...props} settingsForm={{ ...form, maxFreeRefreshes: 9 }} saveSuccess />);
     expect(screen.getByText("Unsaved site settings")).toBeInTheDocument();
     expect(screen.queryByText("Site settings saved")).not.toBeInTheDocument();
+  });
+  it("a successful save reads as saved even though the server rewrote updatedAt and canonicalised a value", () => {
+    // Production 2026-11-14: the owner saved "AI connector" and the row was
+    // written, but the tab kept saying "Unsaved site settings": the old dirty
+    // check compared against the snapshot taken at click time, and the PATCH
+    // response always carries a new updatedAt.
+    const before = { ...baseForm(), updatedAt: "2026-11-14T09:00:00.000Z" } as SiteSettingsData;
+    const after = { ...before, updatedAt: "2026-11-14T09:50:20.612Z", opsAlertEmails: "a@x.com, b@y.com" } as SiteSettingsData;
+    const props = { saving: false, onSetSettingsForm: () => {}, onSaveSettings: () => {} };
+    const { rerender } = render(<AdminSettingsTab {...props} settingsForm={{ ...before, opsAlertEmails: "A@x.com,b@y.com" }} savedSettings={before} saveSuccess={false} />);
+    expect(screen.getByText("Unsaved site settings")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save site settings" }));
+    rerender(<AdminSettingsTab {...props} settingsForm={after} savedSettings={{ ...after, droppedKeys: [] } as SiteSettingsData} saveSuccess />);
+    expect(screen.getByText("Site settings saved")).toBeInTheDocument();
+    expect(screen.queryByText("Unsaved site settings")).not.toBeInTheDocument();
   });
   it("renders the relocated group with current seat price + Calendly URL", () => {
     renderTab(baseForm());

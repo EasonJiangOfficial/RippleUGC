@@ -20,7 +20,9 @@ import { CampaignFilterSelect } from "@/components/dashboard/RangeControls";
 import { PostThumbnail } from "@/components/posts/PostThumbnail";
 import { PHASE_BAR_FILL, PHASE_PILL_STYLES } from "@/components/posts/phase-pill-styles";
 import {
+  PIPELINE_NO_DEAL_ID,
   PIPELINE_PHASES,
+  PIPELINE_VIDEOS_PER_PHASE,
   type CreatorPipelineResponse,
   type PipelineCampaignRow,
   type PipelineCounts,
@@ -82,6 +84,23 @@ function PhaseBar({
   );
 }
 
+function isCounts(value: unknown): value is PipelineCounts {
+  return typeof value === "object" && value !== null &&
+    PIPELINE_PHASES.every((p) => Number.isFinite((value as Record<string, unknown>)[p]));
+}
+
+/** Every figure the card reads, checked; anything else is the error state. */
+function isPipelinePayload(value: unknown): value is CreatorPipelineResponse {
+  const body = value as Partial<CreatorPipelineResponse> | null;
+  return !!body &&
+    isCounts(body.counts) &&
+    Number.isFinite(body.total) &&
+    Array.isArray(body.campaigns) &&
+    body.campaigns.every((row) => isCounts(row?.counts) && Number.isFinite(row.total)) &&
+    Array.isArray(body.videos) &&
+    Array.isArray(body.truncatedPhases);
+}
+
 function barLabel(name: string, counts: PipelineCounts): string {
   const parts = PIPELINE_PHASES.filter((p) => counts[p] > 0).map(
     (p) => `${PHASE_PILL_STYLES[p].label} ${counts[p]}`,
@@ -92,6 +111,9 @@ function barLabel(name: string, counts: PipelineCounts): string {
 export function PipelineStatusSection({ campaignOptions }: PipelineStatusSectionProps) {
   const [campaignId, setCampaignId] = useState("");
   const [data, setData] = useState<CreatorPipelineResponse | null>(null);
+  // The deal list outlives a deal change (the picker must keep naming the
+  // picked deal while it loads); the figures in `data` do not.
+  const [knownDeals, setKnownDeals] = useState<PipelineCampaignRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [phase, setPhase] = useState<PipelinePhase | null>(null);
@@ -108,13 +130,12 @@ export function PipelineStatusSection({ campaignOptions }: PipelineStatusSection
       const qs = id ? `?campaignId=${encodeURIComponent(id)}` : "";
       const res = await fetch(`/api/dashboard/pipeline${qs}`);
       if (!res.ok) throw new Error(String(res.status));
-      const next = (await res.json()) as CreatorPipelineResponse;
+      const next: unknown = await res.json();
       // A malformed body is an error state, never a crash of the whole page.
-      if (!next?.counts || !Array.isArray(next.campaigns) || !Array.isArray(next.videos)) {
-        throw new Error("bad payload");
-      }
+      if (!isPipelinePayload(next)) throw new Error("bad payload");
       if (reqId !== reqRef.current) return;
       setData(next);
+      setKnownDeals(next.campaigns);
     } catch {
       if (reqId === reqRef.current) setError(true);
     } finally {
@@ -123,6 +144,8 @@ export function PipelineStatusSection({ campaignOptions }: PipelineStatusSection
   }, []);
 
   useEffect(() => {
+    // A new deal never shows the old deal's figures: skeleton, then its own.
+    setData(null);
     void load(campaignId);
     setAllVideos(false);
   }, [campaignId, load]);
@@ -131,13 +154,16 @@ export function PipelineStatusSection({ campaignOptions }: PipelineStatusSection
   // range) must still name itself in the picker after a row click.
   const options = useMemo(() => {
     const byId = new Map(campaignOptions.map((o) => [o.id, o]));
-    for (const row of data?.campaigns ?? []) {
+    for (const row of knownDeals) {
       if (row.campaignId && !byId.has(row.campaignId)) {
         byId.set(row.campaignId, { id: row.campaignId, name: row.campaignName });
       }
     }
-    return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
-  }, [campaignOptions, data?.campaigns]);
+    const sorted = [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
+    const hasNoDeal = campaignId === PIPELINE_NO_DEAL_ID ||
+      knownDeals.some((row) => row.campaignId === null);
+    return hasNoDeal ? [...sorted, { id: PIPELINE_NO_DEAL_ID, name: "No deal" }] : sorted;
+  }, [campaignOptions, knownDeals, campaignId]);
 
   // The picked status, or the first phase with videos when it has none.
   const counts = data?.counts;
@@ -163,7 +189,6 @@ export function PipelineStatusSection({ campaignOptions }: PipelineStatusSection
       options={options}
       value={campaignId}
       onChange={setCampaignId}
-      disabled={loading && !data}
       ariaLabel="Videos by status UGC deal filter"
     />
   );
@@ -283,7 +308,7 @@ export function PipelineStatusSection({ campaignOptions }: PipelineStatusSection
                   key={row.campaignId ?? "none"}
                   row={row}
                   widthPct={Math.max(2, (row.total / maxDealTotal) * 100)}
-                  onPick={row.campaignId ? () => setCampaignId(row.campaignId!) : undefined}
+                  onPick={() => setCampaignId(row.campaignId ?? PIPELINE_NO_DEAL_ID)}
                 />
               ))}
             </ul>
@@ -333,8 +358,10 @@ export function PipelineStatusSection({ campaignOptions }: PipelineStatusSection
               ) : (
                 <span />
               )}
-              {data.videosTruncated && (
-                <span className="text-label text-themed-dim">Showing the newest 300.</span>
+              {data.truncatedPhases.includes(activePhase) && (
+                <span className="text-label text-themed-dim">
+                  Showing the newest {PIPELINE_VIDEOS_PER_PHASE} of {data.counts[activePhase]}.
+                </span>
               )}
             </div>
           </div>
@@ -367,7 +394,7 @@ function DealRow({
 }: {
   row: PipelineCampaignRow;
   widthPct: number;
-  onPick?: () => void;
+  onPick: () => void;
 }) {
   const inner = (
     <>
@@ -384,21 +411,15 @@ function DealRow({
   );
   return (
     <li>
-      {onPick ? (
-        <button
-          type="button"
-          data-testid="pipeline-deal-row"
-          onClick={onPick}
-          title={`Show only ${row.campaignName}`}
-          className="block w-full px-2 py-1.5 transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
-        >
-          {inner}
-        </button>
-      ) : (
-        <div className="px-2 py-1.5" data-testid="pipeline-deal-row-static">
-          {inner}
-        </div>
-      )}
+      <button
+        type="button"
+        data-testid="pipeline-deal-row"
+        onClick={onPick}
+        title={`Show only ${row.campaignName}`}
+        className="block w-full px-2 py-1.5 transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
+      >
+        {inner}
+      </button>
     </li>
   );
 }

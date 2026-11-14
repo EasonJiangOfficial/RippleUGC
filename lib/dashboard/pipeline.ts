@@ -6,15 +6,18 @@ import {
   scopeAdmitsPersonalCampaigns,
 } from "@/lib/community/session-scope";
 import { getPublicUrlSafe } from "@/lib/media/safe-url";
+import { PLANNER_HIDDEN_SHELL_WHERE } from "@/lib/planner/visible-rows-where";
 import {
   emptyPipelineCounts,
-  PIPELINE_VIDEO_CAP,
+  PIPELINE_PHASES,
+  PIPELINE_VIDEOS_PER_PHASE,
   type CreatorPipelineResponse,
   type PipelineCampaignRow,
 } from "./pipeline-types";
 
 interface PipelineOptions {
-  campaignId?: string;
+  /** undefined = every deal; null = campaignless ("No deal") videos only. */
+  campaignId?: string | null;
   scopeOrgId: string | null;
   impersonating: boolean;
 }
@@ -37,37 +40,30 @@ export async function getCreatorPipeline(
       : { campaignId: { in: ownedIds } };
   }
 
+  // Counts exactly what the planner lists: the same hidden-shell rule as
+  // GET /api/posts listWhere, and no status exclusion beyond it.
   const visibleWhere: Prisma.ScheduledPostWhereInput = {
     userId,
     ...scopedScheduledWhere,
-    status: { notIn: ["CANCELLED", "REJECTED"] },
-    // Mirrors the planner listWhere in app/api/posts/route.ts; the two must
-    // change together. Terminal statuses are additionally excluded above.
-    NOT: {
-      status: "CANCELLED",
-      videoId: null,
-      targets: { none: {} },
-      description: "",
-      creativePhase: "NOT_STARTED",
-      plannedEditRequests: { none: {} },
-      hashtags: null,
-    },
+    NOT: PLANNER_HIDDEN_SHELL_WHERE,
   };
-  // AND preserves the View-as campaign set even for an out-of-scope picker id.
-  const videoWhere: Prisma.ScheduledPostWhereInput = campaignId
+  // AND preserves the View-as campaign set even for an out-of-scope picker id,
+  // and makes "No deal" (null) return zeros under a scope that admits none.
+  const videoWhere: Prisma.ScheduledPostWhereInput = campaignId !== undefined
     ? { AND: [visibleWhere, { campaignId }] }
     : visibleWhere;
 
-  const [groups, posts] = await Promise.all([
+  const [groups, phasePosts] = await Promise.all([
     prisma.scheduledPost.groupBy({
       by: ["campaignId", "creativePhase"],
       where: visibleWhere,
       _count: { _all: true },
     }),
-    prisma.scheduledPost.findMany({
-      where: videoWhere,
+    // One list per phase, so a full phase can never push another out of view.
+    Promise.all(PIPELINE_PHASES.map((creativePhase) => prisma.scheduledPost.findMany({
+      where: { AND: [videoWhere, { creativePhase }] },
       orderBy: [{ scheduledAt: "desc" }, { id: "desc" }],
-      take: PIPELINE_VIDEO_CAP + 1,
+      take: PIPELINE_VIDEOS_PER_PHASE + 1,
       select: {
         id: true,
         campaignId: true,
@@ -78,7 +74,7 @@ export async function getCreatorPipeline(
         video: { select: { filename: true, thumbnailPath: true } },
         campaign: { select: { name: true } },
       },
-    }),
+    }))),
   ]);
   const campaignIds = [...new Set(groups.flatMap((group) =>
     group.campaignId === null ? [] : [group.campaignId],
@@ -107,7 +103,7 @@ export async function getCreatorPipeline(
     const count = group._count._all;
     row.counts[group.creativePhase] += count;
     row.total += count;
-    if (!campaignId || group.campaignId === campaignId) {
+    if (campaignId === undefined || group.campaignId === campaignId) {
       counts[group.creativePhase] += count;
       total += count;
     }
@@ -119,7 +115,7 @@ export async function getCreatorPipeline(
     campaigns: [...rows.values()].sort((a, b) =>
       b.total - a.total || a.campaignName.localeCompare(b.campaignName),
     ),
-    videos: posts.slice(0, PIPELINE_VIDEO_CAP).map((post) => ({
+    videos: phasePosts.flatMap((posts) => posts.slice(0, PIPELINE_VIDEOS_PER_PHASE)).map((post) => ({
       id: post.id,
       title: post.description.split(/\r?\n/).map((line) => line.trim())
         .find(Boolean)?.slice(0, 80) || post.video?.filename || "Untitled video",
@@ -132,6 +128,6 @@ export async function getCreatorPipeline(
       scheduledAt: post.scheduledAt.toISOString(),
       thumbnailUrl: getPublicUrlSafe(post.video?.thumbnailPath),
     })),
-    videosTruncated: posts.length > PIPELINE_VIDEO_CAP,
+    truncatedPhases: PIPELINE_PHASES.filter((_, i) => phasePosts[i].length > PIPELINE_VIDEOS_PER_PHASE),
   };
 }

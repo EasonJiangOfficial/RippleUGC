@@ -144,4 +144,31 @@ test.describe('Admin Panel UI', () => {
       page.getByText('Detailed user, post, and engagement data'),
     ).toBeVisible();
   });
+
+  // Production 2026-11-14: "Save site settings" wrote the row, but the tab kept
+  // saying "Unsaved site settings" because the server's new updatedAt made the
+  // form look edited. A save must read as saved.
+  test('saving site settings reads as saved, not unsaved', async ({ page }, testInfo) => {
+    await page.goto('/admin?tab=settings');
+    const save = page.getByRole('button', { name: 'Save site settings' });
+    await expect(save).toBeVisible({ timeout: 30_000 });
+    const pick = async (label: string) => {
+      await page.locator('#admin-mcp-connector-mode').click();
+      await page.getByRole('option', { name: label }).click();
+    };
+    await pick('Admins only');
+    await expect(page.getByText('Unsaved site settings')).toBeVisible();
+    await save.click();
+    await expect(page.getByText('Site settings saved')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText('Unsaved site settings')).toHaveCount(0);
+    await page.screenshot({ path: testInfo.outputPath('admin-settings-saved.png') });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.screenshot({ path: testInfo.outputPath('admin-settings-saved-390.png') });
+    await page.setViewportSize({ width: 1280, height: 720 });
+    // Leave the lane as it was.
+    await pick('Off');
+    await save.click();
+    await expect(page.getByText('Site settings saved')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText('Unsaved site settings')).toHaveCount(0);
+  });
 });

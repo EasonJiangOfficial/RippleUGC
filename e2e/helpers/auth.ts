@@ -1,5 +1,10 @@
 import { type Page } from "@playwright/test";
-import { login, type LoginOptions } from "../helpers";
+import { login } from "../helpers";
+import {
+  completeCreatorSetup,
+  CREATOR_SIGNED_IN_URL,
+  expectDashboardOpen,
+} from "./onboarding";
 
 // ─── Seeded test credentials ────────────────────────────────────────────────
 // These are created by the brand-platform seed script. Tests assume they
@@ -77,12 +82,14 @@ export async function loginAsBrand(page: Page): Promise<void> {
  * documented above `login()`. Falling through to the helper's default
  * `landOn: '/dashboard'` uses the product's own `?callbackUrl=` deep link
  * instead of guessing where it lands.
+ *
+ * Hands back a SET-UP creator: a creator whose roadmap is unfinished (every
+ * fresh lane) lands on /roadmap, not /dashboard, so this accepts either, runs
+ * the roadmap self-checkoff, then proves /dashboard opens.
  */
 export async function loginAsCreator(
   page: Page,
   email: string = CREATOR_EMAILS[0],
-  /** `expectURL` only: a setup project on a fresh lane lands on /roadmap. */
-  opts: Pick<LoginOptions, "expectURL"> = {},
 ): Promise<void> {
   if (await alreadySignedInAs(page, email)) return;
   // ⚠️ `clearCookies` is required, not tidiness. `login()` short-circuits on
@@ -93,6 +100,8 @@ export async function loginAsCreator(
   // then failed looking for creator-only UI.
   await login(page, email, CREATOR_PASSWORD, "/dashboard", {
     clearCookies: true,
-    ...opts,
+    expectURL: CREATOR_SIGNED_IN_URL,
   });
+  await completeCreatorSetup(page);
+  await expectDashboardOpen(page);
 }

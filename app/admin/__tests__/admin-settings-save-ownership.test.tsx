@@ -8,8 +8,11 @@ vi.mock("next-auth/react", () => ({ useSession: () => ({ status: "authenticated"
 vi.mock("@/lib/hooks/useAdminTab", () => ({ useAdminTab: () => ["settings", vi.fn()] }));
 vi.mock("framer-motion", () => ({ AnimatePresence: ({ children }: { children: ReactNode }) => children }));
 vi.mock("../components/AdminNav", () => ({ AdminNav: () => null }));
-vi.mock("../components/AdminSettingsTab", () => ({ default: ({ settingsForm, onSetSettingsForm, onSaveSettings }: { settingsForm: SiteSettingsData | null; onSetSettingsForm: (form: SiteSettingsData) => void; onSaveSettings: () => void }) => settingsForm ? <>
+vi.mock("../components/AdminSettingsTab", () => ({ default: ({ settingsForm, savedSettings, onSetSettingsForm, onSaveSettings }: { settingsForm: SiteSettingsData | null; savedSettings?: SiteSettingsData | null; onSetSettingsForm: (form: SiteSettingsData) => void; onSaveSettings: () => void }) => settingsForm ? <>
   <button onClick={onSaveSettings}>Save site settings</button>
+  <span data-testid="form-updated">{String((settingsForm as { updatedAt?: string }).updatedAt)}</span>
+  <span data-testid="saved-updated">{String((savedSettings as { updatedAt?: string } | null | undefined)?.updatedAt)}</span>
+  <span data-testid="saved-mode">{String((savedSettings as { mcpConnectorMode?: string } | null | undefined)?.mcpConnectorMode)}</span>
   <button onClick={() => onSetSettingsForm({ ...settingsForm, brandSeatPriceUsd: 59, maxFreeRefreshes: 8 })}>Edit while saving</button>
   <span data-testid="site-value">{settingsForm.maxFreeRefreshes}</span>
   <span data-testid="billing-value">{settingsForm.brandSeatPriceUsd}</span>
@@ -102,5 +105,23 @@ describe("admin site settings save ownership", () => {
     finishPatch({ ok: true, json: async () => ({ ...form, maxFreeRefreshes: 4, brandSeatPriceUsd: 49 }) });
     await waitFor(() => expect(screen.getByTestId("site-value")).toHaveTextContent("8"));
     expect(screen.getByTestId("billing-value")).toHaveTextContent("59");
+  });
+  it("hands the tab the server's saved row, so a save the server stamps with a new updatedAt reads as saved", async () => {
+    // Production 2026-11-14: "Save site settings" wrote mcpConnectorMode, but
+    // the tab still said "Unsaved site settings". The tab now compares the form
+    // with what the server last returned; both must carry the PATCH's updatedAt.
+    const loaded = { maxFreeRefreshes: 4, mcpConnectorMode: "OFF", updatedAt: "2026-11-14T09:00:00.000Z", brandSeatPriceUsd: 49, brandCalendlyUrl: null, partnerCallBookingUrl: null };
+    const saved = { ...loaded, mcpConnectorMode: "ALL", updatedAt: "2026-11-14T09:50:20.612Z", droppedKeys: [] };
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => ({
+      ok: true,
+      json: async () => init?.method === "PATCH" ? saved : url === "/api/admin/settings" ? loaded : {},
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(createElement(AdminPage));
+    expect(await screen.findByTestId("saved-updated")).toHaveTextContent("2026-11-14T09:00:00.000Z");
+    fireEvent.click(screen.getByRole("button", { name: "Save site settings" }));
+    await waitFor(() => expect(screen.getByTestId("saved-updated")).toHaveTextContent("2026-11-14T09:50:20.612Z"));
+    expect(screen.getByTestId("form-updated")).toHaveTextContent("2026-11-14T09:50:20.612Z");
+    expect(screen.getByTestId("saved-mode")).toHaveTextContent("ALL");
   });
 });

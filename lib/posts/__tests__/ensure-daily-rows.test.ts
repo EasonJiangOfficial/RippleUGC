@@ -27,6 +27,11 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
+// A pass-through spy: the real row writer runs; the opt-out test proves it is never reached.
+vi.mock("@/lib/scheduling/create", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/scheduling/create")>();
+  return { ...actual, createScheduledPostRows: vi.fn(actual.createScheduledPostRows) };
+});
 
 import {
   ensureDailyRows,
@@ -39,6 +44,7 @@ import {
   MAX_UNFILLED_AUTO_ROWS,
 } from "@/lib/posts/ensure-daily-rows";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
+import { createScheduledPostRows } from "@/lib/scheduling/create";
 // ─── Pure helper: parseLocalDate ─────────────────────────────────────────────
 
 describe("parseLocalDate", () => {
@@ -184,19 +190,31 @@ beforeEach(() => {
 });
 
 describe("ensureDailyRows", () => {
-  it("disabled template rows skip all campaign reads and row writes", async () => {
+  it("disabled template rows create nothing, but the shell hygiene still runs", async () => {
     mocks.prisma.user.findUnique.mockResolvedValue({ autoDailyRowsEnabled: false });
     mocks.prisma.campaign.findMany.mockResolvedValue([
-      { id: "camp-frase", dailyVideos: 3, createdAt: new Date("2026-06-01T00:00:00Z") },
+      { id: "camp-frase", dailyVideos: 3, createdAt: new Date("2026-06-01T00:00:00Z"), masterCampaignId: null },
     ]);
     mocks.prisma.scheduledPost.count.mockResolvedValue(0);
 
     expect(await ensureDailyRows({ userId: "u-owner", today: "2026-08-09", tzOffsetMinutes: 0 }))
       .toEqual({ created: 0 });
-    expect(mocks.prisma.campaign.findMany).not.toHaveBeenCalled();
-    expect(mocks.prisma.scheduledPost.updateMany).not.toHaveBeenCalled();
+    // Campaigns are read and the hygiene runs: the legacy isMaster soft-cancel
+    // and the dangling driveWatchFolderId backstop.
+    expect(mocks.prisma.campaign.findMany).toHaveBeenCalled();
+    const updates = mocks.prisma.scheduledPost.updateMany.mock.calls.map(([args]) => args);
+    expect(updates).toContainEqual(expect.objectContaining({
+      where: expect.objectContaining({ campaign: { isMaster: true } }),
+      data: { status: "CANCELLED" },
+    }));
+    expect(updates).toContainEqual(expect.objectContaining({
+      where: expect.objectContaining({ campaignId: "camp-frase", driveWatchFolderId: { not: null } }),
+      data: { driveWatchFolderId: null },
+    }));
+    // No row is ever created.
     expect(mocks.prisma.scheduledPost.createMany).not.toHaveBeenCalled();
-    expect(mocks.prisma.$transaction).not.toHaveBeenCalled();
+    expect(createScheduledPostRows).not.toHaveBeenCalled();
+    expect(mocks.prisma.scheduledPost.count).not.toHaveBeenCalled();
   });
 
   it("a missing auto-rows column (P2022) still creates the daily target", async () => {
@@ -212,6 +230,7 @@ describe("ensureDailyRows", () => {
       expect(await ensureDailyRows({ userId: "u-owner", today: "2026-08-09", tzOffsetMinutes: 0 }))
         .toEqual({ created: 3 });
       expect(mocks.prisma.scheduledPost.createMany.mock.calls[0][0].data).toHaveLength(3);
+      expect(createScheduledPostRows).toHaveBeenCalledTimes(1); // the spy the opt-out test relies on is live
       expect(warn).toHaveBeenCalledTimes(1);
     } finally {
       warn.mockRestore();
