@@ -79,6 +79,8 @@ PORT="$QA_PORT"
 NEXTAUTH_URL="$QA_ORIGIN"
 NEXT_PUBLIC_APP_URL="$QA_ORIGIN"
 BASE_URL="$QA_ORIGIN"
+# The MCP connector's OAuth issuer (Claude / ChatGPT). Unset = connector off.
+MCP_ISSUER="$QA_ORIGIN"
 
 # The lane's OWN stub, and every vendor base that must land on it. The guard
 # rewrites the known third-party HOSTS to $QA_STUB_BASE by itself; these three
