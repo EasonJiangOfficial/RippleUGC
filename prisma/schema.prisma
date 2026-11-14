@@ -1286,6 +1286,8 @@ model User {
   /// Per-step onboarding progress: which step videos this creator watched to
   /// the end, and (MANUAL mode only) which steps they ticked themselves.
   onboardingStepProgress CreatorOnboardingStepProgress[]
+  /// Claude / ChatGPT connections (MCP OAuth grants), one per consent.
+  mcpGrants              McpGrant[]
 }
 
 /// How a creator's onboarding roadmap decides a step is done.
@@ -3190,6 +3192,10 @@ model SiteSettings {
   // Next app AND the Railway worker (the ops-alert sender) via the same DB, so
   // one setting covers both. See lib/admin-recipients.ts.
   opsAlertEmails String? // comma-separated ops-alert recipient override
+
+  /// MCP connector (Claude / ChatGPT) availability: OFF | ADMIN | ALL.
+  /// OFF stops /api/mcp and new connections; refresh and revoke keep working.
+  mcpConnectorMode String @default("OFF")
 
   updatedAt DateTime @updatedAt
 }
@@ -11526,3 +11532,56 @@ model Expense {
   @@index([campaignId])
 }
 
+// ─── MCP connector (Claude / ChatGPT) ───────────────────────────────────────
+// Owner, 2026-11-13: "develop an mcp that connects with chatgpt or claude so I
+// can scheudle videos ... basically write and read from chatgpt or claude".
+// Ripple is the OAuth authorization server and the MCP resource server.
+// Token values are only ever checked, never sent onward, so only their sha256
+// is stored (lib/encrypt.ts is for secrets Ripple must send onward).
+
+/// One row per consent = one "connection" in Settings -> AI connections.
+/// No unique (userId, clientId): two Claude accounts may connect one Ripple user.
+model McpGrant {
+  id            String    @id @default(cuid())
+  userId        String
+  /// The client's CIMD URL (client_id).
+  clientId      String
+  /// "claude" | "chatgpt" | "claude-code" | "local", from the CIMD host, never client_name.
+  clientKind    String
+  redirectUri   String
+  /// Subset of ripple:read, ripple:write.
+  scopes        String[]
+  /// Token audience; must equal <MCP_ISSUER>/api/mcp on every use.
+  resource      String
+  createdAt     DateTime  @default(now())
+  lastUsedAt    DateTime?
+  revokedAt     DateTime?
+  /// user | refresh_reuse | code_reuse | role_change | password_change | admin
+  revokedReason String?
+
+  user   User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokens McpToken[]
+
+  @@index([userId, revokedAt])
+}
+
+enum McpTokenKind {
+  ACCESS
+  REFRESH
+}
+
+model McpToken {
+  id        String       @id @default(cuid())
+  grantId   String
+  kind      McpTokenKind
+  /// sha256 hex of the token; the raw value is never stored.
+  tokenHash String       @unique
+  expiresAt DateTime
+  /// REFRESH only: set when the token is rotated (reuse revokes the grant).
+  usedAt    DateTime?
+  createdAt DateTime     @default(now())
+
+  grant McpGrant @relation(fields: [grantId], references: [id], onDelete: Cascade)
+
+  @@index([grantId, kind, expiresAt])
+}

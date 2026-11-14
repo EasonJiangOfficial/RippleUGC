@@ -144,6 +144,8 @@ function defaultSiteSettings(): SiteSettings {
     // switched off. Seeded value = the Swello onboarding calendar.
     partnerCallBookingUrl: DEFAULT_PARTNER_CALL_BOOKING_URL,
     opsAlertEmails: null,
+    // MCP connector (Claude / ChatGPT): off until an admin turns it on.
+    mcpConnectorMode: "OFF",
     updatedAt: new Date(),
   };
 }
@@ -189,6 +191,8 @@ function absentRowFailClosedSettings(): SiteSettings {
     wiseAutoBatchEnabled: false,
     wiseAllSendsEnabled: false,
     payoutLaunchAllowlist: [],
+    // A missing row never opens the MCP connector.
+    mcpConnectorMode: "OFF",
   };
 }
 
