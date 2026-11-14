@@ -1,0 +1,307 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+import { actor, mocks, setupMcp } from "./mcp-fixture";
+
+const writeMocks = vi.hoisted(() => ({
+  create: vi.fn(), get: vi.fn(), patch: vi.fn(), approve: vi.fn(), planner: vi.fn(), accounts: vi.fn(),
+  video: vi.fn(), audit: vi.fn(),
+}));
+vi.mock("@/app/api/posts/route", () => ({ POST: writeMocks.create }));
+vi.mock("@/app/api/posts/[id]/route", () => ({ GET: writeMocks.get, PATCH: writeMocks.patch }));
+vi.mock("@/app/api/posts/[id]/self-approve/route", () => ({ POST: writeMocks.approve }));
+vi.mock("@/app/api/posts/batch-plan/route", () => ({ POST: writeMocks.planner }));
+vi.mock("@/app/api/accounts/route", () => ({ GET: writeMocks.accounts }));
+import { prisma } from "@/lib/prisma";
+import { writeTools } from "../tools/write";
+import { executeTool } from "../define-tool";
+import { WRITE_TOOL_NAMES } from "../auth";
+import { POSTING_PAUSED_MESSAGE } from "@/lib/posting/maintenance";
+
+const POST_ID = "cm00000000000000000000001";
+const VIDEO_ID = "cm00000000000000000000002";
+const ACCOUNT_ID = "cm00000000000000000000003";
+const SECOND_ID = "cm00000000000000000000004";
+const OFFSET = "2026-11-20T10:00:00-05:00";
+const UTC = "2026-11-20T15:00:00.000Z";
+const scheduleArgs = { videoId: VIDEO_ID, accountIds: [ACCOUNT_ID], scheduledAt: OFFSET };
+const account = { id: ACCOUNT_ID, platform: "INSTAGRAM", username: "creator" };
+const post = (extra = {}) => ({ id: POST_ID, status: "SCHEDULED", scheduledAt: UTC, creativePhase: "NOT_STARTED", description: "private caption", targets: [{ connectedAccountId: ACCOUNT_ID, connectedAccount: account }], ...extra });
+const response = (json: unknown, status = 200) => new Response(JSON.stringify(json), { status });
+const tool = (name: string) => writeTools.find(t => t.name === name)!;
+const run = async (name: string, args: Record<string, unknown>, clientKind: "claude" | "chatgpt" = "claude") => executeTool(tool(name), args, { ...await actor(), clientKind });
+const text = (result: Awaited<ReturnType<typeof run>>) => result.content.map(c => c.type === "text" ? c.text : "").join("");
+async function body(mock: typeof writeMocks.create, index = 0) {
+  return JSON.parse(await mock.mock.calls[index][0].clone().text());
+}
+beforeEach(() => {
+  setupMcp();
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-11-13T12:00:00Z"));
+  Object.assign(prisma, { video: { findFirst: writeMocks.video }, postLog: { create: writeMocks.audit } });
+  writeMocks.video.mockResolvedValue({ clipsDeletedAt: null });
+  writeMocks.audit.mockResolvedValue({});
+  writeMocks.accounts.mockImplementation(() => response([account]));
+  writeMocks.create.mockImplementation(() => response(post(), 201));
+  writeMocks.get.mockImplementation(() => response(post()));
+  writeMocks.patch.mockImplementation(() => response(post()));
+  writeMocks.approve.mockImplementation(() => response({ ok: true }));
+  writeMocks.planner.mockImplementation(async req => {
+    const payload = await req.clone().json();
+    return response({ outcomes: payload.items.map((item: { ref: string }, index: number) => ({ ref: item.ref, status: "planned", postId: index === 0 ? POST_ID : SECOND_ID })) });
+  });
+});
+afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
+
+it("exports exactly the transport's challenged write names", () => {
+  expect(new Set(writeTools.map(t => t.name))).toEqual(WRITE_TOOL_NAMES);
+});
+it("converts create offsets, defaults the caption and preserves the user's approval default", async () => {
+  const result = await run("schedule_post", scheduleArgs);
+  expect(result.isError).not.toBe(true);
+  expect(await body(writeMocks.create)).toMatchObject({ scheduledAt: UTC, description: "", batchRunId: "mcp_grant-user-1" });
+  expect(await body(writeMocks.create)).not.toHaveProperty("creatorRequireApproval");
+  expect(writeMocks.video).toHaveBeenCalledWith({ where: { id: VIDEO_ID, userId: "user-1" }, select: { clipsDeletedAt: true } });
+  expect(writeMocks.audit).toHaveBeenCalledTimes(1);
+  expect(writeMocks.audit.mock.calls[0][0].data.message).toBe(`Scheduled from Claude to ${UTC}`);
+});
+it("passes true approval and maps YouTube and Instagram settings by account ID", async () => {
+  writeMocks.accounts.mockImplementation(() => response([{ ...account, platform: "YOUTUBE" }, { ...account, id: SECOND_ID }]));
+  const result = await run("schedule_post", { ...scheduleArgs, accountIds: [ACCOUNT_ID, SECOND_ID], requireMyApproval: true,
+    youtube: [{ accountId: ACCOUNT_ID, title: "A title", privacy: "private", categoryId: "22", madeForKids: false }],
+    instagram: [{ accountId: SECOND_ID, trialReel: true }],
+  });
+  expect(result.isError).not.toBe(true);
+  expect(await body(writeMocks.create)).toMatchObject({ creatorRequireApproval: true,
+    youtubeSettings: { [ACCOUNT_ID]: { title: "A title", privacy: "private", categoryId: "22", madeForKids: false } },
+    instagramSettings: { [SECOND_ID]: { trialReel: true, trialReelType: "manual" } },
+  });
+});
+it.each([
+  { scheduledAt: "2026-11-20T10:00:00" }, { scheduledAt: "2026-11-13T12:10:00Z" },
+  { scheduledAt: "2025-11-13T12:10:00Z" }, { postNow: false }, { postNow: true },
+  { tiktok: [] }, { tiktokSettings: {} }, { requireMyApproval: false },
+])("refuses unsafe scheduling inputs before any write: %j", async extra => {
+  expect((await run("schedule_post", { ...scheduleArgs, ...extra })).isError).toBe(true);
+  expect(writeMocks.create).not.toHaveBeenCalled();
+  expect(writeMocks.audit).not.toHaveBeenCalled();
+});
+it("names the user's zone and offset for a bare time at the tool boundary", async () => {
+  const result = await run("schedule_post", { ...scheduleArgs, scheduledAt: "10:00" });
+  expect(text(result)).toContain("America/New_York (UTC-05:00)");
+});
+it.each(["schedule_post", "reschedule_post"])("rejects approval=false in %s schema", name => {
+  expect(z.object(tool(name).inputSchema).safeParse({ ...scheduleArgs, postId: POST_ID, requireMyApproval: false }).success).toBe(false);
+});
+it.each([null, { clipsDeletedAt: new Date() }])("refuses missing or deleted clips before the write: %j", async video => {
+  writeMocks.video.mockResolvedValue(video);
+  const result = await run("schedule_post", scheduleArgs);
+  expect(result.isError).toBe(true);
+  expect(text(result)).toContain(video ? "Re-upload this video in the app" : "Not found in your account");
+  expect(writeMocks.create).not.toHaveBeenCalled();
+});
+it("refuses a TikTok account and YouTube without madeForKids before the write", async () => {
+  for (const platform of ["TIKTOK", "YOUTUBE"]) {
+    writeMocks.accounts.mockImplementation(() => response([{ ...account, platform }]));
+    const result = await run("schedule_post", scheduleArgs);
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain(platform === "TIKTOK" ? "/posts/create" : "madeForKids");
+  }
+  const result = await run("schedule_post", { ...scheduleArgs, youtube: [{ accountId: ACCOUNT_ID, title: "Video", privacy: "public", categoryId: "22" }] });
+  expect(text(result)).toContain("madeForKids");
+  expect(writeMocks.create).not.toHaveBeenCalled();
+});
+it("uses identical not-found text for missing videos and accounts", async () => {
+  writeMocks.video.mockResolvedValueOnce(null);
+  const missingVideo = await run("schedule_post", scheduleArgs);
+  writeMocks.accounts.mockImplementation(() => response([]));
+  expect(text(await run("schedule_post", scheduleArgs))).toBe(text(missingVideo));
+});
+it("creates stable keys for equivalent input and distinct keys for changed content", async () => {
+  await run("schedule_post", scheduleArgs);
+  await run("schedule_post", { scheduledAt: UTC, accountIds: [ACCOUNT_ID], videoId: VIDEO_ID, caption: "" });
+  await run("schedule_post", { ...scheduleArgs, caption: "different" });
+  expect((await body(writeMocks.create, 0)).batchItemRef).toBe((await body(writeMocks.create, 1)).batchItemRef);
+  expect((await body(writeMocks.create, 0)).batchItemRef).not.toBe((await body(writeMocks.create, 2)).batchItemRef);
+});
+it("projects heldBy and excludes handler secrets and money", async () => {
+  writeMocks.create.mockImplementation(() => response(post({ status: "PENDING_APPROVAL", creatorRequireApproval: true, campaign: { paymentPerVideo: 123 }, storagePath: "secret", manualEarningsOverride: 99 }), 201));
+  const result = await run("schedule_post", scheduleArgs);
+  expect(result.structuredContent).toMatchObject({ heldBy: "you", status: "PENDING_APPROVAL" });
+  expect(text(result)).not.toMatch(/paymentPerVideo|storagePath|manualEarningsOverride|private caption/);
+});
+it("recovers replays by GET and does not write a duplicate audit", async () => {
+  writeMocks.create.mockImplementation(() => response({ id: POST_ID, idempotentReplay: true }));
+  expect((await run("schedule_post", scheduleArgs)).structuredContent).toMatchObject({ postId: POST_ID, replay: true });
+  expect(writeMocks.get).toHaveBeenCalledTimes(1);
+  expect(writeMocks.audit).not.toHaveBeenCalled();
+});
+it("refuses a cancelled replay with the exact recovery text", async () => {
+  writeMocks.create.mockImplementation(() => response({ id: POST_ID, idempotentReplay: true }));
+  writeMocks.get.mockImplementation(() => response(post({ status: "CANCELLED", updatedAt: "2026-11-13T12:00:00Z" })));
+  expect(text(await run("schedule_post", scheduleArgs))).toBe("An identical post was created and cancelled at 2026-11-13T07:00:00-05:00. Change the time or pass a new idempotencyKey.");
+  expect(writeMocks.audit).not.toHaveBeenCalled();
+});
+it("recovers posting-paused once using the same key and reports the saved post", async () => {
+  writeMocks.create.mockImplementationOnce(() => response({ error: POSTING_PAUSED_MESSAGE, code: "POSTING_PAUSED" }, 503))
+    .mockImplementationOnce(() => response({ id: POST_ID, idempotentReplay: true }));
+  expect((await run("schedule_post", scheduleArgs)).structuredContent).toEqual({ saved: true, postId: POST_ID, warning: POSTING_PAUSED_MESSAGE });
+  expect(writeMocks.create).toHaveBeenCalledTimes(2);
+  expect(await body(writeMocks.create, 0)).toEqual(await body(writeMocks.create, 1));
+  expect(writeMocks.audit).toHaveBeenCalledTimes(1);
+});
+it("does not retry unrelated 503s or loop on repeated maintenance errors", async () => {
+  writeMocks.create.mockImplementation(() => response({ error: "Unavailable" }, 503));
+  expect((await run("schedule_post", scheduleArgs)).isError).toBe(true);
+  expect(writeMocks.create).toHaveBeenCalledTimes(1);
+  writeMocks.create.mockClear().mockImplementation(() => response({ error: POSTING_PAUSED_MESSAGE, code: "POSTING_PAUSED" }, 503));
+  expect((await run("schedule_post", scheduleArgs)).isError).toBe(true);
+  expect(writeMocks.create).toHaveBeenCalledTimes(2);
+  expect(writeMocks.audit).not.toHaveBeenCalled();
+});
+it("reschedules a failed post with UTC and the SCHEDULED transition", async () => {
+  writeMocks.get.mockImplementation(() => response(post({ status: "FAILED" })));
+  expect((await run("reschedule_post", { postId: POST_ID, scheduledAt: OFFSET })).isError).not.toBe(true);
+  expect(await body(writeMocks.patch)).toEqual({ scheduledAt: UTC, status: "SCHEDULED" });
+  expect(writeMocks.audit).toHaveBeenCalledTimes(1);
+});
+it("requires targets for empty rows and refuses added TikTok accounts", async () => {
+  writeMocks.get.mockImplementation(() => response(post({ targets: [] })));
+  expect((await run("reschedule_post", { postId: POST_ID, scheduledAt: OFFSET })).isError).toBe(true);
+  writeMocks.accounts.mockImplementation(() => response([{ ...account, platform: "TIKTOK" }]));
+  expect((await run("reschedule_post", { postId: POST_ID, scheduledAt: OFFSET, accountIds: [ACCOUNT_ID] })).isError).toBe(true);
+  expect(writeMocks.patch).not.toHaveBeenCalled();
+});
+it("allows a time-only change with existing TikTok settings", async () => {
+  writeMocks.accounts.mockImplementation(() => response([{ ...account, platform: "TIKTOK" }]));
+  expect((await run("reschedule_post", { postId: POST_ID, scheduledAt: OFFSET })).isError).not.toBe(true);
+  expect(await body(writeMocks.patch)).toEqual({ scheduledAt: UTC });
+});
+it.each(["2026-11-13T12:10:00Z", "2026-11-20T10:00:00"])("refuses reschedule with invalid lead/offset %s", async scheduledAt => {
+  expect((await run("reschedule_post", { postId: POST_ID, scheduledAt })).isError).toBe(true);
+  expect(writeMocks.patch).not.toHaveBeenCalled();
+});
+it("updates editable fields without putting caption text in the audit", async () => {
+  expect((await run("update_post", { postId: POST_ID, caption: "secret caption", hashtags: null, script: null }, "chatgpt")).isError).not.toBe(true);
+  expect(await body(writeMocks.patch)).toEqual({ description: "secret caption", hashtags: null, script: null });
+  expect(writeMocks.audit.mock.calls[0][0].data.message).toBe("Updated from ChatGPT to SCHEDULED");
+});
+it("refuses empty edits; firstComment is not an update_post input (the PATCH route has none)", async () => {
+  expect((await run("update_post", { postId: POST_ID })).isError).toBe(true);
+  expect(Object.keys(writeTools.find(t => t.name === "update_post")!.inputSchema)).not.toContain("firstComment");
+  expect(writeMocks.patch).not.toHaveBeenCalled();
+});
+it("only accepts Instagram/TikTok manual URLs with POSTED phase", async () => {
+  const urls = { instagram: "https://www.instagram.com/p/test", tiktok: "https://www.tiktok.com/@user/video/123" };
+  expect((await run("set_post_phase", { postId: POST_ID, phase: "POSTED", postedUrls: urls })).isError).not.toBe(true);
+  expect(await body(writeMocks.patch)).toEqual({ creativePhase: "POSTED", manualPostUrls: urls });
+  for (const platform of ["youtube", "facebook"]) {
+    expect(z.object(tool("set_post_phase").inputSchema).safeParse({ postId: POST_ID, phase: "POSTED", postedUrls: { [platform]: "https://example.com" } }).success).toBe(false);
+  }
+  expect((await run("set_post_phase", { postId: POST_ID, phase: "FILMING", postedUrls: urls })).isError).toBe(true);
+  expect(writeMocks.patch).toHaveBeenCalledTimes(1);
+});
+it("cancels using one PATCH and handles a repeat without another mutation or audit", async () => {
+  writeMocks.get.mockImplementationOnce(() => response(post())).mockImplementationOnce(() => response(post({ status: "CANCELLED" })));
+  const first = await run("cancel_post", { postId: POST_ID });
+  const second = await run("cancel_post", { postId: POST_ID });
+  expect(first.structuredContent).toEqual({ postId: POST_ID, status: "CANCELLED", alreadyCancelled: false });
+  expect(second.structuredContent).toEqual({ postId: POST_ID, status: "CANCELLED", alreadyCancelled: true });
+  expect(writeMocks.patch).toHaveBeenCalledTimes(1);
+  expect(writeMocks.patch.mock.calls[0][0].method).toBe("PATCH");
+  expect(await body(writeMocks.patch)).toEqual({ status: "CANCELLED" });
+  expect(writeMocks.audit).toHaveBeenCalledTimes(1);
+});
+it.each(["PUBLISHING", "PUBLISHED", "PARTIALLY_PUBLISHED"])("does not cancel %s", async status => {
+  writeMocks.get.mockImplementation(() => response(post({ status })));
+  expect((await run("cancel_post", { postId: POST_ID })).isError).toBe(true);
+  expect(writeMocks.patch).not.toHaveBeenCalled();
+});
+it("does not accept a bulk cancel", async () => {
+  expect((await run("cancel_post", { postIds: [POST_ID, SECOND_ID] })).isError).toBe(true);
+  expect(writeMocks.patch).not.toHaveBeenCalled();
+});
+describe("self approval floor", () => {
+  it("refuses 10 minutes away without calling the approval handler", async () => {
+    writeMocks.get.mockImplementation(() => response(post({ status: "PENDING_APPROVAL", creatorRequireApproval: true, scheduledAt: "2026-11-13T12:10:00Z" })));
+    expect(text(await run("approve_own_post", { postId: POST_ID }))).toContain("Too close to posting time to approve from chat.");
+    expect(writeMocks.approve).not.toHaveBeenCalled();
+    expect(writeMocks.audit).not.toHaveBeenCalled();
+    expect(console.info).toHaveBeenCalledWith(expect.objectContaining({ outcome: "approve_floor" }));
+  });
+  it.each(["2026-11-13T12:15:00Z", "2026-11-13T14:00:00Z"])("allows a self hold at %s", async scheduledAt => {
+    writeMocks.get.mockImplementation(() => response(post({ status: "PENDING_APPROVAL", creatorRequireApproval: true, scheduledAt })));
+    expect((await run("approve_own_post", { postId: POST_ID })).structuredContent).toMatchObject({ postId: POST_ID, status: "SCHEDULED", scheduledAt });
+    expect(writeMocks.approve).toHaveBeenCalledTimes(1);
+    expect(writeMocks.audit).toHaveBeenCalledTimes(1);
+  });
+  it("refuses brand holds even with the creator flag also set", async () => {
+    writeMocks.get.mockImplementation(() => response(post({ status: "PENDING_APPROVAL", creatorRequireApproval: true, campaign: { brandId: SECOND_ID, requireApproval: true, approvalMode: "MANUAL" } })));
+    expect(text(await run("approve_own_post", { postId: POST_ID }))).toContain("Only the brand can approve");
+    expect(writeMocks.approve).not.toHaveBeenCalled();
+  });
+});
+it("plans identical rows with distinct stable refs and UTC without paid options", async () => {
+  const args = { items: [{ scheduledAt: OFFSET }, { scheduledAt: OFFSET }] };
+  const result = await run("add_planner_rows", args);
+  expect(result.isError).not.toBe(true);
+  const payload = await body(writeMocks.planner);
+  expect(payload.items[0].scheduledAt).toBe(UTC);
+  expect(payload.items[0].ref).not.toBe(payload.items[1].ref);
+  expect(JSON.stringify(payload)).not.toMatch(/premiumRail|autoEdit/);
+  expect(payload).not.toHaveProperty("campaignId");
+  expect(writeMocks.audit).toHaveBeenCalledTimes(2);
+  await run("add_planner_rows", args);
+  expect(await body(writeMocks.planner, 1)).toEqual(payload);
+});
+it("planner has no MCP 15-minute floor and does not log replayed rows", async () => {
+  writeMocks.planner.mockImplementation(async req => {
+    const payload = await req.clone().json();
+    return response({ outcomes: [{ ref: payload.items[0].ref, postId: POST_ID, status: "planned", replayed: true }] });
+  });
+  expect((await run("add_planner_rows", { items: [{ scheduledAt: "2026-11-13T12:05:00Z" }] })).isError).not.toBe(true);
+  expect(writeMocks.audit).not.toHaveBeenCalled();
+});
+it("returns per-item planner refusals and never logs failed rows", async () => {
+  writeMocks.planner.mockImplementation(async req => {
+    const payload = await req.clone().json();
+    return response({ outcomes: [{ ref: payload.items[0].ref, status: "failed", message: "Not allowed" }] });
+  });
+  expect((await run("add_planner_rows", { items: [{ scheduledAt: OFFSET }] })).structuredContent).toEqual({ created: [], refused: [{ index: 0, reason: "Not allowed" }] });
+  expect(writeMocks.audit).not.toHaveBeenCalled();
+});
+it.each([{ scheduledAt: "10:00" }, { scheduledAt: OFFSET, autoEdit: true }, { scheduledAt: OFFSET, postNow: false }])("rejects unsafe planner items %j", async item => {
+  expect((await run("add_planner_rows", { items: [item] })).isError).toBe(true);
+  expect(writeMocks.planner).not.toHaveBeenCalled();
+});
+it("lets the common error mapper handle route failures without an audit", async () => {
+  writeMocks.patch.mockImplementation(() => response({ error: "Foreign or missing" }, 404));
+  expect(text(await run("update_post", { postId: POST_ID, caption: "test" }))).toBe("Not found in your account. Use list_* to get ids.");
+  expect(writeMocks.audit).not.toHaveBeenCalled();
+});
+it("fails closed if the write limiter throws", async () => {
+  mocks.rate.mockRejectedValue(new Error("redis unavailable"));
+  expect((await run("schedule_post", scheduleArgs)).isError).toBe(true);
+  expect(writeMocks.create).not.toHaveBeenCalled();
+  expect(writeMocks.audit).not.toHaveBeenCalled();
+});
+it("links to the app if a TikTok time-only reschedule needs settings", async () => {
+  writeMocks.accounts.mockImplementation(() => response([{ ...account, platform: "TIKTOK" }]));
+  writeMocks.patch.mockImplementation(() => response({ error: "TikTok settings are required" }, 400));
+  const result = await run("reschedule_post", { postId: POST_ID, scheduledAt: OFFSET });
+  expect(result.isError).toBe(true);
+  expect(text(result)).toContain("/posts/create");
+  expect(writeMocks.audit).not.toHaveBeenCalled();
+});
+it("keeps caption text out of every successful action's audit", async () => {
+  await run("schedule_post", { ...scheduleArgs, caption: "SECRET CAPTION" });
+  await run("reschedule_post", { postId: POST_ID, scheduledAt: OFFSET });
+  await run("update_post", { postId: POST_ID, caption: "SECRET CAPTION" });
+  await run("set_post_phase", { postId: POST_ID, phase: "FILMING" });
+  await run("cancel_post", { postId: POST_ID });
+  writeMocks.get.mockImplementation(() => response(post({ status: "PENDING_APPROVAL", creatorRequireApproval: true })));
+  await run("approve_own_post", { postId: POST_ID });
+  await run("add_planner_rows", { items: [{ scheduledAt: OFFSET, caption: "SECRET CAPTION" }] });
+  expect(writeMocks.audit).toHaveBeenCalledTimes(7);
+  expect(JSON.stringify(writeMocks.audit.mock.calls)).not.toContain("SECRET CAPTION");
+  expect(writeMocks.audit.mock.calls.every(([args]) => args.data.message.includes("from Claude to "))).toBe(true);
+});

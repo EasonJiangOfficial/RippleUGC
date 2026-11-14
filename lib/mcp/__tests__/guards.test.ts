@@ -184,3 +184,10 @@ it.each([
 it("allows synthetic request headers", () => {
   expect(scanOuterRequest('req.headers.get("content-type");')).toEqual([]);
 });
+
+it("the transport's WRITE_TOOL_NAMES equals the registered write tools (SR-24 challenge before the SDK)", async () => {
+  const { WRITE_TOOL_NAMES } = await import("../auth");
+  const { writeTools } = await import("../tools/write");
+  expect(writeTools.map(t => t.name).sort()).toEqual([...WRITE_TOOL_NAMES].sort());
+  expect(writeTools.every(t => t.scope === "ripple:write")).toBe(true);
+});

@@ -15,7 +15,9 @@ it("uses the real SDK for tools/list and get_me even after plan lapse", async ()
   mocks.posting.mockResolvedValue({ allowed: false, reason: "Plan expired" });
   const listed = await POST(request());
   expect(listed.status).toBe(200);
-  expect((await listed.json()).result.tools.map((t: { name: string }) => t.name)).toEqual(["get_me"]);
+  // Registration order (server.ts): get_me, creator reads, coach tools, creator writes.
+  // The fixture user is a creator with a write grant and no community lens.
+  expect((await listed.json()).result.tools.map((t: { name: string }) => t.name)).toEqual(["get_me", ...readTools.map(t => t.name), ...writeTools.map(t => t.name)]);
   const res = await POST(request(call()));
   expect(res.status).toBe(200);
   const body = await res.json();
