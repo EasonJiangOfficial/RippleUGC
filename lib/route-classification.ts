@@ -101,7 +101,12 @@ export function classifyRoute(pathname: string): RouteClassification {
     // seen (confirmed by rendering it: the first version showed the LOGIN
     // FORM, exactly as the /auth/* note above describes).
     pathname === "/verify-email" ||
-    pathname === "/forgot-password";
+    pathname === "/forgot-password" ||
+    // /connect/ai — the Claude / ChatGPT OAuth consent page. The page itself
+    // sends a signed-out visitor to /login with the request id kept, and it must
+    // stay shell-less and outside the creator plan wall: a lapsed creator has to
+    // SEE "needs a plan" instead of being walled away (MCP spec §6.3, C19).
+    pathname === "/connect/ai";
   const isPreviewPage = pathname.startsWith("/preview");
   const isLegalPage = pathname === "/privacy" || pathname === "/terms";
   // BOTH invite landing surfaces are public + shell-less:

@@ -286,7 +286,7 @@ A Redis error on authorize, decision or token fails closed: `text/plain` 503, or
    - `code_challenge` must be present, base64url, 43 chars, with `code_challenge_method=S256`.
    - `resource`, after removing a trailing slash, must equal `RESOURCE`. A missing `resource` is set to `RESOURCE`. Anything else → `invalid_target`.
    - `scope` must be a subset of {read, write, offline_access}. A missing `scope` means both Ripple scopes. Anything else → `invalid_scope`.
-5. Store `mcp:authreq:<rid>` and 302 to `/connect/ai?req=<rid>`.
+5. Store `mcp:authreq:<rid>` and 302 to `/connect/ai?req=<rid>`. The 302 sets `mcp_ar=<rid>` (HttpOnly, SameSite=Lax, Path=/, Secure on https, 15 min). `/decision` refuses a rid that does not match this cookie, without consuming it, so a consent link sent to someone else cannot be approved (review fix F6, 2026-11-13). The consent page shows the expired state for a mismatch.
 6. **Consent page** (§6.3).
    - Signed out → `/login?callbackUrl=%2Fconnect%2Fai%3Freq%3D<rid>`.
    - The page calls `getServerSession` itself. It passes the session and the cookie names to `lib/mcp/authorize.ts` `refusalFor({session, cookieNames, userId})`. `lib/mcp` never calls `getServerSession` (SR-29).
@@ -653,7 +653,7 @@ For PATCH:
 | decision | `mcp:dc:<userId>` | 10/min | open |
 | token | `mcp:tk:<ip>` | 300/min | open |
 | refresh | `mcp:rf:<grantId>` | 30/min | open |
-| revoke | `mcp:rv:<ip>` | 60/min | open |
+| revoke | `mcp:rv:<ip>` | 300/min, 429 `slow_down` when hit (never a silent 200; all Claude traffic shares one /21) | open |
 | tool reads | `mcp:r:<grantId>` | 120/min | open |
 | tool writes | `mcp:w:<userId>` | 20/min | **closed** |
 | tool writes, daily | `mcp:wd:<userId>` | 200/day | **closed** |
