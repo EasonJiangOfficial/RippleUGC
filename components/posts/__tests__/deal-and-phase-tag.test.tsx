@@ -16,6 +16,20 @@ describe("DealTag", () => {
     expect(screen.getByTestId("deal-tag-none")).toHaveAttribute("title", "No UGC deal");
     expect(screen.getByText("No UGC deal")).toHaveClass("sr-only");
   });
+  it("defaults to the strong name; the muted tone quiets the name and keeps the tile", () => {
+    const campaign = { id: "c1", name: "Glow Serum", color: "#e11d48", logoUrl: null };
+    const { unmount } = render(<DealTag campaign={campaign} />);
+    expect(screen.getByText("Glow Serum")).toHaveClass("text-themed", "font-medium");
+    unmount();
+
+    render(<DealTag campaign={campaign} tone="muted" />);
+    const name = screen.getByText("Glow Serum");
+    expect(name).toHaveClass("text-themed-muted", "font-normal");
+    expect(name).not.toHaveClass("text-themed");
+    expect(name).not.toHaveClass("font-medium");
+    // The tile (initial fallback) is still there.
+    expect(screen.getByText("G")).toBeInTheDocument();
+  });
 });
 
 describe("PhaseTag", () => {

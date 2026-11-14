@@ -292,7 +292,13 @@ export function PlannerBoard({ refreshKey, focusPhase, onCardClick }: PlannerBoa
         onDragEnd={onDragEnd}
         onDragCancel={() => setActiveId(null)}
       >
-        <div className="max-w-full snap-x snap-mandatory overflow-x-auto overscroll-x-contain pb-2 md:snap-none">
+        {/* `relative` makes this scroller the containing block of every
+            absolutely positioned piece inside the cards (sr-only labels and
+            the like). Without it their containing block was the app shell's
+            `relative` <main>, so they escaped this box's clipping and made
+            the WHOLE PAGE scroll sideways: measured 292px at 1440 and
+            1062px at 390 on /posts/create?view=board. */}
+        <div className="relative max-w-full snap-x snap-mandatory overflow-x-auto overscroll-x-contain pb-2 md:snap-none">
           <div className="flex w-max gap-3">
             {PHASE_ORDER.map((phase) => (
               <BoardColumn

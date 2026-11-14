@@ -55,8 +55,8 @@ async function startYouTubeOAuth(page: Page) {
 async function openCalendarView(page: Page) {
   await navigateTo(page, "/posts/create?tab=planner");
   await page.waitForLoadState("networkidle");
-  await page.getByTestId("planner-view-control").first().click();
-  await page.getByRole("menuitemradio", { name: "Calendar" }).click();
+  // The Calendar TAB since 2026-11-14 (it left the Group & Sort menu).
+  await page.getByRole("tab", { name: "Calendar" }).click();
   await expect(
     page.getByRole("button", { name: "month", exact: true }),
   ).toBeVisible({ timeout: 10_000 });

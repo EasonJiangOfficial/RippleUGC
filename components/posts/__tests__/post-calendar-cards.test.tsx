@@ -134,6 +134,30 @@ describe("PostCalendar cards", () => {
     await waitFor(() => expect(reads()).toBe(2));
   });
 
+  // Owner, 2026-11-14, on generated gradient thumbnails: "don't have like
+  // these weird gradient AI squares". A card's thumbnail is the post's real
+  // video frame through the List's own VideoThumbnail path, and a videoless
+  // post has no thumbnail slot at all.
+  it("shows the stored video frame through VideoThumbnail, and no thumbnail slot without a video", async () => {
+    const withVideo = [
+      { ...POSTS[0], video: { id: "v-1", filename: "clip.mp4", thumbnailUrl: "/thumbs/real-frame.jpg" } },
+      POSTS[1],
+    ];
+    fetcher.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const json = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as Response;
+      if (url.endsWith("/api/posts")) return json(withVideo);
+      if (url.endsWith("/api/campaigns")) return json(CAMPAIGNS);
+      return json({});
+    });
+    render(<PostCalendar />);
+    const card = await screen.findByTestId("calendar-post-p-film");
+    const img = card.querySelector("img[src='/thumbs/real-frame.jpg']");
+    expect(img).not.toBeNull();
+    const bare = await screen.findByTestId("calendar-post-p-posted");
+    expect(bare.querySelector("img")).toBeNull();
+  });
+
   it("renders toolbarEnd in the toolbar", async () => {
     render(<PostCalendar toolbarEnd={<button type="button">View</button>} />);
     await screen.findByTestId("calendar-post-p-film");

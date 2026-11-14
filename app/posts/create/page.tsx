@@ -49,6 +49,18 @@
  *      mode, where Group/Sort don't apply but the control is still the only
  *      way back to List).
  *
+ * ── 2026-11-14 — views are TABS, and the page got compact ────────────────
+ *
+ *   Owner: *"The calendar and the board view should show up in this navbar.
+ *   It shouldn't be hidden Then remove it from the organizing orgnaize
+ *   button"*. The tab bar is New video | Planner | Board | Calendar | UGC
+ *   Deals; "Planner" is the List view, and all three planner views are
+ *   `?tab=planner&view=list|board|calendar`. Item 3 above (views inside the
+ *   Group & Sort menu) is SUPERSEDED: `PlannerViewMenu` is Group & Sort only,
+ *   List only. The earnings calendar left the top of the page for the
+ *   Calendar view, a status strip sits above the planner, and the title row
+ *   and tab bar are one sticky row.
+ *
  * Where the rest went, so nothing reads as silently deleted:
  *   - Accounts   → `components/posts/AccountsModal.tsx` (D5/D6). `/accounts`
  *                  the ROUTE is gone; its OAuth return target moved with it —
@@ -66,16 +78,15 @@
  * here with its `?success=` toast instead of on a 404.
  */
 
-import { useState, useEffect, useCallback, useMemo, useRef, Suspense } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef, Suspense, type CSSProperties } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
-import { Folders, ListVideo, Lock, Plus, Share2 } from "lucide-react";
+import { CalendarDays, Columns3, Folders, ListVideo, Lock, Plus, Share2 } from "lucide-react";
 import { PostPlannerTable } from "@/components/posts/PostPlannerTable";
 import { PlannerSlideout } from "@/components/posts/PlannerSlideout";
 import { PostCalendar } from "@/components/posts/PostCalendar";
-import { PlannerViewMenu } from "@/components/posts/PlannerViewMenu";
 import { AccountsModal } from "@/components/posts/AccountsModal";
 import { NewVideoComposer } from "@/components/posts/composer/NewVideoComposer";
 import { SendClipsAccessProvider } from "@/components/posts/SendClipsAccess";
@@ -107,6 +118,7 @@ import {
 import { parsePlannerView, type PlannerView } from "@/lib/planner/view-control";
 import type { CreativePhase } from "@/lib/planner/creative-phase";
 import { PlannerStatusStrip } from "@/components/posts/PlannerStatusStrip";
+import { PlannerBoard } from "@/components/posts/PlannerBoard";
 import { useCreatorOnboardingRoadmap } from "@/components/creator/useCreatorOnboardingRoadmap";
 import { useSpotlightTarget } from "@/lib/spotlight";
 import { useToast } from "@/lib/toast-context";
@@ -237,6 +249,7 @@ function AutoPosterPageInner() {
     (next: PlannerView) => {
       if (next === "list") setFocusPhase(null);
       const params = new URLSearchParams(searchParams.toString());
+      params.set("tab", "planner");
       params.set("view", next);
       router.replace(`${pathname}?${params.toString()}`, { scroll: false });
     },
@@ -515,6 +528,20 @@ function AutoPosterPageInner() {
 
   useEffect(() => clearSlideoutExitTimer, []);
 
+  // The page's sticky header (title + tabs) is ~90px tall at 390. Anything
+  // else that sticks inside the planner (the calendar agenda's day headers)
+  // must stick BELOW it, not slide under it, so its live height is published
+  // as `--auto-poster-sticky-h` on the page root.
+  const stickyHeaderRef = useRef<HTMLDivElement>(null);
+  const [stickyHeaderH, setStickyHeaderH] = useState(0);
+  useEffect(() => {
+    const el = stickyHeaderRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => setStickyHeaderH(el.offsetHeight));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
   useEffect(() => {
     const handler = () => setPlannerKey((k) => k + 1);
     window.addEventListener("ripple:planner-refresh", handler);
@@ -634,38 +661,41 @@ function AutoPosterPageInner() {
   // of a four-deep ternary — the alternative was three copies of the boundary
   // or a wrapper that changes the layout. Nothing about which branch renders
   // has changed.
-  // D13: the standalone List/Calendar segmented control is gone — the same
-  // PlannerViewMenu the table uses renders here for Board and Calendar,
-  // reduced to its View section (Group/Sort apply to neither). It is the only
-  // way back to List, so it must exist while PostPlannerTable — which owns the
-  // full menu — is unmounted. Right-aligned, like the list toolbar's last
-  // control, so the trigger sits in the same place in all three views.
-  const viewOnlyMenuRow = (
-    <div className="flex justify-end">
-      <PlannerViewMenu view={plannerView} onViewChange={setPlannerView} />
-    </div>
+  // A board card or calendar post opens the SAME slide-out a table row does.
+  // An existing post, so slot 0.
+  const openPostSlideout = useCallback(
+    (campaignId: string, date: string, postId: string) => {
+      setSlideoutCampaignId(campaignId);
+      setSlideoutDate(date);
+      setSlideoutPostId(postId);
+      setSlideoutSlotIndex(0);
+      openSlideout();
+    },
+    [openSlideout],
   );
+
+  // The views are TABS (owner, 2026-11-14: "The calendar and the board view
+  // should show up in this navbar. It shouldn't be hidden Then remove it from
+  // the organizing orgnaize button"). Board and Calendar carry no Organize
+  // button: Group & Sort is List-only, inside PostPlannerTable.
   const plannerBody = plannerView === "board" ? (
-    <div className="space-y-4">
-      {viewOnlyMenuRow}
-      {/* PlannerBoard lands here (built in parallel; wired once it lands). */}
-      <div data-testid="planner-board-slot" />
-    </div>
+    <PlannerBoard
+      refreshKey={plannerKey}
+      focusPhase={focusPhase}
+      onCardClick={openPostSlideout}
+    />
   ) : plannerView === "calendar" ? (
-    <div className="space-y-4">
-      {viewOnlyMenuRow}
-      {/* PostCalendar's month grid + its footer legend are wider than a
-          390px viewport, and unwrapped they made the PAGE BODY scroll
-          sideways — the legend rendered outside the card, past the edge of
-          the screen. Contain the overflow in its own box instead: the
-          calendar scrolls, the page does not. The component itself is
-          untouched (it is shared with other surfaces). */}
-      <div className="-mx-2 overflow-x-auto px-2">
-        <div className="min-w-[22rem]">
-          <PostCalendar />
-        </div>
-      </div>
-    </div>
+    /* NO overflow wrapper any more. The old month grid made the page scroll
+       sideways at 390, so it sat in an `overflow-x-auto` box; the rebuilt
+       calendar switches to an agenda below 640px instead, and an overflow box
+       would become the scroll container that breaks the agenda's sticky day
+       headers. */
+    <PostCalendar
+      onPostClick={openPostSlideout}
+      showEarnings={financesOpen}
+      focusPhase={focusPhase}
+      refreshKey={plannerKey}
+    />
   ) : (
     <div data-tutorial="post-planner">
       {/*
@@ -680,7 +710,6 @@ function AutoPosterPageInner() {
       */}
       <PostPlannerTable
         refreshKey={plannerKey}
-        onViewChange={setPlannerView}
         onRowClick={(campaignId, date, postId, slotIndex) => {
           setSlideoutCampaignId(campaignId);
           setSlideoutDate(date);
@@ -706,7 +735,10 @@ function AutoPosterPageInner() {
 
   return (
     <SendClipsAccessProvider>
-    <div className="max-w-7xl mx-auto space-y-3 animate-in fade-in slide-in-from-bottom-4 duration-500">
+    <div
+      className="max-w-7xl mx-auto space-y-3 animate-in fade-in slide-in-from-bottom-4 duration-500"
+      style={{ "--auto-poster-sticky-h": `${stickyHeaderH}px` } as CSSProperties}
+    >
       {/* Credits used to render as a CARD here (owner spec Q6: "visible before
           composing"). The owner has since ruled twice that credits belong in
           the nav and nowhere else — "theres no such thing as a card, it should
@@ -728,7 +760,10 @@ function AutoPosterPageInner() {
 
           Three tabs (Campaigns came back 2026-08-02 by owner request). No
           subtitle. */}
-      <div className="sticky top-0 z-10 -mx-2 px-2 py-1.5 bg-[var(--background)] border-b border-themed">
+      <div
+        ref={stickyHeaderRef}
+        className="sticky top-0 z-10 -mx-2 px-2 py-1.5 bg-[var(--background)] border-b border-themed"
+      >
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <h1 className="text-[17px] font-medium tracking-[-0.012em] text-themed sm:mr-1">Auto Poster</h1>
           <div
@@ -736,13 +771,30 @@ function AutoPosterPageInner() {
             aria-label="Auto Poster"
             className="order-last flex w-full flex-wrap items-center gap-0.5 sm:order-none sm:w-fit max-w-full"
           >
+          {/* FIVE tabs since 2026-11-14. "Planner" is the List view; Board and
+              Calendar are the other two planner views, promoted out of the
+              Organize menu (owner: "The calendar and the board view should
+              show up in this navbar. It shouldn't be hidden"). All three are
+              `?tab=planner` plus `?view=`, so they share the Planner tab's
+              lock, strip, slide-out and refresh key. Below sm the icons hide
+              and the padding drops to 6px so all five fit one line at 390
+              (measured); the row still wraps, never scrolls, if a padlock
+              makes it wider. */}
           {([
-            { key: "new" as const, label: "New video", icon: Plus },
-            { key: "planner" as const, label: "Planner", icon: ListVideo },
-            { key: "campaigns" as const, label: "UGC Deals", icon: Folders },
-          ]).map(({ key, label, icon: Icon }) => {
-            const isActive = activeTab === key;
-            const lock = tabLocks[key];
+            { key: "new" as const, tab: "new" as const, label: "New video", icon: Plus },
+            { key: "list" as const, tab: "planner" as const, view: "list" as const, label: "Planner", icon: ListVideo },
+            { key: "board" as const, tab: "planner" as const, view: "board" as const, label: "Board", icon: Columns3 },
+            { key: "calendar" as const, tab: "planner" as const, view: "calendar" as const, label: "Calendar", icon: CalendarDays },
+            { key: "campaigns" as const, tab: "campaigns" as const, label: "UGC Deals", icon: Folders },
+          ] satisfies ReadonlyArray<{
+            key: string;
+            tab: AutoPosterTab;
+            view?: PlannerView;
+            label: string;
+            icon: typeof Plus;
+          }>).map(({ key, tab, view, label, icon: Icon }) => {
+            const isActive = activeTab === tab && (!view || plannerView === view);
+            const lock = tabLocks[tab];
             return (
               <button
                 key={key}
@@ -755,7 +807,8 @@ function AutoPosterPageInner() {
                    the click is refused in the handler instead. */
                 onClick={() => {
                   if (lock) return;
-                  setActiveTab(key);
+                  if (view) setPlannerView(view);
+                  else setActiveTab(tab);
                 }}
                 aria-disabled={lock ? true : undefined}
                 title={lock ? `Locked: ${lock.title} to unlock` : undefined}
@@ -765,7 +818,7 @@ function AutoPosterPageInner() {
                    loudest FILL on the view, which is what a solid
                    --color-primary tab was while the real row actions below
                    it were quiet green and amber tints. */
-                className={`flex min-h-11 sm:min-h-0 items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] ${
+                className={`flex min-h-11 sm:min-h-0 items-center gap-1.5 px-1.5 sm:px-2.5 py-1.5 rounded-md text-[13px] font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] ${
                   lock
                     ? "text-themed-muted opacity-50 cursor-not-allowed"
                     : isActive
@@ -778,7 +831,7 @@ function AutoPosterPageInner() {
                 {lock ? (
                   <Lock className="w-3.5 h-3.5" aria-hidden="true" />
                 ) : (
-                  <Icon className="w-3.5 h-3.5" />
+                  <Icon className="hidden w-3.5 h-3.5 sm:block" aria-hidden="true" />
                 )}
                 {label}
               </button>

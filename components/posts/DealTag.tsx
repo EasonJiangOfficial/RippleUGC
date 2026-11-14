@@ -28,6 +28,7 @@ export function DealTag({
   campaign,
   size = "sm",
   hideName = false,
+  tone = "default",
   className = "",
 }: {
   /** `null` = a post with no deal; renders a hollow tile and "No UGC deal". */
@@ -36,6 +37,12 @@ export function DealTag({
   readonly size?: "sm" | "md";
   /** Tile only (dense calendar cells). The name stays in `title` and aria. */
   readonly hideName?: boolean;
+  /**
+   * `muted` = a quieter, normal-weight name for a SECONDARY line (the List
+   * row, where the row title must lead). The tile is unchanged. Board and
+   * calendar cards keep `default`.
+   */
+  readonly tone?: "default" | "muted";
   readonly className?: string;
 }) {
   const name = campaign?.name ?? NO_DEAL_LABEL;
@@ -73,8 +80,12 @@ export function DealTag({
         <span className="sr-only">{name}</span>
       ) : (
         <span
-          className={`truncate ${text} font-medium ${
-            campaign ? "text-themed" : "text-themed-muted"
+          className={`truncate ${text} ${
+            !campaign
+              ? "font-medium text-themed-muted"
+              : tone === "muted"
+                ? "font-normal text-themed-muted"
+                : "font-medium text-themed"
           }`}
         >
           {name}

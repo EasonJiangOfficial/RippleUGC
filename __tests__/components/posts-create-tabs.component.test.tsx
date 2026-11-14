@@ -8,7 +8,14 @@
  * posting source" button. docs/plans/auto-poster-redesign-prd.md §4 replaced
  * all of that, so the assertions moved with it:
  *
- *  1. THREE tabs — `New video` (default), `Planner`, `Campaigns`.
+ *  1. FIVE tabs since 2026-11-14 — `New video` (default), `Planner` (the List
+ *     view), `Board`, `Calendar`, `UGC Deals`. Owner: *"The calendar and the
+ *     board view should show up in this navbar. It shouldn't be hidden Then
+ *     remove it from the organizing orgnaize button"*. That reverses D9/D13
+ *     below (Calendar as a view inside the Group & Sort menu); the history is
+ *     kept so the reasoning stays legible.
+ *
+ *     Before that: THREE tabs — `New video` (default), `Planner`, `Campaigns`.
  *
  *     This case has now been updated TWICE, and both revisions are the point:
  *     it first asserted FOUR tabs (Plan | Calendar | Campaigns | Accounts),
@@ -94,38 +101,63 @@ vi.mock("@/lib/oauth-popup", () => ({
 // page-level contract still owns — `onViewChange` — via a plain test button,
 // rather than re-rendering the real menu (that wiring is covered end-to-end,
 // unmocked, by components/posts/__tests__/planner-toolbar-view-control.test.tsx).
+// Views are TABS since 2026-11-14, so the table owns no view switch and the
+// stub needs no callback. Its own Group & Sort menu is covered, unmocked, by
+// components/posts/__tests__/planner-toolbar-view-control.test.tsx.
 vi.mock("@/components/posts/PostPlannerTable", () => ({
-  PostPlannerTable: ({
-    onViewChange,
+  PostPlannerTable: () => <div data-testid="planner-table" />,
+}));
+vi.mock("@/components/posts/PlannerSlideout", () => ({
+  // Records the props the page opens it with, so a board/calendar click can
+  // be checked against the table's slide-out path.
+  PlannerSlideout: (props: Record<string, unknown>) => {
+    slideoutProps.value = props;
+    return null;
+  },
+}));
+vi.mock("@/components/posts/PostCalendar", () => ({
+  // Renders `toolbarEnd` like the real calendar (its last toolbar control),
+  // and exposes the props the page passes.
+  PostCalendar: ({
+    toolbarEnd,
+    showEarnings,
+    focusPhase,
+    onPostClick,
   }: {
-    onViewChange: (next: "list" | "board" | "calendar") => void;
+    toolbarEnd?: React.ReactNode;
+    showEarnings?: boolean;
+    focusPhase?: string | null;
+    onPostClick?: (campaignId: string, date: string, postId: string) => void;
   }) => (
-    <div data-testid="planner-table">
-      <button
-        type="button"
-        data-testid="stub-switch-to-calendar"
-        onClick={() => onViewChange("calendar")}
-      >
-        Switch to Calendar (stub)
-      </button>
-      <button
-        type="button"
-        data-testid="stub-switch-to-board"
-        onClick={() => onViewChange("board")}
-      >
-        Switch to Board (stub)
+    <div
+      data-testid="post-calendar"
+      data-show-earnings={String(Boolean(showEarnings))}
+      data-focus-phase={focusPhase ?? ""}
+    >
+      {toolbarEnd}
+      <button type="button" data-testid="stub-calendar-post" onClick={() => onPostClick?.("camp-1", "2026-11-20", "post-cal")}>
+        post
       </button>
     </div>
   ),
 }));
-vi.mock("@/components/posts/PlannerSlideout", () => ({
-  PlannerSlideout: () => null,
-}));
-vi.mock("@/components/posts/PostCalendar", () => ({
-  PostCalendar: () => <div data-testid="post-calendar" />,
+vi.mock("@/components/posts/PlannerBoard", () => ({
+  PlannerBoard: ({
+    focusPhase,
+    onCardClick,
+  }: {
+    focusPhase?: string | null;
+    onCardClick: (campaignId: string, date: string, postId: string) => void;
+  }) => (
+    <div data-testid="planner-board" data-focus-phase={focusPhase ?? ""}>
+      <button type="button" data-testid="stub-board-card" onClick={() => onCardClick("camp-1", "2026-11-18", "post-board")}>
+        card
+      </button>
+    </div>
+  ),
 }));
 vi.mock("@/components/creator/CreatorWorkspaceHub", () => ({
-  CreatorWorkspaceHub: () => null,
+  CreatorWorkspaceHub: () => <div data-testid="workspace-hub" />,
 }));
 // The REAL campaigns surface is mounted by the tab (not a copy). Stubbed here
 // like every other heavy child; `data-hide-heading` records the prop the page
@@ -166,6 +198,7 @@ vi.mock("@/components/shadcn/ripple-loader", () => ({
 // (the default, and what every pre-existing test in this file sees) is the
 // LOADING state, which fails OPEN — no padlocks — so those tests are unchanged.
 const mockRoadmap = vi.hoisted(() => ({ value: null as unknown }));
+const slideoutProps = vi.hoisted(() => ({ value: null as Record<string, unknown> | null }));
 vi.mock("@/components/creator/useCreatorOnboardingRoadmap", () => ({
   useCreatorOnboardingRoadmap: () => ({
     roadmap: mockRoadmap.value,
@@ -270,12 +303,15 @@ function applyLastReplace(rerender: (ui: ReactElement) => void) {
 }
 
 describe("Auto Poster · tab switcher", () => {
-  it("renders THREE tabs (New video | Planner | Campaigns) with New video active by default", async () => {
+  // MOVED TO THE NEW RULING (owner, 2026-11-14): Board and Calendar are tabs.
+  it("renders FIVE tabs (New video | Planner | Board | Calendar | UGC Deals) with New video active by default", async () => {
     await renderPage();
     const tabs = screen.getAllByRole("tab");
     expect(tabs.map((t) => t.textContent?.trim())).toEqual([
       "New video",
       "Planner",
+      "Board",
+      "Calendar",
       "UGC Deals",
     ]);
     expect(
@@ -283,13 +319,11 @@ describe("Auto Poster · tab switcher", () => {
     ).toBe("true");
   });
 
-  it("still does NOT offer Accounts or Calendar as tabs — only Campaigns came back", async () => {
+  it("still does NOT offer Accounts as a tab — it is a modal (D5/D6)", async () => {
     await renderPage();
     const tabLabels = screen.getAllByRole("tab").map((t) => t.textContent?.trim());
     expect(tabLabels).toContain("UGC Deals");
-    // D5/D6: Accounts is a modal. D9: Calendar is a view inside Planner.
     expect(tabLabels).not.toContain("Accounts");
-    expect(tabLabels).not.toContain("Calendar");
   });
 
   it("?tab=planner deep link selects the Planner tab and mounts the table", async () => {
@@ -337,8 +371,13 @@ describe("Auto Poster · tab switcher", () => {
 
   it("clicking a tab updates the URL (?tab=…) via router.replace", async () => {
     await renderPage();
+    fireEvent.click(screen.getByRole("tab", { name: "UGC Deals" }));
+    expect(replaceSpy).toHaveBeenLastCalledWith("/posts/create?tab=campaigns", {
+      scroll: false,
+    });
+    // Planner is the List view, so it writes the view too.
     fireEvent.click(screen.getByRole("tab", { name: "Planner" }));
-    expect(replaceSpy).toHaveBeenCalledWith("/posts/create?tab=planner", {
+    expect(replaceSpy).toHaveBeenLastCalledWith("/posts/create?tab=planner&view=list", {
       scroll: false,
     });
   });
@@ -465,93 +504,61 @@ describe("Auto Poster · composer is inline on the New video tab", () => {
   });
 });
 
-describe("Auto Poster · Planner (D9: Calendar is a view, not a tab)", () => {
-  it("Calendar is NOT in the tab strip", async () => {
-    mockSearch = "tab=planner";
-    await renderPage();
-    expect(
-      screen.getAllByRole("tab").map((t) => t.textContent?.trim()),
-    ).not.toContain("Calendar");
+describe("Auto Poster · planner views are tabs (owner, 2026-11-14)", () => {
+  // Earlier tests swap fetchMock's implementation; clearAllMocks keeps it.
+  beforeEach(() => {
+    fetchMock.mockImplementation(defaultFetch);
   });
 
-  it("switching to Calendar writes ?view=calendar with replace (never push), and swaps the table for the calendar", async () => {
-    // D13: the switch itself lives INSIDE PostPlannerTable's own combined
-    // menu (real component, exercised end-to-end by
-    // planner-toolbar-view-control.test.tsx). This page-level test owns the
-    // URL write and the branch that swaps children.
+  // MOVED TO THE NEW RULING. This block pinned D9/D13: Calendar is NOT a tab,
+  // it is a View section of the Group & Sort menu. Owner, 2026-11-14: "The
+  // calendar and the board view should show up in this navbar. It shouldn't
+  // be hidden Then remove it from the organizing orgnaize button".
+  it.each([
+    ["Board", "board", "planner-board"],
+    ["Calendar", "calendar", "post-calendar"],
+  ])("clicking the %s tab writes ?tab=planner&view=%s with replace (never push) and shows it", async (name, view, testId) => {
     mockSearch = "tab=planner";
     const { rerender } = await renderPage();
-    fireEvent.click(screen.getByTestId("stub-switch-to-calendar"));
+    fireEvent.click(screen.getByRole("tab", { name }));
     expect(replaceSpy).toHaveBeenLastCalledWith(
-      "/posts/create?tab=planner&view=calendar",
+      `/posts/create?tab=planner&view=${view}`,
       { scroll: false },
     );
     applyLastReplace(rerender);
-    expect(screen.getByTestId("post-calendar")).toBeTruthy();
+    expect(screen.getByTestId(testId)).toBeTruthy();
     expect(screen.queryByTestId("planner-table")).toBeNull();
-  });
-
-  it("Board is the third view: ?view=board renders the board slot, not the table", async () => {
-    mockSearch = "tab=planner";
-    const { rerender } = await renderPage();
-    fireEvent.click(screen.getByTestId("stub-switch-to-board"));
-    expect(replaceSpy).toHaveBeenLastCalledWith(
-      "/posts/create?tab=planner&view=board",
-      { scroll: false },
-    );
-    applyLastReplace(rerender);
-    expect(screen.getByTestId("planner-board-slot")).toBeTruthy();
-    expect(screen.queryByTestId("planner-table")).toBeNull();
-    expect(screen.queryByTestId("post-calendar")).toBeNull();
+    expect(screen.getByRole("tab", { name }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("tab", { name: "Planner" }).getAttribute("aria-selected")).toBe("false");
   });
 
   it.each([
     ["missing", "tab=planner"],
     ["invalid", "tab=planner&view=kanban"],
-  ])("defaults to List when ?view= is %s", async (_label, search) => {
+    ["list", "tab=planner&view=list"],
+  ])("lands on List, with the Planner tab active, when ?view= is %s", async (_label, search) => {
     mockSearch = search;
     await renderPage();
     expect(screen.getByTestId("planner-table")).toBeTruthy();
-    expect(screen.queryByTestId("planner-board-slot")).toBeNull();
+    expect(screen.queryByTestId("planner-board")).toBeNull();
+    expect(screen.getByRole("tab", { name: "Planner" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("tab", { name: "Board" }).getAttribute("aria-selected")).toBe("false");
   });
 
-  it("a deep link straight to ?view=calendar opens the calendar", async () => {
+  it("a deep link straight to ?view=calendar opens the calendar on the Calendar tab", async () => {
     mockSearch = "tab=planner&view=calendar";
     await renderPage();
     expect(screen.getByTestId("post-calendar")).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Calendar" }).getAttribute("aria-selected")).toBe("true");
   });
 
-  it("Calendar and Board render a REAL view-control menu (not a segmented control) with a way back to List", async () => {
-    // The old standalone `role="group" aria-label="Planner view"` toggle is
-    // gone. What replaces it is the SAME `PlannerViewMenu` component
-    // (unmocked here), reduced to its View section — proving the page doesn't
-    // strand the user once PostPlannerTable (which owns the full menu) is
-    // unmounted.
-    for (const view of ["calendar", "board"]) {
-      const user = userEvent.setup();
-      mockSearch = `tab=planner&view=${view}`;
-      const { rerender, unmount } = await renderPage();
-
-      const trigger = screen.getByTestId("planner-view-control");
-      expect(trigger).toHaveAttribute("aria-haspopup", "menu");
-      await user.click(trigger);
-      expect(screen.getAllByRole("menuitemradio").map((i) => i.textContent)).toEqual([
-        "List",
-        "Board",
-        "Calendar",
-      ]);
-      await user.click(await screen.findByRole("menuitemradio", { name: "List" }));
-      expect(replaceSpy).toHaveBeenLastCalledWith(
-        "/posts/create?tab=planner&view=list",
-        { scroll: false },
-      );
-      applyLastReplace(rerender);
-      expect(screen.getByTestId("planner-table")).toBeTruthy();
-      unmount();
-    }
+  it.each(["board", "calendar"])("the %s view has NO Organize button (Group & Sort is List-only)", async (view) => {
+    mockSearch = `tab=planner&view=${view}`;
+    await renderPage();
+    expect(screen.queryByTestId("planner-view-control")).toBeNull();
   });
 
-  it("switching tabs keeps the planner view in the URL", async () => {
+  it("switching to UGC Deals keeps the planner view in the URL", async () => {
     mockSearch = "tab=planner&view=board";
     await renderPage();
     fireEvent.click(screen.getByRole("tab", { name: /UGC Deals/ }));
@@ -559,6 +566,64 @@ describe("Auto Poster · Planner (D9: Calendar is a view, not a tab)", () => {
       "/posts/create?tab=campaigns&view=board",
       { scroll: false },
     );
+  });
+
+  it("the Planner tab from Board goes back to List", async () => {
+    mockSearch = "tab=planner&view=board";
+    const { rerender } = await renderPage();
+    fireEvent.click(screen.getByRole("tab", { name: "Planner" }));
+    applyLastReplace(rerender);
+    expect(screen.getByTestId("planner-table")).toBeTruthy();
+  });
+
+  it.each(["list", "board", "calendar"])("the %s view keeps the workspace hub and the strip (all three planner tabs)", async (view) => {
+    mockSearch = `tab=planner&view=${view}`;
+    await renderPage();
+    expect(await screen.findByTestId("planner-status-strip")).toBeTruthy();
+    expect(screen.getByTestId("workspace-hub")).toBeTruthy();
+  });
+});
+
+describe("Auto Poster · Board and Calendar wiring (2026-11-14)", () => {
+  beforeEach(() => {
+    slideoutProps.value = null;
+    // Earlier tests swap fetchMock's implementation; clearAllMocks keeps it.
+    fetchMock.mockImplementation(defaultFetch);
+  });
+
+  it.each([
+    ["board", "stub-board-card", "post-board", "2026-11-18"],
+    ["calendar", "stub-calendar-post", "post-cal", "2026-11-20"],
+  ])("a %s click opens the SAME slide-out a table row opens, on slot 0", async (view, stub, postId, date) => {
+    mockSearch = `tab=planner&view=${view}`;
+    await renderPage();
+    fireEvent.click(screen.getByTestId(stub));
+    await waitFor(() => expect(slideoutProps.value).not.toBeNull());
+    expect(slideoutProps.value).toMatchObject({
+      open: true,
+      campaignId: "camp-1",
+      existingPostId: postId,
+      prefillDate: date,
+      slotIndex: 0,
+    });
+  });
+
+  it("the calendar's toolbar is only its own controls: the page passes no toolbarEnd", async () => {
+    mockSearch = "tab=planner&view=calendar";
+    await renderPage();
+    // The stub renders `toolbarEnd`; nothing must arrive through it.
+    expect(screen.queryByTestId("planner-view-control")).toBeNull();
+  });
+
+  it("the strip's focus reaches the board and the calendar", async () => {
+    mockSearch = "tab=planner&view=board";
+    const { rerender } = await renderPage();
+    fireEvent.click(await screen.findByTestId("planner-status-FILMING"));
+    expect(screen.getByTestId("planner-board")).toHaveAttribute("data-focus-phase", "FILMING");
+
+    fireEvent.click(screen.getByRole("tab", { name: "Calendar" }));
+    applyLastReplace(rerender);
+    expect(screen.getByTestId("post-calendar")).toHaveAttribute("data-focus-phase", "FILMING");
   });
 });
 
@@ -588,7 +653,7 @@ describe("Auto Poster · status strip (2026-11-14)", () => {
     expect(pipelineReads()).toBe(0);
   });
 
-  it("in List, a status click switches to Board focused on that status", async () => {
+  it("in List, a status click switches to the Board TAB focused on that status", async () => {
     mockSearch = "tab=planner";
     const { rerender } = await renderPage();
     fireEvent.click(await screen.findByTestId("planner-status-FILMING"));
@@ -597,7 +662,8 @@ describe("Auto Poster · status strip (2026-11-14)", () => {
       { scroll: false },
     );
     applyLastReplace(rerender);
-    expect(screen.getByTestId("planner-board-slot")).toBeTruthy();
+    expect(screen.getByTestId("planner-board")).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Board" }).getAttribute("aria-selected")).toBe("true");
     expect(screen.getByTestId("planner-status-FILMING")).toHaveAttribute("aria-pressed", "true");
   });
 
@@ -612,15 +678,13 @@ describe("Auto Poster · status strip (2026-11-14)", () => {
     expect(filming).toHaveAttribute("aria-pressed", "false");
   });
 
-  it("going back to List clears the focus", async () => {
-    const user = userEvent.setup();
+  it("going back to List (the Planner tab) clears the focus", async () => {
     mockSearch = "tab=planner&view=board";
     const { rerender } = await renderPage();
     fireEvent.click(await screen.findByTestId("planner-status-POSTED"));
     expect(screen.getByTestId("planner-status-POSTED")).toHaveAttribute("aria-pressed", "true");
 
-    await user.click(screen.getByTestId("planner-view-control"));
-    await user.click(await screen.findByRole("menuitemradio", { name: "List" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Planner" }));
     applyLastReplace(rerender);
     expect(screen.getByTestId("planner-table")).toBeTruthy();
     expect(screen.getByTestId("planner-status-POSTED")).toHaveAttribute("aria-pressed", "false");
@@ -969,6 +1033,9 @@ describe("Auto Poster · posting and planning gate on a connected account", () =
     // GREYED, NOT HIDDEN — the standing owner rule for onboarding gates.
     expect(tab(/new video/i).getAttribute("aria-disabled")).toBe("true");
     expect(tab(/planner/i).getAttribute("aria-disabled")).toBe("true");
+    // Board and Calendar are planner views: the same lock (2026-11-14).
+    expect(tab(/^board$/i).getAttribute("aria-disabled")).toBe("true");
+    expect(tab(/^calendar$/i).getAttribute("aria-disabled")).toBe("true");
     expect(tab(/new video/i).className).toContain("cursor-not-allowed");
     // The third tab is the way out and must never be gated.
     expect(tab(/ugc deals/i).getAttribute("aria-disabled")).toBeNull();

@@ -11,12 +11,9 @@ import {
   PLANNER_GROUP_SHORT_LABELS,
   PLANNER_ORGANIZE_LABEL,
   PLANNER_SORT_SHORT_LABELS,
-  PLANNER_VIEW_LABELS,
   PLANNER_VIEWS,
   parsePlannerView,
-  plannerControlLabel,
   plannerViewControlLabel,
-  plannerViewOnlyLabel,
   summarizePlannerView,
 } from "@/lib/planner/view-control";
 import { PLANNER_GROUP_MODES } from "@/lib/planner/group-mode";
@@ -77,25 +74,16 @@ describe("plannerViewControlLabel", () => {
 });
 
 /**
- * D13 (2026-08-03) — owner: *"can you combine the views into the sort button
- * as another section in it"*. These cover the THIRD axis this same menu now
- * carries, folded in from the deleted standalone List/Calendar control.
+ * MOVED TO THE NEW RULING (owner, 2026-11-14): *"The calendar and the board
+ * view should show up in this navbar. It shouldn't be hidden Then remove it
+ * from the organizing orgnaize button"*. The views are page TABS now, so the
+ * menu-label suites (`PLANNER_VIEW_LABELS`, `plannerControlLabel`,
+ * `plannerViewOnlyLabel`) are gone with the View section they labelled. What
+ * is left of the view axis is the set of views and the URL parse.
  */
-describe("PLANNER_VIEW_LABELS", () => {
-  it("covers every view", () => {
-    for (const v of PLANNER_VIEWS) {
-      expect(PLANNER_VIEW_LABELS[v]).toBeTruthy();
-    }
-  });
-
-  // MOVED to the new ruling (owner, 2026-11-14: "Add a board view into the
-  // planner"). This pinned the two views the old segmented control offered;
-  // Board is now the third, in the middle.
-  it("has List, Board and Calendar, in that order", () => {
+describe("PLANNER_VIEWS", () => {
+  it("is List, Board and Calendar, in tab order", () => {
     expect(PLANNER_VIEWS).toEqual(["list", "board", "calendar"]);
-    expect(PLANNER_VIEW_LABELS.list).toBe("List");
-    expect(PLANNER_VIEW_LABELS.board).toBe("Board");
-    expect(PLANNER_VIEW_LABELS.calendar).toBe("Calendar");
   });
 });
 
@@ -131,32 +119,12 @@ describe("PLANNER_ORGANIZE_LABEL", () => {
         expect(PLANNER_ORGANIZE_LABEL).not.toContain(summarizePlannerView(g, s));
       }
     }
-    for (const v of PLANNER_VIEWS) {
-      expect(PLANNER_ORGANIZE_LABEL).not.toContain(PLANNER_VIEW_LABELS[v]);
-    }
   });
 
-  it("the three-axis state still reaches assistive tech through plannerControlLabel", () => {
+  it("the Group & Sort state still reaches assistive tech through plannerViewControlLabel", () => {
     // The state did not disappear, it moved. This is the guard that keeps the
     // label change from silently costing a11y.
-    expect(plannerControlLabel("none", "recent", "list")).toContain("List");
-    expect(plannerControlLabel("phase", "custom", "calendar")).toContain("Calendar");
-  });
-});
-
-describe("plannerControlLabel", () => {
-  it("states all three current values", () => {
-    const label = plannerControlLabel("phase", "earliest", "calendar");
-    expect(label).toContain("By phase");
-    expect(label).toContain("Oldest");
-    expect(label).toContain("Calendar");
-  });
-});
-
-describe("plannerViewOnlyLabel", () => {
-  it("names the view with no Group/Sort claim — the reduced Calendar-mode trigger", () => {
-    expect(plannerViewOnlyLabel("calendar")).toContain("Calendar");
-    expect(plannerViewOnlyLabel("list")).toContain("List");
-    expect(plannerViewOnlyLabel("list")).not.toContain("Group");
+    expect(plannerViewControlLabel("none", "recent")).toContain("Group and sort posts");
+    expect(plannerViewControlLabel("phase", "custom")).toContain("By phase");
   });
 });

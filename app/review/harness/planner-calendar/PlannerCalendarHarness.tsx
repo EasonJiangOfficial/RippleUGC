@@ -11,16 +11,13 @@ import { addDays, startOfWeek } from "date-fns";
 import { PostCalendar } from "@/components/posts/PostCalendar";
 import type { CreativePhase } from "@/lib/planner/creative-phase";
 
-const LOGO =
-  "data:image/svg+xml;utf8," +
-  encodeURIComponent(
-    '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#111"/><circle cx="16" cy="16" r="9" fill="#f5c84c"/></svg>',
-  );
-const thumb = (hue: number) =>
-  "data:image/svg+xml;utf8," +
-  encodeURIComponent(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="36" height="64"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="hsl(${hue},55%,62%)"/><stop offset="1" stop-color="hsl(${hue + 40},45%,32%)"/></linearGradient></defs><rect width="36" height="64" fill="url(#g)"/></svg>`,
-  );
+// REAL images only (owner, 2026-11-14, on the generated gradient squares
+// this harness used to draw: "don't have like these weird gradient AI
+// squares"). The logo is a real brand mark from /public; thumbnails are real
+// video frames, the same `/landing/inspiration/*.jpg` stills the planner-board
+// harness uses. `hue` in SEEDS now only says WHICH frame (null = no video).
+const LOGO = "/discord-leaderboard/ugm-logo.png";
+const thumb = (n: number) => `/landing/inspiration/${String((n % 15) + 1).padStart(2, "0")}.jpg`;
 
 const CAMPAIGNS = [
   { id: "c-sun", name: "Sunday Riley", color: "#d9822b", logoUrl: LOGO },

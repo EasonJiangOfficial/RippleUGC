@@ -31,11 +31,11 @@ import Link from "next/link";
 import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Badge } from "@/components/ui/Badge";
-import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 import { FacebookIcon, InstagramIcon, SnapchatIcon, TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
 import { tabClass } from "@/components/ui/Tabs";
 import { DealTag, type DealTagCampaign } from "@/components/posts/DealTag";
 import { PhaseTag } from "@/components/posts/PhaseTag";
+import { VideoThumbnail } from "@/components/posts/VideoThumbnail";
 import { dealEdgeStyle, NO_DEAL_LABEL } from "@/components/posts/composer/DealOptionRow";
 import { PHASE_BAR_FILL, PHASE_PILL_STYLES } from "@/components/posts/phase-pill-styles";
 import { useToast } from "@/lib/toast-context";
@@ -49,7 +49,6 @@ import {
   ChevronRight,
   Clock,
   Plus,
-  Video,
 } from "lucide-react";
 import {
   addDays,
@@ -415,14 +414,15 @@ function CalendarPostCard({ post, campaign, dimmed, onOpen, onDragStart, showSta
             (production at 1024-1280, with the sidebar) a 40px thumbnail
             would leave the title one word wide, so it shows only when the
             card itself has room. */}
-        {post.video && (
+        {/* A videoless post shows NO thumbnail: the title takes the width.
+            With a video it is the SAME path the List row uses
+            (`VideoThumbnail`): the stored JPEG, else a first-frame capture,
+            and the List's quiet framed-image icon while loading or on
+            failure. Never a generated swatch (owner, 2026-11-14: "don't have
+            like these weird gradient AI squares"). */}
+        {post.video?.id && (
           <span className="hidden h-10 w-10 shrink-0 [@container_(min-width:7.5rem)]:flex items-center justify-center overflow-hidden rounded bg-[var(--surface-hover)]">
-            <ImageWithFallback
-              src={post.video.thumbnailUrl}
-              alt=""
-              className="h-full w-full object-cover"
-              fallback={<Video className="h-4 w-4 text-themed-dim" aria-hidden="true" />}
-            />
+            <VideoThumbnail videoId={post.video.id} preloadedUrl={post.video.thumbnailUrl ?? undefined} />
           </span>
         )}
       </div>
@@ -895,7 +895,10 @@ export function PostCalendar({
             const dayPosts = postsOn(d);
             return (
               <section key={d.toISOString()} className="border-b border-[var(--hairline)] last:border-b-0">
-                <header className="sticky top-0 z-[1] flex items-center justify-between gap-2 bg-[var(--surface)] px-3 py-2">
+                {/* Sticks BELOW the Auto Poster page's own sticky header, whose
+                    live height the page publishes as --auto-poster-sticky-h
+                    (0 anywhere else this calendar mounts). */}
+                <header className="sticky top-[var(--auto-poster-sticky-h,0px)] z-[1] flex items-center justify-between gap-2 bg-[var(--surface)] px-3 py-2">
                   <span className={`text-xs font-medium ${isToday(d) ? "text-[var(--link)]" : "text-themed-muted"}`}>
                     <span>{format(d, "EEE")}</span> <span>{format(d, "MMM d")}</span>
                     {isToday(d) && <span className="ml-1.5 font-normal">Today</span>}

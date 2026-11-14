@@ -65,7 +65,12 @@ vi.mock("@/components/posts/PostPlannerTable", () => ({
   PostPlannerTable: () => <div data-testid="planner-table" />,
 }));
 vi.mock("@/components/posts/PostCalendar", () => ({
-  PostCalendar: () => <div data-testid="planner-calendar" />,
+  PostCalendar: ({ showEarnings }: { showEarnings?: boolean }) => (
+    <div data-testid="planner-calendar" data-show-earnings={String(Boolean(showEarnings))} />
+  ),
+}));
+vi.mock("@/components/posts/PlannerBoard", () => ({
+  PlannerBoard: () => <div data-testid="planner-board" />,
 }));
 vi.mock("@/components/creator/CreatorWorkspaceHub", () => ({
   CreatorWorkspaceHub: () => <div data-testid="workspace-hub" />,
@@ -166,6 +171,24 @@ describe("Auto Poster — no earnings calendar on the page", () => {
     render(<AutoPosterPage />);
     await flush();
     expect(accessAsks()).toHaveLength(1);
+  });
+
+  it("the Calendar view gets the earnings when the Finances guard admits the user", async () => {
+    search = "tab=planner&view=calendar";
+    render(<AutoPosterPage />);
+    await flush();
+    expect(screen.getByTestId("planner-calendar")).toHaveAttribute("data-show-earnings", "true");
+  });
+
+  it.each([
+    ["refuses", { status: 200, body: { open: false } }],
+    ["cannot be asked", { status: 401, body: { error: "Unauthorized" } }],
+  ])("the Calendar view gets NO earnings when the guard %s", async (_label, refusal) => {
+    search = "tab=planner&view=calendar";
+    access = refusal;
+    render(<AutoPosterPage />);
+    await flush();
+    expect(screen.getByTestId("planner-calendar")).toHaveAttribute("data-show-earnings", "false");
   });
 
   it("the page source no longer imports EarningsCalendar", () => {
