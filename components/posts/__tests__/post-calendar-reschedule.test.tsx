@@ -114,6 +114,9 @@ async function renderAndDragToDrop() {
   // Wait for the initial load to finish — the nav bar (and its "Today"
   // button) only renders once the loading spinner is gone.
   await screen.findByRole("button", { name: "Today" });
+  // Week is the default view now (owner, 2026-11-14); this drag is a month
+  // drag, so pick Month first.
+  fireEvent.click(screen.getByRole("button", { name: "month" }));
 
   // Navigate the month view forward twice to TARGET_MONTH (see addMonths(new
   // Date(), 2) above) — the fixture post is scheduled there, two months out,
@@ -137,8 +140,8 @@ async function renderAndDragToDrop() {
   const card = await screen.findByTitle(/Test Post For Reschedule/);
   fireEvent.dragStart(card);
 
-  // Locate the DROP_DAY cell: the day-number span with exactly that text,
-  // inside the clickable day cell (role="button").
+  // Locate the DROP_DAY cell through its day-number button (exactly that
+  // text); the drop bubbles to the cell's onDrop.
   const dayCells = screen.getAllByRole("button", { name: String(DROP_DAY) });
   fireEvent.drop(dayCells[dayCells.length - 1]);
 

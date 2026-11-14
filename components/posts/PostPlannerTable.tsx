@@ -65,6 +65,8 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { useToast } from "@/lib/toast-context";
 import { StatusPicker } from "@/components/posts/StatusPicker";
+import { useImpersonation } from "@/components/ImpersonationBanner";
+import { notifyPlannerPhaseChanged } from "@/lib/planner/refresh";
 import { FootageWorkflowActions } from "@/components/posts/FootageWorkflowActions";
 import {
   applyOptimisticPhase,
@@ -160,8 +162,8 @@ import {
   writePlannerGroupMode,
   type PlannerGroupMode,
 } from "@/lib/planner/group-mode";
-import type { PlannerView } from "@/lib/planner/view-control";
 import { PlannerViewMenu } from "@/components/posts/PlannerViewMenu";
+import { DealTag } from "@/components/posts/DealTag";
 import { derivePostTitle } from "@/lib/planner/post-title";
 import {
   buildOptimisticDraft,
@@ -204,29 +206,18 @@ export interface PostPlannerTableProps {
     slotIndex?: number,
   ) => void;
   refreshKey?: number;
-  /**
-   * Lets the page swap this table for `<PostCalendar />`.
-   *
-   * The `List | Calendar` choice used to be a standalone segmented control
-   * rendered above this table. Owner 2026-08-02: *"combine the views into the
-   * sort button as another section in it"* — it is now a third section on the
-   * SAME `PlannerViewMenu` this table already used for Group + Sort (rendered
-   * with `view="list"` below), so the toolbar is one control instead of two.
-   * Picking "Calendar" there calls this straight through to the page, which
-   * owns the choice between this table and the calendar (this component has
-   * no calendar of its own to switch to).
-   *
-   * Optional: viewer-only / harness call sites that never offer a calendar
-   * (PlannerViewerBoard's VA/EDITOR modes, the visual-review harness rows)
-   * have nothing to wire it to.
-   */
-  onViewChange?: (next: PlannerView) => void;
+  // ⛔ `onViewChange` WAS HERE AND WAS REMOVED 2026-11-14. Views are tabs on
+  // the page now (owner: "The calendar and the board view should show up in
+  // this navbar. It shouldn't be hidden Then remove it from the organizing
+  // orgnaize button"), so this table has no view control to wire.
 }
 
 interface ApiCampaign {
   id: string;
   name: string;
   color: string | null;
+  /** Signed display URL for the deal's own logo; GET /api/campaigns returns it. */
+  logoUrl?: string | null;
   brandId: string | null;
   brand?: { id: string; brandName: string | null; orgType?: string | null } | null;
   /**
@@ -459,9 +450,6 @@ function unanimousCampaignId(
 export function PostPlannerTable({
   onRowClick,
   refreshKey,
-  // No-op default: viewer-only/harness call sites (see the prop's own doc)
-  // never pass this, and the menu component below requires the callback.
-  onViewChange = () => {},
 }: PostPlannerTableProps) {
   const toast = useToast();
   const [campaigns, setCampaigns] = useState<ApiCampaign[]>([]);
@@ -840,11 +828,17 @@ export function PostPlannerTable({
     return () => clearInterval(id);
   }, [fetchData]);
 
+  // The page turns `ripple:planner-refresh` into a `refreshKey` bump, so a
+  // mounted-with-refreshKey table listening too would fetch twice per event
+  // (same rule as PlannerBoard and PostCalendar). Listen only when no
+  // refreshKey is passed.
+  const listensForRefreshEvent = refreshKey === undefined;
   useEffect(() => {
+    if (!listensForRefreshEvent) return;
     const handler = () => fetchData();
     window.addEventListener("ripple:planner-refresh", handler);
     return () => window.removeEventListener("ripple:planner-refresh", handler);
-  }, [fetchData]);
+  }, [fetchData, listensForRefreshEvent]);
 
   useEffect(() => {
     const id = setInterval(() => {
@@ -2218,6 +2212,9 @@ export function PostPlannerTable({
           }
           setPosts((prev) => rollbackPhase(prev, postId, previousPhase));
           toast.error(toastMessageForError(body));
+        } else {
+          // The page's status strip counts phases; tell it this one moved.
+          notifyPlannerPhaseChanged();
         }
       } catch (err) {
         setPosts((prev) => rollbackPhase(prev, postId, previousPhase));
@@ -2774,36 +2771,8 @@ export function PostPlannerTable({
             className="w-full min-h-11 sm:min-h-0 pl-8 pr-2.5 py-1.5 rounded-md bg-[var(--input-bg)] border border-[var(--input-border)] text-[13px] text-themed placeholder:text-themed-dim focus:outline-none focus:border-[var(--color-primary)] focus:ring-1 focus:ring-[var(--color-primary)] transition-colors"
           />
         </div>
-        {/* ── Group & sort & view: ONE compact custom menu, not two native
-            selects plus a separate segmented control ──
-            Owner 2026-08-02, twice: first "combine these two things and make
-            it compact, have a custom selector menu component instead of the
-            native dropdowns" (Group + Sort), then "combine the views into the
-            sort button as another section in it" (List/Calendar folded in as
-            a third section). `PlannerViewMenu` owns the shared Radix
-            dropdown-menu markup (components/shadcn/dropdown-menu) — roles,
-            roving-focus keyboard model, Escape/outside-click and portalling
-            for free — so the page can render the SAME control, reduced, above
-            `<PostCalendar />`.
-
-            BEHAVIOUR IS UNCHANGED for Group/Sort: still two independent radio
-            groups writing through the SAME `handleGroupModeChange` /
-            `handleSortModeChange` callbacks, so both localStorage keys
-            (`planner:groupMode`, `planner:sortMode`) and the
-            `groupMode === "none"` flat discriminator the drag-order code
-            branches on behave exactly as before. */}
-        <div className="flex min-w-0 items-center sm:ml-auto">
-          <PlannerViewMenu
-            view="list"
-            onViewChange={onViewChange}
-            groupMode={groupMode}
-            onGroupModeChange={handleGroupModeChange}
-            sortMode={sortMode}
-            onSortModeChange={handleSortModeChange}
-          />
-        </div>
         {/* Figure readout — micro caps, tabular numerals. */}
-        <div className="text-[11px] font-semibold uppercase tracking-[0.14em] nums text-themed-dim whitespace-nowrap">
+        <div className="ml-auto text-[11px] font-semibold uppercase tracking-[0.14em] nums text-themed-dim whitespace-nowrap">
           {totalVisiblePosts} posts
           {hiddenPostCount > 0 && (
             <span
@@ -2813,6 +2782,34 @@ export function PostPlannerTable({
               · {hiddenPostCount} older hidden
             </span>
           )}
+        </div>
+        {/* ── Group & sort: ONE compact custom menu, not two native selects ──
+            Owner 2026-08-02: "combine these two things and make it compact,
+            have a custom selector menu component instead of the native
+            dropdowns". `PlannerViewMenu` owns the shared Radix dropdown-menu
+            markup (components/shadcn/dropdown-menu) — roles, roving-focus
+            keyboard model, Escape/outside-click and portalling for free.
+
+            The View section that later joined it (List/Calendar, then Board)
+            is GONE since 2026-11-14: the views are tabs on the page (owner:
+            "The calendar and the board view should show up in this navbar.
+            It shouldn't be hidden Then remove it from the organizing orgnaize
+            button"). This menu is List-only and is the LAST control on the
+            row; the count sits to its left.
+
+            BEHAVIOUR IS UNCHANGED for Group/Sort: still two independent radio
+            groups writing through the SAME `handleGroupModeChange` /
+            `handleSortModeChange` callbacks, so both localStorage keys
+            (`planner:groupMode`, `planner:sortMode`) and the
+            `groupMode === "none"` flat discriminator the drag-order code
+            branches on behave exactly as before. */}
+        <div className="flex min-w-0 items-center">
+          <PlannerViewMenu
+            groupMode={groupMode}
+            onGroupModeChange={handleGroupModeChange}
+            sortMode={sortMode}
+            onSortModeChange={handleSortModeChange}
+          />
         </div>
       </div>
 
@@ -3746,8 +3743,10 @@ function Row({
   const phase: CreativePhase = coerceCreativePhase(post.creativePhase);
   const phasePill = PHASE_PILL_STYLES[phase];
   // A pill that cannot be changed must not advertise that it can — the hover
-  // ring and the chevron are suppressed for both locked cases.
-  const phaseLocked = isPending || isPlaceholder;
+  // ring and the chevron are suppressed for every locked case. View-as is
+  // read-only (the server 403s the PATCH), so it locks the pill too.
+  const { readOnly } = useImpersonation();
+  const phaseLocked = isPending || isPlaceholder || readOnly;
   const thumb = post.video?.thumbnailUrl ?? null;
   // "Drive fills your plan" row states. Placeholders are synthetic (not
   // ScheduledPost rows) so they never show the chip/marker.
@@ -3971,28 +3970,31 @@ function Row({
           </button>
         </div>
         {/* Campaign tag — owner, 2026-08-12: "put back the tag of what
-            campaign the vid belongs to". A colour stripe alone isn't
-            identity on a board with several campaigns; this reuses the same
-            dot color as the row's left border so it reads as one signal, not
-            two. Renders nothing for a campaign-less row (no "undefined"
-            chip). Truncated so a long campaign name can't push the row's
-            phase/date columns out of place at narrow widths (checked at
-            390px). */}
+            campaign the vid belongs to". Since 2026-11-14 it is the shared
+            `DealTag` (owner: "The campaign should include the icon of the UGC
+            deal"): the deal's logo tile, or its initial in the deal colour,
+            plus the name, so a deal looks the same here, on the board and on
+            the calendar. `tone="muted"` here only: on a row the deal is the
+            secondary line, and the row title must lead. Renders nothing for a campaign-less row (no
+            "undefined" chip). DealTag truncates, so a long campaign name
+            can't push the row's phase/date columns out of place at 390px.
+            The boosted mark is NOT here — see the title-line comment above:
+            this tag is the campaign's IDENTITY, the rail is not. */}
         {campaignName && (
           <span
-            className="mt-0.5 flex min-w-0 items-center gap-1 text-[10px] text-themed-dim"
+            className="mt-0.5 flex min-w-0"
             data-testid="planner-row-campaign-tag"
           >
-            <span
-              aria-hidden="true"
-              className="h-1.5 w-1.5 shrink-0 rounded-full"
-              style={{ backgroundColor: brandColor }}
+            <DealTag
+              size="md"
+              tone="muted"
+              campaign={{
+                id: campaign?.id ?? "",
+                name: campaignName,
+                color: campaign?.color ?? brandColor,
+                logoUrl: campaign?.logoUrl ?? null,
+              }}
             />
-            <span className="truncate">{campaignName}</span>
-            {/* The boosted mark used to live HERE and moved to the title line
-                above (2026-08-15) — see the comment there. This tag is the
-                campaign's IDENTITY; the rail is not an identity, and stacking
-                both in one 11px line meant whichever came second lost. */}
           </span>
         )}
         {/* Owner 2026-08-02: "attach video shouldn't be on the row". The row

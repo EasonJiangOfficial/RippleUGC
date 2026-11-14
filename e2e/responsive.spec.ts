@@ -82,23 +82,20 @@ test.describe('Mobile Responsiveness', () => {
   });
 
   test('the calendar view renders on mobile', async ({ page }) => {
-    // `app/calendar/` no longer exists — a bare GET 404s. The calendar is a
-    // view inside the Planner tab; see the header note in e2e/calendar.spec.ts.
+    // `app/calendar/` no longer exists — a bare GET 404s. The calendar is the
+    // Auto Poster's Calendar TAB (2026-11-14); see e2e/calendar.spec.ts.
     await navigateTo(page, '/posts/create?tab=planner');
     await page.waitForLoadState('networkidle');
-    await page.getByTestId('planner-view-control').first().click();
-    await page.getByRole('menuitemradio', { name: 'Calendar' }).click();
+    await page.getByRole('tab', { name: 'Calendar' }).click();
 
-    // `{ exact: true }`, not /month/i: the calendar also renders "Previous
-    // month" and "Next month" arrow buttons, so the loose regex resolved to
-    // three elements and failed strict mode. This is the forward-merge from
-    // origin/main surfacing — the arrows gained aria-labels there.
-    await expect(
-      page.getByRole('button', { name: 'month', exact: true }),
-    ).toBeVisible({ timeout: 10_000 });
+    // MOVED to the rebuilt calendar (2026-11-14): below 640px it is an
+    // AGENDA (one sticky header per day), not a month grid, so it has no
+    // day/week/month switcher to look for. The old assertion waited for the
+    // "month" button, which only exists from 640px up.
+    await expect(page.getByTestId('calendar-agenda')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('button', { name: 'month', exact: true })).toHaveCount(0);
 
-    // The month grid is wider than a 390px viewport, so it scrolls INSIDE its
-    // own box — the page body must not (app/posts/create/page.tsx:404).
+    // The agenda fits the phone, so the page body must not scroll sideways.
     const scrollWidth = await page.evaluate(() => document.body.scrollWidth);
     const clientWidth = await page.evaluate(() => document.body.clientWidth);
     expect(scrollWidth).toBeLessThanOrEqual(clientWidth + 2);

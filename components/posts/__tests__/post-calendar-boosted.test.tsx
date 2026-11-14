@@ -27,7 +27,9 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 it.each(["month", "week", "day"])("shows returned platform times and blocks frozen boosted drag in %s", async view => {
   render(<PostCalendar />);
   await screen.findByTestId("calendar-post-boosted");
-  if (view !== "month") fireEvent.click(screen.getByRole("button", { name: view }));
+  // Week is the default view now (owner, 2026-11-14), so every view, month
+  // included, is chosen explicitly.
+  fireEvent.click(screen.getByRole("button", { name: view }));
   const boosted = screen.getByTestId("calendar-post-boosted");
   const native = screen.getByTestId("calendar-post-native");
   expect(boosted).toHaveAttribute("draggable", "false");
@@ -57,7 +59,9 @@ it("constrains a long month title separately from returned schedule details", as
   const title = "LongUnbrokenTitle".repeat(30);
   fetcher.mockResolvedValueOnce({ ok: true, json: async () => [{ ...posts[0], description: title }] });
   render(<PostCalendar />);
-  const card = await screen.findByTestId("calendar-post-boosted");
+  await screen.findByTestId("calendar-post-boosted");
+  fireEvent.click(screen.getByRole("button", { name: "month" }));
+  const card = screen.getByTestId("calendar-post-boosted");
   const titleLine = within(card).getByTestId("calendar-title-boosted");
   expect(titleLine).toHaveClass("block", "min-w-0", "truncate");
   expect(titleLine).toHaveTextContent(title.slice(0, 60));
@@ -67,7 +71,10 @@ it("constrains a long month title separately from returned schedule details", as
   expect(card).toHaveClass("min-w-0", "overflow-hidden");
 });
 
-it.each(["week", "day"])("constrains the %s title flex row without truncating returned times", async view => {
+// Owner ruling 2026-11-14 (Metricool-style cards): a week/day card title is
+// clamped to TWO lines, not one, and an unbroken title wraps inside the card
+// rather than pushing it wider. Same constraint, new shape.
+it.each(["week", "day"])("constrains the %s title to two lines without truncating returned times", async view => {
   fetcher.mockResolvedValueOnce({ ok: true, json: async () => [{ ...posts[0], description: "UnbrokenCalendarTitle".repeat(30) }] });
   render(<PostCalendar />);
   await screen.findByTestId("calendar-post-boosted");
@@ -75,7 +82,7 @@ it.each(["week", "day"])("constrains the %s title flex row without truncating re
   const card = screen.getByTestId("calendar-post-boosted");
   const title = within(card).getByTestId("calendar-title-boosted");
   expect(card).toHaveClass("min-w-0", "max-w-full", "overflow-hidden");
-  expect(title).toHaveClass("min-w-0", "truncate");
+  expect(title).toHaveClass("min-w-0", "line-clamp-2", "[overflow-wrap:anywhere]");
   expect(title.contains(within(card).getByLabelText("Provider schedule"))).toBe(false);
   expect(card.querySelector(`time[datetime="${returned}"]`)).toBeTruthy();
 });

@@ -17,3 +17,17 @@ export function notifyPlannerRefresh(): void {
   if (typeof window === "undefined") return;
   window.dispatchEvent(new CustomEvent(PLANNER_REFRESH_EVENT));
 }
+
+/**
+ * Narrower than `PLANNER_REFRESH_EVENT`: a post's creative phase changed on
+ * this page (Board drag, Board "Move to…", the List's StatusPicker). Only the
+ * status strip listens, so a phase move does not make every view refetch.
+ * Dispatched after a SUCCESSFUL PATCH only.
+ */
+export const PLANNER_PHASE_CHANGED_EVENT = "ripple:planner-phase-changed";
+
+/** Tell the status strip a phase changed. No-op on the server. */
+export function notifyPlannerPhaseChanged(): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent(PLANNER_PHASE_CHANGED_EVENT));
+}

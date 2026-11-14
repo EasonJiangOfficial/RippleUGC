@@ -1,50 +1,89 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
-import { SnapchatIcon } from "@/components/ui/PlatformIcon";
+/**
+ * The planner's CALENDAR view. Owner, 2026-11-14: *"calendar view should look
+ * like metricool's"*, and the big earnings calendar that sat on top of the
+ * page moves INTO this view.
+ *
+ * Metricool-style: calm, information-dense cards on a clean grid.
+ *   - Week (the default from 640px): seven day columns, cards stacked by time.
+ *     No 24-hour grid: creators post 1-5 a day, so an hour grid is mostly
+ *     empty space.
+ *   - Month: up to three compact chips per day, then "+N more" (opens Day).
+ *   - Day: an hour list with full cards and the post status label.
+ *   - Below 640px: an agenda list (days as sticky headers). Week and Month
+ *     have no room at 390.
+ *
+ * Every card names its deal (DealTag, the deal hue only via `dealEdgeStyle`)
+ * and its creative phase (PhaseTag). The old legend keyed by post STATUS is
+ * gone; the PhaseTag explains its own colour, and only FAILED, PUBLISHED and
+ * PENDING_APPROVAL wear a small status icon.
+ *
+ * Mounted with NO props by the e2e visual harnesses and ContrastSev1Controls,
+ * so every prop is optional and the no-prop behaviour is today's: a card click
+ * goes to /posts/[id].
+ */
+
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
+import type { ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Badge } from "@/components/ui/Badge";
-import { MeaningIcon } from "@/components/ui/MeaningIcon";
+import { FacebookIcon, InstagramIcon, SnapchatIcon, TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
+import { tabClass } from "@/components/ui/Tabs";
+import { useImpersonation } from "@/components/ImpersonationBanner";
+import { DealTag, type DealTagCampaign } from "@/components/posts/DealTag";
+import { PhaseTag } from "@/components/posts/PhaseTag";
+import { VideoThumbnail } from "@/components/posts/VideoThumbnail";
+import { dealEdgeStyle, NO_DEAL_LABEL } from "@/components/posts/composer/DealOptionRow";
+import { PHASE_BAR_FILL, PHASE_PILL_STYLES } from "@/components/posts/phase-pill-styles";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
 import { isSwelloEditUnconfirmed, SWELLO_EDIT_UNCONFIRMED, SWELLO_EDIT_LOCKED } from "@/lib/swello/edit-response";
-import { motion, AnimatePresence } from "framer-motion";
 import {
+  AlertCircle,
+  CalendarDays,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  Facebook,
-  Instagram,
-  Youtube,
-  CalendarDays,
+  Clock,
   Plus,
-  Video,
-  GripVertical,
-  Calendar as CalendarIcon,
-  LayoutGrid,
-  List,
 } from "lucide-react";
 import {
   addDays,
   addMonths,
   addWeeks,
+  endOfMonth,
+  endOfWeek,
   format,
   isSameDay,
+  isSameMonth,
   set,
-  setDate,
+  startOfMonth,
   startOfWeek,
   subMonths,
   subWeeks,
 } from "date-fns";
 
 import { derivePostTitle } from "@/lib/planner/post-title";
+import { coerceCreativePhase, type CreativePhase } from "@/lib/planner/creative-phase";
+import { deriveSlideoutArgs, type PlannerPost } from "@/lib/planner/grouping";
 import { displayStatusLabel } from "@/lib/posts/targetless-status";
-import { formatHandle } from "@/lib/platform-display";
 import { PLANNER_REFRESH_EVENT } from "@/lib/planner/refresh";
 import { boostedFreezeLockReason } from "@/lib/scheduling/lead-time";
 import { ProviderScheduleTimes, providerScheduleLabel } from "@/components/posts/ProviderScheduleTimes";
+import {
+  buildEarningsCalendar,
+  formatDayMoney,
+  localDayKey,
+  localMonthKey,
+  localMonthRange,
+  type CalendarCampaignLine,
+  type CalendarContentRow,
+  type CalendarEarningRow,
+} from "@/lib/finances/earnings-calendar";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -54,7 +93,7 @@ interface CalendarPost {
   readonly status: string;
   readonly scheduledAt: string;
   readonly premiumRail?: boolean | null;
-  readonly video?: { readonly id: string; readonly filename: string };
+  readonly video?: { readonly id: string; readonly filename: string; readonly thumbnailUrl?: string | null } | null;
   readonly targets: readonly {
     readonly id: string;
     readonly remoteScheduledFor?: string | null;
@@ -76,11 +115,161 @@ interface CalendarPost {
   readonly script?: string | null;
 }
 
+export interface PostCalendarProps {
+  /** When set, a card opens the planner slide-out (same args as PostPlannerTable onRowClick). When absent: today's behaviour, router.push('/posts/'+id). */
+  readonly onPostClick?: (campaignId: string, date: string, postId: string) => void;
+  /** The page passes `financesOpen`: show daily earnings in day headers/cells and the period total in the toolbar. */
+  readonly showEarnings?: boolean;
+  /** From the page's status strip: cards of other phases dim (not hidden). */
+  readonly focusPhase?: CreativePhase | null;
+  /** Bumped by the page after a slide-out save: refetch. */
+  readonly refreshKey?: number;
+  /** Rendered at the right end of the calendar toolbar (the page puts its View menu here so there is ONE toolbar row). */
+  readonly toolbarEnd?: React.ReactNode;
+}
+
 type ViewMode = "month" | "week" | "day";
+const VIEW_ORDER: readonly ViewMode[] = ["day", "week", "month"];
+
+/** The hour a "create on this day" affordance seeds, matching handleCreateOnDate. */
+const CREATE_HOUR = 12;
+const MONTH_CHIPS = 3;
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const HOURS = Array.from({ length: 24 }, (_, i) => i);
+
+const FOCUS_RING =
+  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--background)]";
 
 function canDragPost(post: CalendarPost) {
   return post.status === "SCHEDULED" && !boostedFreezeLockReason(post);
 }
+
+/** Enter / Space on a `role="button"` div, the way a native button answers. */
+function onActivate(fn: () => void) {
+  return (e: React.KeyboardEvent) => {
+    if (e.target !== e.currentTarget) return;
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      fn();
+    }
+  };
+}
+
+// ─── Narrow viewport (agenda) ──────────────────────────────────────────────
+
+const NARROW_QUERY = "(max-width: 639px)";
+function subscribeNarrow(cb: () => void) {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return () => {};
+  const mq = window.matchMedia(NARROW_QUERY);
+  mq.addEventListener?.("change", cb);
+  return () => mq.removeEventListener?.("change", cb);
+}
+function readNarrow() {
+  return typeof window !== "undefined" && typeof window.matchMedia === "function"
+    && window.matchMedia(NARROW_QUERY).matches;
+}
+function useNarrow() {
+  return useSyncExternalStore(subscribeNarrow, readNarrow, () => false);
+}
+
+// ─── Earnings (fails soft) ──────────────────────────────────────────────────
+
+interface FinancesMonthPayload {
+  earnings?: CalendarEarningRow[];
+  contentRows?: CalendarContentRow[];
+  campaignEarnings?: CalendarCampaignLine[];
+  summary?: { totalEarned?: number };
+}
+
+type DayMoney = ReadonlyMap<string, number | null>;
+
+/**
+ * One local month's per-day earned dollars, from the same read and the same
+ * builder /finances uses (`buildEarningsCalendar`), so a day reads the same
+ * figure on both pages. Only the earnings are taken: no projection params.
+ */
+async function readMonthEarnings(month: string, signal: AbortSignal): Promise<DayMoney> {
+  const { start, end } = localMonthRange(month);
+  const params = new URLSearchParams({
+    start: start.toISOString(),
+    end: end.toISOString(),
+    activeDeals: "1",
+  });
+  const res = await fetch(`/api/finances?${params}`, { signal });
+  if (!res.ok) throw new Error(`finances HTTP ${res.status}`);
+  const data = ((await res.json()) ?? {}) as FinancesMonthPayload;
+  const rows = Array.isArray(data.earnings) ? data.earnings : [];
+  const model = buildEarningsCalendar({
+    rows,
+    contentRows: Array.isArray(data.contentRows) ? data.contentRows : rows,
+    lines: Array.isArray(data.campaignEarnings) ? data.campaignEarnings : [],
+    month,
+    thisMonth: data.summary?.totalEarned,
+  });
+  return new Map(model.days.filter((d) => d.inMonth).map((d) => [d.date, d.earnings]));
+}
+
+/**
+ * Per-day earnings for the visible months, or `null` while a month's FIRST
+ * read is loading, when disabled, or when ANY month's read failed. Null hides
+ * the earnings and nothing else: the calendar never waits on, or breaks over,
+ * this read.
+ *
+ * One entry per month, stamped with the `refreshKey` it was read under. A
+ * refresh re-reads a month whose stamp is stale but keeps showing its last
+ * figures until the new ones land, so a save never blanks every day amount.
+ */
+function useDayEarnings(months: readonly string[], enabled: boolean, refreshKey: number): DayMoney | null {
+  const cache = useRef(new Map<string, { readonly key: number; readonly money: DayMoney | "error" }>());
+  const [, rerender] = useReducer((n: number) => n + 1, 0);
+  const monthsKey = months.join(",");
+
+  useEffect(() => {
+    if (!enabled) return;
+    const ctrl = new AbortController();
+    for (const m of monthsKey.split(",")) {
+      if (cache.current.get(m)?.key === refreshKey) continue;
+      readMonthEarnings(m, ctrl.signal).then(
+        (money) => {
+          cache.current.set(m, { key: refreshKey, money });
+          rerender();
+        },
+        () => {
+          if (ctrl.signal.aborted) return;
+          cache.current.set(m, { key: refreshKey, money: "error" });
+          rerender();
+        },
+      );
+    }
+    return () => ctrl.abort();
+  }, [monthsKey, enabled, refreshKey]);
+
+  if (!enabled) return null;
+  const merged = new Map<string, number | null>();
+  for (const m of months) {
+    const money = cache.current.get(m)?.money;
+    if (!money || money === "error") return null;
+    for (const [day, amount] of money) merged.set(day, amount);
+  }
+  return merged;
+}
+
+/** "$12.40" on a day that earned; nothing on a $0 or unread day. */
+function DayEarned({ money, day, className = "" }: { readonly money: DayMoney | null; readonly day: Date; readonly className?: string }) {
+  const key = localDayKey(day);
+  const amount = money?.get(key);
+  if (amount == null || amount <= 0) return null;
+  return (
+    <span
+      className={`shrink-0 text-[11px] tabular-nums text-themed-muted ${className}`}
+      data-testid={`calendar-day-earned-${key}`}
+    >
+      {formatDayMoney(amount)}
+    </span>
+  );
+}
+
+// ─── Small pieces ───────────────────────────────────────────────────────────
 
 function CalendarPostDetails({ post }: { post: CalendarPost }) {
   const times = post.targets.flatMap(target => target.remoteScheduledFor && Number.isFinite(Date.parse(target.remoteScheduledFor)) ? [{
@@ -89,64 +278,53 @@ function CalendarPostDetails({ post }: { post: CalendarPost }) {
   }] : []);
   const reason = post.status === "SCHEDULED" ? boostedFreezeLockReason(post) : null;
   if (!times.length && !reason) return null;
-  return <div className="min-w-0 space-y-1 whitespace-normal">
+  return <div className="mt-1 min-w-0 space-y-1 whitespace-normal">
     {times.length > 0 && <ProviderScheduleTimes times={times} compact />}
     {reason && <p className="text-micro text-themed-muted" data-testid={`calendar-freeze-${post.id}`}>{reason}</p>}
   </div>;
 }
 
-// ─── TikTok Icon ────────────────────────────────────────────────────────────
+const PLATFORM_ICONS: Record<string, (p: { className?: string }) => ReactNode> = {
+  tiktok: TikTokIcon,
+  instagram: InstagramIcon,
+  facebook: FacebookIcon,
+  youtube: YouTubeIcon,
+  snapchat: SnapchatIcon,
+};
 
-const TikTokIcon = ({ className }: { className?: string }) => (
-  <svg className={className} viewBox="0 0 448 512" fill="currentColor">
-    <path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z" />
-  </svg>
-);
-
-function PlatformGlyph({
-  platform,
-  className,
-  colored = false,
-}: {
-  readonly platform: string;
-  readonly className?: string;
-  readonly colored?: boolean;
-}) {
-  const p = platform.toLowerCase();
-  if (p === "instagram") {
-    return <Instagram className={`${className ?? ""}${colored ? " text-[var(--link)]" : ""}`} />;
-  }
-  if (p === "youtube") {
-    return <Youtube className={`${className ?? ""}${colored ? " text-[var(--color-danger)]" : ""}`} />;
-  }
-  if (p === "facebook") {
-    return (
-      <Facebook
-        className={`${className ?? ""}${colored ? " text-[var(--chart-facebook)]" : ""}`}
-      />
-    );
-  }
-  if (p === "snapchat") return <SnapchatIcon className={`${className ?? ""} text-themed`} />;
-  return <TikTokIcon className={className} />;
+function PlatformGlyphs({ post }: { post: CalendarPost }) {
+  const platforms = [...new Set(post.targets.map((t) => t.connectedAccount.platform.toLowerCase()))];
+  if (platforms.length === 0) return null;
+  return (
+    <span className="ml-auto flex shrink-0 items-center gap-1 text-themed-muted">
+      {platforms.map((p) => {
+        const Icon = PLATFORM_ICONS[p] ?? TikTokIcon;
+        return (
+          <span key={p} title={p} className="flex">
+            <Icon className="h-3 w-3" />
+          </span>
+        );
+      })}
+    </span>
+  );
 }
 
-// ─── Status color helpers ───────────────────────────────────────────────────
-
-const STATUS_COLORS: Record<string, string> = {
-  PUBLISHED: "bg-[color-mix(in_srgb,var(--color-success)_20%,transparent)] border-[color-mix(in_srgb,var(--color-success)_40%,transparent)] text-[var(--color-success)]",
-  FAILED: "bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] border-[color-mix(in_srgb,var(--color-danger)_40%,transparent)] text-[var(--color-danger)]",
-  SCHEDULED: "bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] text-[var(--link)]",
-  PUBLISHING: "bg-[color-mix(in_srgb,var(--color-warning)_20%,transparent)] border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] text-[var(--color-warning)]",
-  CANCELLED: "bg-[color-mix(in_srgb,var(--foreground)_10%,transparent)] border-[var(--border-strong)] text-[var(--text-muted)]",
+const STATUS_ICONS: Record<string, { icon: typeof AlertCircle; label: string; className: string }> = {
+  FAILED: { icon: AlertCircle, label: "Failed", className: "text-[var(--color-danger)]" },
+  PUBLISHED: { icon: CheckCircle2, label: "Published", className: "text-[var(--color-success)]" },
+  PENDING_APPROVAL: { icon: Clock, label: "Awaiting approval", className: "text-[var(--color-warning)]" },
 };
 
-const STATUS_DOT_COLORS: Record<string, string> = {
-  PUBLISHED: "bg-[var(--color-success)]",
-  FAILED: "bg-[var(--color-danger)]",
-  SCHEDULED: "bg-[var(--color-primary)]",
-  PUBLISHING: "bg-[var(--color-warning)]",
-  CANCELLED: "bg-[var(--text-faint)]",
-};
+function PostStatusIcon({ status }: { status: string }) {
+  const s = STATUS_ICONS[status];
+  if (!s) return null;
+  const Icon = s.icon;
+  return (
+    <span role="img" aria-label={s.label} title={s.label} className={`flex shrink-0 ${s.className}`} data-testid={`calendar-status-${status}`}>
+      <Icon className="h-3 w-3" aria-hidden="true" />
+    </span>
+  );
+}
 
 function getStatusBadgeVariant(status: string) {
   switch (status) {
@@ -165,15 +343,9 @@ function getStatusBadgeVariant(status: string) {
  * But dropping the pill alone let this badge fall back to printing
  * `post.status` — "SCHEDULED" — on exactly the rows where that word is false
  * (the publish worker requires `targets.length > 0`, so the post can never
- * go out). That is the false promise task #129 was created to remove, and
- * re-introducing it is not what "remove the pill" asked for.
- *
- * So the pill is gone and so is the lie: the ORDINARY badge, same variant and
- * same weight, with no icon and no alert colour, simply reads the honest
- * label. Nothing is added to the row.
- *
- * The list view (components/posts/PostPlannerTable.tsx) needs no equivalent —
- * it renders creative PHASE, not status, so it never made the claim.
+ * go out). So the ORDINARY badge, same variant and same weight, with no icon
+ * and no alert colour, simply reads the honest label. Shown in the Day view,
+ * the one view with room for a status word.
  */
 function StatusBadge({ post }: { post: CalendarPost }) {
   const label = displayStatusLabel({
@@ -189,14 +361,147 @@ function StatusBadge({ post }: { post: CalendarPost }) {
   return <Badge variant={getStatusBadgeVariant(post.status)}>{label}</Badge>;
 }
 
-// ─── Helpers ────────────────────────────────────────────────────────────────
-
-function getDaysInMonth(year: number, month: number) {
-  return new Date(year, month + 1, 0).getDate();
+/** The deal-colour left edge. Same bar as DealOptionRow; painted only through dealEdgeStyle. */
+function DealEdge() {
+  return (
+    <span
+      aria-hidden
+      className="absolute inset-y-0 left-0 w-[3px] bg-[var(--campaign-edge)] dark:bg-[var(--campaign-edge-dark)]"
+    />
+  );
 }
 
-function getFirstDayOfMonth(year: number, month: number) {
-  return new Date(year, month, 1).getDay();
+interface CardProps {
+  readonly post: CalendarPost;
+  readonly campaign: DealTagCampaign | null;
+  readonly dimmed: boolean;
+  /** `canDragPost`, and false under read-only View-as. */
+  readonly draggable: boolean;
+  readonly onOpen: (post: CalendarPost) => void;
+  readonly onDragStart: (e: React.DragEvent, post: CalendarPost) => void;
+}
+
+// ─── Card (week, day, agenda) ───────────────────────────────────────────────
+
+function CalendarPostCard({ post, campaign, dimmed, draggable, onOpen, onDragStart, showStatus = false }: CardProps & { readonly showStatus?: boolean }) {
+  const phase = coerceCreativePhase(post.creativePhase);
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      draggable={draggable}
+      data-testid={`calendar-post-${post.id}`}
+      data-dimmed={dimmed ? "true" : undefined}
+      title={boostedFreezeLockReason(post) ?? undefined}
+      onDragStart={(e) => onDragStart(e, post)}
+      onClick={() => onOpen(post)}
+      onKeyDown={onActivate(() => onOpen(post))}
+      style={campaign ? dealEdgeStyle(campaign.color) : undefined}
+      className={`group relative min-w-0 max-w-full overflow-hidden rounded-md border border-[var(--hairline)] bg-[var(--surface-secondary)] py-1.5 pl-2.5 pr-2 [container-type:inline-size] text-left transition-[opacity,background-color] hover:bg-[var(--surface-hover)] ${FOCUS_RING} ${
+        draggable ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"
+      } ${dimmed ? "opacity-40" : ""}`}
+    >
+      {campaign && <DealEdge />}
+      <div className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5 text-[11px] leading-4">
+        <span className="shrink-0 font-semibold tabular-nums text-themed">
+          {format(new Date(post.scheduledAt), "h:mm a")}
+        </span>
+        <PostStatusIcon status={post.status} />
+        <PlatformGlyphs post={post} />
+      </div>
+      <div className="mt-0.5 flex min-w-0 items-start gap-2">
+        <p
+          className="line-clamp-2 min-w-0 flex-1 text-xs leading-4 text-themed [overflow-wrap:anywhere]"
+          data-testid={`calendar-title-${post.id}`}
+        >
+          {derivePostTitle(post)}
+        </p>
+        {/* The card is its own size container: in a narrow week column
+            (production at 1024-1280, with the sidebar) a 40px thumbnail
+            would leave the title one word wide, so it shows only when the
+            card itself has room. */}
+        {/* A videoless post shows NO thumbnail: the title takes the width.
+            With a video it is the SAME path the List row uses
+            (`VideoThumbnail`): the stored JPEG, else a first-frame capture,
+            and the List's quiet framed-image icon while loading or on
+            failure. Never a generated swatch (owner, 2026-11-14: "don't have
+            like these weird gradient AI squares"). */}
+        {post.video?.id && (
+          <span className="hidden h-10 w-10 shrink-0 [@container_(min-width:7.5rem)]:flex items-center justify-center overflow-hidden rounded bg-[var(--surface-hover)]">
+            <VideoThumbnail videoId={post.video.id} preloadedUrl={post.video.thumbnailUrl ?? undefined} />
+          </span>
+        )}
+      </div>
+      <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-1">
+        <DealTag campaign={campaign} size="sm" className="min-w-0" />
+        <PhaseTag phase={phase} />
+      </div>
+      <CalendarPostDetails post={post} />
+      {showStatus && (
+        <div className="mt-1.5">
+          <StatusBadge post={post} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── Chip (month) ───────────────────────────────────────────────────────────
+
+function CalendarMonthChip({ post, campaign, dimmed, draggable, onOpen, onDragStart }: CardProps) {
+  const phase = coerceCreativePhase(post.creativePhase);
+  const time = format(new Date(post.scheduledAt), "h:mmaaaaa");
+  // Same derivation the List view uses, so the two never disagree about the
+  // same post (see lib/planner/post-title.ts).
+  const label = derivePostTitle(post);
+  const freeze = boostedFreezeLockReason(post);
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      draggable={draggable}
+      data-testid={`calendar-post-${post.id}`}
+      data-dimmed={dimmed ? "true" : undefined}
+      onDragStart={(e) => onDragStart(e, post)}
+      onClick={(e) => {
+        e.stopPropagation();
+        onOpen(post);
+      }}
+      onKeyDown={onActivate(() => onOpen(post))}
+      title={`${time} · ${label} · ${campaign?.name ?? NO_DEAL_LABEL} · ${PHASE_PILL_STYLES[phase].label}${freeze ? ` · ${freeze}` : ""}`}
+      className={`min-w-0 w-full overflow-hidden rounded px-1 py-0.5 text-left text-[11px] leading-4 transition-[opacity,background-color] hover:bg-[var(--surface-hover)] ${FOCUS_RING} ${
+        draggable ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"
+      } ${dimmed ? "opacity-40" : ""}`}
+    >
+      <span className="flex min-w-0 items-center gap-1">
+        <span className="shrink-0 font-semibold tabular-nums text-themed">{time}</span>
+        <DealTag campaign={campaign} hideName className="shrink-0" />
+        <span className="block min-w-0 flex-1 truncate text-themed-muted" data-testid={`calendar-title-${post.id}`}>
+          {label}
+        </span>
+        <span aria-hidden className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: PHASE_BAR_FILL[phase] }} />
+        <span className="sr-only">{PHASE_PILL_STYLES[phase].label}</span>
+      </span>
+      <CalendarPostDetails post={post} />
+    </div>
+  );
+}
+
+// ─── Data helpers ───────────────────────────────────────────────────────────
+
+function parseCampaigns(raw: unknown): ReadonlyMap<string, DealTagCampaign> {
+  const map = new Map<string, DealTagCampaign>();
+  if (!Array.isArray(raw)) return map;
+  for (const c of raw as Record<string, unknown>[]) {
+    if (!c || typeof c.id !== "string" || typeof c.name !== "string") continue;
+    map.set(c.id, {
+      id: c.id,
+      name: c.name,
+      color: typeof c.color === "string" ? c.color : null,
+      logoUrl: typeof c.logoUrl === "string" ? c.logoUrl : null,
+    });
+  }
+  return map;
 }
 
 function getWeekDays(date: Date): Date[] {
@@ -204,94 +509,73 @@ function getWeekDays(date: Date): Date[] {
   return Array.from({ length: 7 }, (_, i) => addDays(start, i));
 }
 
-function getHours(): number[] {
-  return Array.from({ length: 24 }, (_, i) => i);
-}
-
-// ─── Compact post card (used in week/day views) ─────────────────────────────
-
-function CalendarPostCard({
-  post,
-  onDragStart,
-  compact = false,
-}: {
-  readonly post: CalendarPost;
-  readonly onDragStart?: (e: React.DragEvent, post: CalendarPost) => void;
-  readonly compact?: boolean;
-}) {
-  const statusColor = STATUS_COLORS[post.status] ?? STATUS_COLORS.SCHEDULED;
-
-  return (
-    <div
-      draggable={canDragPost(post)}
-      data-testid={`calendar-post-${post.id}`}
-      title={boostedFreezeLockReason(post) ?? undefined}
-      onDragStart={(e) => onDragStart?.(e, post)}
-      className={`group relative min-w-0 max-w-full overflow-hidden rounded-lg border px-2 py-1.5 text-xs transition-all ${statusColor} ${
-        canDragPost(post) ? "cursor-grab active:cursor-grabbing hover:scale-[1.02]" : ""
-      }`}
-    >
-      <div className="flex min-w-0 items-center gap-1.5">
-        {canDragPost(post) && (
-          <GripVertical className="w-3 h-3 opacity-0 group-hover:opacity-60 transition-opacity shrink-0" />
-        )}
-        {post.video && (
-          <Video className="w-3 h-3 shrink-0 opacity-60" />
-        )}
-        <span className="min-w-0 truncate font-medium" data-testid={`calendar-title-${post.id}`}>
-          {compact
-            ? format(new Date(post.scheduledAt), "h:mm a")
-            : post.description || "No description"}
-        </span>
-      </div>
-      <CalendarPostDetails post={post} />
-      {!compact && (
-        <div className="flex items-center gap-1.5 mt-1">
-          <span className="text-[10px] opacity-70">
-            {format(new Date(post.scheduledAt), "h:mm a")}
-          </span>
-          <div className="flex gap-1">
-            {post.targets.map((t) => (
-              <span key={t.id}>
-                <PlatformGlyph platform={t.connectedAccount.platform} className="w-2.5 h-2.5" />
-              </span>
-            ))}
-          </div>
-        </div>
-      )}
-    </div>
-  );
+function getMonthGridDays(date: Date): Date[] {
+  const days: Date[] = [];
+  const last = endOfWeek(endOfMonth(date));
+  for (let d = startOfWeek(startOfMonth(date)); d <= last; d = addDays(d, 1)) days.push(d);
+  return days;
 }
 
 // ─── Main Component ─────────────────────────────────────────────────────────
 
-export function PostCalendar() {
+export function PostCalendar({
+  onPostClick,
+  showEarnings = false,
+  focusPhase = null,
+  refreshKey: refreshKeyProp,
+  toolbarEnd,
+}: PostCalendarProps = {}) {
+  const refreshKey = refreshKeyProp ?? 0;
   const router = useRouter();
   const toast = useToast();
+  // View-as is read-only: the server 403s the reschedule PATCH, so no drag.
+  const { readOnly } = useImpersonation();
   const today = new Date();
+  const narrow = useNarrow();
   const [currentDate, setCurrentDate] = useState<Date>(today);
   const [posts, setPosts] = useState<CalendarPost[]>([]);
+  const [campaigns, setCampaigns] = useState<ReadonlyMap<string, DealTagCampaign>>(new Map());
   const [isLoading, setIsLoading] = useState(true);
-  const [viewMode, setViewMode] = useState<ViewMode>("month");
-  const [selectedDay, setSelectedDay] = useState<number | null>(null);
+  const [chosenView, setChosenView] = useState<ViewMode>("week");
   const [draggedPost, setDraggedPost] = useState<CalendarPost | null>(null);
   const [fetchError, setFetchError] = useState<string | null>(null);
+  // Below 640px the agenda list replaces every view; it steps by week.
+  const viewMode: ViewMode = narrow ? "week" : chosenView;
+
+  // Latest request wins: an older read that lands late is dropped.
+  const fetchSeq = useRef(0);
+  // After one good load, a failed REFETCH keeps the posts on screen (the
+  // board does the same); the error card is only for a calendar with nothing.
+  const hasLoaded = useRef(false);
 
   const fetchPosts = useCallback(async () => {
+    const mySeq = ++fetchSeq.current;
+    const fail = (message: string) => {
+      if (mySeq === fetchSeq.current && !hasLoaded.current) setFetchError(message);
+    };
     setFetchError(null);
     try {
-      const res = await fetch("/api/posts");
+      // /api/posts is read FIRST: the deal join is a nice-to-have that must
+      // never stall or fail the calendar, so its read fails soft to "no deal".
+      const postsRead = fetch("/api/posts");
+      const campaignsRead = fetch("/api/campaigns")
+        .then((r) => (r && r.ok ? r.json() : null))
+        .catch(() => null);
+      const [res, campaignsData] = await Promise.all([postsRead, campaignsRead]);
       if (!res.ok) {
-        setFetchError("Failed to load posts. Please try again.");
+        fail("Failed to load posts. Please try again.");
         return;
       }
       const data = await res.json();
-      setPosts(data);
+      if (mySeq !== fetchSeq.current) return;
+      hasLoaded.current = true;
+      setPosts(Array.isArray(data) ? data : []);
+      setCampaigns(parseCampaigns(campaignsData));
     } catch (err) {
       console.error("Failed to fetch posts:", err);
-      setFetchError("Could not connect to the server. Please check your connection and try again.");
+      fail("Could not connect to the server. Please check your connection and try again.");
     } finally {
-      setIsLoading(false);
+      if (mySeq === fetchSeq.current) setIsLoading(false);
     }
   }, []);
 
@@ -299,13 +583,26 @@ export function PostCalendar() {
     fetchPosts();
   }, [fetchPosts]);
 
+  // With a `refreshKey` the page already turns the refresh event into a key
+  // bump; listening as well would fetch twice per event.
+  const listensForRefresh = refreshKeyProp === undefined;
   useEffect(() => {
+    if (!listensForRefresh) return;
     const handler = () => {
       void fetchPosts();
     };
     window.addEventListener(PLANNER_REFRESH_EVENT, handler);
     return () => window.removeEventListener(PLANNER_REFRESH_EVENT, handler);
-  }, [fetchPosts]);
+  }, [fetchPosts, listensForRefresh]);
+
+  // The page bumps `refreshKey` after a slide-out save. The mount read above
+  // already covers the first value.
+  const lastRefreshKey = useRef(refreshKey);
+  useEffect(() => {
+    if (lastRefreshKey.current === refreshKey) return;
+    lastRefreshKey.current = refreshKey;
+    void fetchPosts();
+  }, [refreshKey, fetchPosts]);
 
   // ─── Reschedule via PATCH ───────────────────────────────────────────────
 
@@ -350,7 +647,7 @@ export function PostCalendar() {
   // ─── Drag handlers ─────────────────────────────────────────────────────
 
   const handleDragStart = (e: React.DragEvent, post: CalendarPost) => {
-    if (!canDragPost(post)) { e.preventDefault(); setDraggedPost(null); return; }
+    if (readOnly || !canDragPost(post)) { e.preventDefault(); setDraggedPost(null); return; }
     setDraggedPost(post);
   };
 
@@ -390,10 +687,28 @@ export function PostCalendar() {
     setDraggedPost(null);
   };
 
+  // ─── Open a post ───────────────────────────────────────────────────────
+
+  /** The planner slide-out when the page wires it, with the table's own
+   *  derivation of its args; otherwise the post page, as before. */
+  const openPost = (post: CalendarPost) => {
+    if (onPostClick) {
+      const args = deriveSlideoutArgs(post as unknown as PlannerPost, format(new Date(), "yyyy-MM-dd"));
+      onPostClick(args.campaignId, args.date, args.postId);
+      return;
+    }
+    router.push(`/posts/${post.id}`);
+  };
+
+  const openDay = (day: Date) => {
+    setCurrentDate(day);
+    setChosenView("day");
+  };
+
   // ─── Click-to-create ───────────────────────────────────────────────────
 
   /**
-   * ⛳ ONE ROUTE FOR ALL EIGHT "create on this day" AFFORDANCES.
+   * ⛳ ONE ROUTE FOR EVERY "create on this day" AFFORDANCE.
    *
    * `tab=new` is stated rather than left to the page's default. The calendar is
    * reached at `?tab=planner`, so a bare `?scheduledAt=` used to drop the tab
@@ -412,7 +727,7 @@ export function PostCalendar() {
 
   const handleCreateOnDate = (date: Date) => {
     openComposerAt(
-      set(date, { hours: 12, minutes: 0, seconds: 0, milliseconds: 0 }),
+      set(date, { hours: CREATE_HOUR, minutes: 0, seconds: 0, milliseconds: 0 }),
     );
   };
 
@@ -425,69 +740,90 @@ export function PostCalendar() {
   // ─── Navigation ────────────────────────────────────────────────────────
 
   const goBack = () => {
-    setSelectedDay(null);
     if (viewMode === "month") setCurrentDate((d) => subMonths(d, 1));
     else if (viewMode === "week") setCurrentDate((d) => subWeeks(d, 1));
     else setCurrentDate((d) => addDays(d, -1));
   };
 
   const goForward = () => {
-    setSelectedDay(null);
     if (viewMode === "month") setCurrentDate((d) => addMonths(d, 1));
     else if (viewMode === "week") setCurrentDate((d) => addWeeks(d, 1));
     else setCurrentDate((d) => addDays(d, 1));
   };
 
-  const goToday = () => {
-    setCurrentDate(new Date());
-    setSelectedDay(null);
-  };
+  const goToday = () => setCurrentDate(new Date());
 
+  const weekDays = getWeekDays(currentDate);
   const headerLabel = () => {
     if (viewMode === "month") return format(currentDate, "MMMM yyyy");
     if (viewMode === "week") {
-      const weekDays = getWeekDays(currentDate);
-      return `${format(weekDays[0], "MMM d")} to ${format(weekDays[6], "MMM d, yyyy")}`;
+      const [first, last] = [weekDays[0], weekDays[6]];
+      return isSameMonth(first, last)
+        ? `${format(first, "MMM d")} – ${format(last, "d, yyyy")}`
+        : `${format(first, "MMM d")} – ${format(last, "MMM d, yyyy")}`;
     }
     return format(currentDate, "EEEE, MMMM d, yyyy");
   };
 
-  // ─── Post grouping helpers ─────────────────────────────────────────────
+  // ─── Grouping ──────────────────────────────────────────────────────────
 
-  const getPostsForDate = (date: Date): CalendarPost[] =>
-    posts.filter((p) => isSameDay(new Date(p.scheduledAt), date));
-
-  const getPostsForHour = (date: Date, hour: number): CalendarPost[] =>
-    posts.filter((p) => {
-      const scheduled = new Date(p.scheduledAt);
-      return isSameDay(scheduled, date) && scheduled.getHours() === hour;
-    });
-
-  // ─── Month view data ──────────────────────────────────────────────────
-
-  const year = currentDate.getFullYear();
-  const month = currentDate.getMonth();
-  const daysInMonth = getDaysInMonth(year, month);
-  const firstDay = getFirstDayOfMonth(year, month);
-
-  const postsByDay: Record<number, CalendarPost[]> = {};
-  for (const post of posts) {
-    const d = new Date(post.scheduledAt);
-    if (d.getFullYear() === year && d.getMonth() === month) {
-      const day = d.getDate();
-      if (!postsByDay[day]) postsByDay[day] = [];
-      postsByDay[day].push(post);
+  const postsByDay = useMemo(() => {
+    const map = new Map<string, CalendarPost[]>();
+    for (const p of posts) {
+      const at = new Date(p.scheduledAt);
+      if (Number.isNaN(at.getTime())) continue;
+      const key = localDayKey(at);
+      const list = map.get(key);
+      if (list) list.push(p);
+      else map.set(key, [p]);
     }
-  }
+    for (const list of map.values()) {
+      list.sort((a, b) => new Date(a.scheduledAt).getTime() - new Date(b.scheduledAt).getTime());
+    }
+    return map;
+  }, [posts]);
+  const postsOn = (d: Date) => postsByDay.get(localDayKey(d)) ?? [];
 
-  const selectedPosts = selectedDay ? (postsByDay[selectedDay] ?? []) : [];
+  // ─── Earnings ──────────────────────────────────────────────────────────
 
-  const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-  const HOURS = getHours();
+  const periodDays =
+    viewMode === "month"
+      ? getMonthGridDays(currentDate).filter((d) => isSameMonth(d, currentDate))
+      : viewMode === "week"
+        ? weekDays
+        : [currentDate];
+  const earningMonths = [...new Set(periodDays.map((d) => localMonthKey(d)))];
+  const dayMoney = useDayEarnings(earningMonths, showEarnings, refreshKey);
+  const periodEarned = dayMoney
+    ? periodDays.reduce((sum, d) => sum + (dayMoney.get(localDayKey(d)) ?? 0), 0)
+    : null;
+
+  // ─── Day view: open at the first post (or 8 AM), not at midnight ─────
+
+  const dayScrollRef = useRef<HTMLDivElement>(null);
+  const dayFirstHour = viewMode === "day" ? (postsOn(currentDate)[0] ? new Date(postsOn(currentDate)[0].scheduledAt).getHours() : 8) : null;
+  useEffect(() => {
+    const box = dayScrollRef.current;
+    if (!box || dayFirstHour == null) return;
+    const row = box.querySelector<HTMLElement>(`[data-hour="${Math.max(0, dayFirstHour - 1)}"]`);
+    if (row) box.scrollTop = row.offsetTop - box.offsetTop;
+  }, [dayFirstHour, currentDate]);
+
+  const dimmed = (p: CalendarPost) => !!focusPhase && coerceCreativePhase(p.creativePhase) !== focusPhase;
+  const cardProps = (p: CalendarPost): CardProps => ({
+    post: p,
+    campaign: (p.campaignId && campaigns.get(p.campaignId)) || null,
+    dimmed: dimmed(p),
+    draggable: !readOnly && canDragPost(p),
+    onOpen: openPost,
+    onDragStart: handleDragStart,
+  });
+
+  // ─── States ────────────────────────────────────────────────────────────
 
   if (isLoading) {
     return (
-      <div className="relative flex h-[50vh] items-center justify-center">
+      <div className="relative flex h-[32rem] items-center justify-center" aria-busy="true">
         <RippleLoader variant="drop" className="absolute" />
       </div>
     );
@@ -495,7 +831,7 @@ export function PostCalendar() {
 
   if (fetchError) {
     return (
-      <div className="flex h-[50vh] items-center justify-center animate-in fade-in duration-500">
+      <div className="flex h-[32rem] items-center justify-center">
         <Card className="p-8 max-w-md text-center">
           <div className="w-12 h-12 rounded-2xl bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] border border-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] flex items-center justify-center mx-auto mb-4">
             <CalendarDays className="w-6 h-6 text-[var(--color-danger)]" />
@@ -507,7 +843,7 @@ export function PostCalendar() {
               setIsLoading(true);
               fetchPosts();
             }}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium glass-button-primary transition-all"
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium glass-button-primary transition-all ${FOCUS_RING}`}
           >
             Try again
           </button>
@@ -516,555 +852,282 @@ export function PostCalendar() {
     );
   }
 
-  return (
-    <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <p className="text-sm text-themed-muted">
-            {posts.filter((p) => p.status === "SCHEDULED").length} upcoming ·{" "}
-            {posts.filter((p) => p.status === "PUBLISHED").length} published
-          </p>
-        </div>
+  const iconButton = `flex h-7 w-7 items-center justify-center rounded-md text-themed-muted transition-colors hover:bg-[var(--surface-hover)] hover:text-themed ${FOCUS_RING}`;
+  const isToday = (d: Date) => isSameDay(d, today);
 
-        {/* View mode switcher */}
-        <div className="flex items-center gap-2">
-          <div className="flex rounded-xl overflow-hidden border border-themed">
-            {(["month", "week", "day"] as const).map((mode) => (
-              <button
-                key={mode}
-                onClick={() => setViewMode(mode)}
-                className={`px-3 py-1.5 text-xs font-medium transition-all capitalize ${
-                  viewMode === mode
-                    ? "bg-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] text-[var(--link)]"
-                    : "text-themed-muted hover:text-themed hover:bg-[var(--surface-hover)]"
-                }`}
-              >
-                {mode === "month" && <LayoutGrid className="w-3.5 h-3.5 inline mr-1" />}
-                {mode === "week" && <CalendarIcon className="w-3.5 h-3.5 inline mr-1" />}
-                {mode === "day" && <List className="w-3.5 h-3.5 inline mr-1" />}
-                {mode}
-              </button>
-            ))}
-          </div>
+  return (
+    <div className="space-y-3">
+      {/* ═══════════ TOOLBAR (one row) ═══════════ */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div className="flex items-center gap-1">
+          <button type="button" onClick={goBack} aria-label={`Previous ${viewMode}`} className={iconButton}>
+            <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            onClick={goToday}
+            className={`rounded-md border border-themed px-2.5 py-1 text-control font-medium text-themed-muted transition-colors hover:bg-[var(--surface-hover)] hover:text-themed ${FOCUS_RING}`}
+          >
+            Today
+          </button>
+          <button type="button" onClick={goForward} aria-label={`Next ${viewMode}`} className={iconButton}>
+            <ChevronRight className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+        <h2 className="text-sm font-semibold text-themed tabular-nums">{headerLabel()}</h2>
+        {periodEarned != null && (
+          <span className="text-xs text-themed-muted" data-testid="calendar-period-earned">
+            Earned <span className="font-medium tabular-nums text-themed">{formatDayMoney(periodEarned)}</span>
+          </span>
+        )}
+        <div className="ml-auto flex items-center gap-2">
+          {!narrow && (
+            <div role="group" aria-label="Calendar range" className="inline-flex items-center gap-1 rounded-lg p-0.5 surface-secondary">
+              {VIEW_ORDER.map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  aria-pressed={chosenView === mode}
+                  onClick={() => setChosenView(mode)}
+                  className={`${tabClass("segmented", chosenView === mode)} capitalize ${FOCUS_RING}`}
+                >
+                  {mode}
+                </button>
+              ))}
+            </div>
+          )}
+          {toolbarEnd}
         </div>
       </div>
 
-      {/* Navigation bar */}
-      <Card className="p-3">
-        <div className="flex items-center justify-between">
-          <button
-            type="button"
-            onClick={goBack}
-            aria-label={`Previous ${viewMode}`}
-            className="p-2 rounded-xl bg-themed-hover text-themed-muted hover:text-themed transition-all"
-          >
-            <ChevronLeft className="w-5 h-5" aria-hidden="true" />
-          </button>
-
-          <div className="flex items-center gap-3">
-            <h2 className="text-lg font-bold text-themed">{headerLabel()}</h2>
-            <button
-              onClick={goToday}
-              className="text-xs px-2.5 py-1 rounded-lg border border-themed text-themed-muted hover:text-themed hover:bg-[var(--surface-hover)] transition-all"
-            >
-              Today
-            </button>
-          </div>
-
-          <button
-            type="button"
-            onClick={goForward}
-            aria-label={`Next ${viewMode}`}
-            className="p-2 rounded-xl bg-themed-hover text-themed-muted hover:text-themed transition-all"
-          >
-            <ChevronRight className="w-5 h-5" aria-hidden="true" />
-          </button>
-        </div>
-      </Card>
-
       {/* ═══════════ EMPTY STATE ═══════════ */}
       {posts.length === 0 && (
-        <Card className="p-10 text-center">
-          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center">
-            <MeaningIcon meaning="schedule" icon={CalendarDays} tile tileSize={56} className="w-7 h-7" tileClassName="rounded-2xl" />
-          </div>
-          <h3 className="text-lg font-semibold text-themed mb-2">
-            No posts scheduled yet
-          </h3>
-          <p className="text-sm text-themed-muted mb-6 max-w-sm mx-auto">
-            Your calendar is empty. Schedule your first post and it will appear here so you can
-            track and manage your content.
-          </p>
+        <div className="surface-card flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+          <p className="text-sm text-themed-muted">No posts planned yet. Pick a day to add one.</p>
           <Link
-            href="/posts/create"
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-medium glass-button-primary transition-all"
+            href="/posts/create?tab=new"
+            className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-control font-medium text-[var(--link)] hover:bg-[var(--surface-hover)] ${FOCUS_RING}`}
           >
-            <Plus className="w-4 h-4" />
-            Schedule a Post
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            New post
           </Link>
-        </Card>
+        </div>
       )}
 
-      {/* ═══════════ MONTH VIEW ═══════════ */}
-      {viewMode === "month" && (
-        <>
-          <Card data-tutorial="calendar-grid" className="p-4">
-            {/* Weekday headers */}
-            <div className="grid grid-cols-7 mb-2">
-              {WEEKDAYS.map((day) => (
-                <div key={day} className="text-center text-xs font-medium text-themed-dim py-2">
-                  {day}
-                </div>
-              ))}
-            </div>
-
-            {/* Calendar grid */}
-            <div className="grid grid-cols-7 gap-1">
-              {/* Empty cells */}
-              {Array.from({ length: firstDay }).map((_, i) => (
-                <div key={`empty-${i}`} className="aspect-square" />
-              ))}
-
-              {/* Day cells */}
-              {Array.from({ length: daysInMonth }).map((_, i) => {
-                const day = i + 1;
-                const isToday =
-                  today.getFullYear() === year &&
-                  today.getMonth() === month &&
-                  today.getDate() === day;
-                const hasPosts = !!postsByDay[day];
-                const isSelected = selectedDay === day;
-                const dayPosts = (postsByDay[day] ?? []).slice().sort(
-                  (a, b) =>
-                    new Date(a.scheduledAt).getTime() -
-                    new Date(b.scheduledAt).getTime(),
-                );
-                const cellDate = new Date(year, month, day);
-                const VISIBLE_BLOCKS = 3;
-                const overflow = Math.max(0, dayPosts.length - VISIBLE_BLOCKS);
-
-                return (
-                  <div
-                    key={day}
-                    onClick={() => setSelectedDay(isSelected ? null : day)}
-                    onDoubleClick={() => handleCreateOnDate(cellDate)}
-                    onDragOver={handleDragOver}
-                    onDrop={() => handleDropOnDate(cellDate)}
-                    role="button"
-                    tabIndex={0}
-                    onKeyDown={(e: React.KeyboardEvent) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        setSelectedDay(isSelected ? null : day);
-                      }
-                    }}
-                    className={`min-h-[112px] rounded-xl flex flex-col items-stretch pt-1.5 px-1 pb-1 gap-1 transition-all relative border cursor-pointer ${
-                      isSelected
-                        ? "bg-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] border-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]"
-                        : isToday
-                        ? "bg-[var(--surface-secondary)] border-[var(--border-strong)]"
-                        : "hover:bg-[var(--surface-hover)] border-transparent"
-                    }`}
-                  >
-                    <span
-                      className={`text-xs font-medium leading-none px-1 ${
-                        isToday ? "text-themed" : "text-themed-muted"
-                      }`}
-                    >
-                      {day}
-                    </span>
-                    {hasPosts && (
-                      <div className="flex flex-col gap-0.5 mt-0.5">
-                        {dayPosts.slice(0, VISIBLE_BLOCKS).map((p) => {
-                          const colorClass =
-                            STATUS_COLORS[p.status] ?? STATUS_COLORS.SCHEDULED;
-                          const time = format(new Date(p.scheduledAt), "h:mmaaa");
-                          // Same derivation the List view uses, so the two
-                          // never disagree about the same post. A row with a
-                          // filename but no caption read "Untitled" here while
-                          // the List named it — see lib/planner/post-title.ts.
-                          const label = derivePostTitle(p);
-                          return (
-                            <div
-                              key={p.id}
-                              draggable={canDragPost(p)}
-                              data-testid={`calendar-post-${p.id}`}
-                              onDragStart={(e: React.DragEvent) => {
-                                handleDragStart(e, p);
-                              }}
-                              onClick={(e: React.MouseEvent) => {
-                                e.stopPropagation();
-                                router.push(`/posts/${p.id}`);
-                              }}
-                              title={`${p.status} · ${time} · ${label}${boostedFreezeLockReason(p) ? ` · ${boostedFreezeLockReason(p)}` : ""}`}
-                              className={`group min-w-0 w-full overflow-hidden rounded-md border px-1.5 py-0.5 text-[10px] leading-tight text-left transition-all ${colorClass} ${
-                                canDragPost(p)
-                                  ? "cursor-grab active:cursor-grabbing hover:scale-[1.02]"
-                                  : "cursor-pointer hover:opacity-80"
-                              }`}
-                            >
-                              <span className="block min-w-0 truncate" data-testid={`calendar-title-${p.id}`}>
-                                <span className="font-semibold">{time}</span>
-                                <span className="opacity-80"> · {label}</span>
-                              </span>
-                              <CalendarPostDetails post={p} />
-                            </div>
-                          );
-                        })}
-                        {overflow > 0 && (
-                          <button
-                            onClick={(e: React.MouseEvent) => {
-                              e.stopPropagation();
-                              setSelectedDay(day);
-                            }}
-                            className="text-[10px] text-themed-dim hover:text-themed-muted px-1 py-0.5 text-left transition-colors"
-                          >
-                            +{overflow} more
-                          </button>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Legend */}
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mt-4 pt-3 border-t border-themed">
-              {Object.entries(STATUS_DOT_COLORS).map(([status, color]) => (
-                <div key={status} className="flex items-center gap-1.5">
-                  <div className={`w-2 h-2 rounded-full ${color}`} />
-                  <span className="text-[10px] text-themed-dim capitalize">
-                    {status.toLowerCase()}
+      {/* ═══════════ AGENDA (below 640px) ═══════════ */}
+      {narrow && (
+        <div className="surface-card overflow-clip" data-testid="calendar-agenda">
+          {weekDays.map((d) => {
+            const dayPosts = postsOn(d);
+            return (
+              <section key={d.toISOString()} className="border-b border-[var(--hairline)] last:border-b-0">
+                {/* Sticks BELOW the Auto Poster page's own sticky header, whose
+                    live height the page publishes as --auto-poster-sticky-h
+                    (0 anywhere else this calendar mounts). */}
+                <header className="sticky top-[var(--auto-poster-sticky-h,0px)] z-[1] flex items-center justify-between gap-2 bg-[var(--surface)] px-3 py-2">
+                  <span className={`text-xs font-medium ${isToday(d) ? "text-[var(--link)]" : "text-themed-muted"}`}>
+                    <span>{format(d, "EEE")}</span> <span>{format(d, "MMM d")}</span>
+                    {isToday(d) && <span className="ml-1.5 font-normal">Today</span>}
                   </span>
-                </div>
-              ))}
-              {/* Mouse-only affordances: double-click and drag do not exist on
-                  touch, and unwrapped this string was the widest thing on the
-                  page — it is what pushed the body to 456px at a 390 viewport. */}
-              <div className="hidden lg:block ml-auto text-[10px] text-themed-dim">
-                Double-click to create · Drag to reschedule
-              </div>
-            </div>
-          </Card>
-
-          {/* Selected day detail panel */}
-          <AnimatePresence>
-            {selectedDay !== null && (
-              <motion.div
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -10 }}
-                transition={{ duration: 0.2 }}
-              >
-                <Card className="p-5">
-                  <div className="flex items-center justify-between mb-4 pb-3 border-b border-themed">
-                    <div className="flex items-center gap-3">
-                      <MeaningIcon meaning="schedule" icon={CalendarDays} className="w-5 h-5" />
-                      <h3 className="text-lg font-semibold text-themed">
-                        {format(setDate(currentDate, selectedDay), "MMMM d, yyyy")}
-                      </h3>
-                      <span className="text-sm text-themed-dim">
-                        {selectedPosts.length} post{selectedPosts.length !== 1 ? "s" : ""}
-                      </span>
-                    </div>
+                  <DayEarned money={dayMoney} day={d} />
+                </header>
+                <div className="space-y-1.5 px-2 pb-2">
+                  {dayPosts.map((p) => (
+                    <CalendarPostCard key={p.id} {...cardProps(p)} />
+                  ))}
+                  {dayPosts.length === 0 && (
                     <button
-                      onClick={() =>
-                        handleCreateOnDate(new Date(year, month, selectedDay))
-                      }
-                      className="flex items-center gap-1.5 text-xs text-[var(--link)] hover:underline transition-colors"
+                      type="button"
+                      onClick={() => handleCreateOnDate(d)}
+                      className={`flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-xs text-themed-dim transition-colors hover:bg-[var(--surface-hover)] hover:text-themed-muted ${FOCUS_RING}`}
                     >
-                      <Plus className="w-3.5 h-3.5" />
-                      New Post
+                      <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                      Add a post
                     </button>
-                  </div>
-
-                  {selectedPosts.length === 0 ? (
-                    <div className="py-8 text-center text-themed-dim">
-                      <p>No posts scheduled for this day.</p>
-                      <Link
-                        href="/posts/create"
-                        className="inline-block mt-3 text-[var(--link)] hover:underline text-sm transition-colors"
-                      >
-                        Schedule a post →
-                      </Link>
-                    </div>
-                  ) : (
-                    <div className="space-y-2">
-                      {selectedPosts
-                        .sort(
-                          (a, b) =>
-                            new Date(a.scheduledAt).getTime() -
-                            new Date(b.scheduledAt).getTime()
-                        )
-                        .map((post) => (
-                          <Link
-                            key={post.id}
-                            href={`/posts/${post.id}`}
-                            className="flex items-center justify-between p-3 rounded-xl surface-secondary border border-themed hover:border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] transition-all group"
-                          >
-                            <div className="flex items-center gap-3 flex-1 min-w-0">
-                              {post.video && (
-                                <div className="w-8 h-8 rounded-lg bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] border border-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] flex items-center justify-center shrink-0">
-                                  <Video className="w-4 h-4 text-[var(--link)]" />
-                                </div>
-                              )}
-                              <div className="flex-1 min-w-0">
-                                <p className="text-themed-muted text-sm truncate">
-                                  {post.description || (
-                                    <span className="italic text-themed-dim">No description</span>
-                                  )}
-                                </p>
-                                <CalendarPostDetails post={post} />
-                                <div className="flex items-center gap-3 mt-0.5">
-                                  <span className="text-xs text-themed-dim">
-                                    {format(new Date(post.scheduledAt), "h:mm a")}
-                                  </span>
-                                  <div className="flex gap-1.5">
-                                    {post.targets.map((t) => (
-                                      <div
-                                        key={t.id}
-                                        className="flex items-center gap-1 text-xs text-themed-muted"
-                                      >
-                                        <PlatformGlyph
-                                          platform={t.connectedAccount.platform}
-                                          className="w-3 h-3"
-                                          colored
-                                        />
-                                        <span className="hidden sm:inline">
-                                          {formatHandle(t.connectedAccount.username)}
-                                        </span>
-                                      </div>
-                                    ))}
-                                  </div>
-                                </div>
-                              </div>
-                            </div>
-                            <StatusBadge post={post} />
-                          </Link>
-                        ))}
-                    </div>
                   )}
-                </Card>
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </>
+                </div>
+              </section>
+            );
+          })}
+        </div>
       )}
 
       {/* ═══════════ WEEK VIEW ═══════════ */}
-      {viewMode === "week" && (
-        <Card className="p-4 overflow-x-auto">
-          <div className="min-w-[700px]">
-            {/* Day headers */}
-            <div className="grid grid-cols-8 gap-1 mb-2">
-              <div className="text-xs text-themed-dim py-2 text-center">Time</div>
-              {getWeekDays(currentDate).map((d) => {
-                const isToday = isSameDay(d, today);
-                return (
+      {!narrow && viewMode === "week" && (
+        <div data-tutorial="calendar-grid" className="surface-card grid grid-cols-7 overflow-hidden">
+          {weekDays.map((d) => {
+            const dayPosts = postsOn(d);
+            const hour = CREATE_HOUR;
+            return (
+              <section
+                key={d.toISOString()}
+                className="group/col flex min-w-0 flex-col border-r border-[var(--hairline)] last:border-r-0"
+                onDragOver={handleDragOver}
+                onDrop={() => handleDropOnDate(d)}
+              >
+                <header className="flex items-start justify-between gap-1 border-b border-[var(--hairline)] px-2 py-2">
                   <div
-                    key={d.toString()}
-                    className={`text-center py-2 rounded-lg ${
-                      isToday ? "bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)]" : ""
-                    }`}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => openDay(d)}
+                    onKeyDown={onActivate(() => openDay(d))}
+                    aria-label={`Open ${format(d, "EEEE, MMMM d")}`}
+                    className={`flex min-w-0 cursor-pointer items-baseline gap-1.5 rounded px-0.5 ${FOCUS_RING}`}
                   >
-                    <div className="text-xs font-medium text-themed-dim">{format(d, "EEE")}</div>
-                    <div
-                      className={`text-sm font-bold ${
-                        isToday ? "text-[var(--link)]" : "text-themed-muted"
+                    <span className="text-[11px] font-medium text-themed-muted">{format(d, "EEE")}</span>
+                    <span
+                      className={`text-sm font-semibold tabular-nums ${
+                        isToday(d) ? "rounded-full bg-[var(--sel)] px-1.5 text-[var(--link)]" : "text-themed"
                       }`}
                     >
                       {format(d, "d")}
-                    </div>
+                    </span>
                   </div>
-                );
-              })}
-            </div>
-
-            {/* Hour rows */}
-            <div className="max-h-[600px] overflow-y-auto space-y-0">
-              {HOURS.map((hour) => (
-                <div key={hour} className="grid grid-cols-8 gap-1 group/row">
-                  {/* Time label */}
-                  <div className="text-[10px] text-themed-dim text-right pr-2 py-2 leading-none">
-                    {format(set(new Date(), { hours: hour }), "h a")}
-                  </div>
-
-                  {/* Day columns */}
-                  {getWeekDays(currentDate).map((d) => {
-                    const hourPosts = getPostsForHour(d, hour);
-                    return (
-                      <div
-                        key={`${d.toString()}-${hour}`}
-                        className="min-h-[40px] border-t border-themed/30 py-0.5 px-0.5 hover:bg-[color-mix(in_srgb,var(--color-primary)_5%,transparent)] transition-colors relative"
-                        onDragOver={handleDragOver}
-                        onDrop={() => handleDropOnHour(d, hour)}
-                        onDoubleClick={() => handleCreateOnHour(d, hour)}
-                      >
-                        {hourPosts.map((post) => (
-                          <CalendarPostCard
-                            key={post.id}
-                            post={post}
-                            onDragStart={handleDragStart}
-                            compact
-                          />
-                        ))}
-                        {hourPosts.length === 0 && (
-                          <button
-                            type="button"
-                            onClick={() => handleCreateOnHour(d, hour)}
-                            aria-label={`New post on ${format(d, "EEEE, MMMM d")} at ${format(set(d, { hours: hour }), "h:00 a")}`}
-                            className="absolute inset-0 opacity-0 group-hover/row:opacity-100 focus:opacity-100 flex items-center justify-center transition-opacity"
-                          >
-                            <Plus className="w-3 h-3 text-themed-dim" aria-hidden="true" />
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })}
+                  <DayEarned money={dayMoney} day={d} className="pt-0.5" />
+                </header>
+                <div
+                  className="flex min-h-[26rem] flex-1 flex-col gap-1.5 p-1.5"
+                  onDoubleClick={(e) => {
+                    if (e.target === e.currentTarget) handleCreateOnDate(d);
+                  }}
+                >
+                  {dayPosts.map((p) => (
+                    <CalendarPostCard key={p.id} {...cardProps(p)} />
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => handleCreateOnHour(d, hour)}
+                    aria-label={`New post on ${format(d, "EEEE, MMMM d")} at ${format(set(d, { hours: hour }), "h:00 a")}`}
+                    className={`flex h-7 shrink-0 items-center justify-center rounded-md text-themed-dim opacity-0 transition-opacity hover:bg-[var(--surface-hover)] group-hover/col:opacity-100 focus:opacity-100 ${FOCUS_RING}`}
+                  >
+                    <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
                 </div>
-              ))}
-            </div>
+              </section>
+            );
+          })}
+        </div>
+      )}
 
-            {/* Legend */}
-            <div className="flex items-center gap-4 mt-3 pt-3 border-t border-themed">
-              {Object.entries(STATUS_DOT_COLORS).map(([status, color]) => (
-                <div key={status} className="flex items-center gap-1.5">
-                  <div className={`w-2 h-2 rounded-full ${color}`} />
-                  <span className="text-[10px] text-themed-dim capitalize">
-                    {status.toLowerCase()}
-                  </span>
-                </div>
-              ))}
-              <div className="ml-auto text-[10px] text-themed-dim">
-                Click to create · Drag to reschedule
+      {/* ═══════════ MONTH VIEW ═══════════ */}
+      {!narrow && viewMode === "month" && (
+        <div data-tutorial="calendar-grid" className="surface-card overflow-hidden">
+          <div className="grid grid-cols-7 border-b border-[var(--hairline)]">
+            {WEEKDAYS.map((day) => (
+              <div key={day} className="px-2 py-1.5 text-[11px] font-medium text-themed-muted">
+                {day}
               </div>
-            </div>
+            ))}
           </div>
-        </Card>
+          <div className="grid grid-cols-7">
+            {getMonthGridDays(currentDate).map((d, i) => {
+              const inMonth = isSameMonth(d, currentDate);
+              const dayPosts = postsOn(d);
+              const overflow = Math.max(0, dayPosts.length - MONTH_CHIPS);
+              return (
+                <div
+                  key={d.toISOString()}
+                  onDragOver={handleDragOver}
+                  onDrop={() => handleDropOnDate(d)}
+                  onDoubleClick={(e) => {
+                    // The cell's own empty space only: a chip, the day
+                    // number or "+N more" opens something else.
+                    if (e.target === e.currentTarget) handleCreateOnDate(d);
+                  }}
+                  className={`flex min-h-[7.5rem] min-w-0 flex-col gap-0.5 border-[var(--hairline)] p-1 ${
+                    i % 7 !== 6 ? "border-r" : ""
+                  } ${i >= 7 ? "border-t" : ""}`}
+                >
+                  <div className="flex items-center justify-between gap-1 px-0.5">
+                    <button
+                      type="button"
+                      onClick={() => openDay(d)}
+                      title={`Open ${format(d, "EEEE, MMMM d")}`}
+                      className={`min-w-[1.25rem] rounded-full px-1 text-xs font-medium tabular-nums transition-colors hover:bg-[var(--surface-hover)] ${FOCUS_RING} ${
+                        isToday(d)
+                          ? "bg-[var(--sel)] text-[var(--link)]"
+                          : inMonth
+                            ? "text-themed"
+                            : "text-themed-dim"
+                      }`}
+                    >
+                      {format(d, "d")}
+                    </button>
+                    {inMonth && <DayEarned money={dayMoney} day={d} />}
+                  </div>
+                  {dayPosts.slice(0, MONTH_CHIPS).map((p) => (
+                    <CalendarMonthChip key={p.id} {...cardProps(p)} />
+                  ))}
+                  {overflow > 0 && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openDay(d);
+                      }}
+                      className={`rounded px-1 text-left text-[11px] text-themed-muted transition-colors hover:bg-[var(--surface-hover)] hover:text-themed ${FOCUS_RING}`}
+                    >
+                      +{overflow} more
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
       )}
 
       {/* ═══════════ DAY VIEW ═══════════ */}
-      {viewMode === "day" && (
-        <Card className="p-4">
-          {/* Day summary */}
-          <div className="flex items-center justify-between mb-4 pb-3 border-b border-themed">
-            <div className="flex items-center gap-2">
-              <span className="text-sm text-themed-muted">
-                {getPostsForDate(currentDate).length} post
-                {getPostsForDate(currentDate).length !== 1 ? "s" : ""}
-              </span>
-            </div>
+      {!narrow && viewMode === "day" && (
+        <div className="surface-card overflow-hidden">
+          <div className="flex items-center justify-between gap-3 border-b border-[var(--hairline)] px-4 py-2.5">
+            <span className="text-sm text-themed-muted">
+              {postsOn(currentDate).length} post{postsOn(currentDate).length !== 1 ? "s" : ""}
+            </span>
             <button
+              type="button"
               onClick={() => handleCreateOnDate(currentDate)}
-              className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg glass-button-primary"
+              className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs glass-button-primary ${FOCUS_RING}`}
             >
-              <Plus className="w-3.5 h-3.5" />
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
               New Post
             </button>
           </div>
-
-          {/* Hour blocks */}
-          <div className="max-h-[600px] overflow-y-auto space-y-0">
+          <div ref={dayScrollRef} className="max-h-[36rem] overflow-y-auto">
             {HOURS.map((hour) => {
-              const hourPosts = getPostsForHour(currentDate, hour);
-              const isCurrentHour =
-                isSameDay(today, currentDate) && today.getHours() === hour;
-
+              const hourPosts = postsOn(currentDate).filter((p) => new Date(p.scheduledAt).getHours() === hour);
+              const isCurrentHour = isSameDay(today, currentDate) && today.getHours() === hour;
               return (
                 <div
                   key={hour}
-                  className={`flex gap-3 border-t border-themed/30 min-h-[60px] ${
-                    isCurrentHour ? "bg-[color-mix(in_srgb,var(--color-primary)_5%,transparent)]" : ""
-                  }`}
+                  data-hour={hour}
+                  className="group/hour flex min-h-[2.5rem] gap-3 border-t border-[var(--hairline)] first:border-t-0"
                   onDragOver={handleDragOver}
                   onDrop={() => handleDropOnHour(currentDate, hour)}
                 >
-                  {/* Time label */}
-                  <div className="w-16 shrink-0 text-right pr-3 py-3">
-                    <span
-                      className={`text-xs font-medium ${
-                        isCurrentHour ? "text-[var(--link)]" : "text-themed-dim"
-                      }`}
-                    >
-                      {format(set(new Date(), { hours: hour }), "h:00 a")}
+                  <div className="w-16 shrink-0 py-2 pr-1 text-right">
+                    <span className={`text-[11px] tabular-nums ${isCurrentHour ? "font-semibold text-[var(--link)]" : "text-themed-dim"}`}>
+                      {format(set(new Date(), { hours: hour }), "h a")}
                     </span>
                   </div>
-
-                  {/* Posts */}
                   <div
-                    className="min-w-0 flex-1 py-1.5 space-y-1 hover:bg-[color-mix(in_srgb,var(--color-primary)_5%,transparent)] transition-colors rounded-lg px-2"
-                    onDoubleClick={() => handleCreateOnHour(currentDate, hour)}
+                    className="grid min-w-0 flex-1 gap-1.5 py-1.5 pr-3 sm:grid-cols-2 xl:grid-cols-3"
+                    onDoubleClick={(e) => {
+                      if (e.target === e.currentTarget) handleCreateOnHour(currentDate, hour);
+                    }}
                   >
                     {hourPosts.length > 0 ? (
                       hourPosts.map((post) => (
-                        <Link
-                          key={post.id}
-                          href={`/posts/${post.id}`}
-                          className="block min-w-0 max-w-full"
-                          draggable={false}
-                        >
-                          <div
-                            draggable={canDragPost(post)}
-                            data-testid={`calendar-post-${post.id}`}
-                            title={boostedFreezeLockReason(post) ?? undefined}
-                            onDragStart={(e) => handleDragStart(e, post)}
-                            className={`flex min-w-0 max-w-full overflow-hidden items-center justify-between p-3 rounded-xl border transition-all hover:scale-[1.01] ${
-                              STATUS_COLORS[post.status] ?? STATUS_COLORS.SCHEDULED
-                            } ${
-                              canDragPost(post)
-                                ? "cursor-grab active:cursor-grabbing"
-                                : ""
-                            }`}
-                          >
-                            <div className="flex items-center gap-3 flex-1 min-w-0">
-                              {canDragPost(post) && (
-                                <GripVertical className="w-4 h-4 opacity-40 shrink-0" />
-                              )}
-                              {post.video && (
-                                <div className="w-8 h-8 rounded-lg bg-[var(--surface-secondary)] flex items-center justify-center shrink-0">
-                                  <Video className="w-4 h-4" />
-                                </div>
-                              )}
-                              <div className="flex-1 min-w-0">
-                                <CalendarPostDetails post={post} />
-                                <p className="min-w-0 text-sm font-medium truncate" data-testid={`calendar-title-${post.id}`}>
-                                  {post.description || "No description"}
-                                </p>
-                                <div className="flex items-center gap-2 mt-0.5">
-                                  <span className="text-[10px] opacity-70">
-                                    {format(new Date(post.scheduledAt), "h:mm a")}
-                                  </span>
-                                  <div className="flex gap-1">
-                                    {post.targets.map((t) => (
-                                      <div
-                                        key={t.id}
-                                        className="flex items-center gap-1 text-[10px] opacity-70"
-                                      >
-                                        <PlatformGlyph
-                                          platform={t.connectedAccount.platform}
-                                          className="w-3 h-3"
-                                        />
-                                        {formatHandle(t.connectedAccount.username)}
-                                      </div>
-                                    ))}
-                                  </div>
-                                </div>
-                              </div>
-                            </div>
-                            <StatusBadge post={post} />
-                          </div>
-                        </Link>
+                        <CalendarPostCard key={post.id} {...cardProps(post)} showStatus />
                       ))
                     ) : (
                       <button
                         type="button"
                         onClick={() => handleCreateOnHour(currentDate, hour)}
                         aria-label={`New post at ${format(set(currentDate, { hours: hour }), "h:00 a")}`}
-                        className="w-full h-full min-h-[40px] flex items-center justify-center opacity-0 hover:opacity-100 focus:opacity-100 transition-opacity"
+                        className={`col-span-full flex h-7 items-center justify-center rounded-md opacity-0 transition-opacity hover:bg-[var(--surface-hover)] hover:opacity-100 group-hover/hour:opacity-100 focus:opacity-100 ${FOCUS_RING}`}
                       >
-                        <Plus className="w-3.5 h-3.5 text-themed-dim" aria-hidden="true" />
+                        <Plus className="h-3.5 w-3.5 text-themed-dim" aria-hidden="true" />
                       </button>
                     )}
                   </div>
@@ -1072,24 +1135,8 @@ export function PostCalendar() {
               );
             })}
           </div>
-
-          {/* Legend */}
-          <div className="flex items-center gap-4 mt-3 pt-3 border-t border-themed">
-            {Object.entries(STATUS_DOT_COLORS).map(([status, color]) => (
-              <div key={status} className="flex items-center gap-1.5">
-                <div className={`w-2 h-2 rounded-full ${color}`} />
-                <span className="text-[10px] text-themed-dim capitalize">
-                  {status.toLowerCase()}
-                </span>
-              </div>
-            ))}
-            <div className="ml-auto text-[10px] text-themed-dim">
-              Double-click to create · Drag to reschedule
-            </div>
-          </div>
-        </Card>
+        </div>
       )}
-
     </div>
   );
 }

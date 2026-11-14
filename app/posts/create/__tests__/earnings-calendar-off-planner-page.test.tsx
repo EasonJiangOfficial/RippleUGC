@@ -1,15 +1,20 @@
 // @vitest-environment jsdom
 /**
- * The Finances earnings calendar on the Auto Poster page, ABOVE the tabs
- * (owner, 2026-10-19: "this should be on the autoposter page aswell", then
- * "this should be above, and present on all tabs on the auto poster page").
+ * The Finances earnings calendar is OFF the Auto Poster page (owner,
+ * 2026-11-14).
  *
- * Pins: the REAL `EarningsCalendar` renders once, above the tab bar, on every
- * tab when `/api/creator/finances-access` (the Finances guard's own decision)
- * says open; it never renders — and `/api/finances` is never read — when that
- * guard refuses or cannot be asked; a tab switch neither re-asks the guard nor
- * remounts the calendar; it is gone from below the planner; and `/finances`
- * still mounts it.
+ * MOVED TO THE NEW RULING. This file was `earnings-calendar-above-tabs.test.tsx`
+ * and pinned the 2026-10-19 ruling ("this should be above, and present on all
+ * tabs on the auto poster page"). The owner reversed it on 2026-11-14: *"the
+ * big calendar component is kind of out of place on the planner ... Maybe
+ * combine that into the calendar view Like right now, it's just sitting on top
+ * of everything, which is kind of like bad UI"*. Its daily earnings move INTO
+ * the Planner's Calendar view instead.
+ *
+ * Pins: the page mounts `EarningsCalendar` on NO tab — not even for a user the
+ * Finances guard admits — and the page itself never reads /api/finances; the
+ * guard is still asked once (it decides the Calendar view's earnings); and
+ * `/finances` still mounts the component.
  */
 import React from "react";
 import { readFileSync } from "node:fs";
@@ -60,7 +65,12 @@ vi.mock("@/components/posts/PostPlannerTable", () => ({
   PostPlannerTable: () => <div data-testid="planner-table" />,
 }));
 vi.mock("@/components/posts/PostCalendar", () => ({
-  PostCalendar: () => <div data-testid="planner-calendar" />,
+  PostCalendar: ({ showEarnings }: { showEarnings?: boolean }) => (
+    <div data-testid="planner-calendar" data-show-earnings={String(Boolean(showEarnings))} />
+  ),
+}));
+vi.mock("@/components/posts/PlannerBoard", () => ({
+  PlannerBoard: () => <div data-testid="planner-board" />,
 }));
 vi.mock("@/components/creator/CreatorWorkspaceHub", () => ({
   CreatorWorkspaceHub: () => <div data-testid="workspace-hub" />,
@@ -68,7 +78,6 @@ vi.mock("@/components/creator/CreatorWorkspaceHub", () => ({
 
 import { ToastProvider } from "@/lib/toast-context";
 import AutoPosterPageBare from "@/app/posts/create/page";
-import { localMonthKey, localMonthRange } from "@/lib/finances/earnings-calendar";
 
 const AutoPosterPage = () => (
   <ToastProvider>
@@ -137,46 +146,20 @@ afterEach(() => {
 const TABS = ["new", "planner", "campaigns"] as const;
 const accessAsks = () =>
   calledUrls().filter((u) => u.includes("/api/creator/finances-access"));
-// Reads of the CURRENT month only: a remount re-reads it, while the idle
-// prefetch of the previous month may legitimately land mid-loop under load.
-const monthReads = () => {
-  const start = localMonthRange(localMonthKey()).start.toISOString();
-  return calledUrls().filter(
-    (u) =>
-      u.includes("/api/finances?") &&
-      new URL(u, "http://localhost").searchParams.get("start") === start,
-  );
-};
 
-describe("Auto Poster — earnings calendar above the tabs", () => {
-  it.each(TABS)("renders above the tab bar on the %s tab for an admitted user", async (tab) => {
+describe("Auto Poster — no earnings calendar on the page", () => {
+  it.each(TABS)("does not render it on the %s tab, even for an admitted user", async (tab) => {
     search = `tab=${tab}`;
     render(<AutoPosterPage />);
     await flush();
 
-    const heading = await screen.findByText("Earnings calendar");
-    const tablist = screen.getByRole("tablist", { name: "Auto Poster" });
-    // The calendar precedes the tab bar in document order: it is above it,
-    // not inside any tab's body.
-    expect(heading.compareDocumentPosition(tablist) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(tablist.contains(heading)).toBe(false);
-    expect(screen.getAllByText("Earnings calendar")).toHaveLength(1);
-    expect(monthReads().length).toBeGreaterThan(0);
-  });
-
-  it.each(TABS)("renders nothing and never reads /api/finances on the %s tab when the guard refuses", async (tab) => {
-    search = `tab=${tab}`;
-    access = { status: 200, body: { open: false } };
-    render(<AutoPosterPage />);
-    await flush();
-
-    expect(accessAsks()).toHaveLength(1);
+    expect(screen.getByRole("tablist", { name: "Auto Poster" })).toBeTruthy();
     expect(screen.queryByText("Earnings calendar")).toBeNull();
     expect(financesReads()).toEqual([]);
   });
 
-  it("fails closed when the guard cannot be asked", async () => {
-    access = { status: 401, body: { error: "Unauthorized" } };
+  it.each(["list", "board", "calendar"])("does not render it in the Planner's %s view", async (view) => {
+    search = `tab=planner&view=${view}`;
     render(<AutoPosterPage />);
     await flush();
 
@@ -184,32 +167,34 @@ describe("Auto Poster — earnings calendar above the tabs", () => {
     expect(financesReads()).toEqual([]);
   });
 
-  it("switching tabs neither re-asks the guard nor remounts the calendar", async () => {
-    search = "tab=new";
-    const { rerender } = render(<AutoPosterPage />);
-    await flush();
-    const first = await screen.findByText("Earnings calendar");
-    const readsAfterMount = monthReads().length;
-    expect(readsAfterMount).toBeGreaterThan(0);
-
-    for (const tab of ["planner", "campaigns", "new", "planner"]) {
-      search = `tab=${tab}`;
-      rerender(<AutoPosterPage />);
-      await flush();
-      // Same DOM node: React kept the instance, so nothing remounted.
-      expect(screen.getByText("Earnings calendar")).toBe(first);
-    }
-    expect(accessAsks()).toHaveLength(1);
-    expect(monthReads().length).toBe(readsAfterMount);
-  });
-
-  it("no longer renders below the planner", async () => {
+  it("still asks the Finances guard once: it decides the Calendar view's earnings", async () => {
     render(<AutoPosterPage />);
     await flush();
+    expect(accessAsks()).toHaveLength(1);
+  });
 
-    const heading = await screen.findByText("Earnings calendar");
-    const table = screen.getByTestId("planner-table");
-    expect(table.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+  it("the Calendar view gets the earnings when the Finances guard admits the user", async () => {
+    search = "tab=planner&view=calendar";
+    render(<AutoPosterPage />);
+    await flush();
+    expect(screen.getByTestId("planner-calendar")).toHaveAttribute("data-show-earnings", "true");
+  });
+
+  it.each([
+    ["refuses", { status: 200, body: { open: false } }],
+    ["cannot be asked", { status: 401, body: { error: "Unauthorized" } }],
+  ])("the Calendar view gets NO earnings when the guard %s", async (_label, refusal) => {
+    search = "tab=planner&view=calendar";
+    access = refusal;
+    render(<AutoPosterPage />);
+    await flush();
+    expect(screen.getByTestId("planner-calendar")).toHaveAttribute("data-show-earnings", "false");
+  });
+
+  it("the page source no longer imports EarningsCalendar", () => {
+    const src = readFileSync(join(process.cwd(), "app/posts/create/page.tsx"), "utf8");
+    expect(src).not.toMatch(/from "@\/components\/finances\/EarningsCalendar"/);
+    expect(src).not.toMatch(/<EarningsCalendar\b/);
   });
 
   it("/finances still mounts the same component", () => {

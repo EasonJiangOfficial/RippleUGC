@@ -1330,59 +1330,40 @@ const SURFACES: Surface[] = [
     settleMs: 900,
   },
   {
-    // D13: List/Calendar is now a "View" section inside the same Group & Sort
-    // menu (`planner-view-control`), not a standalone button — drive the real
-    // menu open, then pick the real radio item.
+    // Calendar is a TAB since 2026-11-14 (owner: "The calendar and the board
+    // view should show up in this navbar. It shouldn't be hidden"). It used to
+    // be a View item in the Group & Sort menu (D13). Click the real tab.
     slug: "auto-poster-planner-calendar",
     path: "/review/harness/auto-poster?tab=planner",
     settleMs: 900,
     action: async (page) => {
-      await page.getByTestId("planner-view-control").click();
-      await page.getByRole("menuitemradio", { name: "Calendar" }).click();
+      await page.getByRole("tab", { name: "Calendar" }).click();
       await page.waitForTimeout(500);
     },
   },
-  // Owner 2026-10-19: "this should be above, and present on all tabs on the
-  // auto poster page". The calendar sits ABOVE the tab bar on every tab. Each
-  // tab is reached by CLICKING it (see auto-poster-campaigns-tab for why), and
-  // the calendar must still be there after the click.
-  ...([
-    ["new", "New video"],
-    ["planner", "Planner"],
-    ["campaigns", "UGC Deals"],
-  ] as const).map(([key, label]) => ({
-    slug: `auto-poster-earnings-above-tabs-${key}`,
-    path: "/review/harness/auto-poster?world=earnings",
-    settleMs: 1200,
-    action: async (page: Page) => {
-      await page.getByRole("grid").first().waitFor();
-      await page.getByRole("tab", { name: label }).click();
-      await page.waitForTimeout(1500);
-      await page.getByRole("grid").first().waitFor();
-    },
-  })),
   {
-    // Owner 2026-10-19: "this should be on the autoposter page aswell" — the
-    // REAL Finances EarningsCalendar (now above the tabs), with the planner in
-    // list then calendar view.
+    // The Board tab, same reason.
+    slug: "auto-poster-planner-board",
+    path: "/review/harness/auto-poster?tab=planner",
+    settleMs: 900,
+    action: async (page) => {
+      await page.getByRole("tab", { name: "Board" }).click();
+      await page.waitForTimeout(500);
+    },
+  },
+  // ⛔ The four `auto-poster-earnings-above-tabs-*` / `auto-poster-planner-
+  // earnings-*` captures of the Finances EarningsCalendar ABOVE the tabs are
+  // re-pointed (owner, 2026-11-14: the big calendar "is just sitting on top of
+  // everything, which is kind of like bad UI ... combine that into the
+  // calendar view"). The page no longer mounts it; the daily earnings live in
+  // the Calendar TAB, so that is what these frames now capture.
+  {
     slug: "auto-poster-planner-earnings-list",
     path: "/review/harness/auto-poster?world=earnings&tab=planner",
     settleMs: 1200,
     action: async (page) => {
-      await page.getByRole("grid").first().waitFor();
-    },
-  },
-  {
-    // Owner 2026-10-19: the stat row reads Projected income + Income earned
-    // so far. Last month, so the past-month copy is on screen too.
-    slug: "auto-poster-planner-earnings-prev",
-    path: "/review/harness/auto-poster?world=earnings&tab=planner",
-    settleMs: 1200,
-    action: async (page) => {
-      await page.getByRole("grid").first().waitFor();
-      await page.getByRole("button", { name: "Previous month" }).click();
-      await page.getByText(/^Projected for .+$/).waitFor();
-      await page.getByText(/^Projected for .+$/).scrollIntoViewIfNeeded();
+      // List: no earnings calendar on the page any more.
+      await page.locator('[data-tutorial="post-planner"]').waitFor();
     },
   },
   {
@@ -1390,15 +1371,25 @@ const SURFACES: Surface[] = [
     path: "/review/harness/auto-poster?world=earnings&tab=planner",
     settleMs: 1200,
     action: async (page) => {
-      await page.getByTestId("planner-view-control").click();
-      await page.getByRole("menuitemradio", { name: "Calendar" }).click();
-      await page.getByRole("grid").first().waitFor();
+      await page.getByRole("tab", { name: "Calendar" }).click();
+      await page.getByTestId("calendar-period-earned").waitFor();
       await page.waitForTimeout(500);
     },
   },
   {
-    // D13 — the combined menu OPEN in List mode, showing all three sections
-    // (Group / Sort / View) so the new View section is visible in one shot.
+    slug: "auto-poster-planner-earnings-prev",
+    path: "/review/harness/auto-poster?world=earnings&tab=planner&view=calendar",
+    settleMs: 1200,
+    viewports: ["desktop"],
+    action: async (page) => {
+      await page.getByRole("button", { name: "month", exact: true }).click();
+      await page.getByRole("button", { name: "Previous month" }).click();
+      await page.getByTestId("calendar-period-earned").waitFor();
+    },
+  },
+  {
+    // The Group & Sort menu OPEN in List. Since 2026-11-14 it has two sections
+    // only (Group / Sort): the views are tabs now.
     slug: "auto-poster-view-control-menu",
     path: "/review/harness/auto-poster?tab=planner",
     settleMs: 900,
@@ -2382,18 +2373,21 @@ const SURFACES: Surface[] = [
     slug: "post-calendar-targetless-status",
     path: "/review/harness/post-calendar-targetless-status",
     action: async (page) => {
-      const today = new Date().getDate();
-      // Click the day-NUMBER span itself, not the day cell's full bounding
-      // box — the cell is large enough that its box center can land on top
-      // of one of the stacked post mini-blocks inside it, which stops
-      // propagation and navigates to /posts/[id] instead of opening the
-      // panel. The number span sits alone above the post blocks, so a click
-      // there can only bubble to the cell's own onClick.
-      const daySpan = page
-        .locator("span", { hasText: new RegExp(`^${today}$`) })
-        .first();
-      await daySpan.click();
-      await page.waitForTimeout(300);
+      // The rebuilt calendar (2026-11-14) opens on WEEK, and a day opens from
+      // its column header — a role=button named "Open <Weekday, Month d>".
+      // The old month cell's day-number span and its side panel are gone.
+      // Below 640px the calendar is an agenda that already lists every day,
+      // so there is nothing to open: the capture is the agenda itself.
+      const todayName = new Date().toLocaleDateString("en-US", {
+        weekday: "long",
+        month: "long",
+        day: "numeric",
+      });
+      const openToday = page.getByRole("button", { name: `Open ${todayName}`, exact: true });
+      if (await openToday.isVisible()) {
+        await openToday.click();
+        await page.waitForTimeout(300);
+      }
     },
   },
   {

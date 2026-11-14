@@ -56,8 +56,9 @@ function stubFetchWithPosts(posts: unknown[]) {
   );
 }
 
-/** Opens the month view's "selected day" panel for TODAY, where the badge
- *  under test renders (via clicking the day-number cell). */
+/** Opens TODAY in the Day view, where the status badge under test renders
+ *  (via clicking today's date in the week header). The month view's old
+ *  "selected day" panel is gone (owner, 2026-11-14: Metricool-style calendar). */
 async function openTodayPanel() {
   render(<PostCalendar />);
   await screen.findByRole("button", { name: "Today" });

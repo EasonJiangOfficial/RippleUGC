@@ -57,55 +57,34 @@ export function plannerViewControlLabel(
 }
 
 /**
- * Which board layout the Planner shows — a THIRD axis folded into this same
- * menu. Owner 2026-08-02: *"can you combine the views into the sort button as
- * another section in it"* — the standalone List/Calendar segmented control is
- * gone; picking a view is now a section in this menu, same as Group and Sort.
+ * Which planner view is showing: a list, a board, or a calendar.
  *
- * Independent of Group/Sort: it swaps the whole board (row list vs. month
- * grid) rather than reordering rows within one, which is why it is a sibling
- * type here rather than a third value folded into either existing mode.
+ * Owner, 2026-11-14: *"The calendar and the board view should show up in this
+ * navbar. It shouldn't be hidden Then remove it from the organizing orgnaize
+ * button"*. The views are TABS on the Auto Poster page now (Planner = List,
+ * Board, Calendar), kept in `?view=`. They are no longer a section of the
+ * Organize menu, so this module no longer labels them for it.
  */
-export type PlannerView = "list" | "calendar";
+export type PlannerView = "list" | "board" | "calendar";
 
-export const PLANNER_VIEWS: readonly PlannerView[] = ["list", "calendar"];
+export const PLANNER_VIEWS: readonly PlannerView[] = ["list", "board", "calendar"];
 
-export const PLANNER_VIEW_LABELS: Record<PlannerView, string> = {
-  list: "List",
-  calendar: "Calendar",
-};
+/** The page keeps the view in `?view=`; missing or unknown reads as List. */
+export function parsePlannerView(raw: string | null | undefined): PlannerView {
+  return (PLANNER_VIEWS as readonly string[]).includes(raw ?? "")
+    ? (raw as PlannerView)
+    : "list";
+}
 
 /**
- * The VISIBLE label on the three-axis trigger (List mode, inside
+ * The VISIBLE label on the Group & Sort trigger (List only, inside
  * `PostPlannerTable`).
  *
- * It is deliberately STATIC. This used to be `summarizePlannerControl`, which
- * rendered the live state as the label — `"Flat · Newest · List"` — on the
- * theory that a summary hiding an axis makes it invisible until the menu is
- * opened. The owner rejected that: three stacked values read as a sentence
- * fragment, not a control, and the button's job is to say what it DOES.
- *
- * The state is not lost. It still reaches assistive tech verbatim through
- * `plannerControlLabel` below (the trigger's `aria-label`), and it is visible
- * on the checked rows the moment the menu opens. Only the resting glyph
- * changed.
+ * It is deliberately STATIC. The live state (`"Flat · Newest"`) reads as a
+ * sentence fragment, not a control, and the button's job is to say what it
+ * DOES (owner, 2026-08-10: "dont show the options just lable the button
+ * Organize"). The state still reaches assistive tech through
+ * `plannerViewControlLabel` (the trigger's `aria-label`), and it is visible on
+ * the checked rows the moment the menu opens.
  */
 export const PLANNER_ORGANIZE_LABEL = "Organize";
-
-/** Accessible name for the full three-axis trigger. */
-export function plannerControlLabel(
-  groupMode: PlannerGroupMode,
-  sortMode: PlannerSortMode,
-  view: PlannerView,
-): string {
-  return `${plannerViewControlLabel(groupMode, sortMode)}, view ${PLANNER_VIEW_LABELS[view]}`;
-}
-
-/**
- * Accessible name for the REDUCED trigger (Calendar mode, above
- * `<PostCalendar />`) — Group/Sort don't apply to a month grid, so only the
- * view axis is named.
- */
-export function plannerViewOnlyLabel(view: PlannerView): string {
-  return `Planner view, currently ${PLANNER_VIEW_LABELS[view]}`;
-}

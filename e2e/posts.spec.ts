@@ -117,15 +117,21 @@ test.describe('Post Scheduling', () => {
     await expect(page.getByTestId('planner-view-control').first()).toBeVisible();
   });
 
-  test('the planner Group & Sort menu offers its three axes', async ({ page }) => {
+  // MOVED TO THE NEW RULING (owner, 2026-11-14): the views left this menu for
+  // the tab bar ("The calendar and the board view should show up in this
+  // navbar ... Then remove it from the organizing orgnaize button").
+  test('the planner Group & Sort menu offers Group and Sort only; the views are tabs', async ({ page }) => {
     await navigateTo(page, '/posts/create?tab=planner');
     await page.waitForLoadState('networkidle');
 
     await page.getByTestId('planner-view-control').first().click();
     await expect(page.getByRole('menuitemradio', { name: 'No grouping' })).toBeVisible();
     await expect(page.getByRole('menuitemradio', { name: 'Most recent' })).toBeVisible();
-    await expect(page.getByRole('menuitemradio', { name: 'List' })).toBeVisible();
-    await expect(page.getByRole('menuitemradio', { name: 'Calendar' })).toBeVisible();
+    await expect(page.getByRole('menuitemradio', { name: 'List' })).toHaveCount(0);
+    await expect(page.getByRole('menuitemradio', { name: 'Calendar' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('tab', { name: 'Board' })).toBeVisible();
+    await expect(page.getByRole('tab', { name: 'Calendar' })).toBeVisible();
   });
 
   test('upload mode toggles between File and Drive', async ({ page }) => {
