@@ -565,11 +565,14 @@ const RUNBOOK_PATH = fileURLToPath(
 // 214 -> 215 on 2026-11-14: 20261113220000_mcp_connector (additive: McpGrant,
 // McpToken, SiteSettings.mcpConnectorMode). The 04:10Z read-only ledger read found
 // all 214 prior names applied (discord_coaching_leaderboard at 2026-11-09T22:07:07Z).
-const EXPECTED_TOTAL_MIGRATION_DIRS = 215;
+// 215 -> 216 on 2026-11-14: 20261114120000_user_auto_daily_rows (additive: one
+// defaulted boolean, User.autoDailyRowsEnabled DEFAULT true). The 10:54Z read-only
+// ledger read found all 215 prior names applied (mcp_connector at 2026-11-14T04:44:15Z).
+const EXPECTED_TOTAL_MIGRATION_DIRS = 216;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING: string[] = [
-  "20261113220000_mcp_connector",
+  "20261114120000_user_auto_daily_rows",
 ];
 
 function migrationDirs(): string[] {

@@ -178,6 +178,55 @@ describe("MyDashboardVisibilityCard", () => {
     });
   });
 
+  it("auto daily rows: undefined reads ON; turning it OFF PATCHes exactly { autoDailyRowsEnabled: false }", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => ({
+      ok: true,
+      json: async () => ({}),
+    }));
+    vi.stubGlobal("fetch", fetchMock as unknown as typeof fetch);
+
+    const user = userEvent.setup();
+    render(<MyDashboardVisibilityCard hideRoadmap={false} hideTodos={false} />);
+    const toggle = screen.getByTestId("auto-daily-rows-toggle");
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+
+    await user.click(toggle);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/user/profile");
+    expect(bodyOf(fetchMock.mock.calls[0][1])).toEqual({ autoDailyRowsEnabled: false });
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("auto daily rows: turning it back ON PATCHes true; a failed PATCH reverts it", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => ({
+      ok: false,
+      status: 500,
+      json: async () => ({}),
+    }));
+    vi.stubGlobal("fetch", fetchMock as unknown as typeof fetch);
+
+    const user = userEvent.setup();
+    render(
+      <MyDashboardVisibilityCard
+        hideRoadmap={false}
+        hideTodos={false}
+        autoDailyRowsEnabled={false}
+      />,
+    );
+    const toggle = screen.getByTestId("auto-daily-rows-toggle");
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+
+    await user.click(toggle);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(bodyOf(fetchMock.mock.calls[0][1])).toEqual({ autoDailyRowsEnabled: true });
+    await waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith(
+        "Couldn't update your planner preference. Please try again.",
+      ),
+    );
+    await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "false"));
+  });
+
   // ── Per-field in-flight isolation (the scalar→Set fix) ──────────────────
   // A scalar `savingField` meant toggling the SECOND row while the FIRST was
   // still saving overwrote the marker, re-enabled the first control mid-flight,

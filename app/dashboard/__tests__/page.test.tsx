@@ -186,6 +186,13 @@ vi.mock("@/components/dashboard/ConsistencyHeatmap", () => ({
     React.createElement("div", { "data-testid": "heatmap" }),
 }));
 
+// Its own fetch and tests live in components/dashboard/__tests__/
+// PipelineStatusSection.test.tsx; here it is a placeholder like the heatmap.
+vi.mock("@/components/dashboard/PipelineStatusSection", () => ({
+  PipelineStatusSection: () =>
+    React.createElement("div", { "data-testid": "pipeline-status" }),
+}));
+
 vi.mock("next/dynamic", () => ({
   default: () => () =>
     React.createElement("div", { "data-testid": "campaign-views-chart" }),
@@ -831,6 +838,16 @@ describe("DashboardPage — layout restructure (owner: 'there are still these we
     // full-width row of its own.
     const heatmap = screen.getByTestId("heatmap");
     expect(heatmap.closest(".flex-col")).toBeNull();
+
+    // Videos by status (owner 2026-11-14) sits between the two, its own row.
+    const pipeline = screen.getByTestId("pipeline-status");
+    expect(
+      screen.getByText("Views by UGC Deal").compareDocumentPosition(pipeline) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      pipeline.compareDocumentPosition(heatmap) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 
   it("pairs Engagement with Earnings-over-time in their own balanced 2-up row (comparable-height 'totals so far' cards) — not with the 280px-tall platform-mix trio", async () => {
