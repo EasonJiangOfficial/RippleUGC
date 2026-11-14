@@ -1,8 +1,12 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
+import { PLANNER_HIDDEN_SHELL_WHERE } from "@/lib/planner/visible-rows-where";
 import {
   emptyPipelineCounts,
-  PIPELINE_VIDEO_CAP,
+  PIPELINE_PHASES,
+  PIPELINE_VIDEOS_PER_PHASE,
   type CreatorPipelineResponse,
   type PipelinePhase,
 } from "@/lib/dashboard/pipeline-types";
@@ -118,35 +122,63 @@ beforeEach(() => {
 });
 
 describe("GET /api/dashboard/pipeline", () => {
-  it("counts creative phases, omits terminal posts and shells, and includes every deal", async () => {
+  it("counts every row the planner lists, omits only the hidden shell, and includes every deal", async () => {
     const { response, body } = await read();
     expect(response.status).toBe(200);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
-    expect(body.counts).toEqual({ NOT_STARTED: 1, FILMING: 2, EDITING: 1, FEEDBACK: 0, ERROR: 0, POSTED: 1 });
-    expect(body.total).toBe(5);
+    // The cancelled post with a video and the rejected post both list in the planner.
+    expect(body.counts).toEqual({ NOT_STARTED: 1, FILMING: 3, EDITING: 1, FEEDBACK: 1, ERROR: 0, POSTED: 1 });
+    expect(body.total).toBe(7);
     expect(body.campaigns.map(({ campaignId, campaignName, total }) => ({ campaignId, campaignName, total }))).toEqual([
-      { campaignId: "a", campaignName: "Deal A", total: 3 },
+      { campaignId: "a", campaignName: "Deal A", total: 5 },
       { campaignId: "b", campaignName: "Deal B", total: 1 },
       { campaignId: null, campaignName: "No deal", total: 1 },
     ]);
-    expect(body.campaigns[0].counts).toEqual({ ...emptyPipelineCounts(), FILMING: 2, POSTED: 1 });
-    expect(body.videos).toHaveLength(5);
-    expect(body.videosTruncated).toBe(false);
+    expect(body.campaigns[0].counts).toEqual({ ...emptyPipelineCounts(), FILMING: 3, FEEDBACK: 1, POSTED: 1 });
+    expect(body.videos).toHaveLength(7);
+    expect(body.videos.some((video) => video.id === "shell")).toBe(false);
+    expect(body.truncatedPhases).toEqual([]);
     expect(mocks.controlled).not.toHaveBeenCalled();
     expect(mocks.personal).not.toHaveBeenCalled();
     expect(mocks.prisma.campaign.findMany).toHaveBeenCalledTimes(1);
     expect(mocks.prisma.campaign.findMany).toHaveBeenCalledWith({ where: { id: { in: ["a", "b"] } }, select: { id: true, name: true } });
     const args = mocks.prisma.scheduledPost.groupBy.mock.calls[0][0];
     expect(args.by).toEqual(["campaignId", "creativePhase"]);
-    expect(args.where.NOT).toEqual({ status: "CANCELLED", videoId: null, targets: { none: {} }, description: "", creativePhase: "NOT_STARTED", plannedEditRequests: { none: {} }, hashtags: null });
-    expect(args.where.status).toEqual({ notIn: ["CANCELLED", "REJECTED"] });
+    expect(args.where.status).toBeUndefined();
+  });
+
+  it("hides rows with the planner's own shared predicate (parity with GET /api/posts)", async () => {
+    await read();
+    expect(mocks.prisma.scheduledPost.groupBy.mock.calls[0][0].where.NOT).toBe(PLANNER_HIDDEN_SHELL_WHERE);
+    for (const [args] of mocks.prisma.scheduledPost.findMany.mock.calls) {
+      expect(args.where.AND[0].NOT).toBe(PLANNER_HIDDEN_SHELL_WHERE);
+    }
+    const planner = readFileSync(join(process.cwd(), "app/api/posts/route.ts"), "utf8");
+    const listWhere = planner.slice(planner.indexOf("const listWhere"), planner.indexOf("};", planner.indexOf("const listWhere")));
+    expect(listWhere).toContain("NOT: PLANNER_HIDDEN_SHELL_WHERE");
+    expect(listWhere).not.toMatch(/notIn/);
+  });
+
+  it("counts and lists a REJECTED post in FEEDBACK under FEEDBACK", async () => {
+    posts = [{ ...post("rejected", "a", "FEEDBACK"), status: "REJECTED" }];
+    const { body } = await read();
+    expect(body.counts).toEqual({ ...emptyPipelineCounts(), FEEDBACK: 1 });
+    expect(body.videos).toEqual([expect.objectContaining({ id: "rejected", phase: "FEEDBACK", status: "REJECTED" })]);
   });
 
   it("narrows counts and videos by a trimmed campaign id, preserving all campaign rows", async () => {
     const { body } = await read("?campaignId=%20a%20");
-    expect(body.counts).toEqual({ ...emptyPipelineCounts(), FILMING: 2, POSTED: 1 });
-    expect(body.total).toBe(3);
-    expect(body.videos.map((video) => video.id).sort()).toEqual(["a1", "a2", "a3"]);
+    expect(body.counts).toEqual({ ...emptyPipelineCounts(), FILMING: 3, FEEDBACK: 1, POSTED: 1 });
+    expect(body.total).toBe(5);
+    expect(body.videos.map((video) => video.id).sort()).toEqual(["a1", "a2", "a3", "cancelled", "rejected"]);
+    expect(body.campaigns).toHaveLength(3);
+  });
+
+  it("narrows to campaignless videos with ?campaignId=none, never the hidden shell", async () => {
+    const { body } = await read("?campaignId=none");
+    expect(body.counts).toEqual({ ...emptyPipelineCounts(), NOT_STARTED: 1 });
+    expect(body.total).toBe(1);
+    expect(body.videos.map((video) => video.id)).toEqual(["personal"]);
     expect(body.campaigns).toHaveLength(3);
   });
 
@@ -160,16 +192,16 @@ describe("GET /api/dashboard/pipeline", () => {
   });
 
   it("treats a blank campaign param as all deals", async () => {
-    expect((await read("?campaignId=%20")).body.total).toBe(5);
+    expect((await read("?campaignId=%20")).body.total).toBe(7);
   });
 
   it("excludes other-org campaigns from all response lanes under brand View-as", async () => {
     mocks.acting.mockResolvedValue({ ...self, impersonating: true, scopeOrgId: "org" });
     const { body } = await read();
-    expect(body.total).toBe(3);
-    expect(body.counts).toEqual({ ...emptyPipelineCounts(), FILMING: 2, POSTED: 1 });
+    expect(body.total).toBe(5);
+    expect(body.counts).toEqual({ ...emptyPipelineCounts(), FILMING: 3, FEEDBACK: 1, POSTED: 1 });
     expect(body.campaigns.map((row) => row.campaignId)).toEqual(["a"]);
-    expect(body.videos).toHaveLength(3);
+    expect(body.videos).toHaveLength(5);
     expect(body.videos.every((video) => video.campaignId === "a")).toBe(true);
     expect(JSON.stringify(body)).not.toContain("Deal B");
     expect(mocks.controlled).toHaveBeenCalledWith("org", campaigns);
@@ -187,21 +219,33 @@ describe("GET /api/dashboard/pipeline", () => {
     expect(body.campaigns.map((row) => row.campaignId)).toEqual(["a"]);
   });
 
+  it("returns zeros for ?campaignId=none under brand View-as, never the personal rows", async () => {
+    mocks.acting.mockResolvedValue({ ...self, impersonating: true, scopeOrgId: "org" });
+    const { body } = await read("?campaignId=none");
+    expect(body.counts).toEqual(emptyPipelineCounts());
+    expect(body.total).toBe(0);
+    expect(body.videos).toEqual([]);
+    expect(body.truncatedPhases).toEqual([]);
+    expect(body.campaigns.map((row) => row.campaignId)).toEqual(["a"]);
+    expect(JSON.stringify(body)).not.toContain("personal");
+  });
+
   it("admits campaignless posts for community View-as while excluding other-org posts", async () => {
     mocks.acting.mockResolvedValue({ ...self, impersonating: true, scopeOrgId: "org" });
     mocks.personal.mockResolvedValue(true);
     const { body } = await read();
-    expect(body.total).toBe(4);
+    expect(body.total).toBe(6);
     expect(body.counts.NOT_STARTED).toBe(1);
     expect(body.campaigns.map((row) => row.campaignId)).toEqual(["a", null]);
     expect(body.videos.some((video) => video.campaignId === "b")).toBe(false);
+    expect((await read("?campaignId=none")).body.videos.map((video) => video.id)).toEqual(["personal"]);
   });
 
   it("fails closed when View-as owns no campaigns and cannot admit personal rows", async () => {
     mocks.acting.mockResolvedValue({ ...self, impersonating: true, scopeOrgId: "org" });
     mocks.controlled.mockResolvedValue([]);
     const { body } = await read("?campaignId=a");
-    expect(body).toEqual({ counts: emptyPipelineCounts(), total: 0, campaigns: [], videos: [], videosTruncated: false });
+    expect(body).toEqual({ counts: emptyPipelineCounts(), total: 0, campaigns: [], videos: [], truncatedPhases: [] });
   });
 
   it("serializes titles, safe thumbnails, campaign names, phases and ISO dates", async () => {
@@ -219,22 +263,28 @@ describe("GET /api/dashboard/pipeline", () => {
     expect(body.videos.find((video) => video.id === "untitled")).toMatchObject({ title: "Untitled video", thumbnailUrl: null });
   });
 
-  it("caps videos with a lookahead, keeps full counts, and queries newest first with an id tiebreak", async () => {
-    posts = Array.from({ length: PIPELINE_VIDEO_CAP + 1 }, (_, i) => ({
-      ...post(`v${String(i).padStart(3, "0")}`, "a", "FILMING"),
-      scheduledAt: new Date(i < 2 ? "2026-11-15T00:00:00Z" : "2026-11-14T00:00:00Z"),
-    }));
+  it("lists up to 50 newest per phase, so a full phase cannot push another out", async () => {
+    posts = [
+      ...Array.from({ length: PIPELINE_VIDEOS_PER_PHASE + 1 }, (_, i) => ({
+        ...post(`e${String(i).padStart(3, "0")}`, "a", "ERROR"),
+        scheduledAt: new Date(i < 2 ? "2026-11-15T00:00:00Z" : "2026-11-14T00:00:00Z"),
+      })),
+      // Older than every ERROR row: a single global cut would drop these first.
+      ...["p1", "p2", "p3"].map((id) => ({ ...post(id, "a", "POSTED"), scheduledAt: new Date("2026-10-01T00:00:00Z") })),
+    ];
     const { body } = await read();
-    expect(body.total).toBe(301);
-    expect(body.counts.FILMING).toBe(301);
-    expect(body.videos).toHaveLength(300);
-    expect(body.videosTruncated).toBe(true);
-    expect(body.videos.slice(0, 2).map((video) => video.id)).toEqual(["v001", "v000"]);
-    expect(mocks.prisma.scheduledPost.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      take: 301, orderBy: [{ scheduledAt: "desc" }, { id: "desc" }],
-    }));
-    posts.pop();
-    expect((await read()).body.videosTruncated).toBe(false);
+    expect(body.counts).toEqual({ ...emptyPipelineCounts(), ERROR: 51, POSTED: 3 });
+    expect(body.videos.filter((video) => video.phase === "ERROR")).toHaveLength(50);
+    expect(body.videos.filter((video) => video.phase === "POSTED").map((video) => video.id)).toEqual(["p3", "p2", "p1"]);
+    expect(body.truncatedPhases).toEqual(["ERROR"]);
+    expect(body.videos.slice(0, 2).map((video) => video.id)).toEqual(["e001", "e000"]);
+    expect(mocks.prisma.scheduledPost.findMany).toHaveBeenCalledTimes(PIPELINE_PHASES.length);
+    for (const [index, [args]] of mocks.prisma.scheduledPost.findMany.mock.calls.entries()) {
+      expect(args).toMatchObject({ take: 51, orderBy: [{ scheduledAt: "desc" }, { id: "desc" }] });
+      expect(args.where.AND[1]).toEqual({ creativePhase: PIPELINE_PHASES[index] });
+    }
+    posts.shift();
+    expect((await read()).body.truncatedPhases).toEqual([]);
   });
 
   it("propagates auth errors without reading any data", async () => {
