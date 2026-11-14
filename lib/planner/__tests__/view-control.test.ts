@@ -13,6 +13,7 @@ import {
   PLANNER_SORT_SHORT_LABELS,
   PLANNER_VIEW_LABELS,
   PLANNER_VIEWS,
+  parsePlannerView,
   plannerControlLabel,
   plannerViewControlLabel,
   plannerViewOnlyLabel,
@@ -87,10 +88,28 @@ describe("PLANNER_VIEW_LABELS", () => {
     }
   });
 
-  it("has exactly the two views the old segmented control offered", () => {
-    expect(PLANNER_VIEWS).toEqual(["list", "calendar"]);
+  // MOVED to the new ruling (owner, 2026-11-14: "Add a board view into the
+  // planner"). This pinned the two views the old segmented control offered;
+  // Board is now the third, in the middle.
+  it("has List, Board and Calendar, in that order", () => {
+    expect(PLANNER_VIEWS).toEqual(["list", "board", "calendar"]);
     expect(PLANNER_VIEW_LABELS.list).toBe("List");
+    expect(PLANNER_VIEW_LABELS.board).toBe("Board");
     expect(PLANNER_VIEW_LABELS.calendar).toBe("Calendar");
+  });
+});
+
+describe("parsePlannerView (the page's ?view= param)", () => {
+  it("reads every known view", () => {
+    for (const v of PLANNER_VIEWS) expect(parsePlannerView(v)).toBe(v);
+  });
+
+  it("falls back to List when the param is missing or invalid", () => {
+    expect(parsePlannerView(null)).toBe("list");
+    expect(parsePlannerView(undefined)).toBe("list");
+    expect(parsePlannerView("")).toBe("list");
+    expect(parsePlannerView("kanban")).toBe("list");
+    expect(parsePlannerView("Board")).toBe("list");
   });
 });
 

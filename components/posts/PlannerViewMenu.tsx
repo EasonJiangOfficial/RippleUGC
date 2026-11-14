@@ -15,11 +15,12 @@
  * remount the other two don't:
  *   - `PostPlannerTable` renders it with all three axes live — List mode, so
  *     Group/Sort/View are all meaningful and all visible together.
- *   - `app/posts/create/page.tsx` renders it ABOVE `<PostCalendar />` with
- *     ONLY the View section (`groupMode`/`sortMode` omitted): Group/Sort have
- *     no meaning against a month grid, but the control is the only way back to
- *     List, so it has to exist there too — the SAME control, reduced, not a
- *     second hand-rolled one.
+ *   - `app/posts/create/page.tsx` renders it for the Board and Calendar views
+ *     with ONLY the View section (`groupMode`/`sortMode` omitted): Group/Sort
+ *     have no meaning against a board or a month grid, but the control is the
+ *     only way back to List, so it has to exist there too — the SAME control,
+ *     reduced, not a second hand-rolled one. Its trigger sits at the right end
+ *     of the first toolbar row in all three views (2026-11-14).
  *
  * Reuses the existing Radix `DropdownMenu` primitives (components/shadcn) —
  * same roles, roving-focus keyboard model, Escape/outside-click handling the
@@ -58,8 +59,8 @@ export interface PlannerViewMenuProps {
   readonly view: PlannerView;
   readonly onViewChange: (next: PlannerView) => void;
   /**
-   * Omit all four of these to render the View-ONLY reduced form (Calendar
-   * mode, where Group/Sort don't apply). Pass all four for the full form.
+   * Omit all four of these to render the View-ONLY reduced form (Board and
+   * Calendar modes, where Group/Sort don't apply). Pass all four for the full form.
    */
   readonly groupMode?: PlannerGroupMode;
   readonly onGroupModeChange?: (next: PlannerGroupMode) => void;

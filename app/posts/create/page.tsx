@@ -92,7 +92,6 @@ import { SLIDEOUT_EXIT_MS } from "@/components/ui/SlideoutPanel";
 // two feature tabs (below) plus the sidebar Roadmap row, not a checklist.
 import { TrendingInspirationStrip } from "@/components/posts/PlannerEmptyState";
 import { CreatorWorkspaceHub } from "@/components/creator/CreatorWorkspaceHub";
-import { EarningsCalendar } from "@/components/finances/EarningsCalendar";
 import { CampaignsPageContent } from "@/components/campaigns/CampaignsPageContent";
 import { startCreditTopup } from "@/components/credits/start-topup";
 import { SectionErrorBoundary } from "@/components/ui/SectionErrorBoundary";
@@ -105,7 +104,9 @@ import {
   POSTING_SURFACE_PATH,
   type CreatorOnboardingStep,
 } from "@/lib/creator/onboarding-roadmap-shared";
-import type { PlannerView } from "@/lib/planner/view-control";
+import { parsePlannerView, type PlannerView } from "@/lib/planner/view-control";
+import type { CreativePhase } from "@/lib/planner/creative-phase";
+import { PlannerStatusStrip } from "@/components/posts/PlannerStatusStrip";
 import { useCreatorOnboardingRoadmap } from "@/components/creator/useCreatorOnboardingRoadmap";
 import { useSpotlightTarget } from "@/lib/spotlight";
 import { useToast } from "@/lib/toast-context";
@@ -223,7 +224,36 @@ function AutoPosterPageInner() {
     [pathname, router, searchParams],
   );
 
-  const [plannerView, setPlannerView] = useState<PlannerView>("list");
+  // ─── Planner view — URL-driven too (?view=list|board|calendar) ───────────
+  // Same `router.replace` idiom as `?tab=`, never a push, so a view switch
+  // adds no history entry. Missing or unknown reads as List.
+  const plannerView: PlannerView = parsePlannerView(searchParams.get("view"));
+
+  // The status strip's focus (2026-11-14). In Board it focuses that column;
+  // in Calendar it dims the other phases. List has no use for it, so going
+  // back to List clears it.
+  const [focusPhase, setFocusPhase] = useState<CreativePhase | null>(null);
+  const setPlannerView = useCallback(
+    (next: PlannerView) => {
+      if (next === "list") setFocusPhase(null);
+      const params = new URLSearchParams(searchParams.toString());
+      params.set("view", next);
+      router.replace(`${pathname}?${params.toString()}`, { scroll: false });
+    },
+    [pathname, router, searchParams],
+  );
+  /** A status click: the active one clears; any other focuses, and List jumps to Board. */
+  const handleStatusClick = useCallback(
+    (phase: CreativePhase) => {
+      if (focusPhase === phase) {
+        setFocusPhase(null);
+        return;
+      }
+      setFocusPhase(phase);
+      if (plannerView === "list") setPlannerView("board");
+    },
+    [focusPhase, plannerView, setPlannerView],
+  );
 
   // ─── Accounts modal ───────────────────────────────────────────────────────
   // `?accounts=1` is the OAuth return target (lib/accounts-surface.ts), so the
@@ -533,16 +563,16 @@ function AutoPosterPageInner() {
       .catch(() => {});
   }, [plannerKey]);
 
-  // ═══ THE FINANCES EARNINGS CALENDAR, ABOVE THE TABS (owner, 2026-10-19) ═══
-  // *"this should be on the autoposter page aswell"*, then *"this should be
-  // above, and present on all tabs on the auto poster page"*. The SAME
-  // component `/finances` mounts (it fetches its own month), rendered ONCE
-  // above the tab bar so every tab shows it and a tab switch never remounts
-  // it. Shown only to users the Finances guard admits —
-  // `/api/creator/finances-access` runs that guard's exact decision. FAILS
-  // CLOSED: nothing renders, and /api/finances is never read, until the
-  // server says yes. Asked once per page load. Onboarding tab locks do not
-  // touch it: it follows the Finances gate alone.
+  // ═══ EARNINGS: OFF THE TOP, INTO THE CALENDAR VIEW (owner, 2026-11-14) ═══
+  // The big `EarningsCalendar` used to sit ABOVE the tabs on every tab
+  // (2026-10-19). Owner, 2026-11-14: *"the big calendar component is kind of
+  // out of place on the planner ... Maybe combine that into the calendar view
+  // Like right now, it's just sitting on top of everything, which is kind of
+  // like bad UI"*. It is no longer mounted on this page; `/finances` still
+  // mounts it. This gate stays: it decides whether the Planner's Calendar view
+  // shows daily earnings (`showEarnings`). `/api/creator/finances-access` runs
+  // the Finances guard's exact decision and FAILS CLOSED. Asked once per page
+  // load; onboarding tab locks do not touch it.
   const [financesOpen, setFinancesOpen] = useState(false);
   useEffect(() => {
     let live = true;
@@ -604,17 +634,26 @@ function AutoPosterPageInner() {
   // of a four-deep ternary — the alternative was three copies of the boundary
   // or a wrapper that changes the layout. Nothing about which branch renders
   // has changed.
-  const plannerBody = plannerView === "calendar" ? (
+  // D13: the standalone List/Calendar segmented control is gone — the same
+  // PlannerViewMenu the table uses renders here for Board and Calendar,
+  // reduced to its View section (Group/Sort apply to neither). It is the only
+  // way back to List, so it must exist while PostPlannerTable — which owns the
+  // full menu — is unmounted. Right-aligned, like the list toolbar's last
+  // control, so the trigger sits in the same place in all three views.
+  const viewOnlyMenuRow = (
+    <div className="flex justify-end">
+      <PlannerViewMenu view={plannerView} onViewChange={setPlannerView} />
+    </div>
+  );
+  const plannerBody = plannerView === "board" ? (
     <div className="space-y-4">
-      {/* D13: the standalone List/Calendar segmented control is gone — the
-          same PlannerViewMenu the table uses lives here too, reduced to
-          its View section only (no groupMode/sortMode: neither applies to
-          a month grid). It is the only way back to List, so it must exist
-          here even though PostPlannerTable — which owns the full menu — is
-          unmounted while this branch renders. */}
-      <div className="flex justify-end">
-        <PlannerViewMenu view="calendar" onViewChange={setPlannerView} />
-      </div>
+      {viewOnlyMenuRow}
+      {/* PlannerBoard lands here (built in parallel; wired once it lands). */}
+      <div data-testid="planner-board-slot" />
+    </div>
+  ) : plannerView === "calendar" ? (
+    <div className="space-y-4">
+      {viewOnlyMenuRow}
       {/* PostCalendar's month grid + its footer legend are wider than a
           390px viewport, and unwrapped they made the PAGE BODY scroll
           sideways — the legend rendered outside the card, past the edge of
@@ -667,78 +706,7 @@ function AutoPosterPageInner() {
 
   return (
     <SendClipsAccessProvider>
-    <div className="max-w-7xl mx-auto space-y-4 animate-in fade-in slide-in-from-bottom-4 duration-500">
-      {/* Header — a title, a quiet counter, one button. No subtitle. */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-[17px] font-medium tracking-[-0.012em] text-themed">Auto Poster</h1>
-
-        {/* WRAPS. Adding the Drive button made this group 475px wide, which
-            overflowed a 390px viewport and put the whole page into a sideways
-            scroll — the counter plus two buttons cannot share one line on a
-            phone. `justify-end` keeps the buttons hanging off the right edge
-            once they drop to their own row. */}
-        <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-4 gap-y-2">
-          {/* Upload limit (the plan's daily upload cap). It reads as a LIMIT,
-              "3/10 used" or "Unlimited", never as a count of today's videos:
-              "Videos today" and then "Uploads today" both read as the
-              calendar's "Published today", a different count (owner,
-              2026-10-20: one figure per label; review B-F5). KEPT, but quiet: small grey text, and the bar only
-              appears once the creator is actually near a limit (§4/Q5). An
-              unlimited (ADMIN) plan has no cap, so there is nothing to fill
-              and it must never render as a maxed-out red bar. */}
-          {uploadLimit && (() => {
-            const counter = deriveCounterView(uploadLimit);
-            const nearLimit =
-              !counter.unlimited &&
-              (counter.atOrOverLimit ||
-                counter.barColor === "amber" ||
-                counter.barColor === "red");
-            return (
-              <div className="flex items-center gap-2">
-                <span className="text-xs text-themed-dim whitespace-nowrap">
-                  Upload limit
-                </span>
-                {nearLimit && (
-                  <div className="w-20 h-1 rounded-full bg-[var(--surface-hover)] overflow-hidden">
-                    <div
-                      className={`h-full rounded-full transition-all duration-300 ${
-                        counter.barColor === "red" ? "bg-[var(--color-danger)]" : "bg-[var(--color-warning)]"
-                      }`}
-                      style={{ width: `${counter.barWidthPct ?? 0}%` }}
-                    />
-                  </div>
-                )}
-                <span
-                  className={`text-xs tabular-nums whitespace-nowrap ${
-                    counter.atOrOverLimit
-                      ? "font-semibold text-[var(--color-danger)]"
-                      : "text-themed-dim"
-                  }`}
-                >
-                  {counter.unlimited ? "Unlimited" : `${counter.label} used`}
-                </span>
-              </div>
-            );
-          })()}
-
-          {/* Accounts AND Google Drive auto-posting — ONE button (D13, owner:
-              "combine these two buttons... put the Google Drive thing as part
-              of the Connect Accounts button"). Drive setup/edit lives inside
-              the modal this opens, behind its collapsed "Posting source" row
-              — see components/posts/AccountsModal.tsx. */}
-          <Button
-            ref={accountsSpotlightRef}
-            type="button"
-            variant="secondary"
-            size="sm"
-            onClick={openAccounts}
-          >
-            <Share2 className="w-4 h-4 mr-1.5" />
-            Your accounts
-          </Button>
-        </div>
-      </div>
-
+    <div className="max-w-7xl mx-auto space-y-3 animate-in fade-in slide-in-from-bottom-4 duration-500">
       {/* Credits used to render as a CARD here (owner spec Q6: "visible before
           composing"). The owner has since ruled twice that credits belong in
           the nav and nowhere else — "theres no such thing as a card, it should
@@ -748,25 +716,26 @@ function AutoPosterPageInner() {
           page and every other one, which is strictly more of what Q6 asked
           for. Guarded by app/posts/create/__tests__ — do not re-add a
           page-level balance card here. */}
-      {/* The earnings calendar sits ABOVE the tabs, outside every tab arm, so
-          it shows on New video, Planner and UGC Deals alike and survives a tab
-          switch without remounting (no re-fetch). Gate + rationale at the
-          `financesOpen` effect. */}
-      {financesOpen && (
-        <SectionErrorBoundary name="earnings-calendar" label="your earnings calendar">
-          <EarningsCalendar />
-        </SectionErrorBoundary>
-      )}
+      {/* ─── ONE sticky header row (2026-11-14 compact pass) ──────────────────
+          Owner: *"just make it more compact and minimal and make the UI make
+          more sense on the auto poster page"*. The title row (title, upload
+          counter, "Your accounts") and the sticky tab bar used to be two
+          rows; they are one now. Wide: title · tabs · counter + button.
+          At 390 the tabs drop to their own full-width line under the title
+          row (`order-last`), so nothing scrolls sideways and every tab stays
+          reachable without a horizontal drag. DOM order is the wide order,
+          so keyboard focus runs title → tabs → accounts.
 
-      {/* ─── Three tabs. Campaigns came back 2026-08-02 by owner request. ───
-          It wraps at 390px rather than scrolling sideways, so nothing is
-          reachable only by a horizontal drag. */}
+          Three tabs (Campaigns came back 2026-08-02 by owner request). No
+          subtitle. */}
       <div className="sticky top-0 z-10 -mx-2 px-2 py-1.5 bg-[var(--background)] border-b border-themed">
-        <div
-          role="tablist"
-          aria-label="Auto Poster"
-          className="flex flex-wrap items-center gap-0.5 w-fit max-w-full"
-        >
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <h1 className="text-[17px] font-medium tracking-[-0.012em] text-themed sm:mr-1">Auto Poster</h1>
+          <div
+            role="tablist"
+            aria-label="Auto Poster"
+            className="order-last flex w-full flex-wrap items-center gap-0.5 sm:order-none sm:w-fit max-w-full"
+          >
           {([
             { key: "new" as const, label: "New video", icon: Plus },
             { key: "planner" as const, label: "Planner", icon: ListVideo },
@@ -815,6 +784,70 @@ function AutoPosterPageInner() {
               </button>
             );
           })}
+          </div>
+          <div className="ml-auto flex min-w-0 items-center justify-end gap-x-3">
+          {/* Upload limit (the plan's daily upload cap). It reads as a LIMIT,
+              "3/10 used" or "Unlimited", never as a count of today's videos:
+              "Videos today" and then "Uploads today" both read as the
+              calendar's "Published today", a different count (owner,
+              2026-10-20: one figure per label; review B-F5). KEPT, but quiet: small grey text, and the bar only
+              appears once the creator is actually near a limit (§4/Q5). An
+              unlimited (ADMIN) plan has no cap, so there is nothing to fill
+              and it must never render as a maxed-out red bar. */}
+          {uploadLimit && (() => {
+            const counter = deriveCounterView(uploadLimit);
+            const nearLimit =
+              !counter.unlimited &&
+              (counter.atOrOverLimit ||
+                counter.barColor === "amber" ||
+                counter.barColor === "red");
+            return (
+              <div className="flex items-center gap-2" title="Upload limit">
+                {/* Visually dropped below sm so the title, the counter and
+                    the accounts button share one line at 390px; screen
+                    readers still hear it. */}
+                <span className="sr-only text-xs text-themed-dim whitespace-nowrap sm:not-sr-only">
+                  Upload limit
+                </span>
+                {nearLimit && (
+                  <div className="w-20 h-1 rounded-full bg-[var(--surface-hover)] overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all duration-300 ${
+                        counter.barColor === "red" ? "bg-[var(--color-danger)]" : "bg-[var(--color-warning)]"
+                      }`}
+                      style={{ width: `${counter.barWidthPct ?? 0}%` }}
+                    />
+                  </div>
+                )}
+                <span
+                  className={`text-xs tabular-nums whitespace-nowrap ${
+                    counter.atOrOverLimit
+                      ? "font-semibold text-[var(--color-danger)]"
+                      : "text-themed-dim"
+                  }`}
+                >
+                  {counter.unlimited ? "Unlimited" : `${counter.label} used`}
+                </span>
+              </div>
+            );
+          })()}
+
+          {/* Accounts AND Google Drive auto-posting — ONE button (D13, owner:
+              "combine these two buttons... put the Google Drive thing as part
+              of the Connect Accounts button"). Drive setup/edit lives inside
+              the modal this opens, behind its collapsed "Posting source" row
+              — see components/posts/AccountsModal.tsx. */}
+          <Button
+            ref={accountsSpotlightRef}
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={openAccounts}
+          >
+            <Share2 className="w-4 h-4 mr-1.5" />
+            Your accounts
+          </Button>
+          </div>
         </div>
       </div>
 
@@ -1009,7 +1042,16 @@ function AutoPosterPageInner() {
         </SectionErrorBoundary>
       ) : (
         <SectionErrorBoundary name="planner" label="your planner">
-          {plannerBody}
+          <div className="space-y-3">
+            {/* The status strip: directly above the planner toolbar, in all
+                three views. It hides itself on error or with no videos. */}
+            <PlannerStatusStrip
+              refreshKey={plannerKey}
+              focusPhase={focusPhase}
+              onPhaseClick={handleStatusClick}
+            />
+            {plannerBody}
+          </div>
         </SectionErrorBoundary>
       )}
 
@@ -1028,9 +1070,9 @@ function AutoPosterPageInner() {
           queue to an idea), so it moved rather than being deleted: the planner
           renders, empty and ready, and the strip sits BELOW it as a nudge. Same
           gate as before — `showTrendingStrip` is unchanged — only its position
-          in the tree. Not shown in the calendar view, which has its own month
-          grid and no row to add. */}
-      {activeTab === "planner" && showTrendingStrip && plannerView !== "calendar" && (
+          in the tree. Shown in the List view only: Board and Calendar have no
+          row to add. */}
+      {activeTab === "planner" && showTrendingStrip && plannerView === "list" && (
         <TrendingInspirationStrip />
       )}
 

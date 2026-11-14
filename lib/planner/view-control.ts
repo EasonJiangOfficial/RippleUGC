@@ -66,14 +66,26 @@ export function plannerViewControlLabel(
  * grid) rather than reordering rows within one, which is why it is a sibling
  * type here rather than a third value folded into either existing mode.
  */
-export type PlannerView = "list" | "calendar";
+export type PlannerView = "list" | "board" | "calendar";
 
-export const PLANNER_VIEWS: readonly PlannerView[] = ["list", "calendar"];
+/**
+ * Board joined as the middle view (owner, 2026-11-14: *"Add a board view into
+ * the planner"*). Order is the menu order: List, Board, Calendar.
+ */
+export const PLANNER_VIEWS: readonly PlannerView[] = ["list", "board", "calendar"];
 
 export const PLANNER_VIEW_LABELS: Record<PlannerView, string> = {
   list: "List",
+  board: "Board",
   calendar: "Calendar",
 };
+
+/** The page keeps the view in `?view=`; missing or unknown reads as List. */
+export function parsePlannerView(raw: string | null | undefined): PlannerView {
+  return (PLANNER_VIEWS as readonly string[]).includes(raw ?? "")
+    ? (raw as PlannerView)
+    : "list";
+}
 
 /**
  * The VISIBLE label on the three-axis trigger (List mode, inside
@@ -102,9 +114,9 @@ export function plannerControlLabel(
 }
 
 /**
- * Accessible name for the REDUCED trigger (Calendar mode, above
- * `<PostCalendar />`) — Group/Sort don't apply to a month grid, so only the
- * view axis is named.
+ * Accessible name for the REDUCED trigger (Board and Calendar modes) —
+ * Group/Sort don't apply to a board or a month grid, so only the view axis is
+ * named.
  */
 export function plannerViewOnlyLabel(view: PlannerView): string {
   return `Planner view, currently ${PLANNER_VIEW_LABELS[view]}`;

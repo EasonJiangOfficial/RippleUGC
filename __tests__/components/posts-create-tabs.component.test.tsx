@@ -44,6 +44,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactElement } from "react";
 import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 import { buildCreatorOnboardingRoadmap } from "@/lib/creator/onboarding-roadmap-shared";
 
@@ -97,7 +98,7 @@ vi.mock("@/components/posts/PostPlannerTable", () => ({
   PostPlannerTable: ({
     onViewChange,
   }: {
-    onViewChange: (next: "list" | "calendar") => void;
+    onViewChange: (next: "list" | "board" | "calendar") => void;
   }) => (
     <div data-testid="planner-table">
       <button
@@ -106,6 +107,13 @@ vi.mock("@/components/posts/PostPlannerTable", () => ({
         onClick={() => onViewChange("calendar")}
       >
         Switch to Calendar (stub)
+      </button>
+      <button
+        type="button"
+        data-testid="stub-switch-to-board"
+        onClick={() => onViewChange("board")}
+      >
+        Switch to Board (stub)
       </button>
     </div>
   ),
@@ -199,7 +207,7 @@ const ACCOUNTS = [
   { id: "acc-1", platform: "TIKTOK", username: "acme", campaignId: null },
 ];
 
-const fetchMock = vi.fn((url: RequestInfo | URL) => {
+function defaultFetch(url: RequestInfo | URL) {
   const u = String(url);
   if (u.includes("/api/user/plan")) {
     return Promise.resolve({
@@ -216,8 +224,19 @@ const fetchMock = vi.fn((url: RequestInfo | URL) => {
   if (u.includes("/api/posts")) {
     return Promise.resolve({ ok: true, json: () => Promise.resolve([{ id: "p1" }]) });
   }
+  if (u.includes("/api/dashboard/pipeline")) {
+    return Promise.resolve({
+      ok: true,
+      json: () =>
+        Promise.resolve({
+          counts: { NOT_STARTED: 2, FILMING: 1, EDITING: 0, FEEDBACK: 0, ERROR: 0, POSTED: 3 },
+          total: 6,
+        }),
+    });
+  }
   return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
-});
+}
+const fetchMock = vi.fn(defaultFetch);
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -236,6 +255,18 @@ async function renderPage() {
   await Promise.resolve();
   await Promise.resolve();
   return utils;
+}
+
+/**
+ * The view lives in `?view=` (router.replace, like `?tab=`). The mocked
+ * router does not navigate, so a test that switches views applies the last
+ * `replace` URL to the mocked search params and re-renders, the way Next's
+ * soft navigation would.
+ */
+function applyLastReplace(rerender: (ui: ReactElement) => void) {
+  const url = String(replaceSpy.mock.calls.at(-1)?.[0] ?? "");
+  mockSearch = url.split("?")[1] ?? "";
+  rerender(<AutoPosterPage />);
 }
 
 describe("Auto Poster · tab switcher", () => {
@@ -443,38 +474,165 @@ describe("Auto Poster · Planner (D9: Calendar is a view, not a tab)", () => {
     ).not.toContain("Calendar");
   });
 
-  it("switching to Calendar swaps the table for the calendar view", async () => {
-    // D13: the switch itself now lives INSIDE PostPlannerTable's own combined
+  it("switching to Calendar writes ?view=calendar with replace (never push), and swaps the table for the calendar", async () => {
+    // D13: the switch itself lives INSIDE PostPlannerTable's own combined
     // menu (real component, exercised end-to-end by
-    // planner-toolbar-view-control.test.tsx) — this page-level test only
-    // owns the ternary that swaps children, so the stub exposes the
-    // `onViewChange` callback the page passes down.
+    // planner-toolbar-view-control.test.tsx). This page-level test owns the
+    // URL write and the branch that swaps children.
     mockSearch = "tab=planner";
-    await renderPage();
+    const { rerender } = await renderPage();
     fireEvent.click(screen.getByTestId("stub-switch-to-calendar"));
+    expect(replaceSpy).toHaveBeenLastCalledWith(
+      "/posts/create?tab=planner&view=calendar",
+      { scroll: false },
+    );
+    applyLastReplace(rerender);
     expect(screen.getByTestId("post-calendar")).toBeTruthy();
     expect(screen.queryByTestId("planner-table")).toBeNull();
   });
 
-  it("Calendar mode renders a REAL view-control menu (not a segmented control) with a way back to List", async () => {
+  it("Board is the third view: ?view=board renders the board slot, not the table", async () => {
+    mockSearch = "tab=planner";
+    const { rerender } = await renderPage();
+    fireEvent.click(screen.getByTestId("stub-switch-to-board"));
+    expect(replaceSpy).toHaveBeenLastCalledWith(
+      "/posts/create?tab=planner&view=board",
+      { scroll: false },
+    );
+    applyLastReplace(rerender);
+    expect(screen.getByTestId("planner-board-slot")).toBeTruthy();
+    expect(screen.queryByTestId("planner-table")).toBeNull();
+    expect(screen.queryByTestId("post-calendar")).toBeNull();
+  });
+
+  it.each([
+    ["missing", "tab=planner"],
+    ["invalid", "tab=planner&view=kanban"],
+  ])("defaults to List when ?view= is %s", async (_label, search) => {
+    mockSearch = search;
+    await renderPage();
+    expect(screen.getByTestId("planner-table")).toBeTruthy();
+    expect(screen.queryByTestId("planner-board-slot")).toBeNull();
+  });
+
+  it("a deep link straight to ?view=calendar opens the calendar", async () => {
+    mockSearch = "tab=planner&view=calendar";
+    await renderPage();
+    expect(screen.getByTestId("post-calendar")).toBeTruthy();
+  });
+
+  it("Calendar and Board render a REAL view-control menu (not a segmented control) with a way back to List", async () => {
     // The old standalone `role="group" aria-label="Planner view"` toggle is
-    // gone. What replaces it above `<PostCalendar />` is the SAME
-    // `PlannerViewMenu` component (unmocked here), reduced to its View
-    // section — proving the page doesn't strand the user in Calendar mode
-    // once PostPlannerTable (which owns the full menu) is unmounted.
-    const user = userEvent.setup();
+    // gone. What replaces it is the SAME `PlannerViewMenu` component
+    // (unmocked here), reduced to its View section — proving the page doesn't
+    // strand the user once PostPlannerTable (which owns the full menu) is
+    // unmounted.
+    for (const view of ["calendar", "board"]) {
+      const user = userEvent.setup();
+      mockSearch = `tab=planner&view=${view}`;
+      const { rerender, unmount } = await renderPage();
+
+      const trigger = screen.getByTestId("planner-view-control");
+      expect(trigger).toHaveAttribute("aria-haspopup", "menu");
+      await user.click(trigger);
+      expect(screen.getAllByRole("menuitemradio").map((i) => i.textContent)).toEqual([
+        "List",
+        "Board",
+        "Calendar",
+      ]);
+      await user.click(await screen.findByRole("menuitemradio", { name: "List" }));
+      expect(replaceSpy).toHaveBeenLastCalledWith(
+        "/posts/create?tab=planner&view=list",
+        { scroll: false },
+      );
+      applyLastReplace(rerender);
+      expect(screen.getByTestId("planner-table")).toBeTruthy();
+      unmount();
+    }
+  });
+
+  it("switching tabs keeps the planner view in the URL", async () => {
+    mockSearch = "tab=planner&view=board";
+    await renderPage();
+    fireEvent.click(screen.getByRole("tab", { name: /UGC Deals/ }));
+    expect(replaceSpy).toHaveBeenLastCalledWith(
+      "/posts/create?tab=campaigns&view=board",
+      { scroll: false },
+    );
+  });
+});
+
+describe("Auto Poster · status strip (2026-11-14)", () => {
+  // Earlier tests in this file swap fetchMock's implementation and
+  // clearAllMocks keeps it, so restore the default (it serves the pipeline).
+  beforeEach(() => {
+    fetchMock.mockImplementation(defaultFetch);
+  });
+
+  const pipelineReads = () =>
+    fetchMock.mock.calls.filter(([u]) => String(u).includes("/api/dashboard/pipeline")).length;
+
+  it("sits on the Planner tab, directly above the planner toolbar", async () => {
     mockSearch = "tab=planner";
     await renderPage();
-    fireEvent.click(screen.getByTestId("stub-switch-to-calendar"));
-    expect(screen.getByTestId("post-calendar")).toBeTruthy();
+    const strip = await screen.findByTestId("planner-status-strip");
+    const table = screen.getByTestId("planner-table");
+    expect(strip.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
 
-    const trigger = screen.getByTestId("planner-view-control");
-    expect(trigger).toHaveAttribute("aria-haspopup", "menu");
-    await user.click(trigger);
+  it.each(["new", "campaigns"])("is not on the %s tab", async (tab) => {
+    mockSearch = `tab=${tab}`;
+    await renderPage();
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(screen.queryByTestId("planner-status-strip")).toBeNull();
+    expect(pipelineReads()).toBe(0);
+  });
+
+  it("in List, a status click switches to Board focused on that status", async () => {
+    mockSearch = "tab=planner";
+    const { rerender } = await renderPage();
+    fireEvent.click(await screen.findByTestId("planner-status-FILMING"));
+    expect(replaceSpy).toHaveBeenLastCalledWith(
+      "/posts/create?tab=planner&view=board",
+      { scroll: false },
+    );
+    applyLastReplace(rerender);
+    expect(screen.getByTestId("planner-board-slot")).toBeTruthy();
+    expect(screen.getByTestId("planner-status-FILMING")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("in Board, a click focuses without changing the view, and clicking the active status again clears it", async () => {
+    mockSearch = "tab=planner&view=board";
+    await renderPage();
+    const filming = await screen.findByTestId("planner-status-FILMING");
+    fireEvent.click(filming);
+    expect(replaceSpy).not.toHaveBeenCalled();
+    expect(filming).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(filming);
+    expect(filming).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("going back to List clears the focus", async () => {
+    const user = userEvent.setup();
+    mockSearch = "tab=planner&view=board";
+    const { rerender } = await renderPage();
+    fireEvent.click(await screen.findByTestId("planner-status-POSTED"));
+    expect(screen.getByTestId("planner-status-POSTED")).toHaveAttribute("aria-pressed", "true");
+
+    await user.click(screen.getByTestId("planner-view-control"));
     await user.click(await screen.findByRole("menuitemradio", { name: "List" }));
-
+    applyLastReplace(rerender);
     expect(screen.getByTestId("planner-table")).toBeTruthy();
-    expect(screen.queryByTestId("post-calendar")).toBeNull();
+    expect(screen.getByTestId("planner-status-POSTED")).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("refetches on the planner refresh event", async () => {
+    mockSearch = "tab=planner";
+    await renderPage();
+    await screen.findByTestId("planner-status-strip");
+    const before = pipelineReads();
+    window.dispatchEvent(new Event("ripple:planner-refresh"));
+    await waitFor(() => expect(pipelineReads()).toBe(before + 1));
   });
 });
 

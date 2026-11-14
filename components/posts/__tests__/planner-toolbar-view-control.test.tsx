@@ -129,7 +129,7 @@ beforeEach(() => {
   global.fetch = fetchMock as unknown as typeof fetch;
 });
 
-async function renderTable(onViewChange: (next: "list" | "calendar") => void = vi.fn()) {
+async function renderTable(onViewChange: (next: "list" | "board" | "calendar") => void = vi.fn()) {
   render(<PostPlannerTable onRowClick={vi.fn()} onViewChange={onViewChange} />);
   await waitFor(() => {
     expect(screen.getAllByTestId("planner-row").length).toBeGreaterThan(0);
@@ -298,18 +298,21 @@ describe("the View section is folded into the SAME menu (D13)", () => {
     expect(screen.queryByRole("group", { name: "Planner view" })).toBeNull();
   });
 
-  it("offers a View section listing List and Calendar, in the same menu as Group/Sort", async () => {
+  // MOVED to the new ruling (owner, 2026-11-14: "Add a board view into the
+  // planner"): the View section now lists List, Board, Calendar, in order.
+  it("offers a View section listing List, Board and Calendar in order, in the same menu as Group/Sort", async () => {
     const user = userEvent.setup();
     await renderTable();
     await openMenu(user);
 
     expect(screen.getByText("View")).toBeInTheDocument();
-    expect(
-      screen.getByRole("menuitemradio", { name: "List" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("menuitemradio", { name: "Calendar" }),
-    ).toBeInTheDocument();
+    const views = ["List", "Board", "Calendar"].map((name) =>
+      screen.getByRole("menuitemradio", { name }),
+    );
+    for (const item of views) expect(item).toBeInTheDocument();
+    // Document order is menu order.
+    expect(views[0].compareDocumentPosition(views[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(views[1].compareDocumentPosition(views[2]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // Still the SAME menu, not a second one — Group/Sort items coexist.
     expect(
       screen.getByRole("menuitemradio", { name: PLANNER_GROUP_LABELS.none }),
@@ -323,6 +326,9 @@ describe("the View section is folded into the SAME menu (D13)", () => {
     expect(
       screen.getByRole("menuitemradio", { name: "List" }),
     ).toHaveAttribute("aria-checked", "true");
+    expect(
+      screen.getByRole("menuitemradio", { name: "Board" }),
+    ).toHaveAttribute("aria-checked", "false");
     expect(
       screen.getByRole("menuitemradio", { name: "Calendar" }),
     ).toHaveAttribute("aria-checked", "false");
@@ -358,6 +364,26 @@ describe("the View section is folded into the SAME menu (D13)", () => {
 
     await user.click(screen.getByRole("menuitemradio", { name: "Calendar" }));
     expect(onViewChange).toHaveBeenCalledWith("calendar");
+  });
+
+  it('clicking "Board" calls onViewChange("board")', async () => {
+    const onViewChange = vi.fn();
+    const user = userEvent.setup();
+    await renderTable(onViewChange);
+    await openMenu(user);
+
+    await user.click(screen.getByRole("menuitemradio", { name: "Board" }));
+    expect(onViewChange).toHaveBeenCalledWith("board");
+  });
+
+  it("the menu trigger is the LAST control on the toolbar row, so it sits where Board and Calendar put it", async () => {
+    // Owner ruling 2026-08-02: views live in this menu. The 2026-11-14 brief:
+    // keep its trigger in the SAME position in all three views. Board and
+    // Calendar right-align it alone; here the post count moved to its left.
+    await renderTable();
+    const trigger = screen.getByTestId("planner-view-control");
+    const count = screen.getByText(/\d+ posts/i);
+    expect(count.compareDocumentPosition(trigger) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("picking a view does NOT disturb Group/Sort persistence", async () => {
