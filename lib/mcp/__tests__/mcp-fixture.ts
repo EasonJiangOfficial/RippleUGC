@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({
     mcpGrant: { updateMany: vi.fn() },
   },
   rate: vi.fn(), settings: vi.fn(), creator: vi.fn(), coach: vi.fn(), plan: vi.fn(), staff: vi.fn(),
-  posting: vi.fn(), count: vi.fn(), community: vi.fn(), claims: vi.fn(),
+  posting: vi.fn(), allowance: vi.fn(), count: vi.fn(), community: vi.fn(), claims: vi.fn(),
 }));
 export { mocks };
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
@@ -21,7 +21,7 @@ vi.mock("@/lib/mcp/lenses", () => ({ hasCreatorIdentity: mocks.creator, hasCommu
 vi.mock("@/lib/plan", async () => {
   const { PLAN_LIMITS, LEGACY_LITE_LIMITS } = await import("@/lib/plan-features");
   return {
-    canCreatePost: mocks.posting, countPostsCreatedToday: mocks.count,
+    canCreatePost: mocks.posting, remainingPostsToday: mocks.allowance, countPostsCreatedToday: mocks.count,
     todayWindow: (now = new Date()) => {
       const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
       return { start, end: new Date(start.getTime() + 86400000) };
@@ -66,6 +66,7 @@ export function setupMcp() {
   mocks.staff.mockResolvedValue(false);
   mocks.posting.mockResolvedValue({ allowed: true });
   mocks.count.mockResolvedValue(3);
+  mocks.allowance.mockResolvedValue({ limit: 20, usedToday: 3, remaining: 17 });
   mocks.community.mockResolvedValue({ error: new Response(null, { status: 403 }) });
   mocks.claims.mockResolvedValue([]);
   vi.spyOn(console, "info").mockImplementation(() => {});

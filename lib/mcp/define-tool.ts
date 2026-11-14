@@ -61,11 +61,11 @@ export async function executeTool(def: ToolDef, args: Record<string, unknown>, a
       result = await mapHandlerResult(route, route.project, { ...route, tool: def.name, userId: actor.userId });
     } else result = output as CallToolResult;
     return result;
-  } catch {
+  } catch (error) {
     const ref = randomUUID();
     status = 500;
     // Do not log the exception message: it may contain argument values or credentials.
-    console.error(redactMcpSecrets({ evt: "mcp.error", ref, tool: def.name }));
+    console.error(redactMcpSecrets({ evt: "mcp.error", ref, tool: def.name, error: error instanceof Error ? error.name : "unknown" }));
     return result = fail(`Something went wrong (ref ${ref})`);
   } finally {
     console.info(redactMcpSecrets({

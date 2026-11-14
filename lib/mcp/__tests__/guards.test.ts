@@ -4,6 +4,7 @@ import ts from "typescript";
 import { expect, it } from "vitest";
 
 const root = resolve("lib/mcp");
+const sourceFiles = () => [...files(root), ...files(resolve("app/api/mcp"))];
 function files(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
     if (entry.name === "__tests__") return [];
@@ -29,12 +30,13 @@ function scan(source: string, filename: string): string[] {
   const errors: string[] = [];
   const ast = ts.createSourceFile(filename, source, ts.ScriptTarget.Latest, true);
   function visit(node: ts.Node) {
+    if (ts.isImportSpecifier(node) && (node.propertyName ?? node.name).text === "DELETE") errors.push("DELETE import");
     if (ts.isIdentifier(node) && node.text === "getServerSession") errors.push("browser session");
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
       const specifier = node.moduleSpecifier;
       if (specifier && ts.isStringLiteral(specifier)) {
         const path = specifier.text;
-        if (/(^@\/worker(?:\/|$)|(?:^|\/)worker\/)/.test(path)) errors.push("worker import");
+        if (/(?:^|\/)worker(?:\/|$)/.test(path)) errors.push("worker import");
         if (path.includes("app/api/")) {
           const route = path.split("app/api/")[1].replace(/\.tsx?$/, "");
           if (!filename.startsWith("tools/") || !/^tools\/[^/]+\.ts$/.test(filename)) errors.push("route outside tools");
@@ -52,11 +54,12 @@ function scan(source: string, filename: string): string[] {
       // Nonliteral module paths could bypass the allowlist.
       if (!path || !ts.isStringLiteral(path) || /(?:app\/api|worker)/.test(path.text)) errors.push("dynamic module access");
     }
-    if (ts.isCallExpression(node)) {
-      const expression = node.expression.getText(ast).replace(/\s/g, "");
-      if (/\bprisma\.(scheduledPost|postTarget|campaign|connectedAccount|video)\.(create|update|upsert|delete)/.test(expression)) errors.push("direct domain write");
-      if (/\bprisma\.\$executeRaw/.test(expression)) errors.push("raw write");
+    const member = memberAccess(node);
+    if (member && /^(create|createMany|update|updateMany|upsert|delete|deleteMany)$/.test(member.name)) {
+      const model = memberAccess(member.receiver);
+      if (model && /^(scheduledPost|postTarget|campaign|connectedAccount|video)$/.test(model.name)) errors.push("direct domain write");
     }
+    if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && /^\$(executeRaw|executeRawUnsafe|queryRaw|queryRawUnsafe)$/.test(node.text)) errors.push("raw query");
     ts.forEachChild(node, visit);
   }
   visit(ast);
@@ -64,7 +67,7 @@ function scan(source: string, filename: string): string[] {
 }
 
 it("enforces SR-29/SR-30 across every current and future MCP source file", () => {
-  const violations = files(root).flatMap(file => scan(readFileSync(file, "utf8"), relative(root, file)).map(error => `${relative(root, file)}: ${error}`));
+  const violations = sourceFiles().flatMap(file => scan(readFileSync(file, "utf8"), relative(root, file)).map(error => `${relative(root, file)}: ${error}`));
   expect(violations).toEqual([]);
 });
 it("rejects forbidden methods even when aliased on an allowed route", () => {
@@ -76,10 +79,108 @@ it("rejects forbidden methods even when aliased on an allowed route", () => {
   expect(scan('prisma.scheduledPost.updateMany({});', "tools/write.ts")).not.toEqual([]);
   expect(scan('prisma.postLog.create({});', "tools/write.ts")).toEqual([]);
 });
-it("redacts every console.error added by U3", () => {
-  for (const file of ["lib/mcp/auth.ts", "lib/mcp/call-route.ts", "lib/mcp/result.ts", "lib/mcp/define-tool.ts", "lib/mcp/server.ts", "lib/mcp/tools/me.ts", "app/api/mcp/route.ts"]) {
-    const source = readFileSync(file, "utf8");
-    const errors = source.match(/console\.error\([^;]+/g) ?? [];
-    expect(errors.every(line => line.startsWith("console.error(redactMcpSecrets(")), file).toBe(true);
+function memberAccess(node: ts.Node): { receiver: ts.Expression; name: string } | undefined {
+  if (ts.isPropertyAccessExpression(node)) return { receiver: node.expression, name: node.name.text };
+  if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) return { receiver: node.expression, name: node.argumentExpression.text };
+}
+
+function scanRedaction(source: string): string[] {
+  const errors: string[] = [];
+  const ast = ts.createSourceFile("source.ts", source, ts.ScriptTarget.Latest, true);
+  function visit(node: ts.Node) {
+    const member = memberAccess(node);
+    if (member && ts.isIdentifier(member.receiver) && member.receiver.text === "console" && /^(error|warn)$/.test(member.name)) {
+      const call = node.parent;
+      if (!ts.isCallExpression(call) || call.expression !== node || call.arguments.length === 0 || !call.arguments.every(arg =>
+        ts.isCallExpression(arg) && ts.isIdentifier(arg.expression) && arg.expression.text === "redactMcpSecrets"
+      )) errors.push("unredacted console access");
+    }
+    if (ts.isVariableDeclaration(node) && node.initializer && ts.isIdentifier(node.initializer) && node.initializer.text === "console" && ts.isObjectBindingPattern(node.name)) {
+      if (node.name.elements.some(binding => /^(error|warn)$/.test((binding.propertyName ?? binding.name).getText(ast).replace(/["']/g, "")))) errors.push("console alias");
+    }
+    ts.forEachChild(node, visit);
   }
+  visit(ast);
+  return errors;
+}
+
+function scanOuterRequest(source: string): string[] {
+  const errors: string[] = [];
+  const ast = ts.createSourceFile("route.ts", source, ts.ScriptTarget.Latest, true);
+  function visit(node: ts.Node) {
+    if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text === "next/headers") errors.push("outer request import");
+    if (ts.isCallExpression(node)) {
+      const name = ts.isIdentifier(node.expression) ? node.expression.text : memberAccess(node.expression)?.name;
+      if (name === "headers" || name === "cookies") errors.push("outer request call");
+      if ((node.expression.kind === ts.SyntaxKind.ImportKeyword || name === "require") && node.arguments.some(arg => ts.isStringLiteral(arg) && arg.text === "next/headers")) errors.push("outer request import");
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(ast);
+  return errors;
+}
+
+it("redacts errors and warnings across all current and future MCP source files", () => {
+  const violations = sourceFiles().flatMap(file => scanRedaction(readFileSync(file, "utf8")).map(error => `${relative(root, file)}: ${error}`));
+  expect(violations).toEqual([]);
+});
+it("keeps every allowlisted handler isolated from the outer request", () => {
+  const violations = Object.keys(allowed).flatMap(route => scanOuterRequest(readFileSync(resolve("app/api", `${route}.ts`), "utf8")).map(error => `${route}: ${error}`));
+  expect(violations).toEqual([]);
+});
+it("detects domain writes through every receiver and bracket access", () => {
+  for (const receiver of ["prisma", "tx", "db"]) {
+    for (const model of ["scheduledPost", "postTarget", "campaign", "connectedAccount", "video"]) {
+      for (const method of ["create", "createMany", "update", "updateMany", "upsert", "delete", "deleteMany"]) {
+        for (const source of [`${receiver}.${model}.${method}({});`, `${receiver}.${model}["${method}"]({});`, `${receiver}["${model}"]["${method}"]({});`]) {
+          expect(scan(source, "tools/write.ts"), source).toContain("direct domain write");
+        }
+      }
+    }
+  }
+});
+it("detects all raw query forms including tagged templates and aliases", () => {
+  for (const method of ["$executeRaw", "$executeRawUnsafe", "$queryRaw", "$queryRawUnsafe"]) {
+    for (const source of [`db.${method}(sql);`, `tx["${method}"](sql);`, `db.${method}\`SELECT 1\`;`, `${method}(sql);`, `const query = db.${method};`]) {
+      expect(scan(source, "tools/write.ts"), source).toContain("raw query");
+    }
+  }
+});
+it.each([
+  "db.postLog.create({});", "tx.video.findFirst({});", "db.video.findMany({});",
+  "tx.scheduledPost.findMany({select:{videoId:true}});", "prisma.mcpToken.deleteMany({});", "prisma.mcpGrant.updateMany({});",
+])("allows permitted writes and reads: %s", source => {
+  expect(scan(source, "tools/write.ts")).toEqual([]);
+});
+it.each([
+  'import { DELETE as remove } from "./helper";',
+  'import { DELETE } from "some-package";',
+  'import worker from "@/worker";', 'import worker from "../worker";',
+  'import worker from "worker";', 'export { job } from "@/worker/jobs";',
+])("detects forbidden imports: %s", source => {
+  expect(scan(source, "tools/write.ts")).not.toEqual([]);
+});
+it("applies session and handler rules to transport route files", () => {
+  expect(scan('getServerSession();', "../../app/api/mcp/route.ts")).toContain("browser session");
+  expect(scan('import { GET } from "@/app/api/posts/route";', "../../app/api/mcp/route.ts")).toContain("route outside tools");
+  expect(scan('import worker from "@/worker-tools";', "tools/read.ts")).toEqual([]);
+});
+it.each([
+  'console.error(error);', 'console.warn(error);', 'const log = console.error;',
+  'const log = console["warn"];', 'const { error: log } = console;',
+  'console.error(redactMcpSecrets(error), secret);',
+])("detects unsafe logging: %s", source => {
+  expect(scanRedaction(source)).not.toEqual([]);
+});
+it.each(['console.error(redactMcpSecrets({evt:"error"}));', 'console.warn(redactMcpSecrets({evt:"warning"}));'])("allows redacted logging: %s", source => {
+  expect(scanRedaction(source)).toEqual([]);
+});
+it.each([
+  'import { headers as outer } from "next/headers";', 'import * as request from "next/headers";',
+  'await headers();', 'await cookies();', 'request.headers();', 'require("next/headers");',
+])("detects outer request access: %s", source => {
+  expect(scanOuterRequest(source)).not.toEqual([]);
+});
+it("allows synthetic request headers", () => {
+  expect(scanOuterRequest('req.headers.get("content-type");')).toEqual([]);
 });

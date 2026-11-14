@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { call, issuer, mocks, rawToken, request, setupMcp, token, user } from "./mcp-fixture";
-import { DELETE, GET, POST } from "@/app/api/mcp/route";
+import { DELETE, GET, OPTIONS, PATCH, POST, PUT } from "@/app/api/mcp/route";
 import { currentMcpActor } from "../actor";
 import { readTools } from "../tools/read";
 import { writeTools } from "../tools/write";
@@ -41,12 +41,14 @@ it("names the community selected by the existing leader guard", async () => {
   const body = await (await POST(request(call()))).json();
   expect(body.result.structuredContent.lenses.community).toEqual({ id: "oldest-community", name: "First community" });
 });
-it("reports real cap exceptions without exposing the internal plan columns", async () => {
+it("reports gate cap exceptions without exposing the internal plan columns", async () => {
   mocks.prisma.user.findUnique.mockImplementation(async ({ where }) => ({ ...user(where.id), plan: "LITE", liteLegacyLimits: true }));
+  mocks.allowance.mockResolvedValue({ limit: 40, usedToday: 7, remaining: 33 });
   let data = (await (await POST(request(call()))).json()).result.structuredContent;
   expect(data.posting.postsPerDay).toBe(40);
   expect(data.user).not.toHaveProperty("stripeSubscriptionId");
   mocks.prisma.user.findUnique.mockImplementation(async ({ where }) => ({ ...user(where.id), adminRole: "ADMIN" }));
+  mocks.allowance.mockResolvedValue({ limit: Infinity, usedToday: 0, remaining: Infinity });
   data = (await (await POST(request(call()))).json()).result.structuredContent;
   expect(data.posting.postsPerDay).toBeNull();
 });
@@ -132,4 +134,35 @@ it("logs protocol and argument keys without values", async () => {
   expect(calls).toHaveLength(1);
   expect(calls[0]).toMatchObject({ tool: "log_probe", userId: "user-1", grantId: "grant-user-1", client: "claude", protocolVersion: "2025-03-26", outcome: "success", status: 200, argKeys: ["caption"] });
   expect(JSON.stringify(calls)).not.toContain("PRIVATE CAPTION");
+});
+
+it.each([false, true])("negotiates initialize with a newer header (array=%s)", async batch => {
+  const init = { jsonrpc: "2.0", id: 1, method: "initialize", params: {
+    protocolVersion: "2026-07-28", capabilities: {}, clientInfo: { name: "test", version: "1" },
+  } };
+  const response = await POST(request(batch ? [init] : init, { "MCP-Protocol-Version": "2026-07-28" }));
+  expect(response.status).toBe(200);
+  const body = await response.json();
+  expect(body.result.protocolVersion).toBe("2025-11-25");
+  expect(console.info).not.toHaveBeenCalled();
+});
+it("does not label malformed JSON-RPC without a header as a protocol rejection", async () => {
+  const response = await POST(request({ unexpected: true }));
+  expect(response.status).toBe(400);
+  expect(vi.mocked(console.info).mock.calls.filter(([line]) => JSON.parse(line).evt === "mcp.protocol_reject")).toEqual([]);
+});
+it.each([GET, DELETE, OPTIONS, PUT, PATCH])("unsupported methods are no-store and hidden when unconfigured: %s", handler => {
+  expect(handler().status).toBe(405);
+  expect(handler().headers.get("cache-control")).toBe("no-store");
+  vi.stubEnv("MCP_ISSUER", "");
+  expect(handler().status).toBe(404);
+  expect(handler().headers.get("cache-control")).toBe("no-store");
+});
+it.each([new TypeError("PRIVATE MESSAGE"), "PRIVATE MESSAGE"])("logs only the transport error class", async error => {
+  mocks.prisma.mcpToken.findUnique.mockRejectedValueOnce(error);
+  const response = await POST(request());
+  expect(response.status).toBe(500);
+  const event = JSON.parse(vi.mocked(console.error).mock.calls[0][0]);
+  expect(event).toEqual({ evt: "mcp.error", ref: expect.any(String), error: error instanceof Error ? "TypeError" : "unknown" });
+  expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain("PRIVATE MESSAGE");
 });

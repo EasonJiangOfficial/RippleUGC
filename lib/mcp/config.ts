@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { getSiteSettings } from "@/lib/site-settings";
+import { redactMcpSecrets } from "./redact";
 
 export type McpMode = "OFF" | "ADMIN" | "ALL";
 
@@ -38,7 +39,7 @@ export async function mcpAvailableFor(userId: string): Promise<boolean> {
   try {
     issuer = mcpIssuer();
   } catch (error) {
-    console.error("[mcp] invalid MCP_ISSUER; connector unavailable:", error instanceof Error ? error.message : error);
+    console.error(redactMcpSecrets({ evt: "mcp.config_error", error: error instanceof Error ? error.name : "unknown" }));
     return false;
   }
   if (!issuer) return false;

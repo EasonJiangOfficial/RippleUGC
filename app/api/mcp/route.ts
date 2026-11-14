@@ -31,13 +31,9 @@ export async function POST(req: Request): Promise<Response> {
     catch { return jsonRpcError(-32700, "Parse error", 400); }
     const scopeResponse = requireScopes(body, actor);
     if (scopeResponse) return noStore(scopeResponse);
-    const protocolVersion = req.headers.get("mcp-protocol-version") ?? "absent";
+    const protocolHeader = req.headers.get("mcp-protocol-version");
+    const protocolVersion = protocolHeader ?? "absent";
     const response = await runAsMcpActor(actor, async () => {
-      // The SDK skips header validation for initialize. Apply its version set
-      // there too, so every unsupported header has the same HTTP outcome.
-      if (protocolVersion !== "absent" && !SUPPORTED_PROTOCOL_VERSIONS.includes(protocolVersion)) {
-        return jsonRpcError(-32000, "Unsupported protocol version", 400);
-      }
       const server = await buildMcpServer(actor, protocolVersion);
       const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
       try {
@@ -45,11 +41,11 @@ export async function POST(req: Request): Promise<Response> {
         return await transport.handleRequest(req, { parsedBody: body });
       } finally { await server.close(); }
     });
-    if (response.status === 400) console.info(redactMcpSecrets({ evt: "mcp.protocol_reject", protocolVersion }));
+    if (response.status === 400 && protocolHeader !== null && !SUPPORTED_PROTOCOL_VERSIONS.includes(protocolHeader)) console.info(redactMcpSecrets({ evt: "mcp.protocol_reject", protocolVersion }));
     return noStore(response);
-  } catch {
+  } catch (error) {
     const ref = randomUUID();
-    console.error(redactMcpSecrets({ evt: "mcp.error", ref }));
+    console.error(redactMcpSecrets({ evt: "mcp.error", ref, error: error instanceof Error ? error.name : "unknown" }));
     return jsonRpcError(-32603, `Internal error (ref ${ref})`, 500);
   }
 }
@@ -58,3 +54,6 @@ export function GET(): Response {
   return noStore(new Response(null, { status: mcpIssuer() ? 405 : 404 }));
 }
 export const DELETE = GET;
+export const OPTIONS = GET;
+export const PUT = GET;
+export const PATCH = GET;

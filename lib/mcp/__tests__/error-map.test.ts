@@ -110,3 +110,19 @@ it("makes links from the issuer and serializes untrusted text as JSON values", (
   expect(JSON.parse(text(result))).toEqual({ caption: value });
   expect(localTime(new Date("2026-11-13T00:00:00Z"), "Asia/Kolkata")).toEqual({ local: "2026-11-13T05:30:00+05:30", offset: "+05:30" });
 });
+
+it.each([{ used: 3, limit: 20 }, { used: 100, limit: null }])("preserves a plan wall message below the cap: %j", async cap => {
+  const result = await mapHandlerResult({ status: 403, json: { upgradeRequired: true, error: "Your trial ended" } }, project, {
+    cap: async () => ({ ...cap, resetsAtLocal: "unused" }),
+  });
+  expect(text(result)).toBe("Your trial ended https://www.rippleugc.com/pricing/decide");
+});
+it.each([new TypeError("PRIVATE MESSAGE"), "PRIVATE MESSAGE"])("logs only the tool error class", async error => {
+  const def = tool();
+  def.handler = async () => { throw error; };
+  expect((await executeTool(def, {}, await actor())).isError).toBe(true);
+  expect(JSON.parse(vi.mocked(console.error).mock.calls[0][0])).toEqual({
+    evt: "mcp.error", ref: expect.any(String), tool: "test_tool", error: error instanceof Error ? "TypeError" : "unknown",
+  });
+  expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain("PRIVATE MESSAGE");
+});

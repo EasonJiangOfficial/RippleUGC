@@ -1,8 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { prisma } from "@/lib/prisma";
-import { countPostsCreatedToday, planLimitsFor, todayWindow } from "@/lib/plan";
-import { EFFECTIVE_PLAN_SELECT, effectiveCreatorPlan, type EffectivePlanUser } from "@/lib/plan-entitlement";
+import { remainingPostsToday, todayWindow } from "@/lib/plan";
 import { mcpIssuer } from "./config";
 import { redactMcpSecrets } from "./redact";
 import type { RouteResult } from "./call-route";
@@ -44,20 +43,26 @@ export function localTime(date: Date, timezone: string): { local: string; offset
   return { local: `${part("year")}-${part("month")}-${part("day")}T${part("hour")}:${part("minute")}:${part("second")}${offset}`, offset };
 }
 
-/** Match the existing posting gate, including grandfathered Lite and admin caps. null means unlimited. */
-export function postsPerDay(user: EffectivePlanUser & { adminRole?: string | null; liteLegacyLimits?: boolean | null }): number | null {
-  const limit = user.adminRole === "ADMIN" ? Infinity : planLimitsFor(effectiveCreatorPlan(user), user.liteLegacyLimits).postsPerDay;
-  return Number.isFinite(limit) ? limit : null;
+/** Stored zones can be absent or unsupported by the server's ICU data. */
+export function resolveTimezone(stored: string | null): { timezone: string; timezoneAssumed: boolean } {
+  if (stored !== null) {
+    try {
+      new Intl.DateTimeFormat("en-US", { timeZone: stored });
+      return { timezone: stored, timezoneAssumed: false };
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+    }
+  }
+  return { timezone: "America/New_York", timezoneAssumed: true };
 }
 
 export async function dailyCap(userId: string) {
-  const user = await prisma.user.findUnique({ where: { id: userId }, select: {
-    ...EFFECTIVE_PLAN_SELECT, adminRole: true, liteLegacyLimits: true, timezone: true,
-  } });
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { timezone: true } });
   if (!user) throw new Error("Missing MCP principal");
+  const allowance = await remainingPostsToday(userId);
   return {
-    used: await countPostsCreatedToday(userId), limit: postsPerDay(user),
-    resetsAtLocal: localTime(todayWindow().end, user.timezone ?? "America/New_York").local,
+    used: allowance.usedToday, limit: Number.isFinite(allowance.limit) ? allowance.limit : null,
+    resetsAtLocal: localTime(todayWindow().end, resolveTimezone(user.timezone).timezone).local,
   };
 }
 
@@ -120,8 +125,8 @@ export async function mapHandlerResult(
     case 403: {
       if (!body.upgradeRequired) return fail(message);
       const cap = context.cap ? await context.cap() : context.userId ? await dailyCap(context.userId) : null;
-      return fail(cap
-        ? `${cap.used} of ${cap.limit ?? "unlimited"} posts used today; resets 00:00 UTC (${cap.resetsAtLocal}). ${appUrl("/pricing/decide")}`
+      return fail(cap && cap.limit !== null && cap.used >= cap.limit
+        ? `${cap.used} of ${cap.limit} posts used today; resets 00:00 UTC (${cap.resetsAtLocal}). ${appUrl("/pricing/decide")}`
         : `${message} ${appUrl("/pricing/decide")}`);
     }
     case 404: return fail(NOT_FOUND);
