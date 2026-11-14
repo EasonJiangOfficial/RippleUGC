@@ -17,7 +17,7 @@ import { GET as financesGet } from "@/app/api/finances/route";
 import type { McpActor } from "../actor";
 import { callRoute, type RouteResult } from "../call-route";
 import { defineTool, type RouteToolResult, type ToolDef } from "../define-tool";
-import { appUrl, clip, fail, localTime, NOT_FOUND, ok, pageOf } from "../result";
+import { appUrl, clip, fail, localTime, NOT_FOUND, ok, pageOf, resolveTimezone } from "../result";
 
 type Row = Record<string, unknown>;
 const object = (value: unknown): Row => value !== null && typeof value === "object" && !Array.isArray(value) ? value as Row : {};
@@ -38,7 +38,7 @@ const iso = (value: unknown): string | null => {
 // The actor session intentionally omits timezone; use the same selected read as get_me.
 async function timezone(actor: McpActor): Promise<string> {
   const user = await prisma.user.findUnique({ where: { id: actor.userId }, select: { timezone: true } });
-  return user?.timezone ?? "America/New_York";
+  return resolveTimezone(user?.timezone ?? null).timezone;
 }
 const local = (value: unknown, tz: string) => {
   const date = iso(value);
@@ -262,10 +262,14 @@ const getPost = readTool({
       const history = await callRoute(historyGet, { method: "GET", path: `/api/posts/${args.postId}/view-history`, params: { id: args.postId as string } });
       const error = routeError(history);
       if (error) return error;
-      result.viewHistory = rows(object(history.json).series).map(s => ({
-        id: text(s.id), platform: text(s.platform), username: text(s.username),
-        points: rows(s.points).map(p => ({ capturedAt: iso(p.capturedAt), views: number(p.views), likes: number(p.likes), comments: number(p.comments) })),
-      }));
+      result.viewHistory = rows(object(history.json).series).map(s => {
+        const points = rows(s.points).map(p => ({ capturedAt: iso(p.capturedAt), views: number(p.views), likes: number(p.likes), comments: number(p.comments) }))
+          .sort((a, b) => (a.capturedAt ?? "").localeCompare(b.capturedAt ?? ""));
+        const daily = new Map(points.map(p => [p.capturedAt?.slice(0, 10), p]));
+        const kept = [...daily.values()].slice(-60);
+        if (kept.length < points.length) result.viewHistoryTrimmed = true;
+        return { id: text(s.id), platform: text(s.platform), username: text(s.username), points: kept };
+      });
     }
     return ok(result);
   },
@@ -287,7 +291,7 @@ const listPublished = readTool({
     const tz = await timezone(actor);
     const body = object(response.json);
     return remotePage(rows(body.posts).map(p => ({
-      id: text(p.postId), platform: text(p.platform), username: text(p.username), caption: clip(text(p.caption)),
+      platformPostId: text(p.postId), platform: text(p.platform), username: text(p.username), caption: clip(text(p.caption)),
       // aggregateLatestPosts carries no comments or shares: left out, never a permanent null.
       views: number(p.views), likes: number(p.likes),
       postedAt: iso(p.postedAt), postedAtLocal: local(p.postedAt, tz), permalink: text(p.permalinkUrl),
@@ -397,6 +401,7 @@ const viewsOverTime = readTool({
   async handler(args) {
     if (!!args.from !== !!args.to) return fail("Send both from and to for a custom window.");
     const from = queryTime(args.from), to = queryTime(args.to);
+    if (from && to && Date.parse(to) - Date.parse(from) > 180 * 86_400_000) return fail("Use a window of 180 days or less.");
     const response = await callRoute(bandsGet, { method: "GET", path: "/api/dashboard/analytics-bands", query: { window: queryText(args.window) ?? "30d", from, to } });
     const error = routeError(response);
     if (error) return error;
@@ -429,18 +434,16 @@ const topVideos = readTool({
     const offset = directSort ? offsetOf(args, actor, "get_top_videos") : 0;
     if (typeof offset !== "number") return offset;
     const query = { range: queryText(args.range), start: queryTime(args.start), end: queryTime(args.end), campaignId: queryText(args.dealId),
-      sort: directSort ? args.sort as string : "views", limit: Math.min(args.limit as number, 48) };
+      sort: directSort ? args.sort as string : "recent", limit: directSort ? Math.min(args.limit as number, 48) : 48 };
     const response = await callRoute(topGet, { method: "GET", path: "/api/dashboard/top-videos", query: { ...query, offset } });
     const error = routeError(response);
     if (error) return error;
     const body = object(response.json);
     const videos = rows(body.videos).map(topRow);
     if (directSort) return remotePage(videos, number(body.total) ?? 0, offset, args, actor, "get_top_videos", "videos");
-    // The route only sorts by views/recent. Read the complete ranking before sorting
-    // another metric; sorting an individual page would give a false global ranking.
+    // Bound full-table route scans, then rank the newest videos by the requested metric.
     let next = number(body.nextOffset);
-    while (next !== null) {
-      if (videos.length >= 5000) return fail("Too many videos to rank by this metric. Narrow the time range or deal.");
+    for (let extraPages = 0; next !== null && extraPages < 5; extraPages++) {
       const response = await callRoute(topGet, { method: "GET", path: "/api/dashboard/top-videos", query: { ...query, offset: next, limit: 48 } });
       const error = routeError(response);
       if (error) return error;
@@ -452,7 +455,10 @@ const topVideos = readTool({
     }
     videos.sort((a, b) => (number(b[args.sort as string]) ?? -1) - (number(a[args.sort as string]) ?? -1)
       || (text(a.postId) ?? "").localeCompare(text(b.postId) ?? ""));
-    return page(videos, args, actor, "get_top_videos", "videos");
+    return page(videos, args, actor, "get_top_videos", "videos", {
+      capped: next !== null,
+      ...(next !== null ? { note: "Ranked the first 288 videos by date. Narrow the time range or deal for a complete ranking." } : {}),
+    });
   },
 });
 

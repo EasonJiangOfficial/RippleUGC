@@ -69,7 +69,7 @@ function readOffset(cursor: unknown, hash: string): number | null {
 const cursorFor = (offset: number, hash: string) => Buffer.from(JSON.stringify({ o: offset, h: hash })).toString("base64url");
 
 /** Keep native handler offsets, including rows dropped by pageOf's size cap. */
-function page(items: Row[], key: "students" | "posts" | "videos", limit: number, offset: number, hash: string, total: number, hasMore: boolean, community?: Row) {
+function page(items: Row[], key: "students" | "posts" | "videos", limit: number, offset: number, hash: string, total: number, hasMore: boolean, community?: Row, capped = false) {
   for (let size = Math.min(limit, Math.max(1, items.length)); size >= 1; size--) {
     const result = pageOf(items, size, undefined, {}, key);
     if (result.isError) return result;
@@ -77,7 +77,7 @@ function page(items: Row[], key: "students" | "posts" | "videos", limit: number,
     const kept = rows(body[key]);
     const next = kept.length > 0 && (kept.length < items.length || hasMore) ? cursorFor(offset + kept.length, hash) : null;
     const output = key === "students"
-      ? ok({ community, students: kept, nextCursor: next, total })
+      ? ok({ community, students: kept, nextCursor: next, total, capped })
       : key === "posts" ? ok({ posts: kept, nextCursor: next, total }) : ok({ videos: kept, nextCursor: next, total });
     if (!output.isError) return output;
   }
@@ -106,7 +106,7 @@ function coachTool(def: Omit<ToolDef, "scope">): ToolDef {
 }
 
 const publishedRow = (p: Row) => ({
-  id: text(p.postId), platform: text(p.platform), username: text(p.username), caption: clip(text(p.caption)),
+  platformPostId: text(p.postId), platform: text(p.platform), username: text(p.username), caption: clip(text(p.caption)),
   // aggregateLatestPosts carries no comments, shares or local time: those keys are left out, not null.
   views: number(p.views), likes: number(p.likes),
   postedAt: text(p.postedAt), permalink: text(p.permalinkUrl),
@@ -136,7 +136,7 @@ export const orgTools: ToolDef[] = [
       students.sort((a, b) => (args.sort === "views" ? (b.views ?? 0) - (a.views ?? 0) : args.sort === "videos" ? (b.videos ?? 0) - (a.videos ?? 0) : (a.name ?? "").localeCompare(b.name ?? "")) || (a.studentId ?? "").localeCompare(b.studentId ?? ""));
       if (offset > students.length) return fail("Invalid cursor; call again without cursor");
       const limit = args.limit as number;
-      return page(students.slice(offset, offset + limit), "students", limit, offset, hash, students.length, offset + limit < students.length, community);
+      return page(students.slice(offset, offset + limit), "students", limit, offset, hash, students.length, offset + limit < students.length, community, row(response.json).truncated === true);
     },
   }),
   coachTool({

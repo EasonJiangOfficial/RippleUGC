@@ -84,6 +84,49 @@ function memberAccess(node: ts.Node): { receiver: ts.Expression; name: string } 
   if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) return { receiver: node.expression, name: node.argumentExpression.text };
 }
 
+function scanDirectReadFields(source: string): string[] {
+  const errors: string[] = [];
+  const ast = ts.createSourceFile("source.ts", source, ts.ScriptTarget.Latest, true);
+  const forbidden = new Set(["storagePath", "manualEarningsOverride", "budgetCap"]);
+  function visit(node: ts.Node, inSelect = false) {
+    if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && forbidden.has(node.text)) errors.push(`forbidden field ${node.text}`);
+    let key: string | undefined;
+    if (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) {
+      const name = ts.isComputedPropertyName(node.name) ? node.name.expression : node.name;
+      if (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) key = name.text;
+    }
+    if (inSelect && key?.endsWith("Snapshot")) errors.push(`forbidden select field ${key}`);
+    ts.forEachChild(node, child => visit(child, inSelect || key === "select"));
+  }
+  visit(ast);
+  return errors;
+}
+
+it("excludes private columns and snapshot selections from every MCP source file", () => {
+  const violations = files(root).flatMap(file => scanDirectReadFields(readFileSync(file, "utf8")).map(error => `${relative(root, file)}: ${error}`));
+  expect(violations).toEqual([]);
+});
+it.each(["storagePath", "manualEarningsOverride", "budgetCap"])("detects forbidden direct-read field %s", field => {
+  for (const source of [
+    `prisma.video.findMany({ select: { ${field}: true } });`,
+    `const value = record.${field};`, `const value = record["${field}"];`,
+    `const { ${field}: value } = record;`,
+  ]) expect(scanDirectReadFields(source), source).toContain(`forbidden field ${field}`);
+});
+it.each([
+  'prisma.scheduledPost.findMany({ select: { paymentPerVideoSnapshot: true } });',
+  'prisma.scheduledPost.findFirst({ select: { "anythingSnapshot": true } });',
+  'prisma.video.findMany({ ["select"]: { ["newSnapshot"]: true } });',
+  'prisma.user.findUnique({ select: { posts: { select: { newSnapshot: true } } } });',
+  'prisma.user.findUnique({ select: { posts: { select: { newSnapshot } } } });',
+])("detects snapshot keys in Prisma selects: %s", source => {
+  expect(scanDirectReadFields(source)).toEqual([expect.stringMatching(/^forbidden select field .*Snapshot$/)]);
+});
+it("allows safe direct reads and snapshot names outside selects", () => {
+  expect(scanDirectReadFields('prisma.video.findMany({ select: { id: true, filename: true, clipsDeletedAt: true } });')).toEqual([]);
+  expect(scanDirectReadFields('const result = { viewSnapshot: true };')).toEqual([]);
+});
+
 function scanRedaction(source: string): string[] {
   const errors: string[] = [];
   const ast = ts.createSourceFile("source.ts", source, ts.ScriptTarget.Latest, true);

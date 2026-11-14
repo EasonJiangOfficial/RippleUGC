@@ -167,6 +167,18 @@ it("filters and sorts the roster and continues with an opaque cursor", async () 
   expect((await run("list_students", { query: "MATCH", sort: "views", limit: 1, cursor })).structuredContent).toMatchObject({ students: [{ studentId }], nextCursor: null });
   expect((await run("list_students", { query: "other", sort: "views", cursor })).isError).toBe(true);
 });
+it.each([true, false])("reports roster truncation as capped=%s even after filtering", async truncated => {
+  fixture("roster", { truncated, creators: [{ creatorId: studentId, name: "Student" }] });
+  expect((await run("list_students", { query: "missing" })).structuredContent).toMatchObject({
+    students: [], total: 0, capped: truncated,
+  });
+});
+it("identifies student published rows by platformPostId", async () => {
+  const result = await run("list_student_posts", { studentId });
+  const posts = result.structuredContent!.posts as Record<string, unknown>[];
+  expect(posts[0]).toMatchObject({ platformPostId: postId });
+  expect(posts[0]).not.toHaveProperty("id");
+});
 it("caps large pages without skipping dropped rows", async () => {
   fixture("top", { videos: Array.from({ length: 50 }, (_, n) => ({ ...post, postId: `${postId}${n}`, caption: "x".repeat(10_000) })), total: 100, nextOffset: 50 });
   const first = await run("get_student_top_videos", { studentId, limit: 50 });

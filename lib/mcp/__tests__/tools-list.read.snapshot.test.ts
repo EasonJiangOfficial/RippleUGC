@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { mocks, request, setupMcp, token } from "./mcp-fixture";
+import { NextResponse } from "next/server";
+import { actor, mocks, request, setupMcp, token } from "./mcp-fixture";
+import { GET as publishedGet } from "@/app/api/dashboard/latest-posts/route";
+import { executeTool } from "../define-tool";
 
 // No route dependencies, service clients or real database calls in catalog tests.
 vi.mock("@/app/api/posts/route", () => ({ GET: vi.fn() }));
@@ -33,6 +36,13 @@ it("snapshots creator read tools through the real SDK, including hints, security
   const tools = await list();
   expect(tools).toHaveLength(11);
   expect(tools).toMatchSnapshot();
+});
+
+it("snapshots published rows with PlatformPost ids", async () => {
+  vi.mocked(publishedGet).mockResolvedValue(NextResponse.json({ posts: [{ postId: "platform-post-1", platform: "INSTAGRAM" }], total: 1 }));
+  const result = await executeTool(readTools.find(t => t.name === "list_published_posts")!, {}, await actor());
+  expect(result.isError).not.toBe(true);
+  expect(result.structuredContent).toMatchSnapshot();
 });
 
 it("registers the same reads for dual creator/coach users and no reads for coach-only users", async () => {

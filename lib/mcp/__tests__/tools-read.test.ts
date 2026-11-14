@@ -190,9 +190,37 @@ describe("creator read tools", () => {
     const data = await body("get_post", { postId: ids.post, includeViewHistory: true });
     expect(data.approval).toEqual({ held: true, by: "you", rejectionReason: "Please redo" });
     expect(data.viewHistory[0].points).toEqual([{ capturedAt: stamped, views: 100, likes: 2, comments: 1 }]);
+    expect(data).not.toHaveProperty("viewHistoryTrimmed");
     expect(data.targets[0]).toMatchObject({ platform: "INSTAGRAM", views: 100, settings: { youtubeTitle: "Title", igTrialReel: true } });
     await body("get_post", { postId: ids.post });
     expect(mocks.history).toHaveBeenCalledTimes(1);
+  });
+  it("keeps the latest 60 UTC daily history points per series under the payload cap", async () => {
+    const points = Array.from({ length: 400 }, (_, n) => ({
+      capturedAt: new Date(Date.UTC(2025, 0, 1, n * 12)).toISOString(), views: n, likes: n, comments: n,
+    }));
+    mocks.history.mockImplementation(async () => response({ series: ["INSTAGRAM", "TIKTOK", "YOUTUBE"].map(platform => ({
+      id: platform, platform, username: "creator", points: [...points].reverse(),
+    })) }));
+    const data = await body("get_post", { postId: ids.post, includeViewHistory: true });
+    expect(data.viewHistoryTrimmed).toBe(true);
+    expect(JSON.stringify(data).length).toBeLessThan(20_000);
+    for (const series of data.viewHistory) {
+      expect(series.points).toEqual(points.filter((_, n) => n % 2 === 1).slice(-60));
+    }
+  });
+  it("groups view history by UTC day rather than stored offsets", async () => {
+    mocks.history.mockImplementation(async () => response({ series: [{ id: "history", points: [
+      { capturedAt: "2026-11-20T23:30:00-05:00", views: 2 },
+      { capturedAt: "2026-11-21T03:00:00Z", views: 1 },
+      { capturedAt: "2026-11-20T23:00:00Z", views: 0 },
+    ] }] }));
+    const data = await body("get_post", { postId: ids.post, includeViewHistory: true });
+    expect(data.viewHistory[0].points).toEqual([
+      { capturedAt: "2026-11-20T23:00:00.000Z", views: 0, likes: null, comments: null },
+      { capturedAt: "2026-11-21T04:30:00.000Z", views: 2, likes: null, comments: null },
+    ]);
+    expect(data.viewHistoryTrimmed).toBe(true);
   });
   it("uses the route's explicit sponsorship discriminator for community self holds", async () => {
     // The detail handler strips campaign.brand; brandId alone cannot mean a brand hold.
@@ -212,6 +240,11 @@ describe("creator read tools", () => {
     expect((await body("get_post", { postId: ids.post })).scheduledAtLocal).toBe("2026-11-20T10:00:00-05:00");
     mocks.post.mockImplementation(async () => response({ ...post(), scheduledAt: "2026-07-20T15:00:00Z" }));
     expect((await body("get_post", { postId: ids.post })).scheduledAtLocal).toBe("2026-07-20T11:00:00-04:00");
+  });
+  it("answers list_posts when the stored timezone is unsupported", async () => {
+    mocks.prisma.user.findUnique.mockResolvedValue({ timezone: "Unsupported/Zone" });
+    const data = await body("list_posts");
+    expect(data.posts[0].scheduledAtLocal).toBe("2026-11-20T10:00:00-05:00");
   });
   it("converts every time query to UTC before passing it to a handler", async () => {
     for (const name of ["get_analytics_summary", "get_views_over_time"]) {
@@ -241,6 +274,17 @@ describe("creator read tools", () => {
   it("joins daily views with cadence and drops the money series", async () => {
     const data = await body("get_views_over_time");
     expect(data).toEqual({ window: "30d", days: [{ date: "2026-11-20", views: { instagram: 10, tiktok: 20, youtube: 30, facebook: 40, total: 100 }, posted: 2 }] });
+  });
+  it("refuses custom view windows over 180 days before calling the handler", async () => {
+    const from = "2026-01-01T00:00:00Z";
+    const to = new Date(Date.parse(from) + 180 * 86_400_000).toISOString();
+    const tooLong = new Date(Date.parse(to) + 1).toISOString();
+    expect(await run("get_views_over_time", { from, to: tooLong })).toMatchObject({
+      isError: true, content: [{ text: "Use a window of 180 days or less." }],
+    });
+    expect(mocks.bands).not.toHaveBeenCalled();
+    expect((await run("get_views_over_time", { from, to })).isError).not.toBe(true);
+    expect(mocks.bands).toHaveBeenCalledTimes(1);
   });
   it("uses unwindowed finance totals for allTime and thisMonth", async () => {
     mocks.finances.mockImplementation(async req => response({ summary: { totalEarned: new URL(req.url).search ? 10 : 100, thisMonth: 30 }, earnings: [], campaignEarnings: [] }));
@@ -307,7 +351,7 @@ it.each(["list_published_posts", "get_top_videos"]) ("pages remote data without 
   const first = await body(name, { limit: 48 });
   expect(first[key].length).toBeLessThan(48);
   const second = await body(name, { cursor: first.nextCursor, limit: 48 });
-  expect(second[key][0][name === "list_published_posts" ? "id" : "postId"]).toBe(`${ids.post}${first[key].length}`);
+  expect(second[key][0][name === "list_published_posts" ? "platformPostId" : "postId"]).toBe(`${ids.post}${first[key].length}`);
   expect((await run(name, { cursor: `${first.nextCursor}!` })).isError).toBe(true);
   const decoded = JSON.parse(Buffer.from(first.nextCursor, "base64url").toString());
   expect((await run(name, { cursor: Buffer.from(JSON.stringify({ ...decoded, h: "tampered" })).toString("base64url") })).isError).toBe(true);
@@ -325,6 +369,39 @@ it("sorts unsupported route metrics over every page, including later high-ranked
   const data = await body("get_top_videos", { sort: "likes", limit: 1 });
   expect(data.videos[0].likes).toBe(100);
   expect(mocks.top).toHaveBeenCalledTimes(2);
+  expect(data).not.toHaveProperty("note");
+  expect(data.capped).toBe(false);
+});
+
+it.each(["likes", "comments", "shares", "saves"])("caps %s rankings at six date-ordered pages", async sort => {
+  mocks.top.mockImplementation(async req => {
+    const params = new URL(req.url).searchParams;
+    const offset = Number(params.get("offset"));
+    const limit = Number(params.get("limit"));
+    return response({ videos: Array.from({ length: limit }, (_, n) => ({ ...published(offset + n), [sort]: offset + n })), total: 1000, nextOffset: offset + limit });
+  });
+  const data = await body("get_top_videos", { sort, limit: 1 });
+  expect(mocks.top).toHaveBeenCalledTimes(6);
+  expect(data).toMatchObject({ capped: true, total: 288,
+    note: "Ranked the first 288 videos by date. Narrow the time range or deal for a complete ranking.",
+  });
+  expect(data.videos[0][sort]).toBe(287);
+  for (const [req] of mocks.top.mock.calls) {
+    const params = new URL(req.url).searchParams;
+    expect(params.get("sort")).toBe("recent");
+    expect(params.get("limit")).toBe("48");
+  }
+});
+
+it("does not mark an exactly six-page ranking capped when there are no more videos", async () => {
+  mocks.top.mockImplementation(async req => {
+    const offset = Number(new URL(req.url).searchParams.get("offset"));
+    return response({ videos: Array.from({ length: 48 }, (_, n) => published(offset + n)), total: 288, nextOffset: offset + 48 < 288 ? offset + 48 : null });
+  });
+  const data = await body("get_top_videos", { sort: "likes" });
+  expect(mocks.top).toHaveBeenCalledTimes(6);
+  expect(data).toMatchObject({ total: 288, capped: false });
+  expect(data).not.toHaveProperty("note");
 });
 
 it("uses the framework error map for secondary handler failures", async () => {

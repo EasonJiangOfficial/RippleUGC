@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { mocks, request, setupMcp, user } from "./mcp-fixture";
+import { NextResponse } from "next/server";
+import { actor, mocks, request, setupMcp, user } from "./mcp-fixture";
 import { POST } from "@/app/api/mcp/route";
 import { orgTools } from "../tools/org";
+import { GET as latestPosts } from "@/app/api/community/creators/[id]/latest-posts/route";
+import { executeTool } from "../define-tool";
 
 // List metadata must not load route dependencies or open service connections.
 vi.mock("@/app/api/community/creators/route", () => ({ GET: vi.fn() }));
@@ -15,6 +18,30 @@ vi.mock("@/app/api/community/dashboard/route", () => ({ GET: vi.fn() }));
 beforeEach(setupMcp);
 afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 const names = new Set(orgTools.map(t => t.name));
+it("snapshots student published rows with PlatformPost ids", async () => {
+  mocks.community.mockResolvedValue({ userId: "coach", communityId: "community", communityName: "Community", error: null });
+  vi.mocked(latestPosts).mockResolvedValue(NextResponse.json({ posts: [{ postId: "platform-post-1", platform: "INSTAGRAM" }], total: 1 }));
+  const result = await executeTool(orgTools.find(t => t.name === "list_student_posts")!, { studentId: "cm000000000000000000000002" }, await actor("coach"));
+  expect(result.isError).not.toBe(true);
+  expect(result.structuredContent).toMatchInlineSnapshot(`
+    {
+      "nextCursor": null,
+      "posts": [
+        {
+          "caption": "",
+          "likes": null,
+          "permalink": null,
+          "platform": "INSTAGRAM",
+          "platformPostId": "platform-post-1",
+          "postedAt": null,
+          "username": null,
+          "views": null,
+        },
+      ],
+      "total": 1,
+    }
+  `);
+});
 async function list() {
   const res = await POST(request());
   expect(res.status).toBe(200);
