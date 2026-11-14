@@ -398,7 +398,8 @@ The body is read only after authentication passes. A missing `MCP-Protocol-Versi
   - `fail(text)` returns an `isError` result.
   - `pageOf(items, limit=20 (max 50), cursor)`. The cursor is base64url `{o: offset, h: filtersHash}`; a mismatch gives `isError` "Invalid cursor; call again without cursor".
   - `clip(text, 280)` for list rows.
-  - The total result is capped at 20,000 chars by dropping rows and setting `nextCursor`.
+  - The PAYLOAD (the `structuredContent` JSON) is capped at 20,000 chars by dropping rows and setting `nextCursor`. The text copy repeats it, so the wire result is about twice that (decided 2026-11-13).
+  - Direct reads also include the actor's own `prisma.user.findUnique({select:{timezone}})` (read through `resolveTimezone`).
   - `appUrl` is always built from `MCP_ISSUER`.
 - **`lib/mcp/define-tool.ts`** is the wrapper every tool goes through. In order:
   1. Scope check again (a one-line extra safety check).
