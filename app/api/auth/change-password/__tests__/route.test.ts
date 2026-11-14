@@ -25,6 +25,9 @@ import bcrypt from "bcryptjs";
 
 const mockPrisma = vi.hoisted(() => ({
   user: { findUnique: vi.fn(), update: vi.fn() },
+  mcpGrant: { updateMany: vi.fn() },
+  mcpToken: { deleteMany: vi.fn() },
+  $transaction: vi.fn(),
 }));
 const mockCheckRateLimit = vi.hoisted(() => vi.fn());
 const mockRequireSession = vi.hoisted(() => vi.fn());
@@ -63,6 +66,9 @@ beforeEach(() => {
   mockCheckRateLimit.mockResolvedValue({ allowed: true });
   mockPrisma.user.findUnique.mockResolvedValue({ passwordHash: CURRENT_HASH });
   mockPrisma.user.update.mockResolvedValue({});
+  mockPrisma.mcpGrant.updateMany.mockResolvedValue({ count: 0 });
+  mockPrisma.mcpToken.deleteMany.mockResolvedValue({ count: 0 });
+  mockPrisma.$transaction.mockImplementation(fn => fn(mockPrisma));
 });
 
 describe("POST /api/auth/change-password", () => {

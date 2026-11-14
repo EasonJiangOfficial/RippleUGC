@@ -27,6 +27,7 @@ import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { checkRateLimit } from "@/lib/rate-limit";
+import { logMcpAuth } from "@/lib/mcp/redact";
 
 const schema = z.object({
   currentPassword: z.string().min(1, "Current password is required"),
@@ -92,7 +93,15 @@ export async function POST(req: NextRequest) {
     }
 
     const passwordHash = await bcrypt.hash(newPassword, 12);
-    await prisma.user.update({ where: { id: userId }, data: { passwordHash } });
+    await prisma.$transaction(async tx => {
+      await tx.user.update({ where: { id: userId }, data: { passwordHash } });
+      await tx.mcpGrant.updateMany({
+        where: { userId, revokedAt: null },
+        data: { revokedAt: new Date(), revokedReason: "password_change" },
+      });
+      await tx.mcpToken.deleteMany({ where: { grant: { userId } } });
+    });
+    logMcpAuth("password_change", { userId });
 
     return NextResponse.json({ message: "Password updated" }, { status: 200 });
   } catch (err) {
