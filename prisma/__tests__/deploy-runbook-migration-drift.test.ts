@@ -562,11 +562,14 @@ const RUNBOOK_PATH = fileURLToPath(
 // UGM goals migration applied 2026-11-05T19:38:30Z per the 2026-11-07 read-only ledger read.
 // 213 -> 214 on 2026-11-09: Discord coaching leaderboard, nullable config and
 // delivery state. The 21:26:54Z ledger read confirmed all 213 prior names applied.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 214;
+// 214 -> 215 on 2026-11-14: 20261113220000_mcp_connector (additive: McpGrant,
+// McpToken, SiteSettings.mcpConnectorMode). The 04:10Z read-only ledger read found
+// all 214 prior names applied (discord_coaching_leaderboard at 2026-11-09T22:07:07Z).
+const EXPECTED_TOTAL_MIGRATION_DIRS = 215;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING: string[] = [
-  "20261109160000_discord_coaching_leaderboard",
+  "20261113220000_mcp_connector",
 ];
 
 function migrationDirs(): string[] {
