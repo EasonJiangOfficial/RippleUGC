@@ -260,6 +260,15 @@ model User {
   // `editorsExclusive`.
   requireApprovalByDefault Boolean @default(false)
 
+  // ─── "Auto-add rows from my daily target" (owner 2026-11-14) ─────────────
+  // Settings -> My planner. When false, `ensureDailyRows`
+  // (lib/posts/ensure-daily-rows.ts) creates no empty template rows for this
+  // creator from any deal's daily target: not on planner load, not from the
+  // 08:00 Discord digest, not from a manual digest send. Rows that already
+  // exist are never touched. Default TRUE = today's behaviour, so the column
+  // changes nothing for any existing user.
+  autoDailyRowsEnabled Boolean @default(true)
+
   // Per-user opt-outs for the post-publish email pipeline (worker fires
   // these after a ScheduledPost finalises). Defaults ON so existing users
   // keep getting the failure email they had before, and so newly added
