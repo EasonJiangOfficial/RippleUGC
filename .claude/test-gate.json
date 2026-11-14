@@ -11,18 +11,6 @@
     "--pool.threads.maxThreads=4"
   ],
   "inputs": [
-    "package.json",
-    "package-lock.json",
-    "vitest.config.*",
-    "tsconfig.json",
-    "app/**",
-    "lib/**",
-    "components/**",
-    "worker/**",
-    "prisma/**",
-    "__tests__/**",
-    "integration/**",
-    "scripts/**",
-    "middleware.ts"
+    "."
   ]
 }
