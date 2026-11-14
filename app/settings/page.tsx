@@ -47,6 +47,7 @@ import { BrandSettingsSections } from "@/components/settings/BrandSettingsSectio
 import { CommunitySettingsSections } from "@/components/settings/CommunitySettingsSections";
 import { CreatorAccountCard } from "@/components/settings/CreatorAccountCard";
 import { DiscordConnectionCard } from "@/components/settings/DiscordConnectionCard";
+import { AiConnectionsCard } from "@/components/settings/AiConnectionsCard";
 import { REQUIRE_APPROVAL_DEFAULT_SETTINGS_ID } from "@/lib/posts/new-post-defaults";
 import {
   sessionManagesBrandOrg,
@@ -140,6 +141,14 @@ export default function SettingsPage() {
     document.getElementById("emails")?.scrollIntoView({ behavior: "smooth", block: "start" });
   }, [active, status]);
 
+  // The sidebar's "Connect Claude" bubble links to /settings#ai. The card sits
+  // outside every facet, so this only scrolls; it never picks a facet.
+  useEffect(() => {
+    if (window.location.hash !== "#ai") return;
+    if (status === "loading") return;
+    document.getElementById("ai")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [status]);
+
   if (status === "loading") {
     return (
       <div className="relative flex h-[50vh] items-center justify-center">
@@ -167,6 +176,13 @@ export default function SettingsPage() {
           who just caused it. One mount site also means it cannot render twice
           on a dual account. */}
       <DiscordConnectionCard />
+
+      {/* AI connections (Claude / ChatGPT). Page level and outside every facet
+          gate, like Discord above. `empty:hidden` drops the anchor when the
+          card renders nothing, so it leaves no gap. */}
+      <div id="ai" className="scroll-mt-6 empty:hidden">
+        <AiConnectionsCard />
+      </div>
 
       {facets.length > 1 && (
         <div

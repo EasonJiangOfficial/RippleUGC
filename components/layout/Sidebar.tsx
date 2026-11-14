@@ -75,6 +75,7 @@ import {
 import { useToast } from "@/lib/toast-context";
 import { useUnreadAlerts } from "@/components/alerts/useUnreadAlerts";
 import { JoinDiscordCard } from "@/components/layout/JoinDiscordCard";
+import { ConnectAiCard } from "@/components/layout/ConnectAiCard";
 import { PlanUpgradePrompt } from "@/components/layout/PlanUpgradePrompt";
 import { useCreatorOnboardingRoadmap } from "@/components/creator/useCreatorOnboardingRoadmap";
 import {
@@ -1911,6 +1912,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
       {/* Join Discord — general community invite, shown for every role/org
           kind directly above the account/profile block below. Hidden in the
           icon rail (no room for the fixed h-14 promo pill). */}
+      {!collapsed && <ConnectAiCard />}
       {!collapsed && <JoinDiscordCard />}
 
       {/* Profile menu */}

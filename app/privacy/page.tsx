@@ -131,6 +131,7 @@ export default function PrivacyPolicyPage() {
                   <li><strong>SMTP Provider</strong>: Transactional email delivery.</li>
                 </ul>
               </li>
+              <li><strong>AI apps you connect:</strong> If you connect Claude or ChatGPT, the data you ask for is sent to that app under its own terms.</li>
               <li><strong>Legal Requirements:</strong> We may disclose information if required by law, regulation, legal process, or governmental request.</li>
               <li><strong>Business Transfers:</strong> In connection with a merger, acquisition, or sale of assets, your information may be transferred.</li>
             </ul>
