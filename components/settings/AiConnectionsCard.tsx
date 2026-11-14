@@ -18,7 +18,6 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { format } from "date-fns";
 import { Card } from "@/components/shadcn/card";
-import { Skeleton } from "@/components/shadcn/skeleton";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Tabs } from "@/components/ui/Tabs";
@@ -293,17 +292,10 @@ function Connections({ data }: { data: McpConnectionsResponse }) {
 export function AiConnectionsCard() {
   const state = useMcpConnections();
 
-  if (state.status === "loading") {
-    return (
-      <CardShell>
-        <div data-testid="ai-connections-loading" aria-busy="true" className="space-y-2">
-          {[0, 1, 2].map((i) => (
-            <Skeleton key={i} className="h-14 w-full rounded-lg" />
-          ))}
-        </div>
-      </CardShell>
-    );
-  }
+  // Nothing while loading: the connector is off for most users, so a
+  // skeleton would flash on every Settings visit and then vanish when
+  // `available:false` arrives.
+  if (state.status === "loading") return null;
 
   if (state.status === "error") {
     return (

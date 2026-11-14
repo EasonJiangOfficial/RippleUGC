@@ -13,7 +13,7 @@ import { HARNESS_STATES, type HarnessState } from "./states";
  *   bubble-connected  sidebar, Claude + ChatGPT: "2 AI apps connected"
  *   bubble-claude     sidebar, Claude Code only: "Claude connected"
  *   bubble-drawer     the mobile drawer open, not connected (view at 375px)
- *   card-loading      the 3-row skeleton (the GET never answers)
+ *   card-loading      renders nothing (the GET never answers)
  *   card-empty        server URL, setup, "No AI apps connected yet."
  *   card-connected    two rows: Claude (Read & write), ChatGPT (Read)
  *   card-confirm      the Claude row's Revoke confirm open, focus on Keep

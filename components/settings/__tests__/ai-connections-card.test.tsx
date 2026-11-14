@@ -71,11 +71,10 @@ beforeEach(() => {
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
 describe("AiConnectionsCard", () => {
-  it("shows a 3-row skeleton while loading", () => {
+  it("renders nothing while loading (no skeleton flash for users the connector is off for)", () => {
     fetchMock.mockImplementation(() => new Promise(() => {}));
-    render(<AiConnectionsCard />);
-    const loading = screen.getByTestId("ai-connections-loading");
-    expect(loading.children).toHaveLength(3);
+    const { container } = render(<AiConnectionsCard />);
+    expect(container.innerHTML).toBe("");
   });
 
   it.each([
@@ -84,7 +83,8 @@ describe("AiConnectionsCard", () => {
   ])("is not rendered when %s", async (_n, over) => {
     mcp = payload(over);
     const { container } = render(<AiConnectionsCard />);
-    await waitFor(() => expect(screen.queryByTestId("ai-connections-loading")).toBeNull());
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    await settle();
     expect(container.innerHTML).toBe("");
   });
 
