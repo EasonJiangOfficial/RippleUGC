@@ -12,7 +12,10 @@ const INVALID_CURSOR = "Invalid cursor; call again without cursor";
 
 export function ok(json: Record<string, unknown>): CallToolResult {
   const result: CallToolResult = { content: [{ type: "text", text: JSON.stringify(json) }], structuredContent: json };
-  if (JSON.stringify(result).length > MAX_RESULT_CHARS) return fail("Result too large. Narrow your request or use a smaller limit.");
+  // The cap is on the payload (spec §3.9). The text copy repeats it for clients
+  // without structuredContent; counting both halved the budget and made a
+  // 90-day community overview (~13.5k chars) fail every time.
+  if (JSON.stringify(json).length > MAX_RESULT_CHARS) return fail("Result too large. Narrow your request or use a smaller limit.");
   return result;
 }
 

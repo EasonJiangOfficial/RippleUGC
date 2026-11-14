@@ -19,6 +19,7 @@
  * is never touched (any pay-rate lookup would have to hit it).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { MONEY_KEYS } from "./money-keys";
 
 const mockPrisma = vi.hoisted(() => ({
   platformPost: { findMany: vi.fn() },
@@ -59,26 +60,6 @@ import { aggregateMemberViewStats } from "@/lib/brand-view-stats";
 const COMMUNITY = "community-1";
 const A = "creator-a";
 const B = "creator-b";
-
-/** Money key fragments that must NEVER appear anywhere in the bundle. */
-const MONEY_KEYS = [
-  "earning",
-  "earnings",
-  "pay",
-  "payment",
-  "paymentpervideo",
-  "payout",
-  "payouts",
-  "amount",
-  "revenue",
-  "balance",
-  "bonus",
-  "viewbonus",
-  "snapshot",
-  "money",
-  "price",
-  "override",
-];
 
 /** Recursively assert no money-shaped key exists anywhere in a JSON value. */
 function assertNoMoneyKeys(value: unknown, path = "$"): void {

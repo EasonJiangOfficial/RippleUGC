@@ -94,7 +94,7 @@ it("binds cursors to filters and drops rows to fit the total output cap", () => 
   const items = Array.from({ length: 50 }, (_, id) => ({ id, caption: "x".repeat(1000) }));
   const first = pageOf(items, 50, undefined, { userId: "u1" });
   expect(first.isError).not.toBe(true);
-  expect(JSON.stringify(first).length).toBeLessThanOrEqual(MAX_RESULT_CHARS);
+  expect(JSON.stringify(first.structuredContent).length).toBeLessThanOrEqual(MAX_RESULT_CHARS);
   const data = first.structuredContent!;
   expect((data.items as unknown[]).length).toBeLessThan(50);
   const next = pageOf(items, 50, data.nextCursor as string, { userId: "u1" });
