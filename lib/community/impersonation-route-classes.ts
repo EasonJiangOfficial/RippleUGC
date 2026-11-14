@@ -534,6 +534,13 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/oauth/instagram/route.ts": "exempt: OAuth flow (no acting-user widening)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/oauth/post-for-me/callback/route.ts": "exempt: OAuth flow (no acting-user widening)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/oauth/slack/callback/route.ts": "exempt: OAuth flow (no acting-user widening)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
+  "app/api/mcp/route.ts": "exempt: MCP endpoint authenticated by OAuth bearer only; refuses every Ripple session and view-as cookie (C16); GET is a 405", // Claude/ChatGPT call it server-to-server; never calls resolveActingUserId; middleware 403s its POST under a view-as cookie
+  "app/api/mcp-oauth/authorize/route.ts": "exempt: OAuth flow (no acting-user widening)", // MCP connector authorize: validates the client and stores the request; reads no account data
+  "app/api/mcp-oauth/decision/route.ts": "mutation-only (middleware-blocked)", // POST only; also refuses any act-as / view-as itself (refusalFor)
+  "app/api/mcp-oauth/token/route.ts": "mutation-only (middleware-blocked)", // POST only; called server-to-server by Claude/ChatGPT
+  "app/api/mcp-oauth/revoke/route.ts": "mutation-only (middleware-blocked)", // POST only; called server-to-server by Claude/ChatGPT
+  "app/api/user/mcp-connections/route.ts": "exempt: session-user's OWN AI connections (requireSession self-scope; not resolveActingUserId; returns no rows under any impersonation)", // GET reports impersonating:true and connections:[] under act-as / view-as
+  "app/api/user/mcp-connections/[id]/route.ts": "mutation-only (middleware-blocked)", // DELETE only; middleware 403s it under a view-as cookie (SR-42)
   "app/api/oauth/slack/route.ts": "exempt: OAuth flow (no acting-user widening)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/oauth/tiktok/callback/route.ts": "exempt: OAuth flow (no acting-user widening)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/oauth/tiktok/route.ts": "exempt: OAuth flow (no acting-user widening)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
