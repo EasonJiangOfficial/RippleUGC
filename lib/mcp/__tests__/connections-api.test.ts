@@ -58,8 +58,16 @@ describe("GET /api/user/mcp-connections", () => {
     vi.stubEnv("MCP_ISSUER", "");
     const res = await GET(request());
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ available: false, eligible: true, reason: null, impersonating: false, serverUrl: null, connections: [] });
+    expect(await res.json()).toEqual({ available: false, eligible: false, reason: null, impersonating: false, serverUrl: null, connections: [] });
     expect(findMany).not.toHaveBeenCalled();
+    expect(mocks.creator).not.toHaveBeenCalled(); // no lens queries while dark
+  });
+
+  it("a malformed MCP_ISSUER reads dark (200), never a 500 on every page", async () => {
+    vi.stubEnv("MCP_ISSUER", "http://example.com");
+    const res = await GET(request());
+    expect(res.status).toBe(200);
+    expect((await res.json()).available).toBe(false);
   });
 
   it.each(["OFF", "ADMIN"])("mode %s hides availability for a normal user while preserving revoke rows", async mode => {
@@ -100,7 +108,10 @@ describe("GET /api/user/mcp-connections", () => {
   });
   it("detects requireSession actingAsTarget", async () => {
     mocks.requireSession.mockResolvedValue({ userId: user.id, actingAsTarget: true, error: null });
-    expect((await (await GET(request())).json()).impersonating).toBe(true);
+    const body = await (await GET(request())).json();
+    expect(body.impersonating).toBe(true);
+    expect(body.connections).toEqual([]); // the target's rows never leave the server
+    expect(findMany).not.toHaveBeenCalled();
   });
   it("detects the admin impersonation guard", async () => {
     mocks.impersonation.mockResolvedValue(NextResponse.json({}, { status: 403 }));

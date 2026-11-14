@@ -90,8 +90,13 @@ beforeEach(() => {
 const LABEL = "AI connector (Claude / ChatGPT)";
 
 describe("AdminSettingsTab — AI connector mode", () => {
-  it("shows Off when the field is absent (fail closed)", () => {
+  it("hides the select when the field is absent (no settings.security grant, SR-44)", () => {
     renderTab(baseForm());
+    expect(screen.queryByLabelText(LABEL)).toBeNull();
+  });
+
+  it("shows Off when the stored mode is OFF", () => {
+    renderTab(baseForm({ mcpConnectorMode: "OFF" }));
     expect(selectedText(screen.getByLabelText(LABEL))).toBe("Off");
   });
 

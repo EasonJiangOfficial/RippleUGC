@@ -959,6 +959,10 @@ export default function AdminSettingsTab({
               </p>
             </SettingsGroup>
 
+            {/* The field is absent when this admin lacks settings.security (GET
+                filters it out). Hide the control, or touching it makes every
+                later whole-form save 403 (SR-44). */}
+            {settingsForm.mcpConnectorMode !== undefined && (
             <SettingsGroup
               icon={Bot}
               iconBg="bg-[var(--surface-secondary)]"
@@ -972,7 +976,7 @@ export default function AdminSettingsTab({
               </label>
               <SelectField
                 id="admin-mcp-connector-mode"
-                value={settingsForm.mcpConnectorMode ?? "OFF"}
+                value={settingsForm.mcpConnectorMode}
                 onValueChange={(v) =>
                   onSetSettingsForm({
                     ...settingsForm,
@@ -991,6 +995,7 @@ export default function AdminSettingsTab({
                 Existing connections come back when you turn it on again.
               </p>
             </SettingsGroup>
+            )}
 
             <SettingsGroup
               icon={ShieldCheck}

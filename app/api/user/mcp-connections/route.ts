@@ -7,9 +7,21 @@ import { principalRefusal } from "@/lib/mcp/authorize";
 import { mcpAvailableFor, mcpResource } from "@/lib/mcp/config";
 import type { McpConnectionsResponse, McpClientKind } from "@/lib/mcp/connections-types";
 
+/** A malformed MCP_ISSUER hides the bubble and card; it never 500s every page (config.ts). */
+function safeResource(): string | null {
+  try { return mcpResource(); } catch { return null; }
+}
+
 async function getHandler(req: NextRequest) {
   const { userId, actingAsTarget, error } = await requireSession();
   if (error) return error;
+
+  const serverUrl = safeResource();
+  if (serverUrl === null) {
+    // The connector is dark: no lens, plan or impersonation queries on every nav render.
+    const dark: McpConnectionsResponse = { available: false, eligible: false, reason: null, impersonating: false, serverUrl: null, connections: [] };
+    return NextResponse.json(dark, { headers: { "Cache-Control": "no-store" } });
+  }
 
   const refusal = await principalRefusal(userId);
   if (refusal === "signed_out") {
@@ -21,9 +33,9 @@ async function getHandler(req: NextRequest) {
     (await guardAdminImpersonation()) ||
     ["admin_impersonation", "rc_impersonate", "rc_preview_role", "rc_student_view"].some(name => req.cookies.has(name)),
   );
-  const serverUrl = mcpResource();
-  const available = serverUrl !== null && await mcpAvailableFor(userId);
-  const grants = serverUrl === null ? [] : await prisma.mcpGrant.findMany({
+  const available = await mcpAvailableFor(userId);
+  // Act-as / View-as never sees the target's connections; the UI hides the card anyway.
+  const grants = impersonating ? [] : await prisma.mcpGrant.findMany({
     where: {
       userId,
       revokedAt: null,
