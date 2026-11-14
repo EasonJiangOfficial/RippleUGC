@@ -1176,6 +1176,55 @@ describe("the owner's recording server on :3000 is a DENIED destination", () => 
 
 describe("Playwright launched from a SCRIPT is railed, not only the test runner", () => {
   const { assertChildAllowed } = guard;
+  for (const [url, method] of [
+    ["http://localhost:3100/x", "continue"],
+    ["https://example.com/", "abort"],
+    ["http://localhost:3000/x", "abort"],
+  ] as const) {
+    for (const rejection of [
+      new Error("Route is already handled!"),
+      new Error("route.continue: Route is already handled!"),
+      new Error("Target page, context or browser has been closed"),
+      "Route is already handled!",
+      null,
+    ]) {
+      it(`${method} for ${url} handles only already-handled Error messages: ${String(rejection)}`, async () => {
+        type Route = {
+          request: () => { url: () => string };
+          continue: () => Promise<void>;
+          abort: (reason: string) => Promise<void>;
+        };
+        let handler!: (route: Route) => Promise<void>;
+        const context = {
+          route: (_pattern: string, callback: typeof handler) => {
+            handler = callback;
+            return Promise.resolve();
+          },
+        };
+        const exports_ = {
+          chromium: {
+            launch: () => Promise.resolve({}),
+            launchPersistentContext: () => Promise.resolve(context),
+          },
+        };
+        guard.guardPlaywrightExports(exports_);
+        await exports_.chromium.launchPersistentContext();
+        const calls: unknown[][] = [];
+        const result = handler({
+          request: () => ({ url: () => url }),
+          continue: () => { calls.push(["continue"]); return Promise.reject(rejection); },
+          abort: (reason) => { calls.push(["abort", reason]); return Promise.reject(rejection); },
+        });
+        if (rejection instanceof Error && rejection.message.includes("Route is already handled!")) {
+          await expect(result).resolves.toBeUndefined();
+        } else {
+          await expect(result).rejects.toBe(rejection);
+        }
+        expect(calls).toEqual([method === "continue" ? ["continue"] : ["abort", "blockedbyclient"]]);
+      });
+    }
+  }
+
   it("browserRequestAllowed lets loopback through and denies the world and :3000", () => {
     expect(guard.browserRequestAllowed("http://localhost:3100/dashboard")).toBe(true);
     expect(guard.browserRequestAllowed("http://127.0.0.1:9000/ripple-qa/x")).toBe(true);

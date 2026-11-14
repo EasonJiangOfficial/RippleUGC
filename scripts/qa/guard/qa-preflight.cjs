@@ -1125,13 +1125,19 @@ function browserRequestAllowed(rawUrl) {
   return !isOwnerServerPort(url.port);
 }
 
+// A spec can unroute during its in-flight fulfill; an already-handled route leaves nothing for the rail to decide.
+function ignoreRouteAlreadyHandled(err) {
+  if (err && typeof err.message === "string" && err.message.includes("Route is already handled!")) return;
+  throw err;
+}
+
 function railPlaywrightContext(context) {
   if (!context || context.__qaRailed) return context;
   context.__qaRailed = true;
   const routed = context.route("**/*", (route) => {
     const url = route.request().url();
-    if (browserRequestAllowed(url)) return route.continue();
-    return route.abort("blockedbyclient");
+    if (browserRequestAllowed(url)) return route.continue().catch(ignoreRouteAlreadyHandled);
+    return route.abort("blockedbyclient").catch(ignoreRouteAlreadyHandled);
   });
   return Promise.resolve(routed).then(() => context);
 }
