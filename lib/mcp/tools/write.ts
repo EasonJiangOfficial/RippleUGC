@@ -10,7 +10,8 @@ import { POSTING_PAUSED_MESSAGE } from "@/lib/posting/maintenance";
 import type { McpActor } from "../actor";
 import { callRoute, type RouteResult } from "../call-route";
 import { defineTool, type ToolDef, type RouteToolResult } from "../define-tool";
-import { appUrl, clip, fail, localTime, NOT_FOUND, ok, mapHandlerResult } from "../result";
+import { appUrl, clip, fail, localTime, NOT_FOUND, ok, mapHandlerResult, resolveTimezone } from "../result";
+import { redactMcpSecrets } from "../redact";
 
 const id = z.string().cuid().max(40);
 const time = z.string().datetime({ offset: true, message: "Send an ISO-8601 time with an offset. Call get_me for your time zone and current offset." });
@@ -40,10 +41,11 @@ const postUrl = (postId: string) => appUrl(`/posts/${postId}`);
 const readPost = (postId: string) => callRoute(getPost, { method: "GET", path: postPath(postId), params: { id: postId } });
 const patch = (postId: string, body: Row) => callRoute(patchPost, { method: "PATCH", path: postPath(postId), params: { id: postId }, body });
 const routeError = (response: RouteResult): RouteToolResult => ({ ...response, project: () => ({}) });
+const patchPaused = async () => fail("Not changed: posting is paused right now. Try again later.");
 
 async function zone(actor: McpActor) {
   const user = await prisma.user.findUnique({ where: { id: actor.userId }, select: { timezone: true } });
-  return user?.timezone ?? "America/New_York";
+  return resolveTimezone(user?.timezone ?? null).timezone;
 }
 function leadTime(scheduledAt: string, timezone: string) {
   if (new Date(scheduledAt).getTime() < Date.now() + MIN_LEAD_MS) {
@@ -60,11 +62,15 @@ function canonical(value: unknown): string {
 }
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 
-async function audit(actor: McpActor, postId: string, action: string, state: string) {
-  await prisma.postLog.create({ data: {
-    scheduledPostId: postId, level: "INFO",
-    message: `${action} from ${actor.clientKind === "chatgpt" ? "ChatGPT" : "Claude"} to ${state}`,
-  } });
+async function audit(actor: McpActor, postId: string, tool: string, action: string, state: string) {
+  try {
+    await prisma.postLog.create({ data: {
+      scheduledPostId: postId, level: "INFO",
+      message: `${action} from ${actor.clientKind === "chatgpt" ? "ChatGPT" : "Claude"} to ${state}`,
+    } });
+  } catch (error) {
+    console.error(redactMcpSecrets({ evt: "mcp.audit_failed", tool, error: error instanceof Error ? error.name : "unknown" }));
+  }
 }
 function heldBy(post: Row) {
   if (post.status !== "PENDING_APPROVAL") return null;
@@ -171,11 +177,12 @@ const schedulePost = write({
     const project = (json: unknown) => scheduleProjection(json, timezone, { scheduledAt }, selected.accounts);
     const response = await create();
     if (successful(response) && row(response.json).idempotentReplay !== true) {
-      await audit(actor, String(row(response.json).id), "Scheduled", scheduledAt);
+      await audit(actor, String(row(response.json).id), "schedule_post", "Scheduled", scheduledAt);
     }
     return { ...response, project,
       async idempotentReplay(replay) {
         const found = await readPost(String(row(replay.json).id));
+        if (found.status === 404) return fail("An identical post was created earlier and no longer exists. Change the time or pass a new idempotencyKey.");
         if (successful(found) && row(found.json).status === "CANCELLED") {
           const cancelled = str(row(found.json).updatedAt);
           return fail(`An identical post was created and cancelled at ${cancelled ? localTime(new Date(cancelled), timezone).local : "an unknown time"}. Change the time or pass a new idempotencyKey.`);
@@ -188,7 +195,7 @@ const schedulePost = write({
         if (!successful(retried) || typeof row(retried.json).id !== "string") return mapHandlerResult(retried, project, { userId: actor.userId, tool: "schedule_post" });
         const postId = String(row(retried.json).id);
         // The initial attempt saved this row before returning the pause error.
-        await audit(actor, postId, "Scheduled", scheduledAt);
+        await audit(actor, postId, "schedule_post", "Scheduled", scheduledAt);
         return ok({ saved: true, postId, warning: POSTING_PAUSED_MESSAGE });
       },
     };
@@ -210,19 +217,27 @@ const reschedulePost = write({
     const post = row(found.json);
     const existingIds = rows(post.targets).map(t => String(t.connectedAccountId ?? row(t.connectedAccount).id));
     if (!existingIds.length && args.accountIds === undefined) return fail("accountIds is required for a post with no targets.");
-    const selected = await selectedAccounts(args.accountIds as string[] ?? existingIds);
-    if (selected.error) return selected.error;
-    const settings = platformSettings(args, selected.accounts!, existingIds);
+    const accountIds = args.accountIds as string[] ?? existingIds;
+    const newIds = accountIds.filter(accountId => !existingIds.includes(accountId));
+    const added = newIds.length ? await selectedAccounts(newIds) : { accounts: [] };
+    if (added.error) return added.error;
+    const selected = accountIds.map(accountId => {
+      const target = rows(post.targets).find(t => (t.connectedAccountId ?? row(t.connectedAccount).id) === accountId);
+      return target ? { ...row(target.connectedAccount), id: accountId } : added.accounts!.find(a => a.id === accountId)!;
+    });
+    const settings = platformSettings(args, selected, existingIds);
     if (settings.error) return settings.error;
     const body: Row = { scheduledAt, ...settings.body };
     if (args.accountIds !== undefined) body.postToAccountIds = args.accountIds;
     if (post.status === "FAILED") body.status = "SCHEDULED";
     const response = await patch(postId, body);
-    if (!successful(response) && response.status === 400 && selected.accounts!.some(a => a.platform === "TIKTOK")) {
+    if (response.status === 400 && (/tiktok/i.test(str(row(response.json).error) ?? "") || Object.keys(row(row(response.json).fieldErrors)).some(key => /tiktok/i.test(key)))) {
       return routeError({ status: response.status, json: { error: `${str(row(response.json).error) ?? "Update TikTok settings in the app."} ${appUrl("/posts/create")}`, fieldErrors: row(response.json).fieldErrors } });
     }
-    if (successful(response)) await audit(actor, postId, "Rescheduled", scheduledAt);
-    return { ...response, project: json => scheduleProjection(json, timezone, { id: postId, scheduledAt }, selected.accounts) };
+    if (!successful(response)) return { ...routeError(response), postingPaused: patchPaused };
+    await audit(actor, postId, "reschedule_post", "Rescheduled", scheduledAt);
+    const refreshed = await readPost(postId);
+    return { ...refreshed, project: json => scheduleProjection(json, timezone) };
   },
 });
 
@@ -238,8 +253,8 @@ const updatePost = write({
     if (args.hashtags !== undefined) body.hashtags = args.hashtags;
     if (args.script !== undefined) body.script = args.script;
     const response = await patch(postId, body);
-    if (successful(response)) await audit(actor, postId, "Updated", String(row(response.json).status));
-    return { ...response, project: json => {
+    if (successful(response)) await audit(actor, postId, "update_post", "Updated", String(row(response.json).status));
+    return { ...response, postingPaused: patchPaused, project: json => {
       const post = row(json);
       return { postId, status: str(post.status), phase: str(post.creativePhase), caption: str(post.description) ?? "", appUrl: postUrl(postId) };
     } };
@@ -248,15 +263,18 @@ const updatePost = write({
 const setPostPhase = write({
   name: "set_post_phase", title: "Set a post's planner phase", openWorldHint: false,
   description: "Set one post's planner label. POSTED can include manual Instagram or TikTok URLs; it does not publish the post.",
-  inputSchema: { postId: id, phase: z.enum(["NOT_STARTED", "FILMING", "EDITING", "FEEDBACK", "ERROR", "POSTED"]), postedUrls: z.object({ instagram: z.string().url().optional(), tiktok: z.string().url().optional() }).strict().optional() },
+  inputSchema: { postId: id, phase: z.enum(["NOT_STARTED", "FILMING", "EDITING", "FEEDBACK", "ERROR", "POSTED"]), postedUrls: z.object({
+    instagram: z.string().url().regex(/^https:\/\/(?:www\.)?instagram\.com(?::[0-9]+)?(?:[/?#]|$)/i, "Use an HTTPS Instagram URL.").optional(),
+    tiktok: z.string().url().regex(/^https:\/\/(?:(?:www|vm)\.)?tiktok\.com(?::[0-9]+)?(?:[/?#]|$)/i, "Use an HTTPS TikTok URL.").optional(),
+  }).strict().optional() },
   async handler(args, actor) {
     if (args.postedUrls !== undefined && args.phase !== "POSTED") return fail("postedUrls is only allowed with phase POSTED.");
     const postId = String(args.postId);
     const body: Row = { creativePhase: args.phase };
     if (args.postedUrls !== undefined) body.manualPostUrls = args.postedUrls;
     const response = await patch(postId, body);
-    if (successful(response)) await audit(actor, postId, "Changed phase", String(args.phase));
-    return { ...response, project: json => ({ postId, phase: str(row(json).creativePhase), status: str(row(json).status), appUrl: postUrl(postId) }) };
+    if (successful(response)) await audit(actor, postId, "set_post_phase", "Changed phase", String(args.phase));
+    return { ...response, postingPaused: patchPaused, project: json => ({ postId, phase: str(row(json).creativePhase), status: str(row(json).status), appUrl: postUrl(postId) }) };
   },
 });
 const cancelPost = write({
@@ -272,8 +290,11 @@ const cancelPost = write({
     if (status === "PUBLISHING") return fail("Publishing now; check get_post in a few minutes");
     if (status === "PUBLISHED" || status === "PARTIALLY_PUBLISHED") return fail("It is live; remove it on the platform");
     const response = await patch(postId, { status: "CANCELLED" });
-    if (successful(response)) await audit(actor, postId, "Cancelled", "CANCELLED");
-    return { ...response, project: () => ({ postId, status: "CANCELLED", alreadyCancelled: false }) };
+    if (!successful(response)) {
+      const current = await readPost(postId);
+      if (successful(current) && row(current.json).status === "CANCELLED") return ok({ postId, status: "CANCELLED", alreadyCancelled: true });
+    } else await audit(actor, postId, "cancel_post", "Cancelled", "CANCELLED");
+    return { ...response, postingPaused: patchPaused, project: () => ({ postId, status: "CANCELLED", alreadyCancelled: false }) };
   },
 });
 const approveOwnPost = write({
@@ -293,7 +314,7 @@ const approveOwnPost = write({
     if (heldBy(post) === "brand") return fail(`Only ${str(row(row(post.campaign).brand).name) ?? "the brand"} can approve this post.`);
     const timezone = await zone(actor);
     const response = await callRoute(approvePost, { method: "POST", path: `${postPath(postId)}/self-approve`, params: { id: postId } });
-    if (successful(response)) await audit(actor, postId, "Approved", `SCHEDULED at ${scheduledAt}`);
+    if (successful(response)) await audit(actor, postId, "approve_own_post", "Approved", `SCHEDULED at ${scheduledAt}`);
     return { ...response, project: () => ({ postId, status: "SCHEDULED", scheduledAt, scheduledAtLocal: localTime(new Date(scheduledAt), timezone).local }) };
   },
 });
@@ -317,9 +338,21 @@ const addPlannerRows = write({
       for (const [index, item] of items.entries()) {
         const outcome = rows(row(response.json).outcomes).find(o => o.ref === item.ref);
         if (outcome?.status === "planned" && typeof outcome.postId === "string") {
+          if (outcome.replayed === true) {
+            const found = await readPost(outcome.postId);
+            if (found.status === 404 || (successful(found) && row(found.json).status === "CANCELLED")) {
+              refused.push({ index, reason: "This row was cancelled or deleted. Pass a new idempotencyKey to create it again." });
+              continue;
+            }
+            if (!successful(found)) {
+              const error = await mapHandlerResult(found, () => ({}), { userId: actor.userId, tool: "add_planner_rows" });
+              refused.push({ index, reason: error.content.filter(c => c.type === "text").map(c => c.text).join(" ") });
+              continue;
+            }
+          }
           const scheduledAt = String(item.scheduledAt);
-          created.push({ postId: outcome.postId, scheduledAt, scheduledAtLocal: localTime(new Date(scheduledAt), timezone).local, appUrl: postUrl(outcome.postId) });
-          if (outcome.replayed !== true) await audit(actor, outcome.postId, "Planned", scheduledAt);
+          created.push({ postId: outcome.postId, scheduledAt, scheduledAtLocal: localTime(new Date(scheduledAt), timezone).local, appUrl: postUrl(outcome.postId), ...(outcome.replayed === true ? { replay: true } : {}) });
+          if (outcome.replayed !== true) await audit(actor, outcome.postId, "add_planner_rows", "Planned", scheduledAt);
         } else refused.push({ index, reason: clip(str(outcome?.message) ?? str(outcome?.error) ?? str(outcome?.reason) ?? "Row was not created.") });
       }
     }

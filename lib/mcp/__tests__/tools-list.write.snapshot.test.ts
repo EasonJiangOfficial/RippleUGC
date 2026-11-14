@@ -422,10 +422,12 @@ it("snapshots creator write tools including titles, hints, scopes and input sche
               "properties": {
                 "instagram": {
                   "format": "uri",
+                  "pattern": "^https:\\/\\/(?:www\\.)?instagram\\.com(?::[0-9]+)?(?:[/?#]|$)",
                   "type": "string",
                 },
                 "tiktok": {
                   "format": "uri",
+                  "pattern": "^https:\\/\\/(?:(?:www|vm)\\.)?tiktok\\.com(?::[0-9]+)?(?:[/?#]|$)",
                   "type": "string",
                 },
               },

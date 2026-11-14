@@ -172,9 +172,142 @@ it("requires targets for empty rows and refuses added TikTok accounts", async ()
   expect(writeMocks.patch).not.toHaveBeenCalled();
 });
 it("allows a time-only change with existing TikTok settings", async () => {
+  writeMocks.get.mockImplementation(() => response(post({ targets: [{ connectedAccountId: ACCOUNT_ID, connectedAccount: { ...account, platform: "TIKTOK" } }] })));
   writeMocks.accounts.mockImplementation(() => response([{ ...account, platform: "TIKTOK" }]));
   expect((await run("reschedule_post", { postId: POST_ID, scheduledAt: OFFSET })).isError).not.toBe(true);
   expect(await body(writeMocks.patch)).toEqual({ scheduledAt: UTC });
+});
+
+describe("write review regressions", () => {
+  it.each([undefined, [ACCOUNT_ID], [ACCOUNT_ID, SECOND_ID]])("reschedules existing targets absent from account cards: %j", async accountIds => {
+    writeMocks.get.mockImplementationOnce(() => response(post({ status: "FAILED" })));
+    writeMocks.accounts.mockImplementation(() => response([{ ...account, id: SECOND_ID }]));
+    const result = await run("reschedule_post", { postId: POST_ID, scheduledAt: OFFSET, ...(accountIds ? { accountIds } : {}) });
+    expect(result.isError).not.toBe(true);
+    expect(await body(writeMocks.patch)).toMatchObject({ scheduledAt: UTC, status: "SCHEDULED" });
+    expect(writeMocks.accounts).toHaveBeenCalledTimes(accountIds?.includes(SECOND_ID) ? 1 : 0);
+  });
+  it("projects the refreshed post when the PATCH returns a bare row", async () => {
+    writeMocks.patch.mockImplementation(() => response({ id: POST_ID, status: "PENDING_APPROVAL", scheduledAt: UTC, creatorRequireApproval: true }));
+    writeMocks.get.mockImplementationOnce(() => response(post()))
+      .mockImplementationOnce(() => response(post({ status: "PENDING_APPROVAL", creatorRequireApproval: true, campaign: { brandId: SECOND_ID, requireApproval: true, approvalMode: "MANUAL" } })));
+    const result = await run("reschedule_post", { postId: POST_ID, scheduledAt: OFFSET });
+    expect(result.structuredContent).toMatchObject({ status: "PENDING_APPROVAL", heldBy: "brand", targets: [{ accountId: ACCOUNT_ID, platform: "INSTAGRAM", username: "creator" }] });
+    expect(writeMocks.get).toHaveBeenCalledTimes(2);
+  });
+  it("schedules with an invalid stored timezone", async () => {
+    const user = await mocks.prisma.user.findUnique({ where: { id: "user-1" } });
+    mocks.prisma.user.findUnique.mockResolvedValue({ ...user, timezone: "Invalid/Zone" });
+    const result = await run("schedule_post", scheduleArgs);
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({ scheduledAtLocal: OFFSET });
+    expect(writeMocks.create).toHaveBeenCalledTimes(1);
+  });
+  it.each(["SCHEDULED", "CANCELLED", "MISSING"])("checks planner replay state %s", async status => {
+    writeMocks.planner.mockImplementation(async req => {
+      const payload = await req.clone().json();
+      return response({ outcomes: [{ ref: payload.items[0].ref, postId: POST_ID, status: "planned", replayed: true }] });
+    });
+    writeMocks.get.mockImplementation(() => status === "MISSING" ? response({ error: "Missing" }, 404) : response(post({ status })));
+    const result = await run("add_planner_rows", { items: [{ scheduledAt: OFFSET }] });
+    expect(result.isError).not.toBe(true);
+    if (status === "SCHEDULED") expect(result.structuredContent).toMatchObject({ created: [{ postId: POST_ID, replay: true }], refused: [] });
+    else expect(result.structuredContent).toEqual({ created: [], refused: [{ index: 0, reason: "This row was cancelled or deleted. Pass a new idempotencyKey to create it again." }] });
+    expect(writeMocks.get).toHaveBeenCalledTimes(1);
+    expect(writeMocks.audit).not.toHaveBeenCalled();
+  });
+  it.each([
+    ["schedule_post", scheduleArgs],
+    ["reschedule_post", { postId: POST_ID, scheduledAt: OFFSET }],
+    ["update_post", { postId: POST_ID, caption: "changed" }],
+    ["set_post_phase", { postId: POST_ID, phase: "FILMING" }],
+    ["cancel_post", { postId: POST_ID }],
+    ["approve_own_post", { postId: POST_ID }],
+    ["add_planner_rows", { items: [{ scheduledAt: OFFSET }] }],
+  ] as const)("keeps %s successful when audit fails", async (name, args) => {
+    writeMocks.audit.mockRejectedValue(new TypeError("SECRET CAPTION rmcp_at_private"));
+    if (name === "approve_own_post") writeMocks.get.mockImplementation(() => response(post({ status: "PENDING_APPROVAL", creatorRequireApproval: true })));
+    expect((await run(name, args)).isError).not.toBe(true);
+    expect(console.error).toHaveBeenCalledWith(JSON.stringify({ evt: "mcp.audit_failed", tool: name, error: "TypeError" }));
+    expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toMatch(/SECRET CAPTION|rmcp_at_private/);
+  });
+  it("gives recovery instructions for a deleted schedule replay", async () => {
+    writeMocks.create.mockImplementation(() => response({ id: POST_ID, idempotentReplay: true }));
+    writeMocks.get.mockImplementation(() => response({ error: "Missing" }, 404));
+    const result = await run("schedule_post", scheduleArgs);
+    expect(result.isError).toBe(true);
+    expect(text(result)).toBe("An identical post was created earlier and no longer exists. Change the time or pass a new idempotencyKey.");
+    expect(writeMocks.audit).not.toHaveBeenCalled();
+  });
+  it.each([
+    ["reschedule_post", { postId: POST_ID, scheduledAt: OFFSET }],
+    ["update_post", { postId: POST_ID, caption: "changed" }],
+    ["set_post_phase", { postId: POST_ID, phase: "FILMING" }],
+    ["cancel_post", { postId: POST_ID }],
+  ] as const)("reports no change on a paused PATCH from %s", async (name, args) => {
+    writeMocks.patch.mockImplementation(() => response({ error: POSTING_PAUSED_MESSAGE, code: "POSTING_PAUSED" }, 503));
+    const result = await run(name, args);
+    expect(result.isError).toBe(true);
+    expect(text(result)).toBe("Not changed: posting is paused right now. Try again later.");
+    expect(writeMocks.patch).toHaveBeenCalledTimes(1);
+    expect(writeMocks.audit).not.toHaveBeenCalled();
+  });
+  it("recovers the losing parallel cancel after both callers read SCHEDULED", async () => {
+    let cancelled = false;
+    let release: (() => void) | undefined;
+    const bothPatched = new Promise<void>(resolve => { release = resolve; });
+    let patches = 0;
+    writeMocks.get.mockImplementation(() => response(post({ status: cancelled ? "CANCELLED" : "SCHEDULED" })));
+    writeMocks.patch.mockImplementation(async () => {
+      if (++patches === 1) {
+        await bothPatched;
+        return response({ error: "Already cancelled" }, 409);
+      }
+      cancelled = true;
+      release!();
+      return response(post({ status: "CANCELLED" }));
+    });
+    const results = await Promise.all([run("cancel_post", { postId: POST_ID }), run("cancel_post", { postId: POST_ID })]);
+    expect(results.every(result => result.isError !== true)).toBe(true);
+    expect(results.map(result => result.structuredContent)).toEqual(expect.arrayContaining([
+      { postId: POST_ID, status: "CANCELLED", alreadyCancelled: true },
+      { postId: POST_ID, status: "CANCELLED", alreadyCancelled: false },
+    ]));
+    expect(writeMocks.patch).toHaveBeenCalledTimes(2);
+    expect(writeMocks.audit).toHaveBeenCalledTimes(1);
+  });
+  it("preserves a cancel failure when the reread is not cancelled", async () => {
+    writeMocks.patch.mockImplementation(() => response({ error: "Still publishing" }, 409));
+    expect(text(await run("cancel_post", { postId: POST_ID }))).toBe("Still publishing");
+    expect(writeMocks.get).toHaveBeenCalledTimes(2);
+    expect(writeMocks.audit).not.toHaveBeenCalled();
+  });
+  it.each([
+    [{ error: "Invalid time" }, false],
+    [{ error: "Update TikTok settings" }, true],
+    [{ error: "Invalid settings", fieldErrors: { tiktokSettings: ["Required"] } }, true],
+  ] as const)("adds a composer link only for TikTok errors: %j", async (errorBody, linked) => {
+    writeMocks.get.mockImplementation(() => response(post({ targets: [{ connectedAccountId: ACCOUNT_ID, connectedAccount: { ...account, platform: "TIKTOK" } }] })));
+    writeMocks.accounts.mockImplementation(() => response([{ ...account, platform: "TIKTOK" }]));
+    writeMocks.patch.mockImplementation(() => response(errorBody, 400));
+    const result = await run("reschedule_post", { postId: POST_ID, scheduledAt: OFFSET });
+    expect(result.isError).toBe(true);
+    expect(text(result).includes("/posts/create")).toBe(linked);
+  });
+  it.each(["instagram", "tiktok"])("refuses unsafe %s URLs in the schema and before PATCH", async platform => {
+    for (const url of ["javascript:alert(1)", `http://${platform}.com/p/123`, "https://evil.example/p/123", `https://${platform}.com.evil.example/p/123`, `https://${platform}.com@evil.example/p/123`]) {
+      const args = { postId: POST_ID, phase: "POSTED", postedUrls: { [platform]: url } };
+      expect(z.object(tool("set_post_phase").inputSchema).safeParse(args).success).toBe(false);
+      expect((await run("set_post_phase", args)).isError).toBe(true);
+    }
+    expect(writeMocks.patch).not.toHaveBeenCalled();
+  });
+  it.each([
+    ["instagram", "instagram.com"], ["instagram", "www.instagram.com"],
+    ["tiktok", "tiktok.com"], ["tiktok", "www.tiktok.com"], ["tiktok", "vm.tiktok.com"],
+  ])("accepts %s URLs on %s", async (platform, host) => {
+    expect((await run("set_post_phase", { postId: POST_ID, phase: "POSTED", postedUrls: { [platform]: `https://${host}/p/123` } })).isError).not.toBe(true);
+  });
 });
 it.each(["2026-11-13T12:10:00Z", "2026-11-20T10:00:00"])("refuses reschedule with invalid lead/offset %s", async scheduledAt => {
   expect((await run("reschedule_post", { postId: POST_ID, scheduledAt })).isError).toBe(true);
