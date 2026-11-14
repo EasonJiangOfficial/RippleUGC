@@ -934,6 +934,21 @@ export async function middleware(req: NextRequest) {
     }
   }
 
+  // ── Claude / ChatGPT consent page (MCP spec SR-11) ─────────────────────────
+  // A signed-out visitor gets a real 307 to /login. The page's own redirect()
+  // streams behind app/loading.tsx and arrives as a 200 + meta refresh, which
+  // is the HTML-on-an-OAuth-URL shape Safe Browsing has flagged before. Only
+  // the opaque request id travels; never a client URL.
+  if (pathname === "/connect/ai" && req.method === "GET") {
+    const token = await getToken({ req, secret: process.env.NEXTAUTH_SECRET });
+    if (!token) {
+      const rid = req.nextUrl.searchParams.get("req") ?? "";
+      const loginUrl = new URL("/login", req.url);
+      loginUrl.searchParams.set("callbackUrl", `/connect/ai?req=${/^[A-Za-z0-9_-]{22}$/.test(rid) ? rid : ""}`);
+      return NextResponse.redirect(loginUrl);
+    }
+  }
+
   // ── Brand route protection ─────────────────────────────────────────────────
   const isBrandPage = pathname === "/brand" || pathname.startsWith("/brand/");
   const isBrandApi = pathname.startsWith("/api/brand");

@@ -11,6 +11,6 @@ setup('authenticate once as the local admin', async ({ page }) => {
   const session = await response.json();
   expect(session.user?.email).toBe(email!.trim().toLowerCase());
   expect(session.user?.adminRole).toBe('ADMIN');
-  await expect(page.getByText('Admin Panel').first()).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Admin', exact: true }).first()).toBeVisible();
   await page.context().storageState({ path: ADMIN_STORAGE_STATE });
 });

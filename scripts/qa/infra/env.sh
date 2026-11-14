@@ -179,7 +179,7 @@ export QA_LANE QA_PORT QA_STUB_PORT QA_ORIGIN QA_STUB_BASE QA_LANE_DIR
 # guard's REDIS_URL assertion checks the port against this value and fails
 # closed when it is unset, so an unexported one is a refusal, not a bypass.
 export QA_REDIS_PORT QA_REDIS_CONTAINER REDIS_URL
-export PORT NEXTAUTH_URL NEXT_PUBLIC_APP_URL BASE_URL
+export PORT NEXTAUTH_URL NEXT_PUBLIC_APP_URL BASE_URL MCP_ISSUER
 export POST_FOR_ME_API_BASE DISCORD_API_BASE SUPABASE_URL DATABASE_URL DIRECT_URL
 
 # The preload line every QA launcher uses. ⚠️ THE QUOTES ARE LOAD-BEARING:
