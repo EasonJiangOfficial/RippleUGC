@@ -1,6 +1,6 @@
-import { getServerSession } from "next-auth";
+import { getAppSession } from "@/lib/auth/app-session";
+import { currentMcpActor } from "@/lib/mcp/actor";
 import { NextResponse } from "next/server";
-import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { resolveEffectiveSession } from "@/lib/admin/effective-user";
@@ -118,7 +118,7 @@ function sessionError(status: 401 | 403, message: string): BrandSessionError {
 export async function requireOrgSession(
   orgKind?: OrgKind,
 ): Promise<BrandSessionResult> {
-  const realSession = await getServerSession(authOptions);
+  const realSession = await getAppSession();
 
   if (!realSession?.user) {
     return sessionError(401, "Unauthorized");
@@ -127,8 +127,12 @@ export async function requireOrgSession(
   // Admin "Log in as": when a fully validated act-as claim is live, resolve
   // the org for the TARGET user (shared chokepoint — see
   // lib/admin/effective-user.ts). With no claim the original session is
-  // returned untouched, so behavior is byte-identical.
-  const { session } = await resolveEffectiveSession(realSession);
+  // returned untouched, so behavior is byte-identical. An MCP actor (Claude /
+  // ChatGPT connector) is never acting-as: its identity is the token's user,
+  // never a cookie's, exactly as requireSession treats it (lib/session.ts).
+  const session = currentMcpActor()
+    ? realSession
+    : (await resolveEffectiveSession(realSession)).session;
 
   const user = session.user as { id?: string; role?: string };
   const userId = user.id;
@@ -279,11 +283,13 @@ export type OrgStaffSessionResult =
   | BrandSessionError;
 
 export async function requireOrgStaffSession(): Promise<OrgStaffSessionResult> {
-  const realSession = await getServerSession(authOptions);
+  const realSession = await getAppSession();
   if (!realSession?.user) {
     return sessionError(401, "Unauthorized");
   }
-  const { session } = await resolveEffectiveSession(realSession);
+  const session = currentMcpActor()
+    ? realSession
+    : (await resolveEffectiveSession(realSession)).session;
   const user = session.user as { id?: string; role?: string };
   const userId = user.id;
   if (!userId || user.role === "BRAND") {

@@ -180,6 +180,9 @@ export async function readBatchOperation(
   try {
     const raw = await sharedRedis().get(key);
     if (!raw) return null;
+    // An in-flight lease ("pending:…") is not a committed result: no replay yet,
+    // and not a parse error worth an alarm (every parallel identical create hit it).
+    if (raw.startsWith(PENDING_PREFIX)) return null;
     const parsed = JSON.parse(raw) as BatchOperationResult;
     return typeof parsed?.postId === "string" ? parsed : null;
   } catch (err) {

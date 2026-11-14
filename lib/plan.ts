@@ -293,7 +293,7 @@ function formatLimit(limit: number): string {
   return limit === Infinity ? "unlimited" : String(limit);
 }
 
-function todayWindow(now = new Date()) {
+export function todayWindow(now = new Date()) {
   const start = utcStartOfDay(now);
   const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
   return { start, end };
@@ -305,7 +305,7 @@ export function isRealStripeSubscriptionId(
   return typeof subscriptionId === "string" && subscriptionId.startsWith("sub_");
 }
 
-async function countPostsCreatedToday(userId: string): Promise<number> {
+export async function countPostsCreatedToday(userId: string): Promise<number> {
   const { start, end } = todayWindow();
   return prisma.scheduledPost.count({
     where: {

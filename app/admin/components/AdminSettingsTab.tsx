@@ -959,6 +959,44 @@ export default function AdminSettingsTab({
               </p>
             </SettingsGroup>
 
+            {/* The field is absent when this admin lacks settings.security (GET
+                filters it out). Hide the control, or touching it makes every
+                later whole-form save 403 (SR-44). */}
+            {settingsForm.mcpConnectorMode !== undefined && (
+            <SettingsGroup
+              icon={Bot}
+              iconBg="bg-[var(--surface-secondary)]"
+              iconColor="text-themed-muted"
+              title="AI connector (Claude / ChatGPT)"
+              hint="Who can connect Claude or ChatGPT to their Ripple account"
+              className="lg:col-span-2"
+            >
+              <label htmlFor="admin-mcp-connector-mode" className="sr-only">
+                AI connector (Claude / ChatGPT)
+              </label>
+              <SelectField
+                id="admin-mcp-connector-mode"
+                value={settingsForm.mcpConnectorMode}
+                onValueChange={(v) =>
+                  onSetSettingsForm({
+                    ...settingsForm,
+                    mcpConnectorMode: v as "OFF" | "ADMIN" | "ALL",
+                  })
+                }
+                className="sm:max-w-xs"
+                options={[
+                  { value: "OFF", label: "Off" },
+                  { value: "ADMIN", label: "Admins only" },
+                  { value: "ALL", label: "Everyone" },
+                ]}
+              />
+              <p className="mt-2 text-xs leading-relaxed text-themed-muted">
+                Off stops new connections and every AI request right away.
+                Existing connections come back when you turn it on again.
+              </p>
+            </SettingsGroup>
+            )}
+
             <SettingsGroup
               icon={ShieldCheck}
               iconBg="bg-[var(--surface-secondary)]"

@@ -83,6 +83,7 @@ export const SETTINGS_FIELD_GRANT: Record<string, AdminGrant | null> = {
   partnerCallBookingUrl: "settings.security", // creators hand over accounts here
   brandCalendlyUrl: "settings.security", // public CTA, no protocol pin
   trendingDropsEnabled: "settings.security", // posts into third-party Discords
+  mcpConnectorMode: "settings.security",
 
   // ── A DIFFERENT TAB entirely, riding this route. ─────────────────────────
   creatorRoadmapOverrides: "page:creator-roadmap",

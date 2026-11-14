@@ -30,6 +30,7 @@ describe("classifyRoute — public + shell-less rules", () => {
       ["/register", "register page"],
       ["/register/brand", "nested register route"],
       ["/forgot-password", "forgot password"],
+      ["/connect/ai", "Claude / ChatGPT consent page (handles its own login redirect)"],
       [
         "/verify-email",
         "standalone email verification recovery (reached while signed OUT)",

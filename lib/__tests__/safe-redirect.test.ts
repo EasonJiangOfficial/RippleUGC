@@ -66,3 +66,11 @@ describe("safeInternalPath — passes through legitimate same-origin paths", () 
     );
   });
 });
+
+// MCP connector consent page (docs/plans/mcp-connector-spec.md §6.3): the
+// login return must keep `/connect/ai?req=<base64url rid>` intact.
+describe("safeInternalPath — keeps the AI consent return path", () => {
+  it.each(["/connect/ai?req=Zm9vYmFyX2Jhei1xdXV4", "/connect/ai?req=abc_DEF-123xyz"])("%s", (path) => {
+    expect(safeInternalPath(path, FALLBACK)).toBe(path);
+  });
+});

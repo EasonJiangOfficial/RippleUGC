@@ -140,6 +140,7 @@ const patchSchema = z.object({
   // above — see getTrendingDropsEnabled). `.optional()` so an admin-panel
   // save that never renders this toggle yet leaves the stored value alone.
   trendingDropsEnabled: z.boolean().optional(),
+  mcpConnectorMode: z.enum(["OFF", "ADMIN", "ALL"]).optional(),
   // Per-brand Wise-launch allowlist (spec 3.1): a BOUNDED array of brand ids. Empty ⇒
   // nobody launched (fail-closed). Entries are trimmed, de-duped, and capped on write.
   payoutLaunchAllowlist: z
@@ -298,6 +299,11 @@ async function patchHandler(req: NextRequest) {
    * scoped admin. The dropped names come back so the UI can say so out loud.
    */
   const callerGrants = await callerAdminGrants();
+  // The connector kill switch must refuse an unauthorized save explicitly (SR-44).
+  if (Object.prototype.hasOwnProperty.call(rawBody, "mcpConnectorMode") &&
+      callerGrants !== null && !callerGrants.includes("settings.security")) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
   const droppedKeys = stripUnpermittedSettings(rawBody, callerGrants);
 
   if (Object.prototype.hasOwnProperty.call(rawBody, "creatorRoadmapOverrides")) {
