@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * ConsentCard — the OAuth consent screen for the Claude / ChatGPT connector
+ * ConsentCard — the OAuth consent screen for the Ripple MCP connector
  * (docs/plans/mcp-connector-spec.md §6.3, SR-12, SR-13, SR-15).
  *
  * The page (`app/connect/ai/page.tsx`) validates the auth request and the
@@ -20,7 +20,7 @@ import { Card } from "@/components/shadcn/card";
 import { Button } from "@/components/ui/Button";
 import { Toggle } from "@/components/ui/Toggle";
 
-export type ConsentClientKind = "claude" | "chatgpt" | "claude-code" | "local";
+export type ConsentClientKind = "claude" | "chatgpt" | "grok" | "claude-code" | "local";
 
 export type ConsentRefusal =
   | null
@@ -34,7 +34,7 @@ export type ConsentRefusal =
 /** The validated auth-request facts the consent page passes in. */
 export interface ConsentCardProps {
   clientKind: ConsentClientKind;
-  /** claude.ai, claude.com, chatgpt.com or localhost. */
+  /** claude.ai, claude.com, chatgpt.com, grok.com, console.x.ai or localhost. */
   host: string;
   /** Requested Ripple scopes. "write" offers the toggle. */
   scopes: string[];
@@ -51,13 +51,14 @@ export const DECISION_URL = "/api/mcp-oauth/decision";
 export function consentHeading(kind: ConsentClientKind): string {
   if (kind === "claude") return "Claude wants to use your Ripple account";
   if (kind === "chatgpt") return "ChatGPT wants to use your Ripple account";
+  if (kind === "grok") return "Grok wants to use your Ripple account";
   // A loopback redirect never names a vendor: any local program can present a
   // public client_id.
   return "A program on this computer wants to use your Ripple account";
 }
 
 const REFUSAL_TEXT: Record<Exclude<ConsentRefusal, null>, string> = {
-  expired: "This link expired. Start again from Claude or ChatGPT.",
+  expired: "This link expired. Start again from your AI app.",
   mode_off: "AI connections are not available right now.",
   plan: "AI connections need an active plan.",
   brand_only: "Not available for brand accounts yet.",
@@ -109,7 +110,7 @@ export function ConsentCard({
       window.location.assign(data.redirectTo);
     } catch {
       setPending(null);
-      setError("Couldn't finish. Start again from Claude or ChatGPT.");
+      setError("Couldn't finish. Start again from your AI app.");
     }
   }
 
@@ -179,7 +180,9 @@ export function ConsentCard({
               <Toggle
                 checked={write}
                 onChange={setWrite}
-                label="Schedule, reschedule, edit and cancel posts. Claude or ChatGPT asks you before each change."
+                label={clientKind === "grok"
+                  ? "Schedule, reschedule, edit and cancel posts."
+                  : "Schedule, reschedule, edit and cancel posts. Claude or ChatGPT asks you before each change."}
                 testId="consent-write-toggle"
                 id="consent-write-toggle"
                 className="mx-0 px-0"
@@ -188,7 +191,7 @@ export function ConsentCard({
           </div>
 
           <p className="mt-5 text-sm text-themed-muted">
-            Only approve if you started connecting from Claude or ChatGPT just now.
+            Approve only if you just started connecting from your AI app.
           </p>
 
           <div className="mt-5 flex flex-col gap-2">

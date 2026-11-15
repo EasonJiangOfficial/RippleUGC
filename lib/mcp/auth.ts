@@ -36,7 +36,7 @@ export async function authenticateMcpRequest(req: Request): Promise<Response | M
     return reject(400, "invalid_request");
   }
   const origin = req.headers.get("origin");
-  if (origin !== null && ![issuer, "https://claude.ai", "https://claude.com", "https://chatgpt.com"].includes(origin)) {
+  if (origin !== null && ![issuer, "https://claude.ai", "https://claude.com", "https://chatgpt.com", "https://grok.com", "https://console.x.ai"].includes(origin)) {
     return reject(403, "invalid_origin");
   }
   const unauthorized = () => reject(401, "invalid_token", `Bearer resource_metadata="${issuer}/.well-known/oauth-protected-resource/api/mcp", scope="ripple:read ripple:write"`);

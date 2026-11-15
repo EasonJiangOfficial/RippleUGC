@@ -105,6 +105,18 @@ describe("AiConnectionsCard", () => {
     expect(screen.queryByText(AI_SETUP_STEPS.claude[0])).toBeNull();
   });
 
+  it("setup has a Grok tab with the grok.com connector steps", async () => {
+    render(<AiConnectionsCard />);
+    await screen.findByTestId("ai-setup");
+    fireEvent.click(screen.getByRole("tab", { name: "Grok" }));
+    const steps = screen.getByTestId("ai-setup-steps-grok");
+    expect(steps.textContent).toContain("grok.com/connectors");
+    expect(steps.textContent).toContain("New Connector");
+    expect(steps.textContent).toContain("Custom");
+    expect(screen.queryByText(/paid Claude or ChatGPT plan/)).toBeNull();
+    expect(screen.queryByText(AI_SETUP_STEPS.claude[0])).toBeNull();
+  });
+
   it("Copy writes the URL and toasts Copied", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
@@ -125,6 +137,13 @@ describe("AiConnectionsCard", () => {
     expect(rows[0].textContent).toMatch(/Connected Nov 13 · Used 2 minutes ago/);
     expect(within(rows[1]).getByText("ChatGPT")).toBeTruthy();
     expect(within(rows[1]).getByText("Read")).toBeTruthy();
+  });
+
+  it("a Grok connection row is labelled Grok", async () => {
+    mcp = payload({ connections: [conn("c3", "grok")] });
+    render(<AiConnectionsCard />);
+    const [row] = await screen.findAllByTestId("ai-connection-row");
+    expect(within(row).getByText("Grok")).toBeTruthy();
   });
 
   it("revoke: two-step confirm, focus on Keep, Keep cancels", async () => {

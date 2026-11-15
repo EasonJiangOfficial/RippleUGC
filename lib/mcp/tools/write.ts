@@ -66,7 +66,7 @@ async function audit(actor: McpActor, postId: string, tool: string, action: stri
   try {
     await prisma.postLog.create({ data: {
       scheduledPostId: postId, level: "INFO",
-      message: `${action} from ${actor.clientKind === "chatgpt" ? "ChatGPT" : actor.clientKind === "local" ? "a local AI app" : "Claude"} to ${state}`,
+      message: `${action} from ${actor.clientKind === "chatgpt" ? "ChatGPT" : actor.clientKind === "grok" ? "Grok" : actor.clientKind === "local" ? "a local AI app" : "Claude"} to ${state}`,
     } });
   } catch (error) {
     console.error(redactMcpSecrets({ evt: "mcp.audit_failed", tool, error: error instanceof Error ? error.name : "unknown" }));

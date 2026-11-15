@@ -54,6 +54,7 @@ describe("ConsentCard headings", () => {
   it.each([
     ["claude", "Claude wants to use your Ripple account"],
     ["chatgpt", "ChatGPT wants to use your Ripple account"],
+    ["grok", "Grok wants to use your Ripple account"],
     ["claude-code", "A program on this computer wants to use your Ripple account"],
     ["local", "A program on this computer wants to use your Ripple account"],
   ] as const)("%s → %s", (clientKind, heading) => {
@@ -65,7 +66,7 @@ describe("ConsentCard headings", () => {
     const { container } = render(<ConsentCard {...props({ host: "chatgpt.com", clientKind: "chatgpt" })} />);
     expect(screen.getByTestId("consent-host").textContent).toBe("chatgpt.com");
     expect(screen.getByText("Signed in as Maya Chen · maya@example.com")).toBeTruthy();
-    expect(screen.getByText("Only approve if you started connecting from Claude or ChatGPT just now.")).toBeTruthy();
+    expect(screen.getByText("Approve only if you just started connecting from your AI app.")).toBeTruthy();
     expect(screen.getByText("You can revoke this anytime in Settings → AI connections.")).toBeTruthy();
     const imgs = [...container.querySelectorAll("img")].map((i) => i.getAttribute("src"));
     expect(imgs).toEqual(["/logo-black.webp", "/logo-white.webp"]);
@@ -106,7 +107,7 @@ describe("ConsentCard write toggle", () => {
 
 describe("ConsentCard refusals", () => {
   it.each([
-    ["expired", "This link expired. Start again from Claude or ChatGPT."],
+    ["expired", "This link expired. Start again from your AI app."],
     ["mode_off", "AI connections are not available right now."],
     ["plan", "AI connections need an active plan."],
     ["brand_only", "Not available for brand accounts yet."],

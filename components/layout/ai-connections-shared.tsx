@@ -78,7 +78,7 @@ export function useMcpConnections(): McpConnectionsState {
 }
 
 /** The app a connection belongs to. `claude-code` counts as Claude. */
-export function aiAppOf(kind: McpClientKind): "claude" | "chatgpt" | "local" {
+export function aiAppOf(kind: McpClientKind): "claude" | "chatgpt" | "grok" | "local" {
   if (kind === "claude" || kind === "claude-code") return "claude";
   return kind;
 }
@@ -86,6 +86,7 @@ export function aiAppOf(kind: McpClientKind): "claude" | "chatgpt" | "local" {
 export const AI_CLIENT_LABEL: Record<McpClientKind, string> = {
   claude: "Claude",
   chatgpt: "ChatGPT",
+  grok: "Grok",
   "claude-code": "Claude Code",
   local: "Local program",
 };
@@ -104,7 +105,7 @@ export function AiClientLogo({ kind, className }: { kind: McpClientKind; classNa
         // Claude's fixed brand colour, like Discord's #5865F2.
         <ClaudeIcon className="h-3.5 w-3.5 text-[#D97757]" />
       ) : (
-        // A local program is neither vendor: a plain dot, never a borrowed logo.
+        // Use the same neutral mark for clients without a bundled logo.
         <span className="h-1.5 w-1.5 rounded-full bg-[var(--text-muted)]" />
       )}
     </span>

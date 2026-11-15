@@ -21,7 +21,7 @@ import { AiLogoPair, aiAppOf, useMcpConnections } from "@/components/layout/ai-c
 
 const DISMISS_KEY = "ripple:connectAiDismissed";
 
-/** "Claude connected", "ChatGPT connected", "2 AI apps connected", or null. */
+/** "Claude connected", "ChatGPT connected", "Grok connected", "2 AI apps connected", or null. */
 export function connectedLabel(connections: readonly McpConnection[]): string | null {
   const apps = new Set(connections.map((c) => aiAppOf(c.clientKind)));
   if (apps.size === 0) return null;
@@ -29,6 +29,7 @@ export function connectedLabel(connections: readonly McpConnection[]): string | 
   const [only] = apps;
   if (only === "claude") return "Claude connected";
   if (only === "chatgpt") return "ChatGPT connected";
+  if (only === "grok") return "Grok connected";
   return "AI app connected";
 }
 

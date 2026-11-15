@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { sharedRedis } from "@/lib/rate-limit";
 
 export interface ClientMetadata { client_id: string; redirect_uris: string[] }
-const HOSTS = new Set(["claude.ai", "claude.com", "chatgpt.com"]);
+const HOSTS = new Set(["claude.ai", "claude.com", "chatgpt.com", "grok.com"]);
 const FRESH_MS = 60 * 60 * 1000;
 const MAX_AGE_MS = 7 * 24 * FRESH_MS;
 

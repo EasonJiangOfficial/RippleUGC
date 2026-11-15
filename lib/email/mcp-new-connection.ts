@@ -16,6 +16,7 @@ const CLIENT_NAME: Record<string, string> = {
   claude: "Claude",
   "claude-code": "Claude Code",
   chatgpt: "ChatGPT",
+  grok: "Grok",
   local: "A local AI app",
 };
 

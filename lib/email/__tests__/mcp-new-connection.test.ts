@@ -8,6 +8,9 @@ describe("buildMcpNewConnectionEmail", () => {
     expect(html).toContain("schedule, change and cancel posts");
     expect(html).toContain("/settings#ai");
   });
+  it("names Grok", () => {
+    expect(buildMcpNewConnectionEmail("grok", ["ripple:read"]).subject).toBe("Grok was connected to your RippleUGC account");
+  });
   it("says read-only when write was not granted; an unknown kind reads generic", () => {
     const { subject, html } = buildMcpNewConnectionEmail("other", ["ripple:read"]);
     expect(subject).toBe("An AI app was connected to your RippleUGC account");

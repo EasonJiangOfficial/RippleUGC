@@ -17,7 +17,7 @@ import {
 import { ConsentCard, type ConsentCardProps, type ConsentRefusal } from "@/components/oauth/ConsentCard";
 
 /**
- * Claude / ChatGPT consent page (docs/plans/mcp-connector-spec.md §6.3).
+ * Ripple MCP consent page (docs/plans/mcp-connector-spec.md §6.3).
  *
  * /api/mcp-oauth/authorize validated the request, stored it under an opaque id
  * and set the `mcp_ar` cookie in THIS browser. The page re-checks every fact
@@ -37,7 +37,7 @@ const REFUSAL: Record<Exclude<ServerRefusal, "signed_out">, ConsentRefusal> = {
   needs_plan: "plan",
 };
 
-/** claude.ai, claude.com, chatgpt.com, or localhost for any loopback redirect. */
+/** claude.ai, claude.com, chatgpt.com, grok.com, console.x.ai, or localhost for any loopback redirect. */
 function hostChip(redirectUri: string): string {
   const host = new URL(redirectUri).hostname;
   return host === "127.0.0.1" || host === "[::1]" ? "localhost" : host;

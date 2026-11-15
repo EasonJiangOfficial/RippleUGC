@@ -5,7 +5,7 @@
  * bubble (spec §6.4). Mounted once by app/settings/page.tsx, outside every
  * facet gate, inside the `#ai` anchor.
  *
- * It shows the MCP server URL to paste, the Claude | ChatGPT setup steps, and
+ * It shows the MCP server URL to paste, the Claude | ChatGPT | Grok setup steps, and
  * every live connection with a two-step Revoke. It reads the same cached
  * GET /api/user/mcp-connections as the bubble; a revoke clears that cache so
  * the bubble's label updates too.
@@ -33,7 +33,7 @@ import {
   useMcpConnections,
 } from "@/components/layout/ai-connections-shared";
 
-type SetupApp = "claude" | "chatgpt";
+type SetupApp = "claude" | "chatgpt" | "grok";
 
 /** The setup steps per app. Checked against the live UIs at rollout (R4). */
 export const AI_SETUP_STEPS: Record<SetupApp, readonly string[]> = {
@@ -48,11 +48,17 @@ export const AI_SETUP_STEPS: Record<SetupApp, readonly string[]> = {
     "Click Create and paste the URL above. Set authentication to OAuth.",
     "Click Connect, then Allow.",
   ],
+  grok: [
+    "Open grok.com/connectors and click New Connector.",
+    "Choose Custom and paste the URL above.",
+    "Sign in to Ripple and click Allow.",
+  ],
 };
 
 const SETUP_TABS = [
   { id: "claude", label: "Claude" },
   { id: "chatgpt", label: "ChatGPT" },
+  { id: "grok", label: "Grok" },
 ] as const;
 
 const SECTION_LABEL = "mb-2 text-xs font-medium text-themed-muted";
@@ -77,7 +83,7 @@ function CardShell({ children }: { children: React.ReactNode }) {
         <div className="min-w-0 flex-1">
           <h2 className="text-body-sm font-medium text-themed">AI connections</h2>
           <p className="mt-0.5 text-xs text-themed-dim">
-            Ask about your posts and schedule, reschedule or cancel them from Claude or ChatGPT.
+            Ask about your posts and schedule, reschedule or cancel them from Claude, ChatGPT or Grok.
           </p>
         </div>
       </div>
@@ -142,11 +148,13 @@ function SetupSteps() {
           </li>
         ))}
       </ol>
-      <p className="mt-3 text-xs text-themed-muted">
-        Custom connectors may need a paid Claude or ChatGPT plan. Some ChatGPT plans are
-        read-only. Claude and ChatGPT ask before every change; if you pick &apos;Always
-        allow&apos; they stop asking.
-      </p>
+      {app !== "grok" && (
+        <p className="mt-3 text-xs text-themed-muted">
+          Custom connectors may need a paid Claude or ChatGPT plan. Some ChatGPT plans are
+          read-only. Claude and ChatGPT ask before every change; if you pick &apos;Always
+          allow&apos; they stop asking.
+        </p>
+      )}
     </section>
   );
 }

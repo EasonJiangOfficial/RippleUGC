@@ -7,7 +7,7 @@
  */
 
 /** Which app holds the grant. `claude-code` counts as Claude in the bubble. */
-export type McpClientKind = "claude" | "chatgpt" | "claude-code" | "local";
+export type McpClientKind = "claude" | "chatgpt" | "grok" | "claude-code" | "local";
 
 /** Why an available connector is not usable by this user right now. */
 export type McpIneligibleReason = "plan" | "brand_only" | "staff";
