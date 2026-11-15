@@ -53,7 +53,7 @@ vi.mock("@/lib/admin/use-admin-impersonation", () => ({
 
 import { SidebarContent } from "@/components/layout/Sidebar";
 import { ConnectAiCard, connectedLabel } from "@/components/layout/ConnectAiCard";
-import { invalidateMcpConnections } from "@/components/layout/ai-connections-shared";
+import { AI_CLIENT_LABEL, invalidateMcpConnections } from "@/components/layout/ai-connections-shared";
 import type { McpConnection, McpConnectionsResponse } from "@/lib/mcp/connections-types";
 
 const DISMISS_KEY = "ripple:connectAiDismissed";
@@ -216,5 +216,8 @@ describe("connectedLabel", () => {
     expect(connectedLabel([conn("a", "claude"), conn("b", "claude-code")])).toBe("Claude connected");
     expect(connectedLabel([conn("a", "chatgpt")])).toBe("ChatGPT connected");
     expect(connectedLabel([conn("a", "claude-code"), conn("b", "chatgpt")])).toBe("2 AI apps connected");
+    expect(connectedLabel([conn("a", "grok")])).toBe("Grok connected");
+    expect(connectedLabel([conn("a", "grok"), conn("b", "chatgpt"), conn("c", "claude")])).toBe("3 AI apps connected");
+    expect(AI_CLIENT_LABEL.grok).toBe("Grok");
   });
 });

@@ -3,9 +3,14 @@ import { setupOAuth, mocks, issuer, clientId, redirectUri } from "./oauth-fixtur
 import { GET } from "@/app/api/mcp-oauth/authorize/route";
 import { authRequestBoundTo, readAuthRequest, refusalFor, validateRedirect, redirectUrisMatch } from "../authorize";
 const challenge = "a".repeat(43);
+const GROK_ID = "https://grok.com/oauth/mcp-client.json";
+const GROK_REDIRECTS = ["https://grok.com/connectors-oauth-exchange-code/", "https://console.x.ai/connectors-oauth-exchange-code/"];
+// Grok's live CIMD document, verbatim (fetched 2026-11-14).
+const GROK_DOC = { client_id: GROK_ID, client_name: "Grok", client_uri: "https://grok.com", logo_uri: "https://grok.com/icon-512x512.png", redirect_uris: GROK_REDIRECTS, grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none" };
 let store: Map<string, string>;
 beforeEach(() => {
   store = setupOAuth();
+  vi.spyOn(console, "warn").mockImplementation(() => {});
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ client_id: clientId, redirect_uris: [redirectUri] })));
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -65,9 +70,53 @@ it.each([
   [clientId, "http://localhost/not-callback", null],
   [clientId, "https://localhost/callback", null],
   [clientId, "http://user@localhost/callback", null],
+  [GROK_ID, "https://grok.com/connectors-oauth-exchange-code/", "grok"],
+  [GROK_ID, "https://console.x.ai/connectors-oauth-exchange-code/", "grok"],
+  [GROK_ID, "http://localhost:4000/callback", "local"],
+  [GROK_ID, "https://grok.com/other", null],
+  [GROK_ID, "https://grok.com/connectors-oauth-exchange-code", null],
+  [GROK_ID, "https://console.x.ai/other", null],
+  [GROK_ID, "https://grok.com:8443/connectors-oauth-exchange-code/", null],
+  [GROK_ID, "http://grok.com/connectors-oauth-exchange-code/", null],
+  [GROK_ID, "https://x.ai/connectors-oauth-exchange-code/", null],
+  [GROK_ID, "https://chatgpt.com/connector_platform_oauth_redirect", null],
+  [GROK_ID, redirectUri, null],
+  [clientId, "https://grok.com/connectors-oauth-exchange-code/", null],
+  ["https://chatgpt.com/metadata", "https://grok.com/connectors-oauth-exchange-code/", null],
 ])("SR-5 family and redirect allowlist %s %s", (id, redirect, expected) => {
   const documentUri = redirect.startsWith("http://127.") ? "http://127.0.0.1/callback" : redirect;
   expect(validateRedirect(id, redirect, { client_id: id, redirect_uris: [documentUri] })).toBe(expected);
+});
+it("a Grok redirect must also be in Grok's document", () => {
+  expect(validateRedirect(GROK_ID, GROK_REDIRECTS[0], { client_id: GROK_ID, redirect_uris: [GROK_REDIRECTS[1]] })).toBeNull();
+});
+it.each(GROK_REDIRECTS)("authorizes Grok for %s and stores its client kind for consent", async (redirect) => {
+  vi.mocked(fetch).mockResolvedValue(Response.json(GROK_DOC));
+  const response = await authorize({ client_id: GROK_ID, redirect_uri: redirect });
+  expect(response.status).toBe(302);
+  const location = new URL(response.headers.get("location")!);
+  expect(`${location.origin}${location.pathname}`).toBe(`${issuer}/connect/ai`);
+  expect(await readAuthRequest(location.searchParams.get("req")!)).toMatchObject({ clientId: GROK_ID, clientKind: "grok", redirectUri: redirect });
+  expect(console.warn).not.toHaveBeenCalled();
+});
+it.each([
+  [{ client_id: "https://private-host-marker.evil.example/c?state=rmcp_ac_x", redirect_uri: "https://evil.example/cb" }, "client_not_allowed", "unrecognized", 400],
+  [{ client_id: "not a url", redirect_uri: "https://evil.example/cb" }, "client_not_allowed", "unrecognized", 400],
+  [{ client_id: GROK_ID, redirect_uri: "https://grok.com/other" }, "redirect_not_allowed", "grok.com", 400],
+  [{ client_id: GROK_ID, redirect_uri: GROK_REDIRECTS[0], resource: "https://evil.test/api/mcp" }, "invalid_target", "grok.com", 302],
+])("logs one redacted refusal line: %j", async (extra, reason, clientHost, status) => {
+  vi.mocked(fetch).mockResolvedValue(Response.json(GROK_DOC));
+  const response = await authorize({ ...extra, code_challenge: "b".repeat(43), state: "rmcp_at_state-secret" });
+  expect(response.status).toBe(status);
+  expect(console.warn).toHaveBeenCalledExactlyOnceWith(JSON.stringify({ evt: "mcp.authorize_refused", reason, clientHost }));
+  const logged = JSON.stringify(vi.mocked(console.warn).mock.calls);
+  for (const secret of ["rmcp_", "b".repeat(43), "state-secret", "private-host-marker", "/cb", "/other", "mcp-client.json"]) expect(logged).not.toContain(secret);
+});
+it("logs metadata_unavailable when the client's document cannot be fetched", async () => {
+  vi.mocked(fetch).mockRejectedValue(new Error("grok.com unreachable"));
+  const response = await authorize({ client_id: GROK_ID, redirect_uri: GROK_REDIRECTS[0] });
+  expect(response.status).toBe(400);
+  expect(console.warn).toHaveBeenCalledExactlyOnceWith(JSON.stringify({ evt: "mcp.authorize_refused", reason: "metadata_unavailable", clientHost: "grok.com" }));
 });
 it("SR-5 requires document membership and exact loopback host/path", () => {
   expect(validateRedirect(clientId, redirectUri, { client_id: clientId, redirect_uris: ["https://claude.com/api/mcp/auth_callback"] })).toBeNull();

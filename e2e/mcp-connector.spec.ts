@@ -337,7 +337,7 @@ test.describe('MCP connector — sealed QA lane (§9.4)', () => {
       await expect(card.getByRole('heading', { level: 1 })).toHaveText('A program on this computer wants to use your Ripple account');
       await expect(page.getByTestId('consent-host')).toHaveText('localhost');
       await expect(card).not.toContainText('Claude Code');
-      await expect(card).toContainText('Only approve if you started connecting from Claude or ChatGPT just now.');
+      await expect(card).toContainText('Approve only if you just started connecting from your AI app.');
       await expectTheme(page, 'light');
       await card.screenshot({ path: `${ART}/06-consent-light.png` });
       // Dark: a second context booted dark, holding this browser's mcp_ar binding.

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { mocks, setupOAuth, clientId, redirectUri } from "./oauth-fixture";
-import { fetchClientMetadata } from "../cimd";
+import { fetchClientMetadata, validateClientId } from "../cimd";
 import { hashToken } from "../tokens";
 const doc = { client_id: clientId, redirect_uris: [redirectUri], token_endpoint_auth_method: "private_key_jwt", client_name: "untrusted" };
 const key = `mcp:cimd:${hashToken(clientId)}`;
@@ -59,4 +59,20 @@ it("logs only the client host when metadata fetch fails without a cache", async 
   expect(await fetchClientMetadata(url)).toBeNull();
   expect(console.error).toHaveBeenCalledExactlyOnceWith(JSON.stringify({ evt: "mcp.cimd_fail", client_id: "claude.ai" }));
   expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain("rmcp_");
+});
+
+// Grok's live CIMD document, verbatim (fetched 2026-11-14).
+const GROK_ID = "https://grok.com/oauth/mcp-client.json";
+const grokDoc = {
+  client_id: GROK_ID, client_name: "Grok", client_uri: "https://grok.com", logo_uri: "https://grok.com/icon-512x512.png",
+  redirect_uris: ["https://grok.com/connectors-oauth-exchange-code/", "https://console.x.ai/connectors-oauth-exchange-code/"],
+  grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none",
+};
+it("accepts Grok's client id and keeps only client_id and redirect_uris from its document", async () => {
+  expect(validateClientId(GROK_ID)?.hostname).toBe("grok.com");
+  vi.mocked(fetch).mockResolvedValue(Response.json(grokDoc));
+  expect(await fetchClientMetadata(GROK_ID)).toEqual({ client_id: GROK_ID, redirect_uris: grokDoc.redirect_uris });
+});
+it.each(["https://evil.com/oauth/mcp-client.json", "https://grok.com.evil.com/oauth/mcp-client.json", "http://grok.com/oauth/mcp-client.json", "https://grok.com:8443/oauth/mcp-client.json", "https://console.x.ai/oauth/mcp-client.json"])("still rejects client id %s", url => {
+  expect(validateClientId(url)).toBeNull();
 });

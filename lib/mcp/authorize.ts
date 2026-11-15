@@ -55,7 +55,9 @@ export function validateRedirect(clientId: string, redirectUri: string, doc: Cli
   if (isLoopback(redirect)) return claude ? "claude-code" : "local";
   if (redirect.protocol !== "https:" || redirect.port) return null;
   if (claude && ["claude.ai", "claude.com"].includes(redirect.hostname) && redirect.pathname === "/api/mcp/auth_callback") return "claude";
-  if (!claude && redirect.hostname === "chatgpt.com" && (redirect.pathname === "/connector_platform_oauth_redirect" || /^\/connector\/oauth\/[A-Za-z0-9_-]{1,128}$/.test(redirect.pathname))) return "chatgpt";
+  if (client.hostname === "chatgpt.com" && redirect.hostname === "chatgpt.com" && (redirect.pathname === "/connector_platform_oauth_redirect" || /^\/connector\/oauth\/[A-Za-z0-9_-]{1,128}$/.test(redirect.pathname))) return "chatgpt";
+  // Grok's CIMD (https://grok.com/oauth/mcp-client.json) lists both hosts.
+  if (client.hostname === "grok.com" && ["grok.com", "console.x.ai"].includes(redirect.hostname) && redirect.pathname === "/connectors-oauth-exchange-code/") return "grok";
   return null;
 }
 export function parseScopes(value: string | null): McpScope[] | null {
