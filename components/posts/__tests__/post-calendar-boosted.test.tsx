@@ -1,8 +1,23 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import type { DragEndEvent } from "@dnd-kit/core";
 import { PostCalendar } from "../PostCalendar";
 import { BOOSTED_FREEZE_LOCK_COPY } from "@/lib/scheduling/lead-time";
+
+// Drag runs on dnd-kit (2026-11-14): the test fires the real onDragEnd.
+const { dnd } = vi.hoisted(() => ({ dnd: { onDragEnd: null as null | ((e: DragEndEvent) => void) } }));
+vi.mock("@dnd-kit/core", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@dnd-kit/core")>();
+  const React = await import("react");
+  return {
+    ...actual,
+    DndContext: (props: React.ComponentProps<typeof actual.DndContext>) => {
+      dnd.onDragEnd = props.onDragEnd ?? null;
+      return React.createElement(actual.DndContext, props);
+    },
+  };
+});
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("@/lib/toast-context", () => ({ useToast: () => ({ warning: vi.fn(), error: vi.fn(), success: vi.fn() }) }));
@@ -32,8 +47,8 @@ it.each(["month", "week", "day"])("shows returned platform times and blocks froz
   fireEvent.click(screen.getByRole("button", { name: view }));
   const boosted = screen.getByTestId("calendar-post-boosted");
   const native = screen.getByTestId("calendar-post-native");
-  expect(boosted).toHaveAttribute("draggable", "false");
-  expect(native).toHaveAttribute("draggable", "true");
+  expect(boosted).toHaveAttribute("data-draggable", "false");
+  expect(native).toHaveAttribute("data-draggable", "true");
   // Spec change 2026-10-21: boosted posting ended; no card wears the mark.
   expect(within(boosted).queryByText("Boosted", { exact: true })).toBeNull();
   expect(within(native).queryByText("Boosted", { exact: true })).toBeNull();
@@ -44,14 +59,21 @@ it.each(["month", "week", "day"])("shows returned platform times and blocks froz
   expect(boosted.querySelector(`time[datetime="${returned}"]`)).toBeTruthy();
   expect(boosted.querySelector('time[datetime="2026-09-13T12:32:00Z"]')).toBeTruthy();
   expect(within(boosted).getByLabelText(/INSTAGRAM \+ FACEBOOK \(shared time\)/)).toBeTruthy();
-  expect(fireEvent.dragStart(boosted)).toBe(false);
+  // A pointer cannot pick it up, and a drop that reaches the handler anyway is refused.
+  fireEvent.mouseDown(boosted, { button: 0, clientX: 0, clientY: 0 });
+  fireEvent.mouseMove(document, { clientX: 40, clientY: 40 });
+  expect(screen.queryByTestId("calendar-drag-overlay-boosted")).toBeNull();
+  fireEvent.mouseUp(document);
+  act(() => {
+    dnd.onDragEnd?.({ active: { id: "boosted" }, over: { id: "x", data: { current: { day: new Date(2026, 8, 16) } } } } as unknown as DragEndEvent);
+  });
   expect(fetcher.mock.calls.filter(call => (call[1] as RequestInit | undefined)?.method === "PATCH")).toHaveLength(0);
 });
 
 it("keeps boosted drag available outside the shared freeze window", async () => {
   vi.setSystemTime(new Date("2026-09-13T08:00:00Z"));
   render(<PostCalendar />);
-  expect(await screen.findByTestId("calendar-post-boosted")).toHaveAttribute("draggable", "true");
+  expect(await screen.findByTestId("calendar-post-boosted")).toHaveAttribute("data-draggable", "true");
   expect(screen.queryByTestId("calendar-freeze-boosted")).toBeNull();
 });
 

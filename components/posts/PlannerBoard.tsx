@@ -56,6 +56,13 @@ import { derivePostTitle } from "@/lib/planner/post-title";
 import { PLANNER_REFRESH_EVENT, notifyPlannerPhaseChanged } from "@/lib/planner/refresh";
 import { PLANNER_HIDDEN_HEADER, PLANNER_ROW_CAP } from "@/lib/planner/window";
 import { useToast } from "@/lib/toast-context";
+import {
+  MOUSE_ACTIVATION,
+  TOUCH_ACTIVATION,
+  dropAnimationFor,
+  liftClass,
+  usePrefersReducedMotion,
+} from "@/lib/planner/drag-motion";
 
 export interface PlannerBoardProps {
   /** Bumped by the page after a slide-out save: refetch and merge, never remount-clear. */
@@ -245,10 +252,12 @@ export function PlannerBoard({ refreshKey, focusPhase, onCardClick }: PlannerBoa
     [posts, readOnly, toast],
   );
 
+  // The same lift / settle as the Calendar (lib/planner/drag-motion.ts).
+  const reducedMotion = usePrefersReducedMotion();
   const sensors = useSensors(
-    useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(MouseSensor, { activationConstraint: MOUSE_ACTIVATION }),
     // A press-and-hold, so a swipe on a phone still scrolls the board.
-    useSensor(TouchSensor, { activationConstraint: { delay: 220, tolerance: 6 } }),
+    useSensor(TouchSensor, { activationConstraint: TOUCH_ACTIVATION }),
   );
 
   const onDragStart = useCallback((e: DragStartEvent) => setActiveId(String(e.active.id)), []);
@@ -346,14 +355,16 @@ export function PlannerBoard({ refreshKey, focusPhase, onCardClick }: PlannerBoa
             ))}
           </div>
         </div>
-        <DragOverlay dropAnimation={null}>
+        {/* An accepted drop has already moved the card (optimistic), so the
+            overlay settles into its new column; a drop on nothing returns home. */}
+        <DragOverlay dropAnimation={dropAnimationFor(reducedMotion)}>
           {activePost ? (
             <CardBody
               post={activePost}
               campaign={
                 activePost.campaignId ? (campaignById.get(activePost.campaignId) ?? null) : null
               }
-              className="w-[272px] rotate-[1.5deg] cursor-grabbing shadow-lg"
+              className={`w-[272px] ${liftClass(reducedMotion)}`}
             />
           ) : null}
         </DragOverlay>

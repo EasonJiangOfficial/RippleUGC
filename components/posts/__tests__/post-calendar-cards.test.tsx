@@ -16,8 +16,9 @@ const push = vi.fn();
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 vi.mock("@/lib/toast-context", () => ({ useToast: () => ({ warning: vi.fn(), error: vi.fn(), success: vi.fn() }) }));
 
-// Wednesday 2026-09-16, local time: the whole week sits in September.
-const NOW = new Date(2026, 8, 16, 9, 0, 0);
+// Tuesday 2026-09-15, local time. The Week is ROLLING (today + 6, owner
+// 2026-11-14), so Sep 15-21: both posts are in it, all in September.
+const NOW = new Date(2026, 8, 15, 9, 0, 0);
 const at = (day: number, hour: number) => new Date(2026, 8, day, hour, 0, 0).toISOString();
 
 const POSTS = [

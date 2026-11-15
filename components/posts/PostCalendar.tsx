@@ -8,7 +8,9 @@
  * Metricool-style: calm, information-dense cards on a clean grid.
  *   - Week (the default from 640px): seven day columns, cards stacked by time.
  *     No 24-hour grid: creators post 1-5 a day, so an hour grid is mostly
- *     empty space.
+ *     empty space. A ROLLING week: today plus the next six (owner,
+ *     2026-11-14: "why is it showing the day today at the end"). The
+ *     planner looks forward; ‹ reaches the past.
  *   - Month: up to three compact chips per day, then "+N more" (opens Day).
  *   - Day: an hour list with full cards and the post status label.
  *   - Below 640px: an agenda list (days as sticky headers). Week and Month
@@ -19,6 +21,12 @@
  * gone; the PhaseTag explains its own colour, and only FAILED, PUBLISHED and
  * PENDING_APPROVAL wear a small status icon.
  *
+ * Drag to reschedule (Week, Day, Month, and the agenda below 640px) runs on
+ * @dnd-kit/core with a DragOverlay, the Board's library and its motion
+ * (lib/planner/drag-motion.ts): the card lifts and follows the pointer, the
+ * source dims, the day under the pointer highlights, and on drop the card
+ * settles into its new slot, or back home when the drop is refused.
+ *
  * Mounted with NO props by the e2e visual harnesses and ContrastSev1Controls,
  * so every prop is optional and the no-prop behaviour is today's: a card click
  * goes to /posts/[id].
@@ -27,6 +35,25 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
 import { useRouter } from "next/navigation";
+import {
+  DndContext,
+  DragOverlay,
+  MouseSensor,
+  TouchSensor,
+  useDraggable,
+  useDroppable,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+  type DragStartEvent,
+} from "@dnd-kit/core";
+import {
+  MOUSE_ACTIVATION,
+  TOUCH_ACTIVATION,
+  dropAnimationFor,
+  liftClass,
+  usePrefersReducedMotion,
+} from "@/lib/planner/drag-motion";
 import Link from "next/link";
 import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
@@ -61,6 +88,7 @@ import {
   isSameDay,
   isSameMonth,
   set,
+  startOfDay,
   startOfMonth,
   startOfWeek,
   subMonths,
@@ -74,15 +102,19 @@ import { displayStatusLabel } from "@/lib/posts/targetless-status";
 import { PLANNER_REFRESH_EVENT } from "@/lib/planner/refresh";
 import { boostedFreezeLockReason } from "@/lib/scheduling/lead-time";
 import { ProviderScheduleTimes, providerScheduleLabel } from "@/components/posts/ProviderScheduleTimes";
+import { iconMeaningColor, iconMeaningTint } from "@/lib/design/icon-meaning";
+import { fetchLossPayload, monthLossFromPayload } from "@/lib/finances/money-loss";
 import {
   buildEarningsCalendar,
   formatDayMoney,
+  formatLossMoney,
   localDayKey,
   localMonthKey,
   localMonthRange,
   type CalendarCampaignLine,
   type CalendarContentRow,
   type CalendarEarningRow,
+  type DayLoss,
 } from "@/lib/finances/earnings-calendar";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
@@ -182,6 +214,7 @@ interface FinancesMonthPayload {
 }
 
 type DayMoney = ReadonlyMap<string, number | null>;
+type DayLosses = ReadonlyMap<string, DayLoss>;
 
 /**
  * One local month's per-day earned dollars, from the same read and the same
@@ -210,17 +243,31 @@ async function readMonthEarnings(month: string, signal: AbortSignal): Promise<Da
 }
 
 /**
- * Per-day earnings for the visible months, or `null` while a month's FIRST
- * read is loading, when disabled, or when ANY month's read failed. Null hides
- * the earnings and nothing else: the calendar never waits on, or breaks over,
- * this read.
+ * One local month's Money Lost estimate per completed day, from the SAME read
+ * and computation /finances uses (lib/finances/money-loss.ts). No deal with a
+ * daily target: an empty map, nothing to miss.
+ */
+async function readMonthLoss(month: string, signal: AbortSignal): Promise<DayLosses> {
+  return monthLossFromPayload(month, await fetchLossPayload(month, signal))?.days ?? new Map();
+}
+
+/**
+ * Per-day figures for the visible months (earnings or the loss estimate), or
+ * `null` while a month's FIRST read is loading, when disabled, or when ANY
+ * month's read failed. Null hides those figures and nothing else: the
+ * calendar never waits on, or breaks over, these reads.
  *
  * One entry per month, stamped with the `refreshKey` it was read under. A
  * refresh re-reads a month whose stamp is stale but keeps showing its last
  * figures until the new ones land, so a save never blanks every day amount.
  */
-function useDayEarnings(months: readonly string[], enabled: boolean, refreshKey: number): DayMoney | null {
-  const cache = useRef(new Map<string, { readonly key: number; readonly money: DayMoney | "error" }>());
+function useMonthDays<V>(
+  months: readonly string[],
+  enabled: boolean,
+  refreshKey: number,
+  read: (month: string, signal: AbortSignal) => Promise<ReadonlyMap<string, V>>,
+): ReadonlyMap<string, V> | null {
+  const cache = useRef(new Map<string, { readonly key: number; readonly money: ReadonlyMap<string, V> | "error" }>());
   const [, rerender] = useReducer((n: number) => n + 1, 0);
   const monthsKey = months.join(",");
 
@@ -229,7 +276,7 @@ function useDayEarnings(months: readonly string[], enabled: boolean, refreshKey:
     const ctrl = new AbortController();
     for (const m of monthsKey.split(",")) {
       if (cache.current.get(m)?.key === refreshKey) continue;
-      readMonthEarnings(m, ctrl.signal).then(
+      read(m, ctrl.signal).then(
         (money) => {
           cache.current.set(m, { key: refreshKey, money });
           rerender();
@@ -242,10 +289,11 @@ function useDayEarnings(months: readonly string[], enabled: boolean, refreshKey:
       );
     }
     return () => ctrl.abort();
+    // `read` is a module-level function per call site: stable.
   }, [monthsKey, enabled, refreshKey]);
 
   if (!enabled) return null;
-  const merged = new Map<string, number | null>();
+  const merged = new Map<string, V>();
   for (const m of months) {
     const money = cache.current.get(m)?.money;
     if (!money || money === "error") return null;
@@ -254,17 +302,71 @@ function useDayEarnings(months: readonly string[], enabled: boolean, refreshKey:
   return merged;
 }
 
-/** "$12.40" on a day that earned; nothing on a $0 or unread day. */
+/**
+ * The day washes, the /finances calendar's language: green for a day that
+ * earned, red for a completed day with an estimated loss (earned wins). The
+ * production helpers at a lighter strength than /finances' empty cells (16%),
+ * because chips sit on these: muted chip text keeps 4.5:1 in light and dark.
+ */
+const EARNED_WASH = iconMeaningTint("money", 10);
+const LOSS_WASH = "color-mix(in srgb, var(--color-danger) 7%, transparent)";
+const LOSS_TOOLTIP =
+  "Estimate: daily-target videos you didn't post, priced at your recent pay per video. Never added to Earned.";
+
+interface DayFigures {
+  readonly money: DayMoney | null;
+  readonly loss: DayLosses | null;
+}
+
+type DayTone = "earned" | "lost";
+const WASH: Record<DayTone, string> = { earned: EARNED_WASH, lost: LOSS_WASH };
+
+function dayTone({ money, loss }: DayFigures, day: Date): DayTone | undefined {
+  const key = localDayKey(day);
+  if ((money?.get(key) ?? 0) > 0) return "earned";
+  if (loss?.get(key)) return "lost";
+  return undefined;
+}
+
+/** "$12.40" in the money green on a day that earned; nothing on a $0 or unread day. */
 function DayEarned({ money, day, className = "" }: { readonly money: DayMoney | null; readonly day: Date; readonly className?: string }) {
   const key = localDayKey(day);
   const amount = money?.get(key);
   if (amount == null || amount <= 0) return null;
   return (
     <span
-      className={`shrink-0 text-[11px] tabular-nums text-themed-muted ${className}`}
+      className={`shrink-0 text-[11px] font-semibold tabular-nums ${className}`}
+      style={{ color: iconMeaningColor("money") }}
       data-testid={`calendar-day-earned-${key}`}
     >
       {formatDayMoney(amount)}
+    </span>
+  );
+}
+
+/** "−$52.50" in the loss red on a completed day that missed its targets. */
+function DayLost({ loss, day, className = "" }: { readonly loss: DayLosses | null; readonly day: Date; readonly className?: string }) {
+  const key = localDayKey(day);
+  const lost = loss?.get(key);
+  if (!lost) return null;
+  return (
+    <span
+      className={`shrink-0 text-[11px] font-semibold tabular-nums ${className}`}
+      style={{ color: "var(--color-danger)" }}
+      title={`${formatLossMoney(lost.amount)} missed (estimate)`}
+      data-testid={`calendar-day-lost-${key}`}
+    >
+      {formatLossMoney(lost.amount)}
+    </span>
+  );
+}
+
+/** Earned, then the loss line, stacked at the right of a day header. */
+function DayFiguresBlock({ figures, day, className = "" }: { readonly figures: DayFigures; readonly day: Date; readonly className?: string }) {
+  return (
+    <span className={`flex shrink-0 flex-col items-end leading-4 ${className}`}>
+      <DayEarned money={figures.money} day={day} />
+      <DayLost loss={figures.loss} day={day} />
     </span>
   );
 }
@@ -378,28 +480,79 @@ interface CardProps {
   /** `canDragPost`, and false under read-only View-as. */
   readonly draggable: boolean;
   readonly onOpen: (post: CalendarPost) => void;
-  readonly onDragStart: (e: React.DragEvent, post: CalendarPost) => void;
 }
+
+/**
+ * The dnd-kit hookup of an in-grid card. Absent on the DragOverlay copy, which
+ * is a picture of the card, not a second draggable with the same id.
+ */
+interface DragHandle {
+  readonly ref: (el: HTMLElement | null) => void;
+  readonly listeners: ReturnType<typeof useDraggable>["listeners"];
+  readonly isDragging: boolean;
+}
+
+/** What a drop zone stands for: a day (keep the post's time) or a day at an hour (Day view). */
+interface DropTargetData {
+  readonly day: Date;
+  readonly hour?: number;
+}
+
+function useDragHandle(post: CalendarPost, draggable: boolean): DragHandle {
+  const { setNodeRef, listeners, isDragging } = useDraggable({ id: post.id, disabled: !draggable });
+  return { ref: setNodeRef, listeners: draggable ? listeners : undefined, isDragging };
+}
+
+/**
+ * A drop zone. `className` is a function of `isOver` so each view keeps its own
+ * shape; the highlight is the Board column's `--sel`.
+ */
+function DropZone({
+  id,
+  target,
+  className,
+  style,
+  children,
+  ...rest
+}: {
+  readonly id: string;
+  readonly target: DropTargetData;
+  readonly className: (isOver: boolean) => string;
+  readonly style?: (isOver: boolean) => React.CSSProperties | undefined;
+  readonly children: ReactNode;
+} & Omit<React.HTMLAttributes<HTMLDivElement>, "className" | "style" | "children" | "id">) {
+  const { setNodeRef, isOver } = useDroppable({ id, data: target });
+  return (
+    <div ref={setNodeRef} data-drop-over={isOver ? "true" : undefined} className={className(isOver)} style={style?.(isOver)} {...rest}>
+      {children}
+    </div>
+  );
+}
+
+const DROP_OVER = "bg-[var(--sel)]";
 
 // ─── Card (week, day, agenda) ───────────────────────────────────────────────
 
-function CalendarPostCard({ post, campaign, dimmed, draggable, onOpen, onDragStart, showStatus = false }: CardProps & { readonly showStatus?: boolean }) {
+function CalendarPostCard({
+  post, campaign, dimmed, draggable, onOpen, showStatus = false, drag, className = "",
+}: CardProps & { readonly showStatus?: boolean; readonly drag?: DragHandle; readonly className?: string }) {
   const phase = coerceCreativePhase(post.creativePhase);
   return (
     <div
+      ref={drag?.ref}
+      {...drag?.listeners}
       role="button"
       tabIndex={0}
-      draggable={draggable}
-      data-testid={`calendar-post-${post.id}`}
+      data-testid={drag ? `calendar-post-${post.id}` : `calendar-drag-overlay-${post.id}`}
+      data-draggable={draggable ? "true" : "false"}
       data-dimmed={dimmed ? "true" : undefined}
       title={boostedFreezeLockReason(post) ?? undefined}
-      onDragStart={(e) => onDragStart(e, post)}
       onClick={() => onOpen(post)}
       onKeyDown={onActivate(() => onOpen(post))}
       style={campaign ? dealEdgeStyle(campaign.color) : undefined}
-      className={`group relative min-w-0 max-w-full overflow-hidden rounded-md border border-[var(--hairline)] bg-[var(--surface-secondary)] py-1.5 pl-2.5 pr-2 [container-type:inline-size] text-left transition-[opacity,background-color] hover:bg-[var(--surface-hover)] ${FOCUS_RING} ${
+      className={`group relative min-w-0 max-w-full touch-manipulation overflow-hidden rounded-md border border-[var(--hairline)] bg-[var(--surface-secondary)] py-1.5 pl-2.5 pr-2 [container-type:inline-size] text-left transition-[opacity,background-color] hover:bg-[var(--surface-hover)] ${FOCUS_RING} ${
         draggable ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"
-      } ${dimmed ? "opacity-40" : ""}`}
+      } ${dimmed || drag?.isDragging ? "opacity-40" : ""} ${className}`}
     >
       {campaign && <DealEdge />}
       <div className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5 text-[11px] leading-4">
@@ -448,7 +601,9 @@ function CalendarPostCard({ post, campaign, dimmed, draggable, onOpen, onDragSta
 
 // ─── Chip (month) ───────────────────────────────────────────────────────────
 
-function CalendarMonthChip({ post, campaign, dimmed, draggable, onOpen, onDragStart }: CardProps) {
+function CalendarMonthChip({
+  post, campaign, dimmed, draggable, onOpen, drag, className = "",
+}: CardProps & { readonly drag?: DragHandle; readonly className?: string }) {
   const phase = coerceCreativePhase(post.creativePhase);
   const time = format(new Date(post.scheduledAt), "h:mmaaaaa");
   // Same derivation the List view uses, so the two never disagree about the
@@ -457,21 +612,22 @@ function CalendarMonthChip({ post, campaign, dimmed, draggable, onOpen, onDragSt
   const freeze = boostedFreezeLockReason(post);
   return (
     <div
+      ref={drag?.ref}
+      {...drag?.listeners}
       role="button"
       tabIndex={0}
-      draggable={draggable}
-      data-testid={`calendar-post-${post.id}`}
+      data-testid={drag ? `calendar-post-${post.id}` : `calendar-drag-overlay-${post.id}`}
+      data-draggable={draggable ? "true" : "false"}
       data-dimmed={dimmed ? "true" : undefined}
-      onDragStart={(e) => onDragStart(e, post)}
       onClick={(e) => {
         e.stopPropagation();
         onOpen(post);
       }}
       onKeyDown={onActivate(() => onOpen(post))}
       title={`${time} · ${label} · ${campaign?.name ?? NO_DEAL_LABEL} · ${PHASE_PILL_STYLES[phase].label}${freeze ? ` · ${freeze}` : ""}`}
-      className={`min-w-0 w-full overflow-hidden rounded px-1 py-0.5 text-left text-[11px] leading-4 transition-[opacity,background-color] hover:bg-[var(--surface-hover)] ${FOCUS_RING} ${
+      className={`min-w-0 w-full touch-manipulation overflow-hidden rounded px-1 py-0.5 text-left text-[11px] leading-4 transition-[opacity,background-color] hover:bg-[var(--surface-hover)] ${FOCUS_RING} ${
         draggable ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"
-      } ${dimmed ? "opacity-40" : ""}`}
+      } ${dimmed || drag?.isDragging ? "opacity-40" : ""} ${className}`}
     >
       <span className="flex min-w-0 items-center gap-1">
         <span className="shrink-0 font-semibold tabular-nums text-themed">{time}</span>
@@ -485,6 +641,16 @@ function CalendarMonthChip({ post, campaign, dimmed, draggable, onOpen, onDragSt
       <CalendarPostDetails post={post} />
     </div>
   );
+}
+
+function DraggablePostCard(props: CardProps & { readonly showStatus?: boolean }) {
+  const drag = useDragHandle(props.post, props.draggable);
+  return <CalendarPostCard {...props} drag={drag} />;
+}
+
+function DraggableMonthChip(props: CardProps) {
+  const drag = useDragHandle(props.post, props.draggable);
+  return <CalendarMonthChip {...props} drag={drag} />;
 }
 
 // ─── Data helpers ───────────────────────────────────────────────────────────
@@ -504,8 +670,9 @@ function parseCampaigns(raw: unknown): ReadonlyMap<string, DealTagCampaign> {
   return map;
 }
 
+/** The rolling week: `date` and the six days after it (not a Sunday-start week). */
 function getWeekDays(date: Date): Date[] {
-  const start = startOfWeek(date);
+  const start = startOfDay(date);
   return Array.from({ length: 7 }, (_, i) => addDays(start, i));
 }
 
@@ -537,7 +704,13 @@ export function PostCalendar({
   const [campaigns, setCampaigns] = useState<ReadonlyMap<string, DealTagCampaign>>(new Map());
   const [isLoading, setIsLoading] = useState(true);
   const [chosenView, setChosenView] = useState<ViewMode>("week");
-  const [draggedPost, setDraggedPost] = useState<CalendarPost | null>(null);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const reducedMotion = usePrefersReducedMotion();
+  const sensors = useSensors(
+    useSensor(MouseSensor, { activationConstraint: MOUSE_ACTIVATION }),
+    // A press-and-hold, so a swipe on a phone still scrolls the agenda.
+    useSensor(TouchSensor, { activationConstraint: TOUCH_ACTIVATION }),
+  );
   const [fetchError, setFetchError] = useState<string | null>(null);
   // Below 640px the agenda list replaces every view; it steps by week.
   const viewMode: ViewMode = narrow ? "week" : chosenView;
@@ -606,6 +779,13 @@ export function PostCalendar({
 
   // ─── Reschedule via PATCH ───────────────────────────────────────────────
 
+  /**
+   * A refused drop (frozen, a past time) returns before anything moves, so the
+   * drag overlay animates back home. An accepted one moves the card at once
+   * (optimistic), so the overlay settles into the new slot; anything short of
+   * a confirmed save re-reads the posts, which puts the card back where the
+   * server says it is.
+   */
   const reschedulePost = async (postId: string, newDate: Date) => {
     const post = posts.find(row => row.id === postId);
     const reason = post && boostedFreezeLockReason(post);
@@ -615,6 +795,8 @@ export function PostCalendar({
       return;
     }
 
+    setPosts((prev) => prev.map((p) => (p.id === postId ? { ...p, scheduledAt: newDate.toISOString() } : p)));
+    const resync = () => void fetchPosts();
     try {
       const res = await fetch(`/api/posts/${postId}`, {
         method: "PATCH",
@@ -630,61 +812,47 @@ export function PostCalendar({
         toast.error(
           res.status === 423 ? SWELLO_EDIT_LOCKED : data?.error ?? `Failed to reschedule post (HTTP ${res.status}).`,
         );
+        resync();
         return;
       }
 
       if (isSwelloEditUnconfirmed(res.status, data)) {
         toast.warning(SWELLO_EDIT_UNCONFIRMED);
+        resync();
         return;
       }
       toast.success("Post rescheduled!");
       await fetchPosts();
     } catch {
       toast.error("Failed to reschedule post.");
+      resync();
     }
   };
 
   // ─── Drag handlers ─────────────────────────────────────────────────────
 
-  const handleDragStart = (e: React.DragEvent, post: CalendarPost) => {
-    if (readOnly || !canDragPost(post)) { e.preventDefault(); setDraggedPost(null); return; }
-    setDraggedPost(post);
-  };
+  const handleDragStart = (e: DragStartEvent) => setActiveId(String(e.active.id));
 
-  const handleDragOver = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.dataTransfer.dropEffect = "move";
-  };
-
-  const handleDropOnDate = (targetDate: Date) => {
-    if (!draggedPost) return;
-
-    // Keep the original time but change the date
-    const original = new Date(draggedPost.scheduledAt);
-    const newDate = set(targetDate, {
-      hours: original.getHours(),
+  /**
+   * A day keeps the post's time; a Day-view hour keeps its minutes. The same
+   * rules as ever: read-only View-as and a non-draggable post move nothing
+   * (dnd-kit never starts their drag; this is the belt to that), and
+   * reschedulePost refuses a frozen post and a past time.
+   */
+  const handleDragEnd = (e: DragEndEvent) => {
+    setActiveId(null);
+    const target = e.over?.data.current as DropTargetData | undefined;
+    const post = posts.find((p) => p.id === String(e.active.id));
+    if (!target || !post || readOnly || !canDragPost(post)) return;
+    const original = new Date(post.scheduledAt);
+    const newDate = set(target.day, {
+      hours: target.hour ?? original.getHours(),
       minutes: original.getMinutes(),
       seconds: 0,
       milliseconds: 0,
     });
-
-    reschedulePost(draggedPost.id, newDate);
-    setDraggedPost(null);
-  };
-
-  const handleDropOnHour = (targetDate: Date, hour: number) => {
-    if (!draggedPost) return;
-
-    const original = new Date(draggedPost.scheduledAt);
-    const newDate = set(targetDate, {
-      hours: hour,
-      minutes: original.getMinutes(),
-      seconds: 0,
-      milliseconds: 0,
-    });
-
-    reschedulePost(draggedPost.id, newDate);
-    setDraggedPost(null);
+    if (newDate.getTime() === original.getTime()) return;
+    void reschedulePost(post.id, newDate);
   };
 
   // ─── Open a post ───────────────────────────────────────────────────────
@@ -793,10 +961,16 @@ export function PostCalendar({
         ? weekDays
         : [currentDate];
   const earningMonths = [...new Set(periodDays.map((d) => localMonthKey(d)))];
-  const dayMoney = useDayEarnings(earningMonths, showEarnings, refreshKey);
+  const dayMoney = useMonthDays(earningMonths, showEarnings, refreshKey, readMonthEarnings);
+  const dayLoss = useMonthDays(earningMonths, showEarnings, refreshKey, readMonthLoss);
+  const figures: DayFigures = { money: dayMoney, loss: dayLoss };
   const periodEarned = dayMoney
     ? periodDays.reduce((sum, d) => sum + (dayMoney.get(localDayKey(d)) ?? 0), 0)
     : null;
+  // An estimate: shown beside Earned, never added to it.
+  const periodMissed = dayLoss
+    ? Math.round(periodDays.reduce((sum, d) => sum + (dayLoss.get(localDayKey(d))?.amount ?? 0), 0) * 100) / 100
+    : 0;
 
   // ─── Day view: open at the first post (or 8 AM), not at midnight ─────
 
@@ -816,8 +990,8 @@ export function PostCalendar({
     dimmed: dimmed(p),
     draggable: !readOnly && canDragPost(p),
     onOpen: openPost,
-    onDragStart: handleDragStart,
   });
+  const activePost = activeId ? posts.find((p) => p.id === activeId) : undefined;
 
   // ─── States ────────────────────────────────────────────────────────────
 
@@ -856,6 +1030,12 @@ export function PostCalendar({
   const isToday = (d: Date) => isSameDay(d, today);
 
   return (
+    <DndContext
+      sensors={sensors}
+      onDragStart={handleDragStart}
+      onDragEnd={handleDragEnd}
+      onDragCancel={() => setActiveId(null)}
+    >
     <div className="space-y-3">
       {/* ═══════════ TOOLBAR (one row) ═══════════ */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -878,6 +1058,14 @@ export function PostCalendar({
         {periodEarned != null && (
           <span className="text-xs text-themed-muted" data-testid="calendar-period-earned">
             Earned <span className="font-medium tabular-nums text-themed">{formatDayMoney(periodEarned)}</span>
+          </span>
+        )}
+        {periodMissed > 0 && (
+          <span className="text-xs text-themed-muted" data-testid="calendar-period-missed" title={LOSS_TOOLTIP}>
+            Missed{" "}
+            <span className="font-medium tabular-nums" style={{ color: "var(--color-danger)" }}>
+              ~{formatDayMoney(periodMissed)}
+            </span>
           </span>
         )}
         <div className="ml-auto flex items-center gap-2">
@@ -919,21 +1107,37 @@ export function PostCalendar({
         <div className="surface-card overflow-clip" data-testid="calendar-agenda">
           {weekDays.map((d) => {
             const dayPosts = postsOn(d);
+            const tone = dayTone(figures, d);
             return (
-              <section key={d.toISOString()} className="border-b border-[var(--hairline)] last:border-b-0">
+              <DropZone
+                key={d.toISOString()}
+                id={`agenda-${localDayKey(d)}`}
+                target={{ day: d }}
+                className={(over) => `border-b border-[var(--hairline)] transition-colors duration-150 last:border-b-0 ${over ? DROP_OVER : ""}`}
+              >
                 {/* Sticks BELOW the Auto Poster page's own sticky header, whose
                     live height the page publishes as --auto-poster-sticky-h
                     (0 anywhere else this calendar mounts). */}
-                <header className="sticky top-[var(--auto-poster-sticky-h,0px)] z-[1] flex items-center justify-between gap-2 bg-[var(--surface)] px-3 py-2">
+                <header
+                  className="sticky top-[var(--auto-poster-sticky-h,0px)] z-[1] flex items-center justify-between gap-2 bg-[var(--surface)] px-3 py-2"
+                  // The wash layers OVER the opaque surface: a sticky header
+                  // must still hide the cards scrolling under it.
+                  style={tone ? { backgroundImage: `linear-gradient(${WASH[tone]}, ${WASH[tone]})` } : undefined}
+                  data-wash={tone}
+                  data-testid={`calendar-day-head-${localDayKey(d)}`}
+                >
                   <span className={`text-xs font-medium ${isToday(d) ? "text-[var(--link)]" : "text-themed-muted"}`}>
                     <span>{format(d, "EEE")}</span> <span>{format(d, "MMM d")}</span>
                     {isToday(d) && <span className="ml-1.5 font-normal">Today</span>}
                   </span>
-                  <DayEarned money={dayMoney} day={d} />
+                  <span className="flex shrink-0 items-baseline gap-2">
+                    <DayEarned money={dayMoney} day={d} />
+                    <DayLost loss={dayLoss} day={d} />
+                  </span>
                 </header>
                 <div className="space-y-1.5 px-2 pb-2">
                   {dayPosts.map((p) => (
-                    <CalendarPostCard key={p.id} {...cardProps(p)} />
+                    <DraggablePostCard key={p.id} {...cardProps(p)} />
                   ))}
                   {dayPosts.length === 0 && (
                     <button
@@ -946,7 +1150,7 @@ export function PostCalendar({
                     </button>
                   )}
                 </div>
-              </section>
+              </DropZone>
             );
           })}
         </div>
@@ -958,14 +1162,20 @@ export function PostCalendar({
           {weekDays.map((d) => {
             const dayPosts = postsOn(d);
             const hour = CREATE_HOUR;
+            const tone = dayTone(figures, d);
             return (
-              <section
+              <DropZone
                 key={d.toISOString()}
-                className="group/col flex min-w-0 flex-col border-r border-[var(--hairline)] last:border-r-0"
-                onDragOver={handleDragOver}
-                onDrop={() => handleDropOnDate(d)}
+                id={`week-${localDayKey(d)}`}
+                target={{ day: d }}
+                className={(over) => `group/col flex min-w-0 flex-col border-r border-[var(--hairline)] transition-colors duration-150 last:border-r-0 ${over ? DROP_OVER : ""}`}
               >
-                <header className="flex items-start justify-between gap-1 border-b border-[var(--hairline)] px-2 py-2">
+                <header
+                  className="flex items-start justify-between gap-1 border-b border-[var(--hairline)] px-2 py-2"
+                  style={tone ? { background: WASH[tone] } : undefined}
+                  data-wash={tone}
+                  data-testid={`calendar-day-head-${localDayKey(d)}`}
+                >
                   <div
                     role="button"
                     tabIndex={0}
@@ -983,7 +1193,7 @@ export function PostCalendar({
                       {format(d, "d")}
                     </span>
                   </div>
-                  <DayEarned money={dayMoney} day={d} className="pt-0.5" />
+                  <DayFiguresBlock figures={figures} day={d} className="pt-0.5" />
                 </header>
                 <div
                   className="flex min-h-[26rem] flex-1 flex-col gap-1.5 p-1.5"
@@ -992,7 +1202,7 @@ export function PostCalendar({
                   }}
                 >
                   {dayPosts.map((p) => (
-                    <CalendarPostCard key={p.id} {...cardProps(p)} />
+                    <DraggablePostCard key={p.id} {...cardProps(p)} />
                   ))}
                   <button
                     type="button"
@@ -1003,7 +1213,7 @@ export function PostCalendar({
                     <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
                 </div>
-              </section>
+              </DropZone>
             );
           })}
         </div>
@@ -1022,21 +1232,26 @@ export function PostCalendar({
           <div className="grid grid-cols-7">
             {getMonthGridDays(currentDate).map((d, i) => {
               const inMonth = isSameMonth(d, currentDate);
+              const tone = dayTone(figures, d);
               const dayPosts = postsOn(d);
               const overflow = Math.max(0, dayPosts.length - MONTH_CHIPS);
               return (
-                <div
+                <DropZone
                   key={d.toISOString()}
-                  onDragOver={handleDragOver}
-                  onDrop={() => handleDropOnDate(d)}
+                  id={`month-${localDayKey(d)}`}
+                  target={{ day: d }}
                   onDoubleClick={(e) => {
                     // The cell's own empty space only: a chip, the day
                     // number or "+N more" opens something else.
                     if (e.target === e.currentTarget) handleCreateOnDate(d);
                   }}
-                  className={`flex min-h-[7.5rem] min-w-0 flex-col gap-0.5 border-[var(--hairline)] p-1 ${
+                  data-testid={`calendar-day-cell-${localDayKey(d)}`}
+                  // The drop highlight wins over the day wash while a card hovers.
+                  data-wash={inMonth ? tone : undefined}
+                  style={(over) => (!over && inMonth && tone ? { background: WASH[tone] } : undefined)}
+                  className={(over) => `flex min-h-[7.5rem] min-w-0 flex-col gap-0.5 border-[var(--hairline)] p-1 transition-colors duration-150 ${
                     i % 7 !== 6 ? "border-r" : ""
-                  } ${i >= 7 ? "border-t" : ""}`}
+                  } ${i >= 7 ? "border-t" : ""} ${over ? DROP_OVER : ""}`}
                 >
                   <div className="flex items-center justify-between gap-1 px-0.5">
                     <button
@@ -1053,10 +1268,15 @@ export function PostCalendar({
                     >
                       {format(d, "d")}
                     </button>
-                    {inMonth && <DayEarned money={dayMoney} day={d} />}
+                    {inMonth && (
+                      <span className="flex min-w-0 items-baseline gap-1.5">
+                        <DayLost loss={dayLoss} day={d} />
+                        <DayEarned money={dayMoney} day={d} />
+                      </span>
+                    )}
                   </div>
                   {dayPosts.slice(0, MONTH_CHIPS).map((p) => (
-                    <CalendarMonthChip key={p.id} {...cardProps(p)} />
+                    <DraggableMonthChip key={p.id} {...cardProps(p)} />
                   ))}
                   {overflow > 0 && (
                     <button
@@ -1070,7 +1290,7 @@ export function PostCalendar({
                       +{overflow} more
                     </button>
                   )}
-                </div>
+                </DropZone>
               );
             })}
           </div>
@@ -1098,12 +1318,12 @@ export function PostCalendar({
               const hourPosts = postsOn(currentDate).filter((p) => new Date(p.scheduledAt).getHours() === hour);
               const isCurrentHour = isSameDay(today, currentDate) && today.getHours() === hour;
               return (
-                <div
+                <DropZone
                   key={hour}
+                  id={`hour-${hour}`}
+                  target={{ day: currentDate, hour }}
                   data-hour={hour}
-                  className="group/hour flex min-h-[2.5rem] gap-3 border-t border-[var(--hairline)] first:border-t-0"
-                  onDragOver={handleDragOver}
-                  onDrop={() => handleDropOnHour(currentDate, hour)}
+                  className={(over) => `group/hour flex min-h-[2.5rem] gap-3 border-t border-[var(--hairline)] transition-colors duration-150 first:border-t-0 ${over ? DROP_OVER : ""}`}
                 >
                   <div className="w-16 shrink-0 py-2 pr-1 text-right">
                     <span className={`text-[11px] tabular-nums ${isCurrentHour ? "font-semibold text-[var(--link)]" : "text-themed-dim"}`}>
@@ -1118,7 +1338,7 @@ export function PostCalendar({
                   >
                     {hourPosts.length > 0 ? (
                       hourPosts.map((post) => (
-                        <CalendarPostCard key={post.id} {...cardProps(post)} showStatus />
+                        <DraggablePostCard key={post.id} {...cardProps(post)} showStatus />
                       ))
                     ) : (
                       <button
@@ -1131,12 +1351,23 @@ export function PostCalendar({
                       </button>
                     )}
                   </div>
-                </div>
+                </DropZone>
               );
             })}
           </div>
         </div>
       )}
     </div>
+    {/* The lifted copy follows the pointer; the in-grid card dims in place.
+        `!bg` keeps it opaque: the pointer sits on it, and the card's hover
+        fill (--surface-hover) is translucent. */}
+    <DragOverlay dropAnimation={dropAnimationFor(reducedMotion)}>
+      {activePost
+        ? !narrow && viewMode === "month"
+          ? <CalendarMonthChip {...cardProps(activePost)} onOpen={() => {}} className={`border border-[var(--hairline)] !bg-[var(--surface-secondary)] ${liftClass(reducedMotion)}`} />
+          : <CalendarPostCard {...cardProps(activePost)} onOpen={() => {}} showStatus={!narrow && viewMode === "day"} className={`!bg-[var(--surface-secondary)] ${liftClass(reducedMotion)}`} />
+        : null}
+    </DragOverlay>
+    </DndContext>
   );
 }
