@@ -20,10 +20,10 @@ describe("ordered MCP authentication", () => {
     expect(res.status).toBe(400);
     expect(mocks.prisma.mcpToken.findUnique).not.toHaveBeenCalled();
   });
-  it.each([issuer, "https://claude.ai", "https://claude.com", "https://chatgpt.com", "https://grok.com", "https://console.x.ai"])("accepts allowed Origin %s", async origin => {
+  it.each([issuer, "https://claude.ai", "https://claude.com", "https://chatgpt.com", "https://grok.com", "https://console.x.ai", "https://cursor.com", "https://www.cursor.com"])("accepts allowed Origin %s", async origin => {
     expect(await authenticateMcpRequest(request(undefined, { origin, cookie: "other=ok" }))).toHaveProperty("userId", "user-1");
   });
-  it.each(["https://grok.com.evil.example", "http://grok.com", "https://x.ai", "https://evil.x.ai"])("refuses look-alike Origin %s", async origin => {
+  it.each(["https://grok.com.evil.example", "http://grok.com", "https://x.ai", "https://evil.x.ai", "https://cursor.com.evil.example"])("refuses look-alike Origin %s", async origin => {
     expect((await authenticateMcpRequest(request(undefined, { origin })) as Response).status).toBe(403);
   });
   it("refuses a bad Origin before token lookup", async () => {

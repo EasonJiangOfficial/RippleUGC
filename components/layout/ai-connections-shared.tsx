@@ -78,7 +78,7 @@ export function useMcpConnections(): McpConnectionsState {
 }
 
 /** The app a connection belongs to. `claude-code` counts as Claude. */
-export function aiAppOf(kind: McpClientKind): "claude" | "chatgpt" | "grok" | "local" {
+export function aiAppOf(kind: McpClientKind): Exclude<McpClientKind, "claude-code"> {
   if (kind === "claude" || kind === "claude-code") return "claude";
   return kind;
 }
@@ -87,6 +87,7 @@ export const AI_CLIENT_LABEL: Record<McpClientKind, string> = {
   claude: "Claude",
   chatgpt: "ChatGPT",
   grok: "Grok",
+  cursor: "Cursor",
   "claude-code": "Claude Code",
   local: "Local program",
 };

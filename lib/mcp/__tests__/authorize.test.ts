@@ -7,6 +7,15 @@ const GROK_ID = "https://grok.com/oauth/mcp-client.json";
 const GROK_REDIRECTS = ["https://grok.com/connectors-oauth-exchange-code/", "https://console.x.ai/connectors-oauth-exchange-code/"];
 // Grok's live CIMD document, verbatim (fetched 2026-11-14).
 const GROK_DOC = { client_id: GROK_ID, client_name: "Grok", client_uri: "https://grok.com", logo_uri: "https://grok.com/icon-512x512.png", redirect_uris: GROK_REDIRECTS, grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none" };
+const CURSOR_ID = "https://cursor.com/oauth/mcp-client.json";
+const CURSOR_CALLBACKS = [
+  ["https://www.cursor.com/agents/mcp/oauth/callback", "cursor"],
+  ["https://www.cursor.com/bot/mcp/oauth/callback", "cursor"],
+  ["https://grok.com/connectors-oauth-exchange-code/", "grok"],
+  ["http://localhost:8787/callback", "local"],
+  ["http://127.0.0.1:8787/callback", "local"],
+] as const;
+const CURSOR_DOC = { client_id: CURSOR_ID, redirect_uris: CURSOR_CALLBACKS.map(([redirect]) => redirect) };
 let store: Map<string, string>;
 beforeEach(() => {
   store = setupOAuth();
@@ -86,6 +95,39 @@ it.each([
 ])("SR-5 family and redirect allowlist %s %s", (id, redirect, expected) => {
   const documentUri = redirect.startsWith("http://127.") ? "http://127.0.0.1/callback" : redirect;
   expect(validateRedirect(id, redirect, { client_id: id, redirect_uris: [documentUri] })).toBe(expected);
+});
+it.each(CURSOR_CALLBACKS)("authorizes the documented Cursor callback %s as %s", async (redirect, kind) => {
+  vi.mocked(fetch).mockResolvedValue(Response.json(CURSOR_DOC));
+  const response = await authorize({
+    client_id: CURSOR_ID,
+    redirect_uri: redirect,
+    prompt: "consent",
+    scope: "ripple:read ripple:write offline_access",
+    resource: `${issuer}/api/mcp`,
+  });
+  expect(response.status).toBe(302);
+  const location = new URL(response.headers.get("location")!);
+  expect(`${location.origin}${location.pathname}`).toBe(`${issuer}/connect/ai`);
+  expect(await readAuthRequest(location.searchParams.get("req")!)).toMatchObject({
+    clientId: CURSOR_ID, clientKind: kind, redirectUri: redirect, scopes: ["ripple:read", "ripple:write"],
+  });
+});
+it.each([
+  "https://www.cursor.com/other",
+  "https://cursor.com/agents/mcp/oauth/callback",
+  "https://www.cursor.com.evil.example/agents/mcp/oauth/callback",
+  "https://console.x.ai/connectors-oauth-exchange-code/",
+])("refuses an unapproved Cursor callback even if a document lists it: %s", (redirect) => {
+  expect(validateRedirect(CURSOR_ID, redirect, { client_id: CURSOR_ID, redirect_uris: [redirect] })).toBeNull();
+});
+it("requires the Cursor callback to appear in the fetched document", () => {
+  expect(validateRedirect(CURSOR_ID, CURSOR_CALLBACKS[0][0], { ...CURSOR_DOC, redirect_uris: [CURSOR_CALLBACKS[1][0]] })).toBeNull();
+});
+it.each(["https://cursor.com/other.json", "https://cursor.com/oauth/mcp-client.json?alias=1", "https://cursor.com.evil.example/oauth/mcp-client.json"])("refuses an unapproved Cursor client ID without fetching: %s", async (id) => {
+  const response = await authorize({ client_id: id, redirect_uri: CURSOR_CALLBACKS[0][0] });
+  expect(response.status).toBe(400);
+  expect(response.headers.has("location")).toBe(false);
+  expect(fetch).not.toHaveBeenCalled();
 });
 it("a Grok redirect must also be in Grok's document", () => {
   expect(validateRedirect(GROK_ID, GROK_REDIRECTS[0], { client_id: GROK_ID, redirect_uris: [GROK_REDIRECTS[1]] })).toBeNull();

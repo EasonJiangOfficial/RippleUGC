@@ -6,7 +6,7 @@ import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { buildActorSession, runAsMcpActor, type McpClientKind, type McpScope } from "./actor";
 import { mcpAvailableFor, mcpIssuer, mcpResource } from "./config";
 import { hasCommunityLens, hasCreatorIdentity, isPlanEligible, isStaffOnly } from "./lenses";
-import { validateClientId, type ClientMetadata } from "./cimd";
+import { CURSOR_CLIENT_ID, validateClientId, type ClientMetadata } from "./cimd";
 
 export interface AuthRequest {
   clientId: string; clientKind: McpClientKind; redirectUri: string;
@@ -58,6 +58,11 @@ export function validateRedirect(clientId: string, redirectUri: string, doc: Cli
   if (client.hostname === "chatgpt.com" && redirect.hostname === "chatgpt.com" && (redirect.pathname === "/connector_platform_oauth_redirect" || /^\/connector\/oauth\/[A-Za-z0-9_-]{1,128}$/.test(redirect.pathname))) return "chatgpt";
   // Grok's CIMD (https://grok.com/oauth/mcp-client.json) lists both hosts.
   if (client.hostname === "grok.com" && ["grok.com", "console.x.ai"].includes(redirect.hostname) && redirect.pathname === "/connectors-oauth-exchange-code/") return "grok";
+  if (clientId === CURSOR_CLIENT_ID) {
+    if (redirect.hostname === "www.cursor.com" && ["/agents/mcp/oauth/callback", "/bot/mcp/oauth/callback"].includes(redirect.pathname)) return "cursor";
+    // Cursor's metadata also declares Grok's hosted callback.
+    if (redirectUri === "https://grok.com/connectors-oauth-exchange-code/") return "grok";
+  }
   return null;
 }
 export function parseScopes(value: string | null): McpScope[] | null {

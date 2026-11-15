@@ -7,7 +7,7 @@ import { POST as planPosts } from "@/app/api/posts/batch-plan/route";
 import { GET as getAccounts } from "@/app/api/accounts/route";
 import { prisma } from "@/lib/prisma";
 import { POSTING_PAUSED_MESSAGE } from "@/lib/posting/maintenance";
-import type { McpActor } from "../actor";
+import type { McpActor, McpClientKind } from "../actor";
 import { callRoute, type RouteResult } from "../call-route";
 import { defineTool, type ToolDef, type RouteToolResult } from "../define-tool";
 import { appUrl, clip, fail, localTime, NOT_FOUND, ok, mapHandlerResult, resolveTimezone } from "../result";
@@ -62,11 +62,20 @@ function canonical(value: unknown): string {
 }
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 
+const AUDIT_APP_LABEL: Record<McpClientKind, string> = {
+  claude: "Claude",
+  "claude-code": "Claude",
+  chatgpt: "ChatGPT",
+  grok: "Grok",
+  cursor: "Cursor",
+  local: "a local AI app",
+};
+
 async function audit(actor: McpActor, postId: string, tool: string, action: string, state: string) {
   try {
     await prisma.postLog.create({ data: {
       scheduledPostId: postId, level: "INFO",
-      message: `${action} from ${actor.clientKind === "chatgpt" ? "ChatGPT" : actor.clientKind === "grok" ? "Grok" : actor.clientKind === "local" ? "a local AI app" : "Claude"} to ${state}`,
+      message: `${action} from ${AUDIT_APP_LABEL[actor.clientKind] ?? "Claude"} to ${state}`,
     } });
   } catch (error) {
     console.error(redactMcpSecrets({ evt: "mcp.audit_failed", tool, error: error instanceof Error ? error.name : "unknown" }));

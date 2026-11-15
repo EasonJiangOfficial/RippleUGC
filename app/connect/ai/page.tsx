@@ -37,7 +37,7 @@ const REFUSAL: Record<Exclude<ServerRefusal, "signed_out">, ConsentRefusal> = {
   needs_plan: "plan",
 };
 
-/** claude.ai, claude.com, chatgpt.com, grok.com, console.x.ai, or localhost for any loopback redirect. */
+/** The validated callback hostname, with loopback addresses shown as localhost. */
 function hostChip(redirectUri: string): string {
   const host = new URL(redirectUri).hostname;
   return host === "127.0.0.1" || host === "[::1]" ? "localhost" : host;

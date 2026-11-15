@@ -20,7 +20,7 @@ import { Card } from "@/components/shadcn/card";
 import { Button } from "@/components/ui/Button";
 import { Toggle } from "@/components/ui/Toggle";
 
-export type ConsentClientKind = "claude" | "chatgpt" | "grok" | "claude-code" | "local";
+export type ConsentClientKind = "claude" | "chatgpt" | "grok" | "cursor" | "claude-code" | "local";
 
 export type ConsentRefusal =
   | null
@@ -34,7 +34,7 @@ export type ConsentRefusal =
 /** The validated auth-request facts the consent page passes in. */
 export interface ConsentCardProps {
   clientKind: ConsentClientKind;
-  /** claude.ai, claude.com, chatgpt.com, grok.com, console.x.ai or localhost. */
+  /** The validated callback hostname, or localhost for a loopback callback. */
   host: string;
   /** Requested Ripple scopes. "write" offers the toggle. */
   scopes: string[];
@@ -52,6 +52,7 @@ export function consentHeading(kind: ConsentClientKind): string {
   if (kind === "claude") return "Claude wants to use your Ripple account";
   if (kind === "chatgpt") return "ChatGPT wants to use your Ripple account";
   if (kind === "grok") return "Grok wants to use your Ripple account";
+  if (kind === "cursor") return "Cursor wants to use your Ripple account";
   // A loopback redirect never names a vendor: any local program can present a
   // public client_id.
   return "A program on this computer wants to use your Ripple account";
@@ -180,7 +181,7 @@ export function ConsentCard({
               <Toggle
                 checked={write}
                 onChange={setWrite}
-                label={clientKind === "grok"
+                label={clientKind === "grok" || clientKind === "cursor"
                   ? "Schedule, reschedule, edit and cancel posts."
                   : "Schedule, reschedule, edit and cancel posts. Claude or ChatGPT asks you before each change."}
                 testId="consent-write-toggle"

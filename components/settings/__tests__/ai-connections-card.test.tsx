@@ -139,11 +139,15 @@ describe("AiConnectionsCard", () => {
     expect(within(rows[1]).getByText("Read")).toBeTruthy();
   });
 
-  it("a Grok connection row is labelled Grok", async () => {
-    mcp = payload({ connections: [conn("c3", "grok")] });
+  it.each([
+    ["grok", "Grok", "grok.com"],
+    ["cursor", "Cursor", "www.cursor.com"],
+  ] as const)("labels a %s connection with its app and callback host", async (kind, label, host) => {
+    mcp = payload({ connections: [{ ...conn("c3", kind), host }] });
     render(<AiConnectionsCard />);
     const [row] = await screen.findAllByTestId("ai-connection-row");
-    expect(within(row).getByText("Grok")).toBeTruthy();
+    expect(within(row).getByText(label)).toBeTruthy();
+    expect(within(row).getByText(host)).toBeTruthy();
   });
 
   it("revoke: two-step confirm, focus on Keep, Keep cancels", async () => {

@@ -27,6 +27,16 @@ export function scopeChallenge(): Response {
   return reject(403, "insufficient_scope", `Bearer error="insufficient_scope", scope="ripple:read ripple:write", resource_metadata="${mcpIssuer()}/.well-known/oauth-protected-resource/api/mcp"`);
 }
 
+const MCP_CLIENT_ORIGINS = new Set([
+  "https://claude.ai",
+  "https://claude.com",
+  "https://chatgpt.com",
+  "https://grok.com",
+  "https://console.x.ai",
+  "https://cursor.com",
+  "https://www.cursor.com",
+]);
+
 export async function authenticateMcpRequest(req: Request): Promise<Response | McpActor> {
   const issuer = mcpIssuer();
   if (!issuer) return noStore(new Response("Not Found", { status: 404 }));
@@ -36,7 +46,7 @@ export async function authenticateMcpRequest(req: Request): Promise<Response | M
     return reject(400, "invalid_request");
   }
   const origin = req.headers.get("origin");
-  if (origin !== null && ![issuer, "https://claude.ai", "https://claude.com", "https://chatgpt.com", "https://grok.com", "https://console.x.ai"].includes(origin)) {
+  if (origin !== null && origin !== issuer && !MCP_CLIENT_ORIGINS.has(origin)) {
     return reject(403, "invalid_origin");
   }
   const unauthorized = () => reject(401, "invalid_token", `Bearer resource_metadata="${issuer}/.well-known/oauth-protected-resource/api/mcp", scope="ripple:read ripple:write"`);
