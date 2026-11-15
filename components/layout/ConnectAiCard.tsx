@@ -17,20 +17,18 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import type { McpConnection } from "@/lib/mcp/connections-types";
-import { AiLogoPair, aiAppOf, useMcpConnections } from "@/components/layout/ai-connections-shared";
+import { AI_CLIENT_LABEL, AiLogoPair, aiAppOf, useMcpConnections } from "@/components/layout/ai-connections-shared";
 
 const DISMISS_KEY = "ripple:connectAiDismissed";
 
-/** "Claude connected", "ChatGPT connected", "Grok connected", "2 AI apps connected", or null. */
+/** Name a single connected app, or count distinct apps. */
 export function connectedLabel(connections: readonly McpConnection[]): string | null {
   const apps = new Set(connections.map((c) => aiAppOf(c.clientKind)));
   if (apps.size === 0) return null;
   if (apps.size > 1) return `${apps.size} AI apps connected`;
   const [only] = apps;
-  if (only === "claude") return "Claude connected";
-  if (only === "chatgpt") return "ChatGPT connected";
-  if (only === "grok") return "Grok connected";
-  return "AI app connected";
+  const label = only !== "local" ? AI_CLIENT_LABEL[only] : null;
+  return label ? `${label} connected` : "AI app connected";
 }
 
 export function ConnectAiCard() {

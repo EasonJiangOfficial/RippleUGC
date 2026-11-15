@@ -28,7 +28,7 @@ const account = { id: ACCOUNT_ID, platform: "INSTAGRAM", username: "creator" };
 const post = (extra = {}) => ({ id: POST_ID, status: "SCHEDULED", scheduledAt: UTC, creativePhase: "NOT_STARTED", description: "private caption", targets: [{ connectedAccountId: ACCOUNT_ID, connectedAccount: account }], ...extra });
 const response = (json: unknown, status = 200) => new Response(JSON.stringify(json), { status });
 const tool = (name: string) => writeTools.find(t => t.name === name)!;
-const run = async (name: string, args: Record<string, unknown>, clientKind: "claude" | "chatgpt" | "grok" = "claude") => executeTool(tool(name), args, { ...await actor(), clientKind });
+const run = async (name: string, args: Record<string, unknown>, clientKind: "claude" | "chatgpt" | "grok" | "cursor" = "claude") => executeTool(tool(name), args, { ...await actor(), clientKind });
 const text = (result: Awaited<ReturnType<typeof run>>) => result.content.map(c => c.type === "text" ? c.text : "").join("");
 async function body(mock: typeof writeMocks.create, index = 0) {
   return JSON.parse(await mock.mock.calls[index][0].clone().text());
@@ -318,9 +318,9 @@ it("updates editable fields without putting caption text in the audit", async ()
   expect(await body(writeMocks.patch)).toEqual({ description: "secret caption", hashtags: null, script: null });
   expect(writeMocks.audit.mock.calls[0][0].data.message).toBe("Updated from ChatGPT to SCHEDULED");
 });
-it("names Grok in the post audit line", async () => {
-  expect((await run("update_post", { postId: POST_ID, caption: "x", hashtags: null, script: null }, "grok")).isError).not.toBe(true);
-  expect(writeMocks.audit.mock.calls[0][0].data.message).toBe("Updated from Grok to SCHEDULED");
+it.each([["grok", "Grok"], ["cursor", "Cursor"]] as const)("names %s in the post audit line", async (kind, name) => {
+  expect((await run("update_post", { postId: POST_ID, caption: "x", hashtags: null, script: null }, kind)).isError).not.toBe(true);
+  expect(writeMocks.audit.mock.calls[0][0].data.message).toBe(`Updated from ${name} to SCHEDULED`);
 });
 it("refuses empty edits; firstComment is not an update_post input (the PATCH route has none)", async () => {
   expect((await run("update_post", { postId: POST_ID })).isError).toBe(true);

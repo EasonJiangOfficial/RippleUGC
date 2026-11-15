@@ -55,6 +55,7 @@ describe("ConsentCard headings", () => {
     ["claude", "Claude wants to use your Ripple account"],
     ["chatgpt", "ChatGPT wants to use your Ripple account"],
     ["grok", "Grok wants to use your Ripple account"],
+    ["cursor", "Cursor wants to use your Ripple account"],
     ["claude-code", "A program on this computer wants to use your Ripple account"],
     ["local", "A program on this computer wants to use your Ripple account"],
   ] as const)("%s → %s", (clientKind, heading) => {

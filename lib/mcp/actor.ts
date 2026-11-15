@@ -3,7 +3,7 @@ import type { Session } from "next-auth";
 import { loadTeamMembershipClaims, type TeamMembershipClaim } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 
-export type McpClientKind = "claude" | "chatgpt" | "grok" | "claude-code" | "local";
+export type McpClientKind = "claude" | "chatgpt" | "grok" | "cursor" | "claude-code" | "local";
 export type McpScope = "ripple:read" | "ripple:write";
 
 export type McpActorSession = Session & {

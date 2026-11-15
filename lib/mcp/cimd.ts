@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { sharedRedis } from "@/lib/rate-limit";
 
 export interface ClientMetadata { client_id: string; redirect_uris: string[] }
+export const CURSOR_CLIENT_ID = "https://cursor.com/oauth/mcp-client.json";
 const HOSTS = new Set(["claude.ai", "claude.com", "chatgpt.com", "grok.com"]);
 const FRESH_MS = 60 * 60 * 1000;
 const MAX_AGE_MS = 7 * 24 * FRESH_MS;
@@ -10,7 +11,8 @@ const MAX_AGE_MS = 7 * 24 * FRESH_MS;
 export function validateClientId(value: string): URL | null {
   try {
     const url = new URL(value);
-    return url.protocol === "https:" && HOSTS.has(url.hostname) && !url.username && !url.password && !url.port && !value.includes("#") && !/[\\\s]/.test(value) ? url : null;
+    const trusted = value === CURSOR_CLIENT_ID || HOSTS.has(url.hostname);
+    return url.protocol === "https:" && trusted && !url.username && !url.password && !url.port && !value.includes("#") && !/[\\\s]/.test(value) ? url : null;
   } catch { return null; }
 }
 
