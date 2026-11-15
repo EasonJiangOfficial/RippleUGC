@@ -10,15 +10,28 @@
  * PostCalendar now goes through `safeJson`, which never throws, and falls
  * back to a friendly `Failed to reschedule post (HTTP <status>).` message.
  *
- * Drag-and-drop is driven directly through the two DOM handlers the calendar
- * wires (`onDragStart` on the post card, `onDrop` on the day cell) — neither
- * reads the native `DataTransfer` payload (rescheduling is driven by React
- * state, `draggedPost`), so no DataTransfer polyfill is needed.
+ * Drag-and-drop runs on dnd-kit (2026-11-14). jsdom has no layout, so a
+ * pointer cannot land on a day: the test fires the calendar's real onDragEnd
+ * with the day cell's target, as planner-board.test.tsx does.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { addMonths, format } from "date-fns";
+import type { DragEndEvent } from "@dnd-kit/core";
 import { PostCalendar } from "@/components/posts/PostCalendar";
+
+const { dnd } = vi.hoisted(() => ({ dnd: { onDragEnd: null as null | ((e: DragEndEvent) => void) } }));
+vi.mock("@dnd-kit/core", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@dnd-kit/core")>();
+  const React = await import("react");
+  return {
+    ...actual,
+    DndContext: (props: React.ComponentProps<typeof actual.DndContext>) => {
+      dnd.onDragEnd = props.onDragEnd ?? null;
+      return React.createElement(actual.DndContext, props);
+    },
+  };
+});
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({
@@ -138,12 +151,14 @@ async function renderAndDragToDrop() {
   // verbatim — match on the block's `title` attribute instead (it carries
   // the description whole: `${status} · ${time} · ${label}`).
   const card = await screen.findByTitle(/Test Post For Reschedule/);
-  fireEvent.dragStart(card);
+  expect(card).toHaveAttribute("data-draggable", "true");
 
-  // Locate the DROP_DAY cell through its day-number button (exactly that
-  // text); the drop bubbles to the cell's onDrop.
-  const dayCells = screen.getAllByRole("button", { name: String(DROP_DAY) });
-  fireEvent.drop(dayCells[dayCells.length - 1]);
+  // The DROP_DAY cell is a drop zone; drop the post on it.
+  const dropDay = new Date(TARGET_YEAR, TARGET_MONTH_INDEX, DROP_DAY);
+  expect(screen.getByTestId(`calendar-day-cell-${format(dropDay, "yyyy-MM-dd")}`)).toBeTruthy();
+  act(() => {
+    dnd.onDragEnd?.({ active: { id: "post-1" }, over: { id: "x", data: { current: { day: dropDay } } } } as unknown as DragEndEvent);
+  });
 
   return { card };
 }

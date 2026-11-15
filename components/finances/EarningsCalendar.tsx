@@ -40,11 +40,9 @@ import { iconMeaningColor, iconMeaningTint } from "@/lib/design/icon-meaning";
 import { formatViewCount } from "@/lib/format-views";
 import {
   buildEarningsCalendar,
-  computeMissedEarnings,
   formatDayMoney,
   formatLossMoney,
   formatLossMoneyCompact,
-  LOSS_RATE_WINDOW_DAYS,
   formatHighlightDate,
   formatLocalMonthHeading,
   localMonthKey,
@@ -53,13 +51,17 @@ import {
   prevLocalMonthKey,
   type CalendarCampaignLine,
   type CalendarContentRow,
-  type CalendarDealTarget,
   type CalendarEarningRow,
   type DayLoss,
   type EarningsCalendarModel,
   type MonthLoss,
 } from "@/lib/finances/earnings-calendar";
 import { useEditorT } from "@/lib/i18n/useEditorLocale";
+import {
+  fetchLossPayload,
+  monthLossFromPayload,
+  type LossPayload,
+} from "@/lib/finances/money-loss";
 
 /**
  * ⚠️ KEYS, NOT COPY. English repeats two initials (S, T), so there are seven
@@ -938,14 +940,6 @@ function HighlightBlock({
   );
 }
 
-interface LossPayload {
-  earnings?: CalendarEarningRow[];
-  contentRows?: CalendarContentRow[];
-  dealTargets?: CalendarDealTarget[];
-  platformAvgPerVideo?: number | null;
-  priorRates?: Record<string, { sum: number; n: number }> | null;
-}
-
 interface MonthPayload {
   earnings?: CalendarEarningRow[];
   contentRows?: CalendarContentRow[];
@@ -1041,31 +1035,14 @@ export function EarningsCalendar({
   const requestKey = `${month}::${campaignId ?? ""}`;
 
   /** One loss read per month, shared by every deal filter. */
-  const lossFor = useCallback((m: string, start: Date, end: Date) => {
+  const lossFor = useCallback((m: string) => {
     const hit = lossReads.current.get(m);
     if (hit) return hit.read;
-    // The loss read: the trailing LOSS_RATE_WINDOW_DAYS + month span (the
-    // 30-day rates), plus the server's `priorRates` for everything older
-    // (the all-time rates) and Ripple's average (lossRates=1). Its own
-    // request: the month read's totals (and its bonus re-match) must stay
-    // month-scoped. It reads EVERY deal (no campaignId), so the creator-wide
-    // fallback holds in a deal filter; only the filtered deal's targets are
-    // priced.
-    const lossParams = new URLSearchParams();
-    lossParams.set(
-      "start",
-      new Date(
-        start.getFullYear(),
-        start.getMonth(),
-        start.getDate() - (LOSS_RATE_WINDOW_DAYS - 1),
-      ).toISOString(),
-    );
-    lossParams.set("end", end.toISOString());
-    lossParams.set("lossRates", "1");
-    lossParams.set("activeDeals", "1");
+    // The loss read (lib/finances/money-loss.ts, shared with the planner
+    // calendar). Its own request: the month read's totals (and its bonus
+    // re-match) must stay month-scoped.
     const ctrl = new AbortController();
-    const read = fetch(`/api/finances?${lossParams}`, { signal: ctrl.signal })
-      .then((res) => (res.ok ? (res.json() as Promise<LossPayload>) : null))
+    const read = fetchLossPayload(m, ctrl.signal)
       .catch((err: unknown) => (isAbort(err) ? ABORTED : null))
       .then((out) => {
         if (out !== ABORTED) entry.done = true;
@@ -1103,7 +1080,7 @@ export function EarningsCalendar({
       params.set("projStart", start.toISOString());
       params.set("projEnd", end.toISOString());
 
-      const lossRead = lossFor(m, start, end);
+      const lossRead = lossFor(m);
       const readEpoch = epochRef.current;
       monthReads.current.set(key, ctrl);
       // A superseded read (revision, month bounce) must not clear the newer
@@ -1152,26 +1129,9 @@ export function EarningsCalendar({
               release();
               return;
             }
-            const targets = Array.isArray(lossData?.dealTargets)
-              ? lossData.dealTargets.filter(
-                  (d) => !campaignId || d.campaignId === campaignId,
-                )
-              : [];
             // No deal with a daily target: nothing to miss, so no Money Lost
             // card claiming "every target met".
-            const loss =
-              lossData && targets.some((d) => d.dailyVideos > 0)
-                ? computeMissedEarnings({
-                    month: m,
-                    targets,
-                    rows: lossData.earnings ?? [],
-                    contentRows: Array.isArray(lossData.contentRows)
-                      ? lossData.contentRows
-                      : [],
-                    platformAvgPerVideo: lossData.platformAvgPerVideo,
-                    priorRates: lossData.priorRates,
-                  })
-                : null;
+            const loss = monthLossFromPayload(m, lossData, campaignId);
             setModels((ms) => ({ ...ms, [key]: build(loss) }));
             setLossSettled((s) => (s[key] ? s : { ...s, [key]: true }));
           });

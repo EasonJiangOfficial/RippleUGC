@@ -11,8 +11,32 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { PostCalendar } from "@/components/posts/PostCalendar";
 import { PLANNER_REFRESH_EVENT } from "@/lib/planner/refresh";
+import type { DragEndEvent } from "@dnd-kit/core";
 
-const { push, imp } = vi.hoisted(() => ({ push: vi.fn(), imp: { readOnly: false } }));
+const { push, imp, dnd } = vi.hoisted(() => ({
+  push: vi.fn(),
+  imp: { readOnly: false },
+  dnd: { onDragEnd: null as null | ((e: DragEndEvent) => void) },
+}));
+// Drag runs on dnd-kit (2026-11-14). jsdom has no layout, so a pointer drop
+// cannot hit a day; the test fires the real onDragEnd with a day as the target,
+// as planner-board.test.tsx does.
+vi.mock("@dnd-kit/core", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@dnd-kit/core")>();
+  const React = await import("react");
+  return {
+    ...actual,
+    DndContext: (props: React.ComponentProps<typeof actual.DndContext>) => {
+      dnd.onDragEnd = props.onDragEnd ?? null;
+      return React.createElement(actual.DndContext, props);
+    },
+  };
+});
+function dropOnDay(postId: string, day: Date) {
+  act(() => {
+    dnd.onDragEnd?.({ active: { id: postId }, over: { id: "x", data: { current: { day } } } } as unknown as DragEndEvent);
+  });
+}
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 vi.mock("@/lib/toast-context", () => ({
   useToast: () => ({ warning: vi.fn(), error: vi.fn(), success: vi.fn(), info: vi.fn() }),
@@ -21,8 +45,9 @@ vi.mock("@/components/ImpersonationBanner", () => ({
   useImpersonation: () => ({ readOnly: imp.readOnly, viewingName: null }),
 }));
 
-// Wednesday 2026-09-16, local time.
-const NOW = new Date(2026, 8, 16, 9, 0, 0);
+// Tuesday 2026-09-15, local time. The Week is rolling (today + 6), so the
+// earnings day (Sep 15) is in it.
+const NOW = new Date(2026, 8, 15, 9, 0, 0);
 const at = (day: number, hour: number) => new Date(2026, 8, day, hour, 0, 0).toISOString();
 
 const POSTS = [
@@ -86,11 +111,14 @@ describe("m1: read-only View-as", () => {
     render(<PostCalendar />);
     await openMonth();
     const chip = screen.getByTestId("calendar-post-p-film");
-    expect(chip).toHaveAttribute("draggable", "true");
+    expect(chip).toHaveAttribute("data-draggable", "true");
     expect(chip.className).toContain("cursor-grab");
-    fireEvent.dragStart(chip);
-    fireEvent.drop(monthCell("Friday, September 18"));
+    expect(monthCell("Friday, September 18")).toBeTruthy();
+    dropOnDay("p-film", new Date(2026, 8, 18));
     await waitFor(() => expect(patches()).toHaveLength(1));
+    expect(JSON.parse(String((patches()[0][1] as RequestInit).body))).toEqual({
+      scheduledAt: new Date(2026, 8, 18, 12, 0, 0).toISOString(),
+    });
   });
 
   it("under View-as the card carries no drag affordance and a drop sends nothing", async () => {
@@ -98,17 +126,16 @@ describe("m1: read-only View-as", () => {
     render(<PostCalendar />);
     await openMonth();
     const chip = screen.getByTestId("calendar-post-p-film");
-    expect(chip).toHaveAttribute("draggable", "false");
+    expect(chip).toHaveAttribute("data-draggable", "false");
     expect(chip.className).not.toContain("cursor-grab");
-    fireEvent.dragStart(chip);
-    fireEvent.drop(monthCell("Friday, September 18"));
+    dropOnDay("p-film", new Date(2026, 8, 18));
     await new Promise((r) => setTimeout(r, 10));
     expect(patches()).toHaveLength(0);
 
     // The week card too.
     fireEvent.click(screen.getByRole("button", { name: "week" }));
     const card = screen.getByTestId("calendar-post-p-film");
-    expect(card).toHaveAttribute("draggable", "false");
+    expect(card).toHaveAttribute("data-draggable", "false");
     expect(card.className).not.toContain("cursor-grab");
   });
 });
@@ -229,7 +256,9 @@ describe("m5: one fetch per refresh, earnings never blank", () => {
       if (url.startsWith("/api/finances")) return pending.promise;
       return json({}, false);
     };
-    const financeReads = () => fetcher.mock.calls.filter((c) => String(c[0]).startsWith("/api/finances")).length;
+    // The EARNINGS read (the Money Lost read, lossRates=1, is its own request).
+    const financeReads = () =>
+      fetcher.mock.calls.filter((c) => String(c[0]).startsWith("/api/finances") && !String(c[0]).includes("lossRates=1")).length;
     const before = financeReads();
     rerender(<PostCalendar showEarnings refreshKey={1} />);
     await waitFor(() => expect(financeReads()).toBe(before + 1));
