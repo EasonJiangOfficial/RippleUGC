@@ -425,6 +425,7 @@ describe("worker/index.ts — role-gated require() sites match ROLE_QUEUES", () 
     "./format-discover": "enrich",
     "./scrape": "scrape",
     "./video-mirror": "scrape",
+    "./video-import": "scrape",
     "./inspiration-ask": "enrich",
     "./public-handle-first-scrape": "enrich",
     "./media-url-backfill": "housekeeping",
@@ -454,6 +455,7 @@ describe("worker/index.ts — role-gated require() sites match ROLE_QUEUES", () 
     "./format-discover": ["format-discover"],
     "./scrape": ["scrape-creator", "transcribe-video"],
     "./video-mirror": ["inspiration-video-mirror"],
+    "./video-import": ["video-import"],
     "./inspiration-ask": ["inspiration-ask"],
     "./public-handle-first-scrape": ["public-handle-first-scrape"],
     "./media-url-backfill": ["media-url-backfill"],
@@ -472,8 +474,9 @@ describe("worker/index.ts — role-gated require() sites match ROLE_QUEUES", () 
   }
 
   // 15 -> 16 (2026-11-05): "./public-handle-first-scrape" on enrich.
-  it("finds exactly 16 role-gated require() sites — pinned; update ONLY when a role-gated module is added to/removed from index.ts", () => {
-    expect(found.length).toBe(16);
+  // 16 -> 17 (2026-11-15): "./video-import" on scrape.
+  it("finds exactly 17 role-gated require() sites — pinned; update ONLY when a role-gated module is added to/removed from index.ts", () => {
+    expect(found.length).toBe(17);
     expect(found.map((f) => f.modPath).sort()).toEqual(
       Object.keys(REQUIRE_ROLE).sort(),
     );

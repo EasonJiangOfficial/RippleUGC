@@ -160,6 +160,10 @@ export const CREATOR_SELF_SCOPED_API_ROUTES = [
   "/api/videos/from-drive",
   "/api/videos/from-drive-folder",
   "/api/videos/presign",
+  // Background import (Drive / file URL): requireSession; the job carries the
+  // session userId and the status route 404s unless job.data.userId matches.
+  "/api/videos/import",
+  "/api/videos/import/[id]",
   // Multipart counterparts of presign (files over MULTIPART_THRESHOLD_BYTES).
   // Each handler is requireSession + Video row scoped to session userId:
   // create writes `userId` / `${userId}/…`; complete and abort look up

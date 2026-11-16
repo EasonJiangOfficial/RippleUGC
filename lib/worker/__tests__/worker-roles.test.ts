@@ -157,6 +157,8 @@ describe("coverage invariant — every worker/ BullMQ queue is owned exactly onc
     // but cannot evict a job already holding a slot — a live play must never
     // wait on warm work draining. See lib/queue.ts#VIDEO_MIRROR_WARM_QUEUE_NAME.
     "inspiration-video-mirror-warm",
+    // video-import.ts — background Drive / file-URL import (scrape).
+    "video-import",
     // single-worker side-effect modules
     "trend-ingest",
     "trend-enrich",
@@ -214,8 +216,10 @@ describe("coverage invariant — every worker/ BullMQ queue is owned exactly onc
   // 24 → 25: bounded delayed retries for failed PFM account feeds only.
   // 25 → 26 (2026-11-05): "public-handle-first-scrape", registered by
   // worker/public-handle-first-scrape.ts on enrich.
-  it("index.ts registers exactly 26 queues across ROLE_QUEUES", () => {
-    expect(flatRoleQueues.length).toBe(26);
+  // 26 → 27 (2026-11-15): "video-import", registered by
+  // worker/video-import.ts on scrape.
+  it("index.ts registers exactly 27 queues across ROLE_QUEUES", () => {
+    expect(flatRoleQueues.length).toBe(27);
   });
 
   it("every known queue is owned by exactly one place (no orphan)", () => {

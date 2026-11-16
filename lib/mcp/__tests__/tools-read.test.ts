@@ -4,7 +4,7 @@ import type { McpActor } from "../actor";
 const mocks = vi.hoisted(() => ({
   prisma: { user: { findUnique: vi.fn() }, video: { findMany: vi.fn() }, scheduledPost: { findMany: vi.fn() } },
   posts: vi.fn(), post: vi.fn(), history: vi.fn(), accounts: vi.fn(), deals: vi.fn(), deal: vi.fn(), stats: vi.fn(),
-  dashboard: vi.fn(), published: vi.fn(), bands: vi.fn(), top: vi.fn(), finances: vi.fn(),
+  dashboard: vi.fn(), published: vi.fn(), bands: vi.fn(), top: vi.fn(), finances: vi.fn(), importStatus: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 vi.mock("@/lib/plan", () => ({ countPostsCreatedToday: vi.fn(), planLimitsFor: vi.fn(), todayWindow: vi.fn() }));
@@ -22,6 +22,7 @@ vi.mock("@/app/api/dashboard/latest-posts/route", () => ({ GET: mocks.published 
 vi.mock("@/app/api/dashboard/analytics-bands/route", () => ({ GET: mocks.bands }));
 vi.mock("@/app/api/dashboard/top-videos/route", () => ({ GET: mocks.top }));
 vi.mock("@/app/api/finances/route", () => ({ GET: mocks.finances }));
+vi.mock("@/app/api/videos/import/[id]/route", () => ({ GET: mocks.importStatus }));
 
 import { readTools } from "../tools/read";
 import { executeTool } from "../define-tool";
@@ -86,6 +87,7 @@ beforeEach(() => {
   mocks.prisma.scheduledPost.findMany.mockResolvedValue([]);
   mocks.posts.mockImplementation(async () => response([post()]));
   mocks.post.mockImplementation(async () => response(post()));
+  mocks.importStatus.mockImplementation(async () => response({ ...poison, status: "done", videoId: "vid123vid123vid123vid1" }));
   mocks.history.mockImplementation(async () => response({ ...poison, series: [{ ...poison, id: ids.post, platform: "INSTAGRAM", username: "creator", points: [{ ...poison, capturedAt: stamped, views: 100, likes: 2, comments: 1 }] }] }));
   mocks.accounts.mockImplementation(async () => response([account()]));
   mocks.deals.mockImplementation(async () => response([deal()]));
@@ -106,8 +108,8 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
 describe("creator read tools", () => {
-  it("registers exactly catalog rows 2–12 as read tools", () => {
-    expect(readTools.map(t => t.name)).toEqual(["list_posts", "get_post", "list_published_posts", "list_videos", "list_accounts", "list_deals", "get_deal", "get_analytics_summary", "get_views_over_time", "get_top_videos", "get_earnings"]);
+  it("registers exactly catalog rows 2–12 plus the two video-import reads as read tools", () => {
+    expect(readTools.map(t => t.name)).toEqual(["list_posts", "get_post", "list_published_posts", "list_videos", "list_accounts", "list_deals", "get_deal", "get_analytics_summary", "get_views_over_time", "get_top_videos", "get_earnings", "get_video_import", "get_upload_link"]);
     expect(readTools.every(t => t.scope === "ripple:read" && t.planGate !== false)).toBe(true);
   });
   it("selects only the specified video columns under the owner, with no videos route", async () => {
@@ -298,7 +300,8 @@ describe("creator read tools", () => {
 
 it.each([
   ["get_post", { postId: ids.post, includeViewHistory: true }], ["get_deal", { dealId: ids.deal }],
-  ...readTools.filter(t => !["get_post", "get_deal"].includes(t.name)).map(t => [t.name, {}]),
+  ["get_video_import", { importId: "imp123imp123imp123imp1" }], ["get_upload_link", { postId: ids.post }],
+  ...readTools.filter(t => !["get_post", "get_deal", "get_video_import", "get_upload_link"].includes(t.name)).map(t => [t.name, {}]),
 ] as [string, Record<string, unknown>][]) ("SR-35 recursively strips poisoned handler fields: %s", async (name, args) => {
   const data = await body(name, args);
   walk(data);
@@ -409,4 +412,41 @@ it("uses the framework error map for secondary handler failures", async () => {
   mocks.history.mockImplementation(async () => response({ error: "No such post" }, 404));
   expect((await run("get_deal", { dealId: ids.deal })).content).toEqual([{ type: "text", text: NOT_FOUND }]);
   expect((await run("get_post", { postId: ids.post, includeViewHistory: true })).content).toEqual([{ type: "text", text: NOT_FOUND }]);
+});
+
+describe("get_video_import and get_upload_link", () => {
+  const IMPORT_ID = "imp123imp123imp123imp1";
+  const call = (name: string, args: Record<string, unknown>) => executeTool(readTools.find(t => t.name === name)!, args, actor);
+
+  it.each([
+    [{ status: "queued" }, { status: "queued", videoId: null, error: null }],
+    [{ status: "downloading" }, { status: "downloading", videoId: null, error: null }],
+    [{ status: "done", videoId: "vid123vid123vid123vid1" }, { status: "done", videoId: "vid123vid123vid123vid1", error: null }],
+    [{ status: "failed", error: "That link is not a video" }, { status: "failed", videoId: null, error: "That link is not a video" }],
+  ])("maps %j", async (route, expected) => {
+    mocks.importStatus.mockResolvedValue(response(route));
+    const result = await call("get_video_import", { importId: IMPORT_ID });
+    expect(result.structuredContent).toMatchObject({ importId: IMPORT_ID, ...expected });
+    expect(await mocks.importStatus.mock.calls[0][1].params).toEqual({ id: IMPORT_ID });
+  });
+  it("another user's import is not found", async () => {
+    mocks.importStatus.mockResolvedValue(response({ error: "Import not found" }, 404));
+    const result = await call("get_video_import", { importId: IMPORT_ID });
+    expect(result.content[0]).toMatchObject({ text: NOT_FOUND });
+  });
+  it("refuses a malformed importId without calling the route", async () => {
+    expect((await call("get_video_import", { importId: "../../etc" })).isError).toBe(true);
+    expect(mocks.importStatus).not.toHaveBeenCalled();
+  });
+  it("returns the attach link for the actor's own post", async () => {
+    mocks.post.mockResolvedValue(response(post()));
+    const result = await call("get_upload_link", { postId: ids.post });
+    expect(result.structuredContent).toEqual({ postId: ids.post, uploadUrl: `https://www.rippleugc.com/posts/${ids.post}?attach=video` });
+  });
+  it("returns no link for someone else's post", async () => {
+    mocks.post.mockResolvedValue(response({ error: "Not found" }, 404));
+    const result = await call("get_upload_link", { postId: ids.foreign });
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result)).not.toContain("attach=video");
+  });
 });

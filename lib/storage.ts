@@ -929,6 +929,56 @@ export async function uploadLocalFile(
 }
 
 /**
+ * Upload a local file with BOUNDED memory: one PUT up to 16 MiB, otherwise a
+ * multipart upload that reads one 16 MiB part at a time. Used by the
+ * video-import worker, where a file can be 500 MB.
+ *
+ * Not a single streamed PUT on purpose: measured against the QA MinIO, a
+ * `createReadStream` body grew process buffers by ~173 MB for a 300 MB file.
+ * A failed multipart upload is aborted (abandoned parts are billed).
+ */
+export const BOUNDED_UPLOAD_PART_BYTES = 16 * 1024 * 1024;
+
+export async function uploadLocalFileInParts(
+  path: string,
+  localPath: string,
+  contentType: string,
+): Promise<void> {
+  const fs = await import("node:fs");
+  const handle = await fs.promises.open(localPath, "r");
+  try {
+    const { size } = await handle.stat();
+    const readAt = async (position: number, length: number) => {
+      const buffer = Buffer.allocUnsafe(length);
+      const { bytesRead } = await handle.read(buffer, 0, length, position);
+      if (bytesRead !== length) throw new Error("uploadLocalFileInParts: short read");
+      return buffer;
+    };
+    const client = getS3Client();
+    if (size <= BOUNDED_UPLOAD_PART_BYTES) {
+      await client.send(new PutObjectCommand({ Bucket: getBucket(), Key: path, Body: await readAt(0, size), ContentType: contentType }));
+      return;
+    }
+    const uploadId = await createMultipartUpload(path, contentType);
+    try {
+      const parts: CompletedPart[] = [];
+      for (let position = 0, partNumber = 1; position < size; position += BOUNDED_UPLOAD_PART_BYTES, partNumber++) {
+        const body = await readAt(position, Math.min(BOUNDED_UPLOAD_PART_BYTES, size - position));
+        const res = await client.send(new UploadPartCommand({ Bucket: getBucket(), Key: path, UploadId: uploadId, PartNumber: partNumber, Body: body }));
+        if (!res.ETag) throw new Error("S3 UploadPart returned no ETag");
+        parts.push({ partNumber, etag: res.ETag });
+      }
+      await completeMultipartUpload(path, uploadId, parts);
+    } catch (error) {
+      await abortMultipartUpload(path, uploadId).catch(() => {});
+      throw error;
+    }
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
  * Download a file from S3 as a Buffer.
  * Used for streaming video content to the client.
  */

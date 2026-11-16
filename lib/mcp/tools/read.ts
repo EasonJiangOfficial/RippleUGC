@@ -14,6 +14,7 @@ import { GET as publishedGet } from "@/app/api/dashboard/latest-posts/route";
 import { GET as bandsGet } from "@/app/api/dashboard/analytics-bands/route";
 import { GET as topGet } from "@/app/api/dashboard/top-videos/route";
 import { GET as financesGet } from "@/app/api/finances/route";
+import { GET as importGet } from "@/app/api/videos/import/[id]/route";
 import type { McpActor } from "../actor";
 import { callRoute, type RouteResult } from "../call-route";
 import { defineTool, type RouteToolResult, type ToolDef } from "../define-tool";
@@ -300,7 +301,7 @@ const listPublished = readTool({
 });
 
 const listVideos = readTool({
-  name: "list_videos", title: "Your uploaded videos", description: "Find your uploaded footage and whether it is ready. Upload videos in the Ripple app.",
+  name: "list_videos", title: "Your uploaded videos", description: "Find your uploaded footage and whether it is ready. Add a video with import_video, or give the user get_upload_link.",
   inputSchema: { query: z.string().max(280).optional(), unusedOnly: z.boolean().optional(), ...pagination },
   async handler(args, actor) {
     const videos = await prisma.video.findMany({ where: { userId: actor.userId }, select: {
@@ -483,4 +484,41 @@ const earnings = readTool({
   },
 });
 
-export const readTools: ToolDef[] = [listPosts, getPost, listPublished, listVideos, listAccounts, listDeals, getDeal, analytics, viewsOverTime, topVideos, earnings];
+const IMPORT_NEXT: Record<string, string> = {
+  queued: "call get_video_import again in a few seconds",
+  downloading: "call get_video_import again in a few seconds",
+  done: "pass videoId to update_post or schedule_post",
+  failed: "tell the user the error",
+};
+const getVideoImport = readTool({
+  name: "get_video_import", title: "Video import status", description: "Check a video import started with import_video. When status is done, pass videoId to update_post or schedule_post.",
+  inputSchema: { importId: z.string().regex(/^[a-z0-9]{20,40}$/, "Use the importId from import_video.") },
+  async handler(args) {
+    const importId = String(args.importId);
+    const response = await callRoute(importGet, { method: "GET", path: `/api/videos/import/${importId}`, params: { id: importId } });
+    const error = routeError(response);
+    if (error) return error;
+    const body = object(response.json);
+    const status = ["queued", "downloading", "done", "failed"].includes(text(body.status) ?? "") ? text(body.status)! : "queued";
+    return ok({
+      importId, status,
+      videoId: status === "done" ? text(body.videoId) : null,
+      error: status === "failed" ? clip(text(body.error) ?? "The import failed. Try again.") : null,
+      next: IMPORT_NEXT[status],
+    });
+  },
+});
+
+const getUploadLink = readTool({
+  name: "get_upload_link", title: "Link to add a video", description: "Get a link that opens one of your posts in Ripple with the video picker ready, for when the user would rather drop the file in Ripple themselves.",
+  inputSchema: { postId: id },
+  async handler(args) {
+    const postId = String(args.postId);
+    const response = await callRoute(postGet, { method: "GET", path: `/api/posts/${postId}`, params: { id: postId } });
+    const error = routeError(response);
+    if (error) return error;
+    return ok({ postId, uploadUrl: appUrl(`/posts/${encodeURIComponent(postId)}?attach=video`) });
+  },
+});
+
+export const readTools: ToolDef[] = [listPosts, getPost, listPublished, listVideos, listAccounts, listDeals, getDeal, analytics, viewsOverTime, topVideos, earnings, getVideoImport, getUploadLink];

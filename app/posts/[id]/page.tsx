@@ -3,6 +3,7 @@
 import { useEffect, useState, useCallback, useRef } from "react";
 import { SnapchatIcon } from "@/components/ui/PlatformIcon";
 import { useParams, useRouter } from "next/navigation";
+import { takeAttachParam } from "@/lib/posts/attach-param";
 import Link from "next/link";
 import { Card } from "@/components/shadcn/card";
 import { MeaningIcon } from "@/components/ui/MeaningIcon";
@@ -771,6 +772,48 @@ export default function PostDetailPage() {
   // `syncReviewLinkForPost`. Nothing new is permitted server-side.
   const canReplaceVideo = canEdit || post?.status === "REJECTED";
 
+  // ─── ?attach=video (the MCP get_upload_link tool) ─────────────────────────
+  // Open the existing replace panel on File Upload and focus its picker, then
+  // drop the param so a refresh does not reopen it. No new upload path: the
+  // picker below runs handleFileUpload as it always has.
+  // Keyed by post id, so a client-side move to ANOTHER post's ?attach=video
+  // is handled too, while a re-render of the same post never reopens it.
+  const attachHandledRef = useRef<string | null>(null);
+  const filePickerRef = useRef<HTMLInputElement>(null);
+  const [focusPicker, setFocusPicker] = useState(false);
+  // Scrolled once the panel's open animation ends: measured mid-animation, the
+  // panel is still near zero height and "center" lands it off-screen.
+  const scrollToPickerRef = useRef(false);
+  useEffect(() => {
+    const attach = takeAttachParam(window.location.search, post?.id, id, attachHandledRef.current);
+    if (!attach.handle) return;
+    attachHandledRef.current = id;
+    const { rest } = attach;
+    router.replace(`/posts/${id}${rest ? `?${rest}` : ""}`, { scroll: false });
+    if (!canReplaceVideo) {
+      toast.error("This post's video can no longer be changed.");
+      return;
+    }
+    setReplaceMode("upload");
+    setShowReplace(true);
+    setFocusPicker(true);
+  }, [post, canReplaceVideo, id, router, toast]);
+  useEffect(() => {
+    const picker = filePickerRef.current;
+    if (!focusPicker || !showReplace || !picker) return;
+    setFocusPicker(false);
+    scrollToPickerRef.current = true;
+    picker.focus({ preventScroll: true });
+    // Fallback when the panel was already open (no open animation to wait for).
+    // No cleanup on purpose: setFocusPicker(false) re-runs this effect, and
+    // clearing here would always cancel it. The ref makes a late fire a no-op.
+    setTimeout(() => {
+      if (!scrollToPickerRef.current) return;
+      scrollToPickerRef.current = false;
+      picker.closest("label")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 600);
+  }, [focusPicker, showReplace, replaceMode]);
+
   // ─── Resubmit a DENIED post for review ────────────────────────────────────
   //
   // The post detail page's copy of the planner slide-out's control, calling the
@@ -1446,6 +1489,11 @@ export default function PostDetailPage() {
           initial={{ opacity: 0, height: 0 }}
           animate={{ opacity: 1, height: "auto" }}
           exit={{ opacity: 0, height: 0 }}
+          onAnimationComplete={() => {
+            if (!scrollToPickerRef.current) return;
+            scrollToPickerRef.current = false;
+            filePickerRef.current?.closest("label")?.scrollIntoView({ behavior: "smooth", block: "center" });
+          }}
         >
           <Card className="p-5">
             <h3 className="text-sm font-semibold text-themed mb-4">Replace Video</h3>
@@ -1478,13 +1526,14 @@ export default function PostDetailPage() {
 
             {replaceMode === "upload" ? (
               <div>
-                <label className="flex flex-col items-center justify-center w-full h-32 border-2 border-dashed border-themed rounded-xl cursor-pointer hover:border-[color-mix(in_srgb,var(--color-primary)_50%,transparent)] transition-colors">
+                <label className="flex flex-col items-center justify-center w-full h-32 border-2 border-dashed border-themed rounded-xl cursor-pointer hover:border-[color-mix(in_srgb,var(--color-primary)_50%,transparent)] focus-within:border-[color-mix(in_srgb,var(--color-primary)_50%,transparent)] transition-colors">
                   <Upload className="w-8 h-8 text-themed-dim mb-2" />
                   <span className="text-sm text-themed-muted">Click to select video</span>
                   <span className="text-xs text-themed-dim mt-1">MP4, MOV, AVI, WebM (max 500 MB)</span>
                   <input
+                    ref={filePickerRef}
                     type="file"
-                    className="hidden"
+                    className="sr-only"
                     accept="video/mp4,video/quicktime,video/x-msvideo,video/webm"
                     onChange={(e) => {
                       const file = e.target.files?.[0];

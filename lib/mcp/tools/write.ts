@@ -5,6 +5,7 @@ import { GET as getPost, PATCH as patchPost } from "@/app/api/posts/[id]/route";
 import { POST as approvePost } from "@/app/api/posts/[id]/self-approve/route";
 import { POST as planPosts } from "@/app/api/posts/batch-plan/route";
 import { GET as getAccounts } from "@/app/api/accounts/route";
+import { POST as startImport } from "@/app/api/videos/import/route";
 import { prisma } from "@/lib/prisma";
 import { POSTING_PAUSED_MESSAGE } from "@/lib/posting/maintenance";
 import type { McpActor, McpClientKind } from "../actor";
@@ -14,6 +15,10 @@ import { appUrl, clip, fail, localTime, NOT_FOUND, ok, mapHandlerResult, resolve
 import { redactMcpSecrets } from "../redact";
 
 const id = z.string().cuid().max(40);
+// Video ids are minted by cuid2 (presign, multipart, from-drive, import), which
+// zod's cuid() refuses whenever the first letter is not "c". Accept both forms.
+const videoRef = z.string().regex(/^[a-z][a-z0-9]{19,39}$/, "Use a videoId from list_videos or get_video_import.");
+const link = z.string().url().max(2048);
 const time = z.string().datetime({ offset: true, message: "Send an ISO-8601 time with an offset. Call get_me for your time zone and current offset." });
 const caption = z.string().max(2200);
 const accounts = z.array(id).min(1).max(10);
@@ -142,9 +147,9 @@ function platformSettings(args: Row, selected: Row[], existingIds: string[] = []
 
 // Validate direct executor calls as well as SDK calls. Keep the raw shape for
 // tools/list, and put cross-field rules in the handler (ToolDef takes a shape).
-function write(def: Omit<ToolDef, "scope" | "idempotentHint">) {
+function write(def: Omit<ToolDef, "scope">) {
   const shape = { ...def.inputSchema, ...forbidden };
-  return defineTool({ ...def, scope: "ripple:write", idempotentHint: true, inputSchema: shape,
+  return defineTool({ ...def, scope: "ripple:write", idempotentHint: def.idempotentHint ?? true, inputSchema: shape,
     async handler(args, actor) {
       const parsed = z.object(shape).strict().safeParse(args);
       if (!parsed.success) {
@@ -162,7 +167,7 @@ function write(def: Omit<ToolDef, "scope" | "idempotentHint">) {
 const schedulePost = write({
   name: "schedule_post", title: "Schedule a post", openWorldHint: true,
   description: "Schedule your uploaded video at least 15 minutes ahead. Ask for YouTube madeForKids; TikTok setup must happen in the app.",
-  inputSchema: { videoId: id, accountIds: accounts, scheduledAt: time, dealId: id.optional(), caption: caption.optional(), hashtags: caption.optional(), firstComment: caption.optional(), requireMyApproval: approval, youtube, instagram, idempotencyKey: key },
+  inputSchema: { videoId: videoRef, accountIds: accounts, scheduledAt: time, dealId: id.optional(), caption: caption.optional(), hashtags: caption.optional(), firstComment: caption.optional(), requireMyApproval: approval, youtube, instagram, idempotencyKey: key },
   async handler(args, actor) {
     const timezone = await zone(actor);
     const scheduledAt = new Date(String(args.scheduledAt)).toISOString();
@@ -251,13 +256,21 @@ const reschedulePost = write({
 });
 
 const updatePost = write({
-  name: "update_post", title: "Update a post", openWorldHint: false,
-  description: "Edit the caption, hashtags or script of one post. The first comment is set only when the post is scheduled.",
-  inputSchema: { postId: id, caption: caption.optional(), hashtags: caption.nullable().optional(), script: z.string().max(5000).nullable().optional() },
+  // openWorldHint: attaching a video to a SCHEDULED post means it can publish.
+  name: "update_post", title: "Update a post", openWorldHint: true,
+  description: "Edit the caption, hashtags or script of one post, or attach a video (videoId from get_video_import or list_videos). The first comment is set only when the post is scheduled.",
+  inputSchema: { postId: id, caption: caption.optional(), hashtags: caption.nullable().optional(), script: z.string().max(5000).nullable().optional(), videoId: videoRef.optional() },
   async handler(args, actor) {
-    if (!["caption", "hashtags", "script"].some(k => args[k] !== undefined)) return fail("Send at least one of caption, hashtags or script.");
+    if (!["caption", "hashtags", "script", "videoId"].some(k => args[k] !== undefined)) return fail("Send at least one of caption, hashtags, script or videoId.");
     const postId = String(args.postId);
     const body: Row = {};
+    if (args.videoId !== undefined) {
+      // The same pre-check as schedule_post: never attach footage whose clips are gone.
+      const video = await prisma.video.findFirst({ where: { id: String(args.videoId), userId: actor.userId }, select: { clipsDeletedAt: true } });
+      if (!video) return fail(NOT_FOUND);
+      if (video.clipsDeletedAt) return fail(`Re-upload this video in the app. uploadUrl: ${appUrl("/posts/create")}`);
+      body.videoId = args.videoId;
+    }
     if (args.caption !== undefined) body.description = args.caption;
     if (args.hashtags !== undefined) body.hashtags = args.hashtags;
     if (args.script !== undefined) body.script = args.script;
@@ -265,7 +278,7 @@ const updatePost = write({
     if (successful(response)) await audit(actor, postId, "update_post", "Updated", String(row(response.json).status));
     return { ...response, postingPaused: patchPaused, project: json => {
       const post = row(json);
-      return { postId, status: str(post.status), phase: str(post.creativePhase), caption: str(post.description) ?? "", appUrl: postUrl(postId) };
+      return { postId, status: str(post.status), phase: str(post.creativePhase), caption: str(post.description) ?? "", videoId: str(post.videoId), appUrl: postUrl(postId) };
     } };
   },
 });
@@ -330,7 +343,7 @@ const approveOwnPost = write({
 const addPlannerRows = write({
   name: "add_planner_rows", title: "Add planner rows", openWorldHint: false,
   description: "Add up to 20 planner rows without publishing or requesting paid edits. Repeating the same items reuses the saved rows; use a new idempotencyKey to add them again.",
-  inputSchema: { items: z.array(z.object({ scheduledAt: time, caption: caption.optional(), dealId: id.optional(), videoId: id.optional() }).strict()).min(1).max(20), idempotencyKey: key },
+  inputSchema: { items: z.array(z.object({ scheduledAt: time, caption: caption.optional(), dealId: id.optional(), videoId: videoRef.optional() }).strict()).min(1).max(20), idempotencyKey: key },
   async handler(args, actor) {
     if (!actor.grantId) return fail("Reconnect before adding planner rows.");
     const timezone = await zone(actor);
@@ -369,4 +382,16 @@ const addPlannerRows = write({
   },
 });
 
-export const writeTools: ToolDef[] = [schedulePost, reschedulePost, updatePost, setPostPhase, cancelPost, approveOwnPost, addPlannerRows];
+const importVideo = write({
+  name: "import_video", title: "Import a video", openWorldHint: true, idempotentHint: false,
+  description: "Import a video from a public https download link: a Google Drive link shared as \"Anyone with the link\" (driveUrl), or a file download URL your chat app gives you for an attached file (fileUrl). Send exactly one. Never invent a URL: if the user attached a file and you have no download URL for it, call get_upload_link and give them that link. This does not attach the video to a post: poll get_video_import, then pass the videoId to update_post or schedule_post.",
+  inputSchema: { driveUrl: link.optional(), fileUrl: link.optional() },
+  async handler(args) {
+    if ((args.driveUrl === undefined) === (args.fileUrl === undefined)) return fail("Send exactly one of driveUrl or fileUrl.");
+    const source = args.driveUrl !== undefined ? { kind: "drive", url: args.driveUrl } : { kind: "url", url: args.fileUrl };
+    const response = await callRoute(startImport, { method: "POST", path: "/api/videos/import", body: { source } });
+    return { ...response, project: json => ({ importId: str(row(json).importId), next: "call get_video_import" }) };
+  },
+});
+
+export const writeTools: ToolDef[] = [schedulePost, reschedulePost, updatePost, setPostPhase, cancelPost, approveOwnPost, addPlannerRows, importVideo];

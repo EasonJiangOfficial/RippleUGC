@@ -4,13 +4,14 @@ import { actor, mocks, setupMcp } from "./mcp-fixture";
 
 const writeMocks = vi.hoisted(() => ({
   create: vi.fn(), get: vi.fn(), patch: vi.fn(), approve: vi.fn(), planner: vi.fn(), accounts: vi.fn(),
-  video: vi.fn(), audit: vi.fn(),
+  video: vi.fn(), audit: vi.fn(), importStart: vi.fn(),
 }));
 vi.mock("@/app/api/posts/route", () => ({ POST: writeMocks.create }));
 vi.mock("@/app/api/posts/[id]/route", () => ({ GET: writeMocks.get, PATCH: writeMocks.patch }));
 vi.mock("@/app/api/posts/[id]/self-approve/route", () => ({ POST: writeMocks.approve }));
 vi.mock("@/app/api/posts/batch-plan/route", () => ({ POST: writeMocks.planner }));
 vi.mock("@/app/api/accounts/route", () => ({ GET: writeMocks.accounts }));
+vi.mock("@/app/api/videos/import/route", () => ({ POST: writeMocks.importStart }));
 import { prisma } from "@/lib/prisma";
 import { writeTools } from "../tools/write";
 import { executeTool } from "../define-tool";
@@ -441,4 +442,72 @@ it("keeps caption text out of every successful action's audit", async () => {
   expect(writeMocks.audit).toHaveBeenCalledTimes(7);
   expect(JSON.stringify(writeMocks.audit.mock.calls)).not.toContain("SECRET CAPTION");
   expect(writeMocks.audit.mock.calls.every(([args]) => args.data.message.includes("from Claude to "))).toBe(true);
+});
+
+describe("video import and attach", () => {
+  const CUID2_VIDEO = "tz4a98xxat96iws9zmbrgj3a"; // createId(): the form every upload route mints
+  const DRIVE = "https://drive.google.com/file/d/1AbCdEfGhIjKlMnOp/view";
+  beforeEach(() => writeMocks.importStart.mockImplementation(() => response({ importId: "imp123imp123imp123imp1" }, 202)));
+
+  it.each([[{}], [{ driveUrl: DRIVE, fileUrl: "https://files.example.com/a.mp4" }]])("import_video refuses both or neither argument: %j", async args => {
+    const result = await run("import_video", args);
+    expect(result.isError).toBe(true);
+    expect(text(result)).toBe("Send exactly one of driveUrl or fileUrl.");
+    expect(writeMocks.importStart).not.toHaveBeenCalled();
+  });
+  it("import_video sends a Drive link as a drive source and returns the importId", async () => {
+    const result = await run("import_video", { driveUrl: DRIVE });
+    expect(result.structuredContent).toEqual({ importId: "imp123imp123imp123imp1", next: "call get_video_import" });
+    expect(await body(writeMocks.importStart)).toEqual({ source: { kind: "drive", url: DRIVE } });
+  });
+  it("import_video sends a file link as a url source", async () => {
+    await run("import_video", { fileUrl: "https://files.example.com/a.mp4" });
+    expect(await body(writeMocks.importStart)).toEqual({ source: { kind: "url", url: "https://files.example.com/a.mp4" } });
+  });
+  it("import_video passes the route's over-cap 403 as the plan message", async () => {
+    writeMocks.importStart.mockImplementation(() => response({ error: "Daily limit reached", upgradeRequired: true }, 403));
+    const message = text(await run("import_video", { driveUrl: DRIVE }));
+    expect(message).toContain("Daily limit reached");
+    expect(message).toContain("/pricing/decide");
+  });
+  it("import_video is not marked idempotent", () => {
+    expect(writeTools.find(t => t.name === "import_video")!.idempotentHint).toBe(false);
+  });
+  it("update_post refuses a video whose clips are deleted, like schedule_post, and never calls PATCH", async () => {
+    writeMocks.video.mockResolvedValue({ clipsDeletedAt: new Date("2026-11-01T00:00:00Z") });
+    const result = await run("update_post", { postId: POST_ID, videoId: CUID2_VIDEO });
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain("Re-upload this video in the app");
+    expect(writeMocks.video).toHaveBeenCalledWith({ where: { id: CUID2_VIDEO, userId: "user-1" }, select: { clipsDeletedAt: true } });
+    expect(writeMocks.patch).not.toHaveBeenCalled();
+  });
+  it("update_post refuses a video that is not the actor's", async () => {
+    writeMocks.video.mockResolvedValue(null);
+    expect(text(await run("update_post", { postId: POST_ID, videoId: CUID2_VIDEO }))).toBe("Not found in your account. Use list_* to get ids.");
+    expect(writeMocks.patch).not.toHaveBeenCalled();
+  });
+  it("update_post is open-world: attaching a video can lead to publishing", () => {
+    expect(writeTools.find(t => t.name === "update_post")!.openWorldHint).toBe(true);
+  });
+  it("import_video tells the model never to invent a URL and to use get_upload_link", () => {
+    const description = writeTools.find(t => t.name === "import_video")!.description;
+    expect(description).toContain("Never invent a URL");
+    expect(description).toContain("get_upload_link");
+  });
+  it("update_post passes videoId to PATCH, cuid2 ids included", async () => {
+    writeMocks.patch.mockImplementation(() => response(post({ videoId: CUID2_VIDEO })));
+    const result = await run("update_post", { postId: POST_ID, videoId: CUID2_VIDEO });
+    expect(result.isError).not.toBe(true);
+    expect(await body(writeMocks.patch)).toEqual({ videoId: CUID2_VIDEO });
+    expect(result.structuredContent).toMatchObject({ postId: POST_ID, videoId: CUID2_VIDEO });
+  });
+  it("update_post leaves ownership to the server: a 404 from PATCH is not found", async () => {
+    writeMocks.patch.mockImplementation(() => response({ error: "Video not found" }, 404));
+    expect(text(await run("update_post", { postId: POST_ID, videoId: VIDEO_ID }))).toBe("Not found in your account. Use list_* to get ids.");
+  });
+  it("schedule_post accepts a cuid2 videoId from an import", async () => {
+    const result = await run("schedule_post", { ...scheduleArgs, videoId: CUID2_VIDEO });
+    expect(result.isError).not.toBe(true);
+    expect(await body(writeMocks.create)).toMatchObject({ videoId: CUID2_VIDEO });
+  });
 });

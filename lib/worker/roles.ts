@@ -143,6 +143,10 @@ export const ROLE_QUEUES: Record<WorkerRole, readonly string[]> = {
     "transcribe-video",
     "inspiration-video-mirror",
     "inspiration-video-mirror-warm",
+    // worker/video-import.ts (2026-11-15): POST /api/videos/import and the
+    // MCP import_video tool. A user-URL byte fetch through the SSRF-safe
+    // fetcher, so it sits with the other outbound downloads.
+    "video-import",
   ],
   // Eight side-effect modules required under the enrich role.
   enrich: [
