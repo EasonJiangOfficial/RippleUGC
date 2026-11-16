@@ -19,13 +19,17 @@
  */
 import { describe, it, expect, vi, beforeEach, beforeAll } from "vitest";
 
+const mockFindFirst = vi.hoisted(() => vi.fn());
 const mockAggregate = vi.hoisted(() => vi.fn());
 const mockRecordAlert = vi.hoisted(() => vi.fn());
 const mockResolveAlert = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
-    trendVideoMetric: { aggregate: (...a: unknown[]) => mockAggregate(...a) },
+    trendVideoMetric: {
+      findFirst: (...a: unknown[]) => mockFindFirst(...a),
+      aggregate: (...a: unknown[]) => mockAggregate(...a),
+    },
     niche: { findMany: vi.fn() },
   },
 }));
@@ -97,21 +101,28 @@ const hoursAgo = (h: number) => new Date(Date.now() - h * HOUR);
  * filter the call carries. A `null` value means "this platform has never written
  * a sample" — which is exactly Instagram's real production state.
  */
+type SampleArgs = {
+  where?: { capturedAt?: { gte?: Date }; trendVideo?: { platform?: string } };
+};
+
 function stubPlatformSamples(byPlatform: Record<string, Date | null>) {
-  mockAggregate.mockImplementation(
-    async (args: { where?: { trendVideo?: { platform?: string } } }) => {
-      const platform = args?.where?.trendVideo?.platform;
-      if (!platform) {
-        // The corpus-wide call: newest sample anywhere.
-        const dates = Object.values(byPlatform).filter((d): d is Date => d !== null);
-        const newest = dates.length
-          ? new Date(Math.max(...dates.map((d) => d.getTime())))
-          : null;
-        return { _max: { capturedAt: newest } };
-      }
-      return { _max: { capturedAt: byPlatform[platform] ?? null } };
-    },
-  );
+  const newestFor = (platform?: string): Date | null => {
+    if (platform) return byPlatform[platform] ?? null;
+    // The corpus-wide call: newest sample anywhere.
+    const dates = Object.values(byPlatform).filter((d): d is Date => d !== null);
+    return dates.length ? new Date(Math.max(...dates.map((d) => d.getTime()))) : null;
+  };
+  // The newest-row read. It honours the `capturedAt >= cutoff` bound the
+  // per-platform read carries, as Postgres would.
+  mockFindFirst.mockImplementation(async (args: SampleArgs) => {
+    const at = newestFor(args?.where?.trendVideo?.platform);
+    const cutoff = args?.where?.capturedAt?.gte;
+    return at && (!cutoff || at >= cutoff) ? { capturedAt: at } : null;
+  });
+  // The exact-time fallback for a platform with nothing inside the window.
+  mockAggregate.mockImplementation(async (args: SampleArgs) => ({
+    _max: { capturedAt: newestFor(args?.where?.trendVideo?.platform) },
+  }));
 }
 
 beforeEach(() => {
@@ -182,14 +193,12 @@ describe("checkPlatformFreshness", () => {
   });
 
   it("keeps checking the other platforms when one probe throws", async () => {
-    mockAggregate.mockImplementation(
-      async (args: { where?: { trendVideo?: { platform?: string } } }) => {
-        if (args?.where?.trendVideo?.platform === "TIKTOK") {
-          throw new Error("db down");
-        }
-        return { _max: { capturedAt: hoursAgo(60) } };
-      },
-    );
+    stubPlatformSamples({ TIKTOK: hoursAgo(60), INSTAGRAM: hoursAgo(60) });
+    const answer = mockFindFirst.getMockImplementation()!;
+    mockFindFirst.mockImplementation(async (args: SampleArgs) => {
+      if (args?.where?.trendVideo?.platform === "TIKTOK") throw new Error("db down");
+      return answer(args);
+    });
 
     await expect(checkPlatformFreshness()).resolves.toBeUndefined();
     expect(mockRecordAlert).toHaveBeenCalledTimes(1);
@@ -227,6 +236,54 @@ describe("checkIngestFreshness delegates to the per-platform arm", () => {
 
     expect(mockRecordAlert).not.toHaveBeenCalled();
     // Only the corpus-wide probe was issued — no per-platform queries at all.
+    expect(mockFindFirst).toHaveBeenCalledTimes(1);
+    expect(mockAggregate).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * How the newest sample is READ (2026-11-16 audit, finding S4). The decisions
+ * above must not change; the cost must. A fresh platform is answered by one
+ * bounded read through @@index([capturedAt]); only a platform with nothing in
+ * the WARN window pays for the scan that gives the exact time.
+ */
+describe("checkPlatformFreshness reads the newest sample through the index", () => {
+  it("a fresh platform costs one bounded newest-row read and no aggregate", async () => {
+    stubPlatformSamples({ TIKTOK: hoursAgo(1), INSTAGRAM: hoursAgo(2) });
+    const before = Date.now();
+
+    await checkPlatformFreshness();
+
+    expect(mockAggregate).not.toHaveBeenCalled();
+    expect(mockFindFirst).toHaveBeenCalledTimes(2);
+    for (const [args] of mockFindFirst.mock.calls as [SampleArgs & { orderBy: unknown; select: unknown }][]) {
+      expect(args.orderBy).toEqual({ capturedAt: "desc" });
+      expect(args.select).toEqual({ capturedAt: true });
+      // Bounded to the 48h WARN window, so a long silence is never walked.
+      const cutoff = args.where!.capturedAt!.gte!.getTime();
+      expect(cutoff).toBeGreaterThanOrEqual(before - 48 * HOUR);
+      expect(cutoff).toBeLessThanOrEqual(Date.now() - 48 * HOUR);
+    }
+    expect(mockFindFirst.mock.calls.map(([a]) => (a as SampleArgs).where!.trendVideo!.platform)).toEqual([
+      "TIKTOK",
+      "INSTAGRAM",
+    ]);
+  });
+
+  it("a stale platform still reports its exact last sample, from the fallback", async () => {
+    const last = hoursAgo(60);
+    stubPlatformSamples({ TIKTOK: hoursAgo(1), INSTAGRAM: last });
+
+    await checkPlatformFreshness();
+
+    // Only the stale platform pays for the aggregate.
     expect(mockAggregate).toHaveBeenCalledTimes(1);
+    expect(mockAggregate).toHaveBeenCalledWith({
+      _max: { capturedAt: true },
+      where: { trendVideo: { platform: "INSTAGRAM" } },
+    });
+    const alert = mockRecordAlert.mock.calls[0][0];
+    expect(alert.entityId).toBe("INSTAGRAM");
+    expect(alert.context).toMatchObject({ lastIngestAt: last.toISOString(), ageHours: 60 });
   });
 });
