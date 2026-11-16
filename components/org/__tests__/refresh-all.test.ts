@@ -36,7 +36,7 @@ describe("refreshAllCreators", () => {
     expect(seen.sort()).toEqual(["a", "b", "c", "d", "e"]);
     expect(peak).toBe(2);
     expect(progress).toEqual([1, 2, 3, 4, 5]);
-    expect(summary).toEqual({ done: 5, limited: 0, failed: 0, synced: 15 });
+    expect(summary).toEqual({ done: 5, limited: 0, failed: 0, synced: 15, matching: [] });
   });
 
   it("a limited, a failed and a throwing creator are counted; the others still run", async () => {
@@ -46,24 +46,36 @@ describe("refreshAllCreators", () => {
       if (id === "throw") throw new Error("network");
       return ok(1);
     });
-    expect(summary).toEqual({ done: 1, limited: 1, failed: 2, synced: 1 });
+    expect(summary).toEqual({ done: 1, limited: 1, failed: 2, synced: 1, matching: [] });
+  });
+
+  it("collects every student whose matching was still running, with its job", async () => {
+    const summary = await refreshAllCreators(["a", "b", "c"], async (id) => {
+      const r = ok(1);
+      if (r.kind !== "ok") throw new Error("unreachable");
+      if (id === "a") return { kind: "ok", body: { ...r.body, matched: false, matchJobId: "job-a" } };
+      if (id === "b") return { kind: "ok", body: { ...r.body, matched: true } };
+      // An older server: unmatched with no job, nothing to poll.
+      return { kind: "ok", body: { ...r.body, matched: false } };
+    });
+    expect(summary.matching).toEqual([{ creatorId: "a", jobId: "job-a" }]);
   });
 
   it("no creators: no call, an empty summary", async () => {
     const summary = await refreshAllCreators([], async () => {
       throw new Error("never called");
     });
-    expect(summary).toEqual({ done: 0, limited: 0, failed: 0, synced: 0 });
+    expect(summary).toEqual({ done: 0, limited: 0, failed: 0, synced: 0, matching: [] });
   });
 });
 
 describe("refreshAllMessage", () => {
   it.each([
-    [{ done: 3, limited: 0, failed: 0, synced: 9 }, "success", "Refreshed 3 creators."],
-    [{ done: 1, limited: 1, failed: 0, synced: 2 }, "warning", "Refreshed 1 creator. 1 creator was refreshed recently. Try them again later."],
-    [{ done: 2, limited: 0, failed: 1, synced: 2 }, "warning", "Refreshed 2 creators. 1 creator could not be refreshed."],
-    [{ done: 0, limited: 0, failed: 2, synced: 0 }, "error", "2 creators could not be refreshed."],
-    [{ done: 0, limited: 0, failed: 0, synced: 0 }, "success", "No creators to refresh."],
+    [{ done: 3, limited: 0, failed: 0, synced: 9, matching: [] }, "success", "Refreshed 3 students."],
+    [{ done: 1, limited: 1, failed: 0, synced: 2, matching: [] }, "warning", "Refreshed 1 student. 1 student was refreshed recently. Try them again later."],
+    [{ done: 2, limited: 0, failed: 1, synced: 2, matching: [] }, "warning", "Refreshed 2 students. 1 student could not be refreshed."],
+    [{ done: 0, limited: 0, failed: 2, synced: 0, matching: [] }, "error", "2 students could not be refreshed."],
+    [{ done: 0, limited: 0, failed: 0, synced: 0, matching: [] }, "success", "No students to refresh."],
   ] as const)("%j → %s", (summary, tone, text) => {
     expect(refreshAllMessage(summary)).toEqual({ tone, text });
   });

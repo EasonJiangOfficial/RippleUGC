@@ -77,3 +77,25 @@ export async function awaitMatchJobs(
   }
   return { completed, failed, pending: pending.size };
 }
+
+/**
+ * One match job's state, for a page that polls it after a refresh. A job the
+ * queue already removed (removeOnComplete) is done, as in awaitMatchJobs; a
+ * read error is pending. null: not this user's job (by its id or its data).
+ */
+export async function matchJobState(
+  jobId: string,
+  userId: string,
+): Promise<"pending" | "done" | "failed" | null> {
+  if (!jobId.startsWith(`match-refresh-${userId}-`)) return null;
+  try {
+    const job = await matchQueue.getJob(jobId);
+    if (!job) return "done";
+    if ((job.data as { userId?: unknown } | undefined)?.userId !== userId) return null;
+    const state = await job.getState();
+    return state === "completed" ? "done" : state === "failed" ? "failed" : "pending";
+  } catch (err) {
+    console.error(`[after-refresh] match state read failed for ${jobId}:`, err);
+    return "pending";
+  }
+}

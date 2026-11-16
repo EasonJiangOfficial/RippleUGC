@@ -13,9 +13,12 @@ import { retryAfterLabel } from "@/components/org/coach-api";
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }));
 vi.mock("@/lib/toast-context", () => ({ useToast: () => toast }));
 
-import { CreatorIdentityBlock, MATCH_SETTLE_MS, type CreatorIdentityBlockProps } from "@/components/org/CreatorIdentityBlock";
+import { CreatorIdentityBlock, type CreatorIdentityBlockProps } from "@/components/org/CreatorIdentityBlock";
+import { MATCH_POLL_MS, MATCH_WAIT_MS } from "@/components/org/coach-api";
 
 const REFRESH_URL = "/api/org/members/c%201/refresh?orgKind=community";
+const JOB = "match-refresh-c 1-1-0a1b2c3d";
+const MATCH_URL = `${REFRESH_URL}&match=${encodeURIComponent(JOB)}`;
 
 function props(over: Partial<CreatorIdentityBlockProps> = {}): CreatorIdentityBlockProps {
   return {
@@ -38,7 +41,11 @@ function props(over: Partial<CreatorIdentityBlockProps> = {}): CreatorIdentityBl
 type Answer = () => Promise<Response> | Response;
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
-function installFetch(post: Answer, get: Answer = () => json({ remainingToday: 3, lastRefreshedAt: null })) {
+function installFetch(
+  post: Answer,
+  get: Answer = () => json({ remainingToday: 3, lastRefreshedAt: null }),
+  match: Answer = () => json({ match: "pending" }),
+) {
   const calls: { url: string; method: string }[] = [];
   vi.stubGlobal(
     "fetch",
@@ -47,6 +54,7 @@ function installFetch(post: Answer, get: Answer = () => json({ remainingToday: 3
       const method = init?.method ?? "GET";
       calls.push({ url, method });
       if (url === REFRESH_URL) return method === "POST" ? post() : get();
+      if (url === MATCH_URL) return match();
       return json({ statuses: [] });
     }),
   );
@@ -148,20 +156,101 @@ describe("Refresh — the request and its states", () => {
 
   // Owner, 2026-11-12: "make sure right after refresh of any creator the
   // matching algorithm is working".
-  it("matched: false — says so, and reads the videos again once the matching has had time", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    try {
-      installFetch(() => json({ ...OK, matched: false }));
-      const onRefreshed = vi.fn();
-      render(<CreatorIdentityBlock {...props({ onRefreshed })} />);
-      fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
-      await waitFor(() => expect(onRefreshed).toHaveBeenCalledTimes(1));
-      expect(toast.success).toHaveBeenCalledWith("Updated 42 videos across 6 accounts. Matching the copies now.");
-      await vi.advanceTimersByTimeAsync(MATCH_SETTLE_MS);
-      expect(onRefreshed).toHaveBeenCalledTimes(2);
-    } finally {
-      vi.useRealTimers();
-    }
+  // Owner, 2026-11-16: "when I reload it doesnt autoatmically match the vids
+  // for some reason instantly, it should do that, I shouldnt have to refresh".
+  // The page used to read the videos ONE more time, 30 s later, and matching
+  // that outran that showed unmatched videos until a browser reload.
+  describe("matched: false — polls the matching, then reads the videos once", () => {
+    const matchReads = (calls: { url: string }[]) => calls.filter((c) => c.url === MATCH_URL).length;
+
+    it("says Matching… while it runs, and reads the videos once it is done", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        let state = "pending";
+        const calls = installFetch(() => json({ ...OK, matched: false, matchJobId: JOB }), undefined, () => json({ match: state }));
+        const onRefreshed = vi.fn();
+        render(<CreatorIdentityBlock {...props({ onRefreshed })} />);
+        fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+        // The synced videos show at once; the matching is still running.
+        await waitFor(() => expect(onRefreshed).toHaveBeenCalledTimes(1));
+        expect(toast.success).toHaveBeenCalledWith("Updated 42 videos across 6 accounts. Matching the copies now.");
+        const button = await screen.findByRole("button", { name: "Matching…" });
+        expect(button).toHaveAttribute("aria-busy", "true");
+        // Seen on a phone too, not only by a screen reader.
+        expect(screen.getByText("Matching…").className).not.toContain("max-sm:sr-only");
+        expect(button).toBeDisabled();
+        // Two minutes of pending reads: no refetch, the hint stays.
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(matchReads(calls)).toBeGreaterThanOrEqual(120_000 / MATCH_POLL_MS - 1);
+        expect(onRefreshed).toHaveBeenCalledTimes(1);
+        expect(screen.getByRole("button", { name: "Matching…" })).toBeInTheDocument();
+        state = "done";
+        await vi.advanceTimersByTimeAsync(MATCH_POLL_MS);
+        await waitFor(() => expect(onRefreshed).toHaveBeenCalledTimes(2));
+        expect(await screen.findByRole("button", { name: "Refresh" })).toBeEnabled();
+        const reads = matchReads(calls);
+        await vi.advanceTimersByTimeAsync(MATCH_POLL_MS * 5);
+        expect(matchReads(calls)).toBe(reads);
+        expect(onRefreshed).toHaveBeenCalledTimes(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("failed matching ends the wait the same way: one read, then idle", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        installFetch(() => json({ ...OK, matched: false, matchJobId: JOB }), undefined, () => json({ match: "failed" }));
+        const onRefreshed = vi.fn();
+        render(<CreatorIdentityBlock {...props({ onRefreshed })} />);
+        fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+        await vi.advanceTimersByTimeAsync(MATCH_POLL_MS);
+        await waitFor(() => expect(onRefreshed).toHaveBeenCalledTimes(2));
+        expect(await screen.findByRole("button", { name: "Refresh" })).toBeEnabled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("stops at 3 minutes: one last read of the videos, and no more polling", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const calls = installFetch(() => json({ ...OK, matched: false, matchJobId: JOB }));
+        const onRefreshed = vi.fn();
+        render(<CreatorIdentityBlock {...props({ onRefreshed })} />);
+        fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+        await screen.findByRole("button", { name: "Matching…" });
+        await vi.advanceTimersByTimeAsync(MATCH_WAIT_MS + MATCH_POLL_MS);
+        await waitFor(() => expect(onRefreshed).toHaveBeenCalledTimes(2));
+        expect(await screen.findByRole("button", { name: "Refresh" })).toBeEnabled();
+        const reads = matchReads(calls);
+        expect(reads).toBeLessThanOrEqual(MATCH_WAIT_MS / MATCH_POLL_MS + 1);
+        await vi.advanceTimersByTimeAsync(MATCH_WAIT_MS);
+        expect(matchReads(calls)).toBe(reads);
+        expect(onRefreshed).toHaveBeenCalledTimes(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("stops on unmount: no more status reads, no refetch", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const calls = installFetch(() => json({ ...OK, matched: false, matchJobId: JOB }));
+        const onRefreshed = vi.fn();
+        const { unmount } = render(<CreatorIdentityBlock {...props({ onRefreshed })} />);
+        fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+        await screen.findByRole("button", { name: "Matching…" });
+        await vi.advanceTimersByTimeAsync(MATCH_POLL_MS * 2);
+        unmount();
+        const reads = matchReads(calls);
+        await vi.advanceTimersByTimeAsync(MATCH_WAIT_MS);
+        expect(matchReads(calls)).toBe(reads);
+        expect(onRefreshed).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   it("matched: true — one read, no follow-up", async () => {
@@ -173,7 +262,7 @@ describe("Refresh — the request and its states", () => {
       fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
       await waitFor(() => expect(onRefreshed).toHaveBeenCalledTimes(1));
       expect(toast.success).toHaveBeenCalledWith("Updated 42 videos across 6 accounts");
-      await vi.advanceTimersByTimeAsync(MATCH_SETTLE_MS * 2);
+      await vi.advanceTimersByTimeAsync(MATCH_WAIT_MS);
       expect(onRefreshed).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();

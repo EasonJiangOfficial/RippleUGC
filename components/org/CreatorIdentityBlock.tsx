@@ -124,6 +124,7 @@ import {
   coachUrls,
   refreshStudent,
   retryAfterLabel,
+  waitForMatch,
   type AccountSyncFacts,
   type ActiveDeal,
   type ArchivedDeal,
@@ -744,19 +745,21 @@ function plural(n: number, one: string, many: string): string {
  * POST /api/org/members/[id]/refresh). The title says when it last ran and,
  * once the server has said, how many refreshes are left today.
  */
-/** When the matching outlasts the refresh request, the page reads the videos again this much later. */
-export const MATCH_SETTLE_MS = 30_000;
-
 function RefreshButton({ creatorId, onRefreshed }: { creatorId: string; onRefreshed?: () => void }) {
   const toast = useToast();
-  const [busy, setBusy] = useState(false);
+  const [phase, setPhase] = useState<"idle" | "refreshing" | "matching">("idle");
+  const busy = phase !== "idle";
   const [status, setStatus] = useState<CoachRefreshStatus | null>(null);
-  // Owner, 2026-11-12: "make sure right after refresh of any creator the
-  // matching algorithm is working". The server waits for the matching; when it
-  // is still running (matched: false), read the videos once more after it.
-  const settle = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => {
-    if (settle.current) clearTimeout(settle.current);
+  // Owner, 2026-11-16: "when I reload it doesnt autoatmically match the vids
+  // for some reason instantly, it should do that, I shouldnt have to refresh".
+  // The server waits 45 s for the matching; when it is still running
+  // (matched: false), poll its job and read the videos once it settles. One
+  // fixed 30 s re-read used to miss any matching that ran longer.
+  const unmounted = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const ctrl = new AbortController();
+    unmounted.current = ctrl;
+    return () => ctrl.abort();
   }, []);
 
   useEffect(() => {
@@ -772,20 +775,22 @@ function RefreshButton({ creatorId, onRefreshed }: { creatorId: string; onRefres
   }, [creatorId]);
 
   const run = async () => {
-    setBusy(true);
+    setPhase("refreshing");
     const r = await refreshStudent(creatorId);
-    setBusy(false);
     if (r.kind === "ok") {
       setStatus({ remainingToday: r.body.remainingToday, lastRefreshedAt: r.body.refreshedAt });
-      const matching = r.body.matched === false;
+      const jobId = r.body.matched === false ? r.body.matchJobId : undefined;
       toast.success(
         `Updated ${plural(r.body.synced, "video", "videos")} across ${plural(r.body.accounts, "account", "accounts")}` +
-          (matching ? ". Matching the copies now." : ""),
+          (r.body.matched === false ? ". Matching the copies now." : ""),
       );
       onRefreshed?.();
-      if (matching) {
-        if (settle.current) clearTimeout(settle.current);
-        settle.current = setTimeout(() => onRefreshed?.(), MATCH_SETTLE_MS);
+      if (jobId) {
+        setPhase("matching");
+        const signal = unmounted.current?.signal;
+        const end = await waitForMatch(creatorId, jobId, signal);
+        if (end === "aborted" || signal?.aborted) return;
+        onRefreshed?.();
       }
     } else if (r.kind === "limited") {
       // The server's own count: 0 on the daily limit, the real count on the spacing one.
@@ -795,10 +800,13 @@ function RefreshButton({ creatorId, onRefreshed }: { creatorId: string; onRefres
     } else {
       toast.error("Couldn't refresh. Try again.");
     }
+    setPhase("idle");
   };
 
   const last = status?.lastRefreshedAt ? timeAgo(status.lastRefreshedAt) : "";
-  const title = busy
+  const title = phase === "matching"
+    ? "Matching the copies of each video across platforms"
+    : busy
     ? "Refreshing every account's videos"
     : [last ? `Last refreshed ${last}` : "Refresh every account's videos", status ? refreshesLeft(status.remainingToday) : ""]
         .filter(Boolean)
@@ -814,12 +822,15 @@ function RefreshButton({ creatorId, onRefreshed }: { creatorId: string; onRefres
       data-testid="refresh-student"
     >
       {busy ? (
-        <RippleLoader variant="inline" hideLabel color="current" label="Refreshing" size={14} />
+        <RippleLoader variant="inline" hideLabel color="current" label={phase === "matching" ? "Matching" : "Refreshing"} size={14} />
       ) : (
         <RefreshCw className="h-3.5 w-3.5 shrink-0" aria-hidden />
       )}
-      {/* Icon-only on a phone; the name stays for a screen reader. */}
-      <span className="max-sm:sr-only">{busy ? "Refreshing…" : "Refresh"}</span>
+      {/* Icon-only on a phone when idle; the name stays for a screen reader.
+          While it runs, "Refreshing…" / "Matching…" shows there too. */}
+      <span className={busy ? undefined : "max-sm:sr-only"}>
+        {phase === "matching" ? "Matching…" : busy ? "Refreshing…" : "Refresh"}
+      </span>
     </button>
   );
 }

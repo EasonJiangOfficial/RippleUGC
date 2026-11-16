@@ -27,7 +27,7 @@
  * with behavioural differences that had nothing to do with money. See
  * docs/plans/community-feature.md + tmp/community-features-plan-2026-07.md §4.1.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Users, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/Button";
@@ -44,7 +44,7 @@ import { CreatorTracker } from "@/components/org/CreatorTracker";
 import { CreatorsSectionHeader } from "@/components/org/CreatorsSectionHeader";
 import type { TrackerPhasePayload } from "@/lib/org/tracker";
 import type { OrgRosterCreator } from "@/lib/org/roster-row";
-import { refreshStudent } from "@/components/org/coach-api";
+import { refreshStudent, waitForMatch } from "@/components/org/coach-api";
 import { refreshAllCreators, refreshAllMessage } from "@/components/org/refresh-all";
 
 /**
@@ -81,8 +81,16 @@ export default function CommunityCreatorsPage() {
   const [phaseOptions, setPhaseOptions] = useState<TrackerPhasePayload[]>([]);
   // Roster (card grid) vs. the traffic-light progress Tracker view.
   const [view, setView] = useState<"roster" | "tracker">("roster");
-  // "Refresh all": how far the run is (null when idle).
-  const [refreshAll, setRefreshAll] = useState<{ finished: number; total: number } | null>(null);
+  // "Refresh all": how far the run is (null when idle); "matching" once every
+  // student is refreshed and some matching is still running.
+  const [refreshAll, setRefreshAll] = useState<{ finished: number; total: number } | "matching" | null>(null);
+  // Made in the effect, so StrictMode's dev re-mount gets a live one.
+  const unmounted = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const ctrl = new AbortController();
+    unmounted.current = ctrl;
+    return () => ctrl.abort();
+  }, []);
 
   // The toast CONTEXT object changes identity every time a toast is added or
   // auto-dismissed (its value carries the toasts array), so depending on the
@@ -139,10 +147,20 @@ export default function CommunityCreatorsPage() {
     const summary = await refreshAllCreators(ids, refreshStudent, (finished, total) =>
       setRefreshAll({ finished, total }),
     );
-    setRefreshAll(null);
     const message = refreshAllMessage(summary);
     toast[message.tone](message.text);
     void load({ silent: true });
+    // Owner, 2026-11-16: "when I reload it doesnt autoatmically match the vids
+    // for some reason instantly, it should do that, I shouldnt have to
+    // refresh". Wait for every student still matching, then reload once.
+    if (summary.matching.length > 0) {
+      setRefreshAll("matching");
+      const signal = unmounted.current?.signal;
+      await Promise.all(summary.matching.map((j) => waitForMatch(j.creatorId, j.jobId, signal)));
+      if (signal?.aborted) return;
+      void load({ silent: true });
+    }
+    setRefreshAll(null);
   }, [refreshAll, creators, toast, load]);
 
   // Load the org's status definitions once (secondary data — a failure just
@@ -288,11 +306,15 @@ export default function CommunityCreatorsPage() {
               onClick={() => void runRefreshAll()}
               isLoading={refreshAll !== null}
               disabled={refreshAll !== null}
-              title="Refresh every creator's videos and views"
+              title="Refresh every student's videos and views"
               data-testid="refresh-all-creators"
             >
               {refreshAll === null && <RefreshCw className="mr-2 h-4 w-4" aria-hidden />}
-              {refreshAll === null ? "Refresh all" : `Refreshing ${refreshAll.finished} of ${refreshAll.total}…`}
+              {refreshAll === null
+                ? "Refresh all students"
+                : refreshAll === "matching"
+                  ? "Matching videos…"
+                  : `Refreshing ${refreshAll.finished} of ${refreshAll.total}…`}
             </Button>
           ) : undefined
         }

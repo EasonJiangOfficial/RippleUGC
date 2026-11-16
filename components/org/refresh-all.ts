@@ -21,6 +21,8 @@ export interface RefreshAllSummary {
   failed: number;
   /** Videos written or updated, over every refreshed creator. */
   synced: number;
+  /** Creators whose matching was still running when their refresh answered: the jobs to poll. */
+  matching: { creatorId: string; jobId: string }[];
 }
 
 /** How many creators refresh at the same time. */
@@ -32,7 +34,7 @@ export async function refreshAllCreators(
   onProgress?: (finished: number, total: number) => void,
   lanes: number = REFRESH_ALL_LANES,
 ): Promise<RefreshAllSummary> {
-  const summary: RefreshAllSummary = { done: 0, limited: 0, failed: 0, synced: 0 };
+  const summary: RefreshAllSummary = { done: 0, limited: 0, failed: 0, synced: 0, matching: [] };
   let next = 0;
   let finished = 0;
   const lane = async () => {
@@ -42,6 +44,9 @@ export async function refreshAllCreators(
       if (r.kind === "ok") {
         summary.done++;
         summary.synced += r.body.synced;
+        if (r.body.matched === false && r.body.matchJobId) {
+          summary.matching.push({ creatorId: id, jobId: r.body.matchJobId });
+        }
       } else if (r.kind === "limited") summary.limited++;
       else summary.failed++;
       onProgress?.(++finished, creatorIds.length);
@@ -54,12 +59,13 @@ export async function refreshAllCreators(
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /** The toast after a run: what happened, in one or two short sentences. */
-export function refreshAllMessage(s: RefreshAllSummary): { tone: "success" | "warning" | "error"; text: string } {
+export function refreshAllMessage(s: Omit<RefreshAllSummary, "matching">): { tone: "success" | "warning" | "error"; text: string } {
   const parts: string[] = [];
-  if (s.done > 0) parts.push(`Refreshed ${plural(s.done, "creator", "creators")}.`);
-  if (s.limited > 0) parts.push(`${plural(s.limited, "creator was", "creators were")} refreshed recently. Try them again later.`);
-  if (s.failed > 0) parts.push(`${plural(s.failed, "creator", "creators")} could not be refreshed.`);
-  if (parts.length === 0) return { tone: "success", text: "No creators to refresh." };
+  // "Students": the owner's word for a community's creators (2026-11-16).
+  if (s.done > 0) parts.push(`Refreshed ${plural(s.done, "student", "students")}.`);
+  if (s.limited > 0) parts.push(`${plural(s.limited, "student was", "students were")} refreshed recently. Try them again later.`);
+  if (s.failed > 0) parts.push(`${plural(s.failed, "student", "students")} could not be refreshed.`);
+  if (parts.length === 0) return { tone: "success", text: "No students to refresh." };
   const tone = s.failed > 0 ? (s.done > 0 ? "warning" : "error") : s.limited > 0 ? "warning" : "success";
   return { tone, text: parts.join(" ") };
 }
