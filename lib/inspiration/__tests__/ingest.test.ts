@@ -444,6 +444,83 @@ describe("ingestNiche — popular creators only", () => {
     expect(prismaMock.trendVideoMetric.create).not.toHaveBeenCalled();
   });
 
+  /**
+   * 2026-11-16 audit, finding W5. The lane returns its whole pool every hour and
+   * most videos have not moved; production ran 844,313 updates for 33,442 real
+   * count changes. A row that would be rewritten with the values it already
+   * holds is not written at all.
+   */
+  describe("no write when nothing changed", () => {
+    // What the default mirror mock stores for platformVideoId "p1".
+    const MIRRORED = "https://media.rippleugc.com/inspiration/example-videos/trend-TIKTOK-p1.jpg";
+    const stored = (over: Record<string, unknown> = {}) => ({
+      id: "existing",
+      caption: "c",
+      thumbnailUrl: MIRRORED,
+      thumbnailMirroredAt: new Date("2026-11-01T00:00:00Z"),
+      mediaUrl: "https://t/clip.mp4",
+      viewCount: 5000,
+      likeCount: 10,
+      commentCount: 2,
+      ...over,
+    });
+    const run = async (existing: Record<string, unknown>, incoming: Record<string, unknown> = {}) => {
+      delete process.env.TREND_INGEST_HASHTAG_DISCOVERY;
+      prismaMock.publicCreatorVideo.findMany.mockResolvedValue([popularCreatorVideo("p1", incoming)]);
+      prismaMock.trendVideo.findUnique.mockResolvedValue(existing);
+      prismaMock.trendVideo.update.mockResolvedValue({ id: "existing" });
+      prismaMock.trendVideoMetric.create.mockResolvedValue({ id: "m1" });
+      return ingestNiche("n1");
+    };
+
+    it("an unchanged video issues no UPDATE and no metric sample, and still counts as seen", async () => {
+      const result = await run(stored());
+
+      expect(prismaMock.trendVideo.update).not.toHaveBeenCalled();
+      expect(prismaMock.trendVideoMetric.create).not.toHaveBeenCalled();
+      expect(result.updated).toBe(1);
+      expect(result.metricsAppended).toBe(0);
+      // The row is read with the stamp the comparison needs.
+      expect(prismaMock.trendVideo.findUnique.mock.calls[0][0].select.thumbnailMirroredAt).toBe(true);
+    });
+
+    it.each([
+      ["a count moved", {}, { likeCount: 11 }],
+      ["the caption changed", {}, { caption: "new words" }],
+      ["the media url changed", {}, { mediaUrl: "https://t/other.mp4" }],
+      ["the stored thumbnail is not the mirrored one", { thumbnailUrl: "https://t/thumb.jpg" }, {}],
+      ["the stored thumbnail was never stamped durable", { thumbnailMirroredAt: null }, {}],
+    ])("still writes when %s", async (_label, existingOver, incomingOver) => {
+      await run(stored(existingOver), incomingOver);
+
+      expect(prismaMock.trendVideo.update).toHaveBeenCalledTimes(1);
+      const arg = prismaMock.trendVideo.update.mock.calls[0][0];
+      expect(arg.where).toEqual({ id: "existing" });
+      expect(arg.data.thumbnailUrl).toBe(MIRRORED);
+      expect(arg.data.thumbnailMirroredAt).toBeInstanceOf(Date);
+      // The result is unused: Prisma must not send the whole row back.
+      expect(arg.select).toEqual({ id: true });
+    });
+
+    it("a pass with no thumbnail leaves the stored thumbnail alone and does not count as a change", async () => {
+      const result = await run(stored(), { thumbnailUrl: null });
+
+      expect(prismaMock.trendVideo.update).not.toHaveBeenCalled();
+      expect(result.updated).toBe(1);
+    });
+
+    it("a durable thumbnail that stops being durable is written, with the stamp cleared", async () => {
+      mirrorThumbnailMock.mockImplementation(async (items: ReadonlyArray<{ url: string | null }>) =>
+        items.map((it) => ({ url: it.url, durable: false, reason: "upload-failed" as const })),
+      );
+      await run(stored({ thumbnailUrl: "https://t/thumb.jpg" }));
+
+      const arg = prismaMock.trendVideo.update.mock.calls[0][0];
+      expect(arg.data.thumbnailUrl).toBe("https://t/thumb.jpg");
+      expect(arg.data.thumbnailMirroredAt).toBeNull();
+    });
+  });
+
   it("DOES append a metric sample the moment any count moves", async () => {
     delete process.env.TREND_INGEST_HASHTAG_DISCOVERY;
     prismaMock.publicCreatorVideo.findMany.mockResolvedValue([
