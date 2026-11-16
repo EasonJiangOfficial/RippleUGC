@@ -13,7 +13,7 @@ import { requireSession } from "@/lib/session";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { canUploadVideo } from "@/lib/plan";
 import { enqueueVideoImport } from "@/lib/queue";
-import { driveFileId, type VideoImportSource } from "@/lib/videos/import-source";
+import { isDriveHost, normalizeImportSource } from "@/lib/videos/import-source";
 
 const schema = z.object({
   source: z.discriminatedUnion("kind", [
@@ -30,17 +30,24 @@ export async function POST(req: NextRequest) {
   if (!parsed.success) {
     return NextResponse.json({ error: "Send a Google Drive link or a file link.", fieldErrors: parsed.error.flatten().fieldErrors }, { status: 400 });
   }
-  const { source } = parsed.data;
-  if (source.kind === "drive" && !driveFileId(source.url)) {
-    return NextResponse.json({ error: "That is not a Google Drive file link. Use a drive.google.com share link." }, { status: 400 });
-  }
-  if (source.kind === "url" && new URL(source.url).protocol !== "https:") {
-    return NextResponse.json({ error: "Use an https:// link." }, { status: 400 });
+  // A Drive share link sent as a file URL becomes the Drive kind (a plain
+  // download of it is Drive's viewer HTML).
+  const source = normalizeImportSource(parsed.data.source);
+  if (!source) {
+    const drive = parsed.data.source.kind === "drive" || isDriveHost(parsed.data.source.url);
+    return NextResponse.json({ error: drive
+      ? "That is not a Google Drive file link. Use a drive.google.com share link to one file."
+      : "Use an https:// link." }, { status: 400 });
   }
 
-  const rl = await checkRateLimit(`video-import:${userId}`, { maxRequests: 10, windowSec: 3600 });
-  if (!rl.allowed) {
-    return NextResponse.json({ error: "Too many imports. Try again later.", retryAfterSec: rl.retryAfterSec }, { status: 429 });
+  // Both windows use the helper's default failure mode, so they agree.
+  const hour = await checkRateLimit(`video-import:${userId}`, { maxRequests: 10, windowSec: 3600 });
+  if (!hour.allowed) {
+    return NextResponse.json({ error: "Too many imports. Try again later.", retryAfterSec: hour.retryAfterSec }, { status: 429 });
+  }
+  const day = await checkRateLimit(`video-import-day:${userId}`, { maxRequests: 50, windowSec: 86400 });
+  if (!day.allowed) {
+    return NextResponse.json({ error: "You have reached the limit of 50 imports a day. Try again tomorrow.", retryAfterSec: day.retryAfterSec }, { status: 429 });
   }
 
   const cap = await canUploadVideo(userId!);
@@ -48,6 +55,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: cap.reason, upgradeRequired: true }, { status: 403 });
   }
 
-  const importId = await enqueueVideoImport({ userId: userId!, source: { kind: source.kind, url: source.url } as VideoImportSource });
+  const importId = await enqueueVideoImport({ userId: userId!, source });
   return NextResponse.json({ importId }, { status: 202 });
 }

@@ -256,14 +256,21 @@ const reschedulePost = write({
 });
 
 const updatePost = write({
-  name: "update_post", title: "Update a post", openWorldHint: false,
+  // openWorldHint: attaching a video to a SCHEDULED post means it can publish.
+  name: "update_post", title: "Update a post", openWorldHint: true,
   description: "Edit the caption, hashtags or script of one post, or attach a video (videoId from get_video_import or list_videos). The first comment is set only when the post is scheduled.",
   inputSchema: { postId: id, caption: caption.optional(), hashtags: caption.nullable().optional(), script: z.string().max(5000).nullable().optional(), videoId: videoRef.optional() },
   async handler(args, actor) {
     if (!["caption", "hashtags", "script", "videoId"].some(k => args[k] !== undefined)) return fail("Send at least one of caption, hashtags, script or videoId.");
     const postId = String(args.postId);
     const body: Row = {};
-    if (args.videoId !== undefined) body.videoId = args.videoId;
+    if (args.videoId !== undefined) {
+      // The same pre-check as schedule_post: never attach footage whose clips are gone.
+      const video = await prisma.video.findFirst({ where: { id: String(args.videoId), userId: actor.userId }, select: { clipsDeletedAt: true } });
+      if (!video) return fail(NOT_FOUND);
+      if (video.clipsDeletedAt) return fail(`Re-upload this video in the app. uploadUrl: ${appUrl("/posts/create")}`);
+      body.videoId = args.videoId;
+    }
     if (args.caption !== undefined) body.description = args.caption;
     if (args.hashtags !== undefined) body.hashtags = args.hashtags;
     if (args.script !== undefined) body.script = args.script;
@@ -377,7 +384,7 @@ const addPlannerRows = write({
 
 const importVideo = write({
   name: "import_video", title: "Import a video", openWorldHint: true, idempotentHint: false,
-  description: "Import a video from a Google Drive link shared as \"Anyone with the link\", or from a file download link, such as a file the user attached in chat. Send exactly one of driveUrl or fileUrl. It does not attach the video to a post by itself: poll get_video_import, then pass the videoId to update_post or schedule_post.",
+  description: "Import a video from a public https download link: a Google Drive link shared as \"Anyone with the link\" (driveUrl), or a file download URL your chat app gives you for an attached file (fileUrl). Send exactly one. Never invent a URL: if the user attached a file and you have no download URL for it, call get_upload_link and give them that link. This does not attach the video to a post: poll get_video_import, then pass the videoId to update_post or schedule_post.",
   inputSchema: { driveUrl: link.optional(), fileUrl: link.optional() },
   async handler(args) {
     if ((args.driveUrl === undefined) === (args.fileUrl === undefined)) return fail("Send exactly one of driveUrl or fileUrl.");

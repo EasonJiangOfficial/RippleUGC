@@ -316,7 +316,7 @@ it("snapshots creator write tools including titles, hints, scopes and input sche
         "annotations": {
           "destructiveHint": true,
           "idempotentHint": true,
-          "openWorldHint": false,
+          "openWorldHint": true,
           "readOnlyHint": false,
         },
         "description": "Edit the caption, hashtags or script of one post, or attach a video (videoId from get_video_import or list_videos). The first comment is set only when the post is scheduled.",
@@ -646,7 +646,7 @@ it("snapshots creator write tools including titles, hints, scopes and input sche
           "openWorldHint": true,
           "readOnlyHint": false,
         },
-        "description": "Import a video from a Google Drive link shared as "Anyone with the link", or from a file download link, such as a file the user attached in chat. Send exactly one of driveUrl or fileUrl. It does not attach the video to a post by itself: poll get_video_import, then pass the videoId to update_post or schedule_post.",
+        "description": "Import a video from a public https download link: a Google Drive link shared as "Anyone with the link" (driveUrl), or a file download URL your chat app gives you for an attached file (fileUrl). Send exactly one. Never invent a URL: if the user attached a file and you have no download URL for it, call get_upload_link and give them that link. This does not attach the video to a post: poll get_video_import, then pass the videoId to update_post or schedule_post.",
         "execution": {
           "taskSupport": "forbidden",
         },

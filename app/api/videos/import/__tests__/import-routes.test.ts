@@ -68,6 +68,29 @@ describe("POST /api/videos/import", () => {
     expect(m.add).not.toHaveBeenCalled();
   });
 
+  it("treats a Drive share link sent as a file URL as the Drive kind", async () => {
+    const res = await post({ source: { kind: "url", url: DRIVE } });
+    expect(res.status).toBe(202);
+    expect(m.add.mock.calls[0][1]).toEqual({ userId: "user-1", source: { kind: "drive", url: DRIVE } });
+  });
+
+  it("refuses a Drive folder link sent as a file URL", async () => {
+    const res = await post({ source: { kind: "url", url: "https://drive.google.com/drive/folders/abc" } });
+    expect(res.status).toBe(400);
+    expect(m.add).not.toHaveBeenCalled();
+  });
+
+  it("caps imports at 50 a day per user", async () => {
+    m.rate.mockImplementation(async (key: string) => key.startsWith("video-import-day:")
+      ? { allowed: false, remaining: 0, retryAfterSec: 40000 }
+      : { allowed: true, remaining: 9, retryAfterSec: 0 });
+    const res = await post({ source: { kind: "url", url: "https://files.example.com/a.mp4" } });
+    expect(res.status).toBe(429);
+    expect((await res.json()).error).toBe("You have reached the limit of 50 imports a day. Try again tomorrow.");
+    expect(m.rate).toHaveBeenCalledWith("video-import-day:user-1", { maxRequests: 50, windowSec: 86400 });
+    expect(m.add).not.toHaveBeenCalled();
+  });
+
   it("rate-limits per user at 10 an hour", async () => {
     m.rate.mockResolvedValue({ allowed: false, remaining: 0, retryAfterSec: 1200 });
     const res = await post({ source: { kind: "url", url: "https://files.example.com/a.mp4" } });

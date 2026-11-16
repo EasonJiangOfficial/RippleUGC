@@ -2,23 +2,28 @@
  * SSRF-safe HTTPS GET for user-supplied URLs (the video import worker).
  *
  * - https only, port 443, no credentials in the URL.
- * - DNS is resolved HERE and every address is checked. If any address is
- *   private, loopback, link-local, CGNAT, multicast, unspecified, metadata or
- *   an IPv6 ULA/link-local/mapped address, the URL is refused.
- * - The socket is PINNED to the checked address through the `lookup` option,
- *   so a second DNS answer (rebinding) can never change where it connects.
- * - At most 3 redirects. Each hop is checked again from the start.
- * - A connect timeout (until the response headers), a total timeout, and a
- *   byte cap that is enforced on the stream, not only on Content-Length.
+ * - DNS is resolved HERE, inside the connect timeout, and every address is
+ *   checked. If ANY address is private, loopback, link-local, CGNAT,
+ *   multicast, unspecified, reserved, metadata or a special IPv6 range, the
+ *   URL is refused.
+ * - The socket is PINNED to the checked addresses through the `lookup`
+ *   option, so a second DNS answer (rebinding) can never change where it
+ *   connects. Node tries the checked addresses in order (IPv6 → IPv4 fallback).
+ * - At most `maxRedirects` redirects (default 3). Each hop is checked again
+ *   from the start, and the hop's socket is destroyed once Location is read.
+ * - The body streams to `file` on disk, never into memory, with the byte cap
+ *   enforced on the stream. Only the first `HEAD_BYTES` are kept in memory
+ *   (for sniffing and for small HTML pages).
  *
  * Shared code: never import it from lib/mcp (the MCP layer has no network).
  */
 import https from "node:https";
 import net from "node:net";
+import fs from "node:fs";
 import { promises as dnsPromises } from "node:dns";
 import type { IncomingHttpHeaders, IncomingMessage } from "node:http";
 
-export type SafeFetchErrorCode = "blocked" | "too_large" | "timeout" | "network" | "too_many_redirects";
+export type SafeFetchErrorCode = "blocked" | "not_found" | "too_large" | "timeout" | "network" | "too_many_redirects";
 
 export class SafeFetchError extends Error {
   constructor(readonly code: SafeFetchErrorCode, message: string) {
@@ -31,8 +36,10 @@ export interface ResolvedAddress { address: string; family: number }
 export type LookupFn = (hostname: string) => Promise<ResolvedAddress[]>;
 
 export interface SafeFetchOptions {
+  /** Where the body is written. The caller deletes it. */
+  file: string;
   maxBytes: number;
-  /** Until the response headers arrive. Default 15 s. */
+  /** DNS plus connect, until the response headers arrive. Default 15 s. */
   connectTimeoutMs?: number;
   /** The whole fetch, redirects and body included. Default 10 min. */
   totalTimeoutMs?: number;
@@ -47,10 +54,15 @@ export interface SafeFetchOptions {
 export interface SafeFetchResult {
   status: number;
   headers: IncomingHttpHeaders;
-  body: Buffer;
+  /** Bytes written to `file`. */
+  size: number;
+  /** The first HEAD_BYTES of the body. */
+  head: Buffer;
   /** The final URL, after redirects. */
   url: string;
 }
+
+export const HEAD_BYTES = 256 * 1024;
 
 // Two lists: node's BlockList matches an IPv4 query against an IPv6
 // ::ffff:0:0/96 rule, so one shared list would block every IPv4 address.
@@ -63,8 +75,12 @@ for (const [address, prefix] of [
   ["224.0.0.0", 4], ["240.0.0.0", 4],
 ] as const) BLOCKED_V4.addSubnet(address, prefix, "ipv4");
 for (const [address, prefix] of [
-  ["::", 128], ["::1", 128], ["::ffff:0:0", 96], ["64:ff9b::", 96], ["100::", 64],
-  ["2001::", 32], ["2001:db8::", 32], ["2002::", 16], ["fc00::", 7], ["fe80::", 10], ["ff00::", 8],
+  ["::", 96], // unspecified, loopback and IPv4-compatible (::7f00:1)
+  ["::ffff:0:0", 96], // IPv4-mapped
+  ["::ffff:0:0:0", 96], // SIIT
+  ["64:ff9b::", 96], ["64:ff9b:1::", 48], // NAT64
+  ["100::", 64], ["2001::", 32], ["2001:db8::", 32], ["2002::", 16],
+  ["fc00::", 7], ["fe80::", 10], ["fec0::", 10], ["ff00::", 8],
 ] as const) BLOCKED_V6.addSubnet(address, prefix, "ipv6");
 
 /** True for any address a user-supplied URL must never reach. Not an IP = blocked. */
@@ -75,6 +91,7 @@ export function isBlockedAddress(address: string): boolean {
 }
 
 const blocked = () => new SafeFetchError("blocked", "That address is not allowed");
+const timedOut = () => new SafeFetchError("timeout", "Download timed out");
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 
 const defaultLookup: LookupFn = hostname => dnsPromises.lookup(hostname, { all: true, verbatim: true });
@@ -92,28 +109,46 @@ export function checkUrl(raw: string | URL): URL {
   return url;
 }
 
-async function resolvePublic(url: URL, lookup: LookupFn): Promise<ResolvedAddress> {
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  return Promise.race([
+    promise.finally(() => clearTimeout(timer)),
+    new Promise<never>((_, reject) => { timer = setTimeout(() => reject(timedOut()), ms); }),
+  ]);
+}
+
+/** Every address of the host, all checked. Refused when ANY is blocked. */
+async function resolvePublic(url: URL, lookup: LookupFn, ms: number): Promise<ResolvedAddress[]> {
   const host = bareHost(url);
   const literal = net.isIP(host);
   if (literal) {
     if (isBlockedAddress(host)) throw blocked();
-    return { address: host, family: literal };
+    return [{ address: host, family: literal }];
   }
   let addresses: ResolvedAddress[];
-  try { addresses = await lookup(host); } catch { throw new SafeFetchError("network", "Could not find that host"); }
+  try {
+    addresses = await withTimeout(lookup(host), ms);
+  } catch (error) {
+    if (error instanceof SafeFetchError) throw error;
+    const code = (error as { code?: string }).code;
+    if (code === "ENOTFOUND" || code === "ENODATA" || code === "EAI_NONAME") {
+      throw new SafeFetchError("not_found", "That link's address doesn't exist.");
+    }
+    throw new SafeFetchError("network", "Could not find that host");
+  }
   if (!addresses.length || addresses.some(a => isBlockedAddress(a.address))) throw blocked();
-  return addresses[0];
+  return addresses;
 }
 
 interface Hop extends SafeFetchResult { location?: string }
 
-function requestOnce(url: URL, pinned: ResolvedAddress, options: SafeFetchOptions, deadline: number): Promise<Hop> {
+function requestOnce(url: URL, pinned: ResolvedAddress[], options: SafeFetchOptions, deadline: number, connectMs: number): Promise<Hop> {
   const doRequest = options.request ?? https.request;
-  const connectMs = Math.min(options.connectTimeoutMs ?? 15_000, Math.max(0, deadline - Date.now()));
   return new Promise<Hop>((resolve, reject) => {
     let settled = false;
     let response: IncomingMessage | undefined;
     let req: ReturnType<typeof https.request> | undefined;
+    let out: fs.WriteStream | undefined;
     let connectTimer: NodeJS.Timeout | undefined;
     let totalTimer: NodeJS.Timeout | undefined;
     const finish = (error: SafeFetchError | null, value?: Hop) => {
@@ -124,6 +159,7 @@ function requestOnce(url: URL, pinned: ResolvedAddress, options: SafeFetchOption
       if (error) {
         response?.destroy();
         req?.destroy();
+        out?.destroy();
         reject(error);
       } else resolve(value!);
     };
@@ -133,18 +169,18 @@ function requestOnce(url: URL, pinned: ResolvedAddress, options: SafeFetchOption
         host, port: 443, method: "GET", path: `${url.pathname}${url.search}`, agent: false,
         ...(net.isIP(host) ? {} : { servername: host }),
         headers: { "user-agent": "RippleImporter/1.0", accept: "*/*", ...options.headers },
-        // The pin: whatever the hostname, connect only to the checked address.
+        // The pin: whatever the hostname, connect only to the checked addresses.
         lookup: ((_hostname: string, lookupOptions: { all?: boolean }, callback: (...args: unknown[]) => void) => {
-          if (lookupOptions?.all) callback(null, [pinned]);
-          else callback(null, pinned.address, pinned.family);
+          if (lookupOptions?.all) callback(null, pinned);
+          else callback(null, pinned[0].address, pinned[0].family);
         }) as never,
       });
     } catch {
       finish(new SafeFetchError("network", "The download failed"));
       return;
     }
-    connectTimer = setTimeout(() => finish(new SafeFetchError("timeout", "Download timed out")), connectMs);
-    totalTimer = setTimeout(() => finish(new SafeFetchError("timeout", "Download timed out")), Math.max(0, deadline - Date.now()));
+    connectTimer = setTimeout(() => finish(timedOut()), connectMs);
+    totalTimer = setTimeout(() => finish(timedOut()), Math.max(0, deadline - Date.now()));
     req.on("error", () => finish(new SafeFetchError("network", "The download failed")));
     req.on("response", (res: IncomingMessage) => {
       response = res;
@@ -152,8 +188,11 @@ function requestOnce(url: URL, pinned: ResolvedAddress, options: SafeFetchOption
       const status = res.statusCode ?? 0;
       const location = res.headers.location;
       if (REDIRECTS.has(status) && typeof location === "string") {
-        res.resume();
-        finish(null, { status, headers: res.headers, body: Buffer.alloc(0), url: url.href, location });
+        // Never drain a redirect body: drop this hop's socket now.
+        const hop = { status, headers: res.headers, size: 0, head: Buffer.alloc(0), url: url.href, location };
+        res.destroy();
+        req?.destroy();
+        finish(null, hop);
         return;
       }
       const declared = Number(res.headers["content-length"]);
@@ -161,34 +200,48 @@ function requestOnce(url: URL, pinned: ResolvedAddress, options: SafeFetchOption
         finish(new SafeFetchError("too_large", "Over 500 MB"));
         return;
       }
-      const chunks: Buffer[] = [];
+      out = fs.createWriteStream(options.file);
+      out.on("error", () => finish(new SafeFetchError("network", "The download failed")));
+      out.on("drain", () => res.resume());
+      const head: Buffer[] = [];
+      let headSize = 0;
       let received = 0;
       res.on("data", (chunk: Buffer) => {
+        if (settled) return;
         received += chunk.length;
-        if (received > options.maxBytes) finish(new SafeFetchError("too_large", "Over 500 MB"));
-        else chunks.push(chunk);
+        if (received > options.maxBytes) { finish(new SafeFetchError("too_large", "Over 500 MB")); return; }
+        if (headSize < HEAD_BYTES) {
+          const part = chunk.subarray(0, HEAD_BYTES - headSize);
+          head.push(part);
+          headSize += part.length;
+        }
+        if (!out!.write(chunk)) res.pause();
       });
       res.on("aborted", () => finish(new SafeFetchError("network", "The download was cut off")));
       res.on("error", () => finish(new SafeFetchError("network", "The download failed")));
       res.on("end", () => {
-        if (res.complete === false) finish(new SafeFetchError("network", "The download was cut off"));
-        else finish(null, { status, headers: res.headers, body: Buffer.concat(chunks), url: url.href });
+        if (settled) return;
+        if (res.complete === false) { finish(new SafeFetchError("network", "The download was cut off")); return; }
+        out!.end(() => finish(null, { status, headers: res.headers, size: received, head: Buffer.concat(head), url: url.href }));
       });
     });
     req.end();
   });
 }
 
-/** GET a user-supplied URL. Every failure is a SafeFetchError with a user-facing message. */
+/** GET a user-supplied URL into `options.file`. Every failure is a SafeFetchError with a user-facing message. */
 export async function safeFetch(raw: string | URL, options: SafeFetchOptions): Promise<SafeFetchResult> {
   const deadline = Date.now() + (options.totalTimeoutMs ?? 10 * 60_000);
   const maxRedirects = options.maxRedirects ?? 3;
   const lookup = options.lookup ?? defaultLookup;
   let url = checkUrl(raw);
   for (let hop = 0; ; hop++) {
-    const pinned = await resolvePublic(url, lookup);
-    if (Date.now() >= deadline) throw new SafeFetchError("timeout", "Download timed out");
-    const result = await requestOnce(url, pinned, options, deadline);
+    const connectMs = Math.min(options.connectTimeoutMs ?? 15_000, deadline - Date.now());
+    if (connectMs <= 0) throw timedOut();
+    const started = Date.now();
+    const pinned = await resolvePublic(url, lookup, connectMs);
+    // DNS and connect share one budget.
+    const result = await requestOnce(url, pinned, options, deadline, Math.max(1, connectMs - (Date.now() - started)));
     if (result.location === undefined) return result;
     if (hop >= maxRedirects) throw new SafeFetchError("too_many_redirects", "That link redirects too many times");
     url = checkUrl(new URL(result.location, url));

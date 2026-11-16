@@ -473,6 +473,27 @@ describe("video import and attach", () => {
   it("import_video is not marked idempotent", () => {
     expect(writeTools.find(t => t.name === "import_video")!.idempotentHint).toBe(false);
   });
+  it("update_post refuses a video whose clips are deleted, like schedule_post, and never calls PATCH", async () => {
+    writeMocks.video.mockResolvedValue({ clipsDeletedAt: new Date("2026-11-01T00:00:00Z") });
+    const result = await run("update_post", { postId: POST_ID, videoId: CUID2_VIDEO });
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain("Re-upload this video in the app");
+    expect(writeMocks.video).toHaveBeenCalledWith({ where: { id: CUID2_VIDEO, userId: "user-1" }, select: { clipsDeletedAt: true } });
+    expect(writeMocks.patch).not.toHaveBeenCalled();
+  });
+  it("update_post refuses a video that is not the actor's", async () => {
+    writeMocks.video.mockResolvedValue(null);
+    expect(text(await run("update_post", { postId: POST_ID, videoId: CUID2_VIDEO }))).toBe("Not found in your account. Use list_* to get ids.");
+    expect(writeMocks.patch).not.toHaveBeenCalled();
+  });
+  it("update_post is open-world: attaching a video can lead to publishing", () => {
+    expect(writeTools.find(t => t.name === "update_post")!.openWorldHint).toBe(true);
+  });
+  it("import_video tells the model never to invent a URL and to use get_upload_link", () => {
+    const description = writeTools.find(t => t.name === "import_video")!.description;
+    expect(description).toContain("Never invent a URL");
+    expect(description).toContain("get_upload_link");
+  });
   it("update_post passes videoId to PATCH, cuid2 ids included", async () => {
     writeMocks.patch.mockImplementation(() => response(post({ videoId: CUID2_VIDEO })));
     const result = await run("update_post", { postId: POST_ID, videoId: CUID2_VIDEO });

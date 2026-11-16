@@ -6,29 +6,35 @@
  * the `scrape` role: an outbound byte fetch, the same class of work as
  * drive-watch and the inspiration video mirror. NEVER imported by the Next app.
  *
- * Concurrency 2: each job holds up to 500 MB in memory until the upload.
+ * Concurrency 2: the body streams to a temp file and goes to storage in
+ * 16 MiB parts, so a job holds about one part in memory, not the file.
  */
 import { Worker, type Job } from "bullmq";
-import { createId } from "@paralleldrive/cuid2";
+import { randomUUID } from "node:crypto";
+import { promises as fsPromises } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { prisma } from "@/lib/prisma";
-import { uploadBuffer } from "@/lib/storage";
+import { deleteStorageObject, uploadLocalFileInParts } from "@/lib/storage";
 import { canUploadVideo, incrementUploadCount } from "@/lib/plan";
 import { videoImportQueue, VIDEO_IMPORT_QUEUE, type VideoImportJobData } from "@/lib/queue";
 import { getWorkerConnection as getRedisConnection, getQueuePrefix } from "@/lib/redis-connection";
-import { defaultFetch, runVideoImport, toJobError, type VideoImportDeps } from "./video-import-job";
+import { createVideoAndCountWith, defaultFetch, runVideoImport, toJobError, type VideoImportDeps } from "./video-import-job";
 
 const deps: VideoImportDeps = {
   fetch: defaultFetch,
+  findVideo: id => prisma.video.findUnique({ where: { id }, select: { userId: true } }),
   canUpload: canUploadVideo,
-  upload: uploadBuffer,
-  createVideo: async data => { await prisma.video.create({ data }); },
-  incrementUploadCount,
-  newId: createId,
+  upload: uploadLocalFileInParts,
+  deleteObject: deleteStorageObject,
+  createVideoAndCount: createVideoAndCountWith(prisma, (userId, tx) => incrementUploadCount(userId, tx)),
+  tempFile: () => path.join(os.tmpdir(), `video-import-${randomUUID()}`),
+  removeFile: file => fsPromises.rm(file, { force: true }),
 };
 
 async function processVideoImport(job: Job<VideoImportJobData>) {
   try {
-    return await runVideoImport(job.data, deps);
+    return await runVideoImport(job.data, String(job.id), deps);
   } catch (error) {
     throw toJobError(error, job.id);
   }

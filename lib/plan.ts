@@ -721,8 +721,12 @@ export async function canUploadVideo(userId: string): Promise<LimitCheckResult> 
 }
 
 /** Legacy upload counter retained for compatibility with existing callers. */
-export async function incrementUploadCount(userId: string): Promise<void> {
-  const user = await prisma.user.findUnique({
+export async function incrementUploadCount(
+  userId: string,
+  /** Pass a transaction client to count inside the same transaction. */
+  db: Pick<typeof prisma, "user"> = prisma,
+): Promise<void> {
+  const user = await db.user.findUnique({
     where: { id: userId },
     select: { dailyUploadDate: true },
   });
@@ -735,7 +739,7 @@ export async function incrementUploadCount(userId: string): Promise<void> {
     storedDate.getUTCMonth() === today.getUTCMonth() &&
     storedDate.getUTCDate() === today.getUTCDate();
 
-  await prisma.user.update({
+  await db.user.update({
     where: { id: userId },
     data: {
       dailyUploadCount: isToday ? { increment: 1 } : 1,
