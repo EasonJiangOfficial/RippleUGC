@@ -28,6 +28,7 @@ import { Prisma } from "@prisma/client";
 import { resolveActingUserId } from "@/lib/community";
 import { sessionControlsCampaign } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
+import { countSyncedPosts } from "@/lib/connected-account/synced-post-counts";
 import {
   PARTNER_PROVIDER,
   isPublicHandleAccount,
@@ -251,15 +252,16 @@ export async function GET(req: NextRequest, { params }: Params) {
       profilePictureUrl: true,
       followersCount: true,
       mediaCount: true,
-      // POST_FOR_ME accounts don't have mediaCount populated by PFM
-      // (it's not in the SocialAccountDto), so fall back to counting
-      // synced PlatformPost rows. _count is a single aggregated
-      // query, no N+1.
-      _count: { select: { platformPosts: true } },
     },
     orderBy: { createdAt: "asc" },
   });
-  const copies = await findCrossRailCopies(accounts);
+  // POST_FOR_ME accounts don't have mediaCount populated by PFM (it's not in
+  // the SocialAccountDto), so fall back to counting synced PlatformPost rows,
+  // for THESE accounts only (see countSyncedPosts).
+  const [copies, postCounts] = await Promise.all([
+    findCrossRailCopies(accounts),
+    countSyncedPosts(accounts.map((a) => a.id)),
+  ]);
   const linkedToDeal = {
     links: {
       some: {
@@ -373,8 +375,8 @@ export async function GET(req: NextRequest, { params }: Params) {
       followersCount: a.followersCount,
       // Fall back to PlatformPost row count when mediaCount isn't
       // populated (PFM-provider accounts don't get it from upstream).
-      mediaCount: a.mediaCount ?? a._count.platformPosts,
-      syncedPostCount: a._count.platformPosts,
+      mediaCount: a.mediaCount ?? postCounts.get(a.id) ?? 0,
+      syncedPostCount: postCounts.get(a.id) ?? 0,
     })),
   };
 

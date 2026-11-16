@@ -14,6 +14,12 @@ vi.mock("@/lib/prisma", () => ({
   prisma: {
     postTarget: { findMany: (...a: unknown[]) => mocks.postTargetFindMany(...a) },
     connectedAccount: { findMany: (...a: unknown[]) => mocks.accountFindMany(...a) },
+    platformPost: {
+      groupBy: async (a: never) =>
+        (await import("@/__tests__/helpers/synced-post-counts-mock")).syncedPostGroupBy(
+          mocks.accountFindMany,
+        )(a),
+    },
   },
 }));
 vi.mock("@/lib/session", () => ({
