@@ -123,6 +123,9 @@ export const coachUrls = {
     `/api/org/members/${enc(creatorId)}/accounts/${enc(accountId)}${lens}`,
   /** POST re-syncs every account's videos; GET reads the day's budget. */
   refresh: (creatorId: string) => `/api/org/members/${enc(creatorId)}/refresh${lens}`,
+  /** GET: one match job's state after a refresh (`matchJobId`). */
+  matchStatus: (creatorId: string, jobId: string) =>
+    `/api/org/members/${enc(creatorId)}/refresh${lens}&match=${enc(jobId)}`,
 };
 
 /** POST .../refresh, 200: every account was re-synced inside the request (10-60 s). */
@@ -134,9 +137,43 @@ export interface CoachRefreshOk {
   /**
    * The cross-platform matching that follows the refresh finished before the
    * response (absent from an older server). false: it is still running, so the
-   * page reads the videos again shortly.
+   * page polls `matchJobId` (waitForMatch) and reads the videos again when it settles.
    */
   matched?: boolean;
+  /** Only with `matched: false`: the match job to poll. */
+  matchJobId?: string;
+}
+
+/** How often the page reads a running match job, and for how long at most. */
+export const MATCH_POLL_MS = 3_000;
+export const MATCH_WAIT_MS = 3 * 60_000;
+
+/**
+ * Poll the student's match job until it settles: "done" or "failed", "timeout"
+ * after MATCH_WAIT_MS, "aborted" when `signal` fires (the page unmounted). A
+ * 5xx or network failure is read again; a 4xx (left the roster) ends it.
+ */
+export async function waitForMatch(
+  creatorId: string,
+  jobId: string,
+  signal?: AbortSignal,
+): Promise<"done" | "failed" | "timeout" | "aborted"> {
+  const end = Date.now() + MATCH_WAIT_MS;
+  const sleep = (ms: number) =>
+    new Promise<void>((resolve) => {
+      const t = setTimeout(resolve, ms);
+      signal?.addEventListener("abort", () => (clearTimeout(t), resolve()), { once: true });
+    });
+  while (!signal?.aborted) {
+    await sleep(Math.min(MATCH_POLL_MS, Math.max(0, end - Date.now())));
+    if (signal?.aborted) break;
+    const r = await coachRequest<{ match?: unknown }>(coachUrls.matchStatus(creatorId, jobId), "GET", undefined, "");
+    if (signal?.aborted) break;
+    if (r.ok && (r.body.match === "done" || r.body.match === "failed")) return r.body.match;
+    if (!r.ok && r.status >= 400 && r.status < 500) return "failed";
+    if (Date.now() >= end) return "timeout";
+  }
+  return "aborted";
 }
 
 /** GET .../refresh. */

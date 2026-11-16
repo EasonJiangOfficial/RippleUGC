@@ -1,9 +1,18 @@
 /**
  * POST /api/org/members/[creatorId]/refresh?orgKind=community
- *   200 { synced, accounts, refreshedAt, remainingToday }
+ *   200 { matched, matchJobId?, synced, accounts, refreshedAt, remainingToday }
  *   429 { error, retryAfterSec, remainingToday }
  * GET  /api/org/members/[creatorId]/refresh?orgKind=community
  *   200 { remainingToday, lastRefreshedAt }
+ * GET  /api/org/members/[creatorId]/refresh?orgKind=community&match=<matchJobId>
+ *   200 { match: "pending" | "done" | "failed" }   404 not on the roster / not this student's job
+ *
+ * MATCHING: the POST waits up to 45 s for the match job it enqueued. When that
+ * job is still running, the body says `matched: false` with its `matchJobId`,
+ * and the page polls the `?match=` read until it settles, then reads the videos
+ * again (owner, 2026-11-16: "when I reload it doesnt autoatmically match the
+ * vids for some reason instantly, it should do that, I shouldnt have to
+ * refresh"). No job (the enqueue failed) is `matched: true`: nothing to wait for.
  *
  * A community coach refreshes ONE student's posts and views across every
  * account the student has (login and tracking-only), within the organization refresh window. Owner, 2026-11-05: "It
@@ -37,7 +46,7 @@ import { rosterUserWhere } from "@/lib/org/member-deal-edit";
 import { studentAccountWhere } from "@/lib/org/member-account-edit";
 import { refreshCreatorAccounts } from "@/lib/refresh/creator-accounts";
 import { createManualRefreshContext } from "@/lib/sync/manual-account-refresh";
-import { awaitMatchJobs } from "@/lib/matching/after-refresh";
+import { awaitMatchJobs, matchJobState } from "@/lib/matching/after-refresh";
 import { getSiteSettings } from "@/lib/site-settings";
 
 export const maxDuration = 300;
@@ -90,6 +99,17 @@ export async function GET(req: NextRequest, { params }: Params) {
   const gated = await coachGate(req, creatorId);
   if (gated.error) return gated.error;
   const { gate } = gated;
+  const matchJobId = req.nextUrl.searchParams.get("match");
+  if (matchJobId !== null) {
+    // The POST's own roster check: a student who left stops answering.
+    const onRoster = await prisma.user.findFirst({
+      where: { id: creatorId, ...rosterUserWhere(gate) },
+      select: { id: true },
+    });
+    const match = onRoster ? await matchJobState(matchJobId, creatorId) : null;
+    if (!match) return NextResponse.json({ error: "Not found" }, { status: 404 });
+    return NextResponse.json({ match });
+  }
   if (await isAdmin(gate.userId)) {
     return NextResponse.json({
       remainingToday: COACH_REFRESHES_PER_DAY,
@@ -176,12 +196,14 @@ export async function POST(req: NextRequest, { params }: Params) {
   const matchResult = result.matchJobId
     ? await awaitMatchJobs([result.matchJobId], { timeoutMs: 45_000, deadline: startedAt + 270_000 })
     : null;
-  const matched = matchResult !== null && matchResult.pending === 0 && matchResult.failed === 0;
+  // No job (the enqueue failed): nothing to wait for, so the page must not wait.
+  const matched = matchResult === null || (matchResult.pending === 0 && matchResult.failed === 0);
   console.info(
     `[coach-refresh] org=${gate.orgId} coach=${gate.userId} creator=${creatorId} accounts=${result.accounts} synced=${result.synced}`,
   );
   return NextResponse.json({
     matched,
+    ...(matched ? {} : { matchJobId: result.matchJobId }),
     synced: result.synced,
     accounts: result.accounts,
     refreshedAt: new Date().toISOString(),

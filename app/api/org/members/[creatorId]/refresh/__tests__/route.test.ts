@@ -25,6 +25,7 @@ const m = vi.hoisted(() => ({
   link: vi.fn(),
   match: vi.fn(),
   state: vi.fn(),
+  getJob: vi.fn(),
   clock: 0,
   redisDown: false,
   windows: new Map<string, number[]>(),
@@ -73,7 +74,7 @@ vi.mock("@/lib/token-refresh", () => ({ ensureFreshAccountToken: async (a: unkno
 vi.mock("@/lib/sync/follower-sync", () => ({ syncFollowerCount: (...a: unknown[]) => m.followers(...a) }));
 vi.mock("@/lib/matching/link-scheduled", () => ({ linkFromScheduledPosts: (...a: unknown[]) => m.link(...a) }));
 vi.mock("@/lib/queue", () => ({
-  matchQueue: { add: (...a: unknown[]) => m.match(...a), getJob: async () => ({ getState: m.state }) },
+  matchQueue: { add: (...a: unknown[]) => m.match(...a), getJob: (...a: unknown[]) => m.getJob(...a) },
 }));
 vi.mock("@/lib/sync/public-handle-refresh", () => ({
   refreshOnePublicHandleAccount: (...a: unknown[]) => m.publicHandle(...a),
@@ -88,9 +89,9 @@ const GATE = { orgId: "org-c", orgKind: "COMMUNITY", orgName: "UGM", userId: "co
 const LOGIN = { id: "acc-login", userId: "brent", platform: "TIKTOK", provider: "POST_FOR_ME", disconnectedAt: null };
 const TRACK = { id: "acc-track", userId: "brent", platform: "INSTAGRAM", provider: "PUBLIC_HANDLE", disconnectedAt: null };
 
-const call = (verb: "GET" | "POST", creatorId = "brent") =>
+const call = (verb: "GET" | "POST", creatorId = "brent", query = "") =>
   (verb === "GET" ? GET : POST)(
-    new NextRequest(`http://localhost/api/org/members/${creatorId}/refresh?orgKind=community`, { method: verb }),
+    new NextRequest(`http://localhost/api/org/members/${creatorId}/refresh?orgKind=community${query}`, { method: verb }),
     { params: Promise.resolve({ creatorId }) },
   );
 const post = async () => {
@@ -121,6 +122,7 @@ beforeEach(() => {
   m.publicHandle.mockResolvedValue({ outcome: "ok", discovered: 48, updated: 2 });
   m.followers.mockResolvedValue(100);
   m.state.mockResolvedValue("completed");
+  m.getJob.mockImplementation(async () => ({ data: { userId: "brent" }, getState: m.state }));
   m.match.mockResolvedValue(undefined);
 });
 
@@ -162,23 +164,37 @@ describe("POST · gate", () => {
 });
 
 describe("POST · the refresh", () => {
-  it("reports failed matching as unmatched", async () => {
+  it("reports failed matching as unmatched, with the job to read", async () => {
     m.state.mockResolvedValue("failed");
-    expect((await post()).body.matched).toBe(false);
+    const { body } = await post();
+    expect(body.matched).toBe(false);
+    expect(body.matchJobId).toMatch(/^match-refresh-brent-\d+-[a-f0-9]{8}$/);
   });
 
-  it("reports a pending job as unmatched when the wait budget runs out", async () => {
+  // Owner, 2026-11-16: "when I reload it doesnt autoatmically match the vids
+  // for some reason instantly, it should do that". The page polls this job.
+  it("a job still running when the wait budget runs out: unmatched, and the job id the page polls", async () => {
     m.state.mockImplementation(async () => {
       advance(45_000);
       return "active";
     });
-    expect((await post()).body.matched).toBe(false);
+    const { body } = await post();
+    expect(body.matched).toBe(false);
+    expect(body.matchJobId).toBe(m.match.mock.calls[0][2].jobId);
   });
 
-  it("reports an enqueue failure as unmatched", async () => {
+  it("matched: no job id in the body", async () => {
+    const { body } = await post();
+    expect(body.matched).toBe(true);
+    expect(body).not.toHaveProperty("matchJobId");
+  });
+
+  it("an enqueue failure: nothing to wait for, so matched (the page never waits for nothing)", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     m.match.mockRejectedValueOnce(new Error("queue down"));
-    expect((await post()).body.matched).toBe(false);
+    const { body } = await post();
+    expect(body.matched).toBe(true);
+    expect(body).not.toHaveProperty("matchJobId");
   });
 
   it("refreshes EVERY account of the student: login through the provider, tracking-only through the public feed", async () => {
@@ -329,5 +345,73 @@ describe("GET · status", () => {
   it("Redis down: 0 left (fail closed), no time", async () => {
     m.redisDown = true;
     expect(await (await call("GET")).json()).toEqual({ remainingToday: 0, lastRefreshedAt: null });
+  });
+});
+
+describe("GET ?match=<jobId> · the matching status the page polls", () => {
+  const JOB = "match-refresh-brent-1762322400000-0a1b2c3d";
+  const read = async (query = `&match=${JOB}`, creatorId = "brent") => {
+    const res = await call("GET", creatorId, query);
+    return { status: res.status, body: await res.json() };
+  };
+
+  it.each([
+    ["waiting", "pending"],
+    ["active", "pending"],
+    ["delayed", "pending"],
+    ["completed", "done"],
+    ["failed", "failed"],
+  ])("a %s job reads %s", async (state, match) => {
+    m.state.mockResolvedValue(state);
+    expect(await read()).toEqual({ status: 200, body: { match } });
+    expect(m.getJob).toHaveBeenCalledWith(JOB);
+  });
+
+  it("a job the queue already removed (removeOnComplete) is done", async () => {
+    m.getJob.mockResolvedValue(undefined);
+    expect((await read()).body).toEqual({ match: "done" });
+  });
+
+  it("a queue read error is pending, never done", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    m.getJob.mockRejectedValue(new Error("redis"));
+    expect((await read()).body).toEqual({ match: "pending" });
+  });
+
+  it("spends nothing and syncs nothing", async () => {
+    await read();
+    expect(m.sync).not.toHaveBeenCalled();
+    expect(m.windows.size).toBe(0);
+  });
+
+  it("the same gate as the POST: the org gate's refusal, a brand org", async () => {
+    m.gate.mockResolvedValue({ gate: null, error: NextResponse.json({ error: "Not a member" }, { status: 403 }) });
+    expect((await read()).status).toBe(403);
+    m.gate.mockResolvedValue({ gate: { ...GATE, orgKind: "BRAND" }, error: null });
+    expect((await read()).status).toBe(403);
+    expect(m.getJob).not.toHaveBeenCalled();
+  });
+
+  it("a student no longer on the roster -> 404, the queue is never read", async () => {
+    m.rosterFindFirst.mockResolvedValue(null);
+    expect((await read()).status).toBe(404);
+    expect(m.rosterFindFirst.mock.calls[0][0].where).toEqual({
+      id: "brent",
+      creatorMemberships: { some: { brandId: "org-c" } },
+    });
+    expect(m.getJob).not.toHaveBeenCalled();
+  });
+
+  it("another user's job -> 404: by its id, and by its data", async () => {
+    expect((await read("&match=match-refresh-maya-1-0a1b2c3d")).status).toBe(404);
+    expect((await read("&match=planner-brent")).status).toBe(404);
+    expect(m.getJob).not.toHaveBeenCalled();
+    // A creator id that is a prefix of another user's ("brent" of "brent-x").
+    m.getJob.mockResolvedValue({ data: { userId: "brent-x" }, getState: m.state });
+    expect((await read()).status).toBe(404);
+  });
+
+  it("without ?match the budget read is unchanged", async () => {
+    expect((await read("")).body).toEqual({ remainingToday: 5, lastRefreshedAt: null });
   });
 });

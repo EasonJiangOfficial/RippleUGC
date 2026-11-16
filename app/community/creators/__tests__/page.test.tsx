@@ -765,16 +765,16 @@ describe("CommunityCreatorsPage · Refresh all", () => {
     }));
     render(<CommunityCreatorsPage />);
     const button = await screen.findByTestId("refresh-all-creators");
-    expect(button).toHaveTextContent("Refresh all");
+    expect(button).toHaveTextContent("Refresh all students");
     fireEvent.click(button);
-    await waitFor(() => expect(stableToast.success).toHaveBeenCalledWith("Refreshed 2 creators."));
+    await waitFor(() => expect(stableToast.success).toHaveBeenCalledWith("Refreshed 2 students."));
     expect(calls.filter((c) => c.method === "POST").map((c) => c.url).sort()).toEqual([
       "/api/org/members/c1/refresh?orgKind=community",
       "/api/org/members/c2/refresh?orgKind=community",
     ]);
     // The initial load plus the silent reload after the run.
     await waitFor(() => expect(calls.filter((c) => c.url === "/api/community/creators")).toHaveLength(2));
-    expect(screen.getByTestId("refresh-all-creators")).toHaveTextContent("Refresh all");
+    expect(screen.getByTestId("refresh-all-creators")).toHaveTextContent("Refresh all students");
   });
 
   it("a creator refreshed minutes ago is counted, not an error", async () => {
@@ -787,7 +787,7 @@ describe("CommunityCreatorsPage · Refresh all", () => {
     fireEvent.click(await screen.findByTestId("refresh-all-creators"));
     await waitFor(() =>
       expect(stableToast.warning).toHaveBeenCalledWith(
-        "Refreshed 1 creator. 1 creator was refreshed recently. Try them again later.",
+        "Refreshed 1 student. 1 student was refreshed recently. Try them again later.",
       ),
     );
   });
@@ -815,7 +815,65 @@ describe("CommunityCreatorsPage · Refresh all", () => {
     fireEvent.click(running.closest("button")!);
     expect(calls).toHaveLength(1);
     release();
-    await waitFor(() => expect(screen.getByTestId("refresh-all-creators")).toHaveTextContent("Refresh all"));
+    await waitFor(() => expect(screen.getByTestId("refresh-all-creators")).toHaveTextContent("Refresh all students"));
+  });
+
+  // Owner, 2026-11-16: "when I reload it doesnt autoatmically match the vids
+  // for some reason instantly, it should do that, I shouldnt have to refresh".
+  it("waits for every student still matching, says so, then reloads the roster once they settle", async () => {
+    let state = "pending";
+    const calls: { url: string; method: string }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        calls.push({ url, method });
+        if (method === "POST") {
+          const c1 = url.includes("/c1/");
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              synced: 1,
+              accounts: 1,
+              refreshedAt: "2026-11-16T00:00:00.000Z",
+              remainingToday: 4,
+              matched: !c1,
+              ...(c1 ? { matchJobId: "match-refresh-c1-1-0a1b2c3d" } : {}),
+            }),
+          };
+        }
+        if (url === "/api/org/members/c1/refresh?orgKind=community&match=match-refresh-c1-1-0a1b2c3d") {
+          return { ok: true, status: 200, json: async () => ({ match: state }) };
+        }
+        if (url === "/api/community/creators") {
+          return { ok: true, status: 200, json: async () => ({ creators: [creatorRow(), creatorRow({ id: "c2", creatorId: "c2", name: "Bea" })] }) };
+        }
+        return { ok: true, status: 200, json: async () => ({ statuses: [], phases: [] }) };
+      }),
+    );
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      render(<CommunityCreatorsPage />);
+      fireEvent.click(await screen.findByTestId("refresh-all-creators"));
+      await waitFor(() => expect(stableToast.success).toHaveBeenCalledWith("Refreshed 2 students."));
+      const button = screen.getByTestId("refresh-all-creators");
+      await waitFor(() => expect(button).toHaveTextContent("Matching videos…"));
+      expect(button).toBeDisabled();
+      const rosterReads = () => calls.filter((c) => c.url === "/api/community/creators").length;
+      const before = rosterReads();
+      await vi.advanceTimersByTimeAsync(9_000);
+      expect(rosterReads()).toBe(before);
+      expect(button).toHaveTextContent("Matching videos…");
+      state = "done";
+      await vi.advanceTimersByTimeAsync(3_000);
+      await waitFor(() => expect(rosterReads()).toBe(before + 1));
+      await waitFor(() => expect(screen.getByTestId("refresh-all-creators")).toHaveTextContent("Refresh all students"));
+      expect(calls.some((c) => c.url.includes("/c2/refresh?orgKind=community&match="))).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("is hidden under View-as, and with no creators", async () => {
