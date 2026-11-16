@@ -1,11 +1,11 @@
 # V2 DEPLOY RUNBOOK
 
-**Latest verified snapshot — 2026-11-14 10:54 UTC, read-only:**
-The production ledger has 423 distinct successful migrations and zero unresolved.
-215 of the 216 candidate migration directories are applied, including
-`20261113220000_mcp_connector` (finished 2026-11-14T04:44:15Z). Only
-`20261114120000_user_auto_daily_rows` is pending. This additive migration
-(one defaulted boolean) must finish before the auto template rows switch is read (§1).
+**Latest verified snapshot — 2026-11-16 18:58 UTC, read-only:**
+The production ledger has 424 distinct successful migrations and zero unresolved.
+216 of the 217 candidate migration directories are applied, including
+`20261114120000_user_auto_daily_rows` (finished 2026-11-14T11:05:04Z). Only
+`20261116120000_data_architecture_indexes` is pending. It is seven read indexes,
+additive only (§1). None of the seven exists in production yet.
 No production write was performed. Repeat §6 before applying.
 
 **Current snapshot — 2026-09-10 00:29 UTC:** V2 has launched. The
@@ -145,9 +145,9 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **The current local candidate carries 216 migration
-   directories and 1 pending** against the 2026-11-14 10:54 UTC read-only
-   production ledger check: `20261114120000_user_auto_daily_rows`.
+   both move. **The current local candidate carries 217 migration
+   directories and 1 pending** against the 2026-11-16 18:58 UTC read-only
+   production ledger check: `20261116120000_data_architecture_indexes`.
    §1 and the constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING`
    in `prisma/__tests__/deploy-runbook-migration-drift.test.ts` pin these figures.
    ⚠️ **These numbers move again before deploy day.** Migration
@@ -454,16 +454,55 @@ After (still not cutover):
 
 ## 1. The exact ordered migration list
 
-### Current production snapshot — 2026-11-14 10:54 UTC read-only refresh
+### Current production snapshot — 2026-11-16 18:58 UTC read-only refresh
 
-`prisma/migrations/` has **216** migration directories in this branch. The
-production ledger has 423 distinct successful migrations and zero unresolved.
-All 215 prior local names are applied. **1 is pending** in the local candidate:
+`prisma/migrations/` has **217** migration directories in this branch. The
+production ledger has 424 distinct successful migrations and zero unresolved.
+All 216 prior local names are applied. **1 is pending** in the local candidate:
 
 ```text
-20261114120000_user_auto_daily_rows
+20261116120000_data_architecture_indexes
 ```
 
+`20261116120000_data_architecture_indexes` is ADDITIVE ONLY: seven `CREATE INDEX IF NOT EXISTS`
+statements from the 2026-11-16 data-architecture audit
+(`docs/perf/DATA-ARCHITECTURE-AUDIT-2026-11-16.md`). No table, no column, no data change, nothing
+dropped. The indexes are `PostTarget_status_idx`, `ScheduledPost_status_videoId_idx`,
+`UnifiedVideo_videoId_idx`, `Notification_type_idx`, `TrendVideoMetric_capturedAt_idx`,
+`TrendVideo_createdAt_id_idx` and `PublicCreatorVideo_createdAt_id_idx`. The code that ships with it
+works without them (it is only slower), so the app and the workers can deploy in any order.
+
+**Before the merge (recommended, no write lock).** Build the same seven indexes `CONCURRENTLY`:
+
+```sh
+psql "$DIRECT_URL" -v ON_ERROR_STOP=1 \
+  -f prisma/manual/20261116120000_data_architecture_indexes.sql
+```
+
+It ends with a guard that fails when an index is missing or INVALID. The migration then finds every
+index and does nothing. If this step is skipped, the Vercel production build creates the indexes with a
+plain `CREATE INDEX`: reads continue, and writes to `"PublicCreatorVideo"` (90 MB) and `"TrendVideo"`
+(28 MB) wait for some seconds while each one builds. The other five tables are under 5 MB.
+
+**After the deploy (read-only).** Both must hold:
+
+```sql
+-- 1. The ledger: expect one row with finished_at set and rolled_back_at NULL.
+SELECT migration_name, finished_at, rolled_back_at FROM _prisma_migrations
+ WHERE migration_name = '20261116120000_data_architecture_indexes';
+
+-- 2. The indexes: expect seven rows, each with indisvalid = true.
+SELECT c.relname, i.indisvalid FROM pg_class c JOIN pg_index i ON i.indexrelid = c.oid
+ WHERE c.relname IN ('PostTarget_status_idx', 'ScheduledPost_status_videoId_idx',
+   'UnifiedVideo_videoId_idx', 'Notification_type_idx', 'TrendVideoMetric_capturedAt_idx',
+   'TrendVideo_createdAt_id_idx', 'PublicCreatorVideo_createdAt_id_idx') ORDER BY 1;
+```
+
+An index that reads `indisvalid = false` is a concurrent build that was interrupted:
+`DROP INDEX CONCURRENTLY IF EXISTS "<name>";` and run the manual file again. Rollback is
+`DROP INDEX CONCURRENTLY` for each name; no code depends on an index being present.
+
+(Applied, kept for history; the read-only check above found it applied at 2026-11-14T11:05:04Z.)
 `20261114120000_user_auto_daily_rows` is ADDITIVE ONLY: `User.autoDailyRowsEnabled
 BOOLEAN NOT NULL DEFAULT true`, `IF NOT EXISTS`, no backfill, no index. Default true
 is today's behaviour. The Vercel production build applies it; a Railway worker that
