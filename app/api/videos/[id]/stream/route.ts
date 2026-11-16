@@ -1,18 +1,29 @@
 /**
  * GET /api/videos/[id]/stream
  *
- * Proxies the video from Supabase Storage through the app server.
- * Downloads the full file and streams it to the client.
- * Avoids CORS issues with signed storage URLs.
+ * 302 to a short-lived presigned S3 GET for the signed-in owner's video.
+ *
+ * It used to download the WHOLE object into the function and slice it for
+ * every Range request — a full S3 read, the full file in memory, and the bytes
+ * billed as Fast Origin Transfer on every seek (2026-11-16, Vercel cost pass).
+ * Now the browser follows the redirect and S3 answers Range/206 itself. The
+ * bucket's CORS allows GET from the production origins with Content-Range and
+ * Accept-Ranges exposed, so `VideoThumbnail`'s `crossOrigin="anonymous"` frame
+ * capture still works there.
+ *
+ * `no-store`: the Location expires (1 h), so neither the browser nor the CDN
+ * may cache the redirect itself.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import { downloadFile } from "@/lib/storage";
+import { createSignedDownloadUrl } from "@/lib/storage";
 
 type Params = { params: Promise<{ id: string }> };
 
-export async function GET(req: NextRequest, { params }: Params) {
+const NO_STORE = { "Cache-Control": "private, no-store" };
+
+export async function GET(_req: NextRequest, { params }: Params) {
   const { userId, error } = await requireSession();
   if (error) return error;
 
@@ -20,7 +31,7 @@ export async function GET(req: NextRequest, { params }: Params) {
 
   const video = await prisma.video.findFirst({
     where: { id, userId: userId! },
-    select: { storagePath: true, mimeType: true, sizeBytes: true },
+    select: { storagePath: true },
   });
 
   if (!video) {
@@ -28,42 +39,10 @@ export async function GET(req: NextRequest, { params }: Params) {
   }
 
   try {
-    const blob = await downloadFile(video.storagePath);
-    const buffer = Buffer.from(await blob.arrayBuffer());
-    const totalSize = buffer.length;
-    const rangeHeader = req.headers.get("range");
-
-    let start = 0;
-    let end = totalSize - 1;
-
-    if (rangeHeader) {
-      const match = rangeHeader.match(/bytes=(\d+)-(\d*)/);
-      if (match) {
-        start = parseInt(match[1], 10);
-        end = match[2] ? parseInt(match[2], 10) : totalSize - 1;
-      }
-    }
-
-    const contentLength = end - start + 1;
-    const slice = buffer.subarray(start, end + 1);
-
-    const headers: Record<string, string> = {
-      "Content-Type": video.mimeType,
-      "Content-Length": String(contentLength),
-      "Accept-Ranges": "bytes",
-      "Cache-Control": "private, max-age=3600",
-    };
-
-    if (rangeHeader) {
-      headers["Content-Range"] = `bytes ${start}-${end}/${totalSize}`;
-    }
-
-    return new NextResponse(slice, {
-      status: rangeHeader ? 206 : 200,
-      headers,
-    });
+    const url = await createSignedDownloadUrl(video.storagePath);
+    return new NextResponse(null, { status: 302, headers: { Location: url, ...NO_STORE } });
   } catch (err) {
-    console.error("[video/stream] Storage fetch failed:", err);
+    console.error("[video/stream] presign failed:", err);
     return NextResponse.json({ error: "Failed to stream video" }, { status: 502 });
   }
 }
