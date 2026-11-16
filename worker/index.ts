@@ -416,6 +416,9 @@ if (roles.has("scrape")) require("./scrape");
 // Lazy play-triggered video mirror — an Instagram CDN byte fetch, so it belongs
 // with the other platform-network work rather than on Vercel.
 if (roles.has("scrape")) require("./video-mirror");
+// Background video import (Drive or file URL) through lib/net/safe-fetch.ts —
+// an outbound byte fetch, the same class as the mirror above.
+if (roles.has("scrape")) require("./video-import");
 // enrich (kept in original file order):
 if (roles.has("enrich")) require("./inspiration-ask");
 // The first scrape of a tracking-only account right after it is added or put

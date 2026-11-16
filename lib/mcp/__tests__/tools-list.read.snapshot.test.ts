@@ -17,6 +17,7 @@ vi.mock("@/app/api/dashboard/latest-posts/route", () => ({ GET: vi.fn() }));
 vi.mock("@/app/api/dashboard/analytics-bands/route", () => ({ GET: vi.fn() }));
 vi.mock("@/app/api/dashboard/top-videos/route", () => ({ GET: vi.fn() }));
 vi.mock("@/app/api/finances/route", () => ({ GET: vi.fn() }));
+vi.mock("@/app/api/videos/import/[id]/route", () => ({ GET: vi.fn() }));
 
 import { POST } from "@/app/api/mcp/route";
 import { readTools } from "../tools/read";
@@ -34,7 +35,7 @@ async function list() {
 it("snapshots creator read tools through the real SDK, including hints, security schemes and schemas", async () => {
   mocks.prisma.mcpToken.findUnique.mockResolvedValue(token("user-1", ["ripple:read"]));
   const tools = await list();
-  expect(tools).toHaveLength(11);
+  expect(tools).toHaveLength(13);
   expect(tools).toMatchSnapshot();
 });
 

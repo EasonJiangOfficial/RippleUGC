@@ -5,6 +5,7 @@ vi.mock("@/app/api/posts/[id]/route", () => ({ GET: vi.fn(), PATCH: vi.fn() }));
 vi.mock("@/app/api/posts/[id]/self-approve/route", () => ({ POST: vi.fn() }));
 vi.mock("@/app/api/posts/batch-plan/route", () => ({ POST: vi.fn() }));
 vi.mock("@/app/api/accounts/route", () => ({ GET: vi.fn() }));
+vi.mock("@/app/api/videos/import/route", () => ({ POST: vi.fn() }));
 import { POST } from "@/app/api/mcp/route";
 import { WRITE_TOOL_NAMES } from "../auth";
 
@@ -45,7 +46,9 @@ it("snapshots creator write tools including titles, hints, scopes and input sche
           "properties": {
             "accountIds": {
               "items": {
-                "$ref": "#/properties/videoId",
+                "maxLength": 40,
+                "pattern": "^[cC][^\\s-]{8,}$",
+                "type": "string",
               },
               "maxItems": 10,
               "minItems": 1,
@@ -56,7 +59,7 @@ it("snapshots creator write tools including titles, hints, scopes and input sche
               "type": "string",
             },
             "dealId": {
-              "$ref": "#/properties/videoId",
+              "$ref": "#/properties/accountIds/items",
             },
             "firstComment": {
               "$ref": "#/properties/caption",
@@ -73,7 +76,7 @@ it("snapshots creator write tools including titles, hints, scopes and input sche
                 "additionalProperties": false,
                 "properties": {
                   "accountId": {
-                    "$ref": "#/properties/videoId",
+                    "$ref": "#/properties/accountIds/items",
                   },
                   "trialReel": {
                     "type": "boolean",
@@ -113,8 +116,7 @@ it("snapshots creator write tools including titles, hints, scopes and input sche
               "not": {},
             },
             "videoId": {
-              "maxLength": 40,
-              "pattern": "^[cC][^\\s-]{8,}$",
+              "pattern": "^[a-z][a-z0-9]{19,39}$",
               "type": "string",
             },
             "youtube": {
@@ -122,7 +124,7 @@ it("snapshots creator write tools including titles, hints, scopes and input sche
                 "additionalProperties": false,
                 "properties": {
                   "accountId": {
-                    "$ref": "#/properties/videoId",
+                    "$ref": "#/properties/accountIds/items",
                   },
                   "categoryId": {
                     "minLength": 1,
@@ -317,7 +319,7 @@ it("snapshots creator write tools including titles, hints, scopes and input sche
           "openWorldHint": false,
           "readOnlyHint": false,
         },
-        "description": "Edit the caption, hashtags or script of one post. The first comment is set only when the post is scheduled.",
+        "description": "Edit the caption, hashtags or script of one post, or attach a video (videoId from get_video_import or list_videos). The first comment is set only when the post is scheduled.",
         "execution": {
           "taskSupport": "forbidden",
         },
@@ -363,6 +365,10 @@ it("snapshots creator write tools including titles, hints, scopes and input sche
             },
             "tiktokSettings": {
               "not": {},
+            },
+            "videoId": {
+              "pattern": "^[a-z][a-z0-9]{19,39}$",
+              "type": "string",
             },
           },
           "required": [
@@ -592,7 +598,8 @@ it("snapshots creator write tools including titles, hints, scopes and input sche
                     "type": "string",
                   },
                   "videoId": {
-                    "$ref": "#/properties/items/items/properties/dealId",
+                    "pattern": "^[a-z][a-z0-9]{19,39}$",
+                    "type": "string",
                   },
                 },
                 "required": [
@@ -621,6 +628,54 @@ it("snapshots creator write tools including titles, hints, scopes and input sche
         },
         "name": "add_planner_rows",
         "title": "Add planner rows",
+      },
+      {
+        "_meta": {
+          "securitySchemes": [
+            {
+              "scopes": [
+                "ripple:write",
+              ],
+              "type": "oauth2",
+            },
+          ],
+        },
+        "annotations": {
+          "destructiveHint": true,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": false,
+        },
+        "description": "Import a video from a Google Drive link shared as "Anyone with the link", or from a file download link, such as a file the user attached in chat. Send exactly one of driveUrl or fileUrl. It does not attach the video to a post by itself: poll get_video_import, then pass the videoId to update_post or schedule_post.",
+        "execution": {
+          "taskSupport": "forbidden",
+        },
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "additionalProperties": false,
+          "properties": {
+            "driveUrl": {
+              "format": "uri",
+              "maxLength": 2048,
+              "type": "string",
+            },
+            "fileUrl": {
+              "$ref": "#/properties/driveUrl",
+            },
+            "postNow": {
+              "not": {},
+            },
+            "tiktok": {
+              "not": {},
+            },
+            "tiktokSettings": {
+              "not": {},
+            },
+          },
+          "type": "object",
+        },
+        "name": "import_video",
+        "title": "Import a video",
       },
     ]
   `);

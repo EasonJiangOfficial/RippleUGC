@@ -2,6 +2,7 @@ import { Queue } from "bullmq";
 import { prisma } from "@/lib/prisma";
 import { warmupReminderAccounts, warmupReminderSelect } from "@/lib/posts/warmup-reminder-eligibility";
 import { createHash } from "crypto";
+import { createId } from "@paralleldrive/cuid2";
 import {
   MIRROR_FAILURE_COOLDOWN_MS,
   type VideoMirrorSource,
@@ -1784,4 +1785,38 @@ export async function enqueuePublicHandleFirstScrape(accountId: string): Promise
     { accountId } satisfies PublicHandleFirstScrapeJobData,
     { jobId: publicHandleFirstScrapeJobId(accountId) },
   );
+}
+
+// ─── Video import queue ─────────────────────────────────────────────────────
+// POST /api/videos/import (the app, and the MCP `import_video` tool through
+// it) enqueues; worker/video-import.ts downloads a Drive or file URL through
+// lib/net/safe-fetch.ts and stores it as a Video. In the worker, not the
+// route: a 500 MB download does not fit a 60 s MCP request.
+//
+// Three attempts: the handler throws UnrecoverableError for anything a retry
+// cannot fix (not shared, not a video, too large, a blocked address), so only
+// network failures use the two retries. The job id is random and is the
+// importId the user polls; the status route checks job.data.userId.
+export const VIDEO_IMPORT_QUEUE = "video-import";
+
+export const videoImportQueue = new Queue(VIDEO_IMPORT_QUEUE, {
+  connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
+  defaultJobOptions: {
+    attempts: 3,
+    backoff: { type: "exponential", delay: 15_000 },
+    // Kept so a late poll still reads the verdict.
+    removeOnComplete: { age: 24 * 3600, count: 1000 },
+    removeOnFail: { age: 7 * 24 * 3600, count: 1000 },
+  },
+});
+
+export type { VideoImportJobData } from "@/lib/videos/import-source";
+import type { VideoImportJobData } from "@/lib/videos/import-source";
+
+/** Enqueue one import. Returns the importId (the BullMQ job id). */
+export async function enqueueVideoImport(data: VideoImportJobData): Promise<string> {
+  const jobId = createId();
+  await videoImportQueue.add(VIDEO_IMPORT_QUEUE, { userId: data.userId, source: data.source } satisfies VideoImportJobData, { jobId });
+  return jobId;
 }

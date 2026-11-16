@@ -24,6 +24,9 @@ const allowed: Record<string, string[]> = {
   "community/creators/[id]/top-videos/route": ["GET"],
   "org/members/[creatorId]/posts/[postId]/route": ["GET"],
   "org/members/[creatorId]/daily-targets/route": ["GET"], "community/dashboard/route": ["GET"],
+  // import_video / get_video_import: enqueue and read a background import.
+  // The download runs in the worker; app/api/videos/route.ts stays off (C36).
+  "videos/import/route": ["POST"], "videos/import/[id]/route": ["GET"],
 };
 
 function scan(source: string, filename: string): string[] {
@@ -37,6 +40,7 @@ function scan(source: string, filename: string): string[] {
       if (specifier && ts.isStringLiteral(specifier)) {
         const path = specifier.text;
         if (/(?:^|\/)worker(?:\/|$)/.test(path)) errors.push("worker import");
+        if (/(?:^|\/)lib\/net(?:\/|$)/.test(path)) errors.push("network import");
         if (path.includes("app/api/")) {
           const route = path.split("app/api/")[1].replace(/\.tsx?$/, "");
           if (!filename.startsWith("tools/") || !/^tools\/[^/]+\.ts$/.test(filename)) errors.push("route outside tools");
@@ -74,6 +78,8 @@ it("rejects forbidden methods even when aliased on an allowed route", () => {
   expect(scan('import { DELETE as destroy } from "@/app/api/posts/[id]/route";', "tools/write.ts")).not.toEqual([]);
   expect(scan('import * as posts from "@/app/api/posts/route";', "tools/write.ts")).not.toEqual([]);
   expect(scan('import { GET } from "@/app/api/videos/route";', "tools/read.ts")).not.toEqual([]);
+  expect(scan('import { GET } from "@/app/api/videos/import/route";', "tools/read.ts")).not.toEqual([]);
+  expect(scan('import { POST } from "@/app/api/videos/from-drive/route";', "tools/write.ts")).not.toEqual([]);
   expect(scan('import { GET } from "@/app/api/posts/route";', "server.ts")).not.toEqual([]);
   expect(scan('import { GET as posts } from "@/app/api/posts/route";', "tools/read.ts")).toEqual([]);
   expect(scan('prisma.scheduledPost.updateMany({});', "tools/write.ts")).not.toEqual([]);
@@ -199,7 +205,7 @@ it.each([
   'import { DELETE as remove } from "./helper";',
   'import { DELETE } from "some-package";',
   'import worker from "@/worker";', 'import worker from "../worker";',
-  'import worker from "worker";', 'export { job } from "@/worker/jobs";',
+  'import worker from "worker";', 'export { job } from "@/worker/jobs";', 'import { safeFetch } from "@/lib/net/safe-fetch";',
 ])("detects forbidden imports: %s", source => {
   expect(scan(source, "tools/write.ts")).not.toEqual([]);
 });
