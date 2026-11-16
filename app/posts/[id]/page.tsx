@@ -778,6 +778,9 @@ export default function PostDetailPage() {
   const attachHandledRef = useRef(false);
   const filePickerRef = useRef<HTMLInputElement>(null);
   const [focusPicker, setFocusPicker] = useState(false);
+  // Scrolled once the panel's open animation ends: measured mid-animation, the
+  // panel is still near zero height and "center" lands it off-screen.
+  const scrollToPickerRef = useRef(false);
   useEffect(() => {
     if (!post || attachHandledRef.current) return;
     const params = new URLSearchParams(window.location.search);
@@ -798,7 +801,7 @@ export default function PostDetailPage() {
     const picker = filePickerRef.current;
     if (!focusPicker || !showReplace || !picker) return;
     setFocusPicker(false);
-    picker.closest("label")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    scrollToPickerRef.current = true;
     picker.focus({ preventScroll: true });
   }, [focusPicker, showReplace, replaceMode]);
 
@@ -1477,6 +1480,11 @@ export default function PostDetailPage() {
           initial={{ opacity: 0, height: 0 }}
           animate={{ opacity: 1, height: "auto" }}
           exit={{ opacity: 0, height: 0 }}
+          onAnimationComplete={() => {
+            if (!scrollToPickerRef.current) return;
+            scrollToPickerRef.current = false;
+            filePickerRef.current?.closest("label")?.scrollIntoView({ behavior: "smooth", block: "center" });
+          }}
         >
           <Card className="p-5">
             <h3 className="text-sm font-semibold text-themed mb-4">Replace Video</h3>
