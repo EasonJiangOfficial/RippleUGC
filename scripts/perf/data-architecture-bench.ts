@@ -193,10 +193,7 @@ const CASES: Case[] = [
   {
     name: "email outbox drain (60s)",
     before: [`SELECT ${EO} FROM "EmailOutbox" WHERE ("status" = 'PENDING' OR ("status"::text LIKE 'SENDING%' AND "createdAt" < now() - interval '10 minutes')) ORDER BY "createdAt" ASC LIMIT 50 OFFSET 0`],
-    after: [
-      `SELECT ${EO} FROM "EmailOutbox" WHERE "status" = 'PENDING' ORDER BY "createdAt" ASC LIMIT 50 OFFSET 0`,
-      `SELECT ${EO} FROM "EmailOutbox" WHERE ("status" >= 'SENDING' AND "status" < 'SENDINH' AND "status"::text LIKE 'SENDING%' AND "createdAt" < now() - interval '10 minutes') ORDER BY "createdAt" ASC LIMIT 50 OFFSET 0`,
-    ],
+    after: [`SELECT ${EO} FROM "EmailOutbox" WHERE ("status" = 'PENDING' OR (("status" >= 'SENDING' AND "status" < 'SENDINH' AND "status"::text LIKE 'SENDING%') AND "createdAt" < now() - interval '10 minutes')) ORDER BY "createdAt" ASC LIMIT 50 OFFSET 0`],
   },
   {
     name: "GET /api/accounts: synced-post count, 49 accounts",
