@@ -1197,7 +1197,12 @@ export const config = {
      * app/. Both halves are pinned by
      * __tests__/middleware-matcher-asset-bypass.test.ts, which also fails if an
      * app route is ever added under one of those directory names.
+     *
+     * `landing/` (2026-11-16, Vercel cost pass): the landing page's tiles,
+     * device models and stickers under public/landing/ were 80 of 475 sampled
+     * middleware invocations — each one a billed invocation and observability
+     * event for a public static file.
      */
-    "/((?!_next/static|_next/image|features/|fonts/|images/|models/|slider/|[^/]+\\.[^/]+$).*)",
+    "/((?!_next/static|_next/image|features/|fonts/|images/|landing/|models/|slider/|[^/]+\\.[^/]+$).*)",
   ],
 };

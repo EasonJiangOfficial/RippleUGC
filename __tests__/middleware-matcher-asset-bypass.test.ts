@@ -85,6 +85,9 @@ describe("middleware matcher: asset extensions cannot skip the route gates", () 
     "/slider/ape-logo.png",
     "/models/brain.glb",
     "/images/paypal-wizard/step-1.png",
+    // The landing page's public/landing/ assets: 17% of sampled middleware runs.
+    "/landing/inspiration/tiles/1x/12.webp",
+    "/landing/devices/iphone-air/model.gltf",
   ])("skips middleware for the static asset %s", (pathname) => {
     expect(middlewareRuns(pathname)).toBe(false);
   });
