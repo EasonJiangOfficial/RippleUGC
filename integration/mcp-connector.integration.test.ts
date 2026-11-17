@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { makeTestPrisma } from "./db";
+import { NextRequest } from "next/server";
 
 /**
  * U8 — the MCP connector end to end, in process, against the sealed QA lane's
@@ -10,7 +11,7 @@ import { makeTestPrisma } from "./db";
  * /api/mcp, and through /api/mcp the real posts handlers. Only four seams that
  * exist solely inside a Next request are replaced:
  *   - `getServerSession`: the BROWSER session, set only around the decision
- *     POST. Everywhere else it is null, so an MCP path that leans on a browser
+ *     POST and browser review GET. Elsewhere it is null, so an MCP path that leans on a browser
  *     session instead of the actor shows up as a failure here.
  *   - `next/headers`: an empty cookie jar (outside a request `cookies()` throws).
  *   - `next/server` `after`: the callbacks are captured and run by the test.
@@ -47,6 +48,9 @@ import { GET as authorizeGET } from "@/app/api/mcp-oauth/authorize/route";
 import { POST as decisionPOST } from "@/app/api/mcp-oauth/decision/route";
 import { POST as tokenPOST } from "@/app/api/mcp-oauth/token/route";
 import { POST as mcpPOST } from "@/app/api/mcp/route";
+import { GET as reviewGET } from "@/app/api/posts/mcp-review/route";
+import { POST as createPost } from "@/app/api/posts/route";
+import { deleteStorageObject, uploadBuffer } from "@/lib/storage";
 
 const db = makeTestPrisma();
 const ISSUER = process.env.MCP_ISSUER ?? "";
@@ -319,6 +323,97 @@ describe("MCP connector U8 — sealed QA lane, real Postgres + Redis", () => {
     expect(again.isError, again.text).toBe(false);
     expect(again.data).toMatchObject({ postId: post.id, replay: true });
     await tool(pair.access_token, "cancel_post", { postId: post.id });
+  });
+
+  it("TikTok review reuses uploaded media and confirms the selected targets exactly once", async () => {
+    const c = await creator();
+    await db.user.update({ where: { id: c.userId }, data: { plan: "LITE" } });
+    await db.campaign.update({ where: { id: c.campaignId }, data: { defaultHashtags: "#u8campaign" } });
+    const stranger = await creator();
+    const pair = await connect(c);
+    const tt = await db.connectedAccount.create({ data: {
+      userId: c.userId, platform: "TIKTOK", provider: "TIKTOK_DIRECT", platformUserId: `u8-tt-${uniq()}`,
+      username: "u8_tt", accessToken: "u8-fixture-not-a-real-token", campaignId: c.campaignId,
+    } });
+    const args = {
+      videoId: c.videoId, dealId: c.campaignId, accountIds: [tt.id, c.accountId], scheduledAt: offsetTime(3),
+      caption: "U8 TikTok review", idempotencyKey: "u8-tt-twin",
+    };
+    const [first, retry] = await Promise.all([
+      tool(pair.access_token, "schedule_post", args),
+      tool(pair.access_token, "schedule_post", { ...args, accountIds: [...args.accountIds].reverse() }),
+    ]);
+    expect(first.isError, first.text).toBe(false);
+    expect(retry.isError, retry.text).toBe(false);
+    expect(first.data).toEqual(retry.data);
+    expect(first.data).toMatchObject({ requiresReview: true });
+    const reviewId = new URL(String(first.data.reviewUrl)).searchParams.get("review");
+    expect(reviewId).toMatch(/^[a-f0-9]{64}$/);
+    const key = `mcp:post-review:${reviewId}`;
+    const { storagePath } = await db.video.findUniqueOrThrow({ where: { id: c.videoId } });
+    let objectUploaded = false;
+
+    try {
+      const stored = await sharedRedis().get(key);
+      expect(stored).not.toBeNull();
+      expect(await sharedRedis().ttl(key)).toBeGreaterThan(0);
+      expect(await db.scheduledPost.count({ where: { userId: c.userId } })).toBe(0);
+      expect(await db.batchOperation.count({ where: { userId: c.userId } })).toBe(0);
+      const get = () => reviewGET(new NextRequest(`${ISSUER}/api/posts/mcp-review?review=${reviewId}`));
+      expect((await get()).status).toBe(401);
+      browser.session = { user: { id: stranger.userId, email: stranger.email }, expires: "2099-01-01T00:00:00.000Z" };
+      expect((await get()).status).toBe(404);
+      browser.session = { user: { id: c.userId, email: c.email }, expires: "2099-01-01T00:00:00.000Z" };
+      const review = await get();
+      expect(review.status).toBe(200);
+      expect(await review.json()).toMatchObject({ id: reviewId, video: { id: c.videoId, previewUrl: expect.stringMatching(/^https?:\/\//) }, campaignDefaultHashtags: "#u8campaign", accountIds: [...args.accountIds].sort() });
+      const confirm = () => createPost(new NextRequest(`${ISSUER}/api/posts`, {
+        method: "POST",
+        body: JSON.stringify({
+          mcpReviewId: reviewId,
+          videoId: c.videoId,
+          campaignId: c.campaignId,
+          accountIds: [tt.id, c.accountId],
+          scheduledAt: new Date(args.scheduledAt).toISOString(),
+          description: args.caption,
+          creatorRequireApproval: true,
+          tiktokSettings: {
+            [tt.id]: {
+              privacyLevel: "SELF_ONLY", allowComment: false, allowDuet: false,
+              allowStitch: false, disclosureEnabled: false, isBrandOrganic: false, isBrandedContent: false,
+            },
+          },
+        }),
+      }));
+      const noObject = await confirm();
+      expect(noObject.status, await noObject.text()).toBe(409);
+      await uploadBuffer(storagePath, Buffer.from("qa-only storage readiness fixture"), "video/mp4");
+      objectUploaded = true;
+      await db.connectedAccount.update({ where: { id: tt.id }, data: { campaignId: null } });
+      const moved = await confirm();
+      expect(moved.status, await moved.text()).toBe(404);
+      expect(await db.scheduledPost.count({ where: { userId: c.userId } })).toBe(0);
+      await db.connectedAccount.update({ where: { id: tt.id }, data: { campaignId: c.campaignId } });
+
+      const parallel = await Promise.all([confirm(), confirm()]);
+      expect(parallel.map((response) => response.status)).toContain(201);
+      expect(parallel.every((response) => [200, 201, 409].includes(response.status))).toBe(true);
+      const [post] = await db.scheduledPost.findMany({ where: { userId: c.userId }, include: { targets: true } });
+      expect(await db.scheduledPost.count({ where: { userId: c.userId } })).toBe(1);
+      expect(post).toMatchObject({ status: "PENDING_APPROVAL", videoId: c.videoId, campaignId: c.campaignId, publishJobId: null });
+      expect(post.targets.map((target) => target.connectedAccountId).sort()).toEqual([...args.accountIds].sort());
+      expect(post.targets.find((target) => target.connectedAccountId === tt.id)?.tiktokPrivacyLevel).toBe("SELF_ONLY");
+      const replay = await confirm();
+      expect(replay.status).toBe(200);
+      expect(await replay.json()).toMatchObject({ id: post.id, idempotentReplay: true });
+
+      await db.video.update({ where: { id: c.videoId }, data: { clipsDeletedAt: new Date() } });
+      expect((await get()).status).toBe(404);
+    } finally {
+      browser.session = null;
+      await sharedRedis().del(key);
+      if (objectUploaded) await deleteStorageObject(storagePath);
+    }
   });
 
   it("mode OFF: refresh still mints a pair, /api/mcp answers 503, ALL restores access", async () => {

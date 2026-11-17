@@ -262,7 +262,7 @@ exports[`snapshots creator read tools through the real SDK, including hints, sec
       "openWorldHint": false,
       "readOnlyHint": true,
     },
-    "description": "Read your social accounts and posting availability. Manage connections in Settings.",
+    "description": "Find posting accounts. Filter by dealId (campaign) and platform to select the exact accounts requested. Manage connections in Settings.",
     "execution": {
       "taskSupport": "forbidden",
     },

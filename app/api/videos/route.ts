@@ -10,6 +10,7 @@ import {
   deleteStorageObjects,
   deleteVideoObject,
   listStorageObjects,
+  headObject,
 } from "@/lib/storage";
 import { routeHandler } from "@/lib/api/json-boundary";
 import { revokeReviewLinksForVideo } from "@/lib/review-link/token";
@@ -19,12 +20,27 @@ import {
   LIVE_POST_TARGET_STATUSES,
 } from "@/lib/posts/live-publication";
 
-export async function GET(_req: NextRequest) {
+export async function GET(req: NextRequest) {
   const { userId, error } = await requireSession();
   if (error) return error;
 
+  const { searchParams } = req.nextUrl;
+  const readyOnly = searchParams.get("ready") === "1";
+  const selectedId = readyOnly ? searchParams.get("id") : null;
+  if (selectedId) {
+    const video = await prisma.video.findFirst({
+      where: { id: selectedId, userId: userId!, clipsDeletedAt: null },
+      select: { id: true, filename: true, durationSec: true, storagePath: true },
+    });
+    const object = video ? await headObject(video.storagePath, AbortSignal.timeout(5_000)).catch(() => null) : null;
+    if (!video || !object || object.contentLength === 0) {
+      return NextResponse.json({ error: "This saved video is unavailable. Choose another video." }, { status: 409 });
+    }
+    const { id, filename, durationSec } = video;
+    return NextResponse.json({ id, filename, durationSec });
+  }
   const videos = await prisma.video.findMany({
-    where: { userId: userId! },
+    where: { userId: userId!, ...(readyOnly ? { clipsDeletedAt: null } : {}) },
     orderBy: { createdAt: "desc" },
     take: 500,
     select: {
@@ -38,8 +54,9 @@ export async function GET(_req: NextRequest) {
     },
   });
 
-  return NextResponse.json(
-    videos.map((v) => ({ ...v, sizeBytes: v.sizeBytes.toString() }))
+  return NextResponse.json(readyOnly
+    ? videos.map(({ id, filename, durationSec }) => ({ id, filename, durationSec }))
+    : videos.map((v) => ({ ...v, sizeBytes: v.sizeBytes.toString() })),
   );
 }
 

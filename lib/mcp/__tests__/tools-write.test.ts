@@ -4,7 +4,7 @@ import { actor, mocks, setupMcp } from "./mcp-fixture";
 
 const writeMocks = vi.hoisted(() => ({
   create: vi.fn(), get: vi.fn(), patch: vi.fn(), approve: vi.fn(), planner: vi.fn(), accounts: vi.fn(),
-  video: vi.fn(), audit: vi.fn(), importStart: vi.fn(),
+  video: vi.fn(), audit: vi.fn(), importStart: vi.fn(), redisSet: vi.fn(),
 }));
 vi.mock("@/app/api/posts/route", () => ({ POST: writeMocks.create }));
 vi.mock("@/app/api/posts/[id]/route", () => ({ GET: writeMocks.get, PATCH: writeMocks.patch }));
@@ -13,6 +13,7 @@ vi.mock("@/app/api/posts/batch-plan/route", () => ({ POST: writeMocks.planner })
 vi.mock("@/app/api/accounts/route", () => ({ GET: writeMocks.accounts }));
 vi.mock("@/app/api/videos/import/route", () => ({ POST: writeMocks.importStart }));
 import { prisma } from "@/lib/prisma";
+import { sharedRedis } from "@/lib/rate-limit";
 import { writeTools } from "../tools/write";
 import { executeTool } from "../define-tool";
 import { WRITE_TOOL_NAMES } from "../auth";
@@ -40,6 +41,8 @@ beforeEach(() => {
   vi.setSystemTime(new Date("2026-11-13T12:00:00Z"));
   Object.assign(prisma, { video: { findFirst: writeMocks.video }, postLog: { create: writeMocks.audit } });
   writeMocks.video.mockResolvedValue({ clipsDeletedAt: null });
+  vi.mocked(sharedRedis).mockReturnValue({ set: writeMocks.redisSet } as unknown as ReturnType<typeof sharedRedis>);
+  writeMocks.redisSet.mockResolvedValue("OK");
   writeMocks.audit.mockResolvedValue({});
   writeMocks.accounts.mockImplementation(() => response([account]));
   writeMocks.create.mockImplementation(() => response(post(), 201));
@@ -100,17 +103,92 @@ it.each([null, { clipsDeletedAt: new Date() }])("refuses missing or deleted clip
   expect(text(result)).toContain(video ? "Re-upload this video in the app" : "Not found in your account");
   expect(writeMocks.create).not.toHaveBeenCalled();
 });
-it("refuses a TikTok account and YouTube without madeForKids before the write", async () => {
-  for (const platform of ["TIKTOK", "YOUTUBE"]) {
-    writeMocks.accounts.mockImplementation(() => response([{ ...account, platform }]));
-    const result = await run("schedule_post", scheduleArgs);
-    expect(result.isError).toBe(true);
-    expect(text(result)).toContain(platform === "TIKTOK" ? "/posts/create" : "madeForKids");
-  }
+it("requires YouTube madeForKids before the write", async () => {
+  writeMocks.accounts.mockImplementation(() => response([{ ...account, platform: "YOUTUBE" }]));
+  const missingSettings = await run("schedule_post", scheduleArgs);
+  expect(missingSettings.isError).toBe(true);
+  expect(text(missingSettings)).toContain("madeForKids");
   const result = await run("schedule_post", { ...scheduleArgs, youtube: [{ accountId: ACCOUNT_ID, title: "Video", privacy: "public", categoryId: "22" }] });
   expect(text(result)).toContain("madeForKids");
   expect(writeMocks.create).not.toHaveBeenCalled();
 });
+const DEAL_ID = "cm00000000000000000000005";
+const tiktok = { id: ACCOUNT_ID, platform: "TIKTOK", username: "creator", campaignId: DEAL_ID };
+
+it.each([false, true])("prepares exactly the requested TikTok targets without publishing (mixed: %s)", async mixed => {
+  const other = { ...account, id: SECOND_ID, campaignId: DEAL_ID };
+  writeMocks.accounts.mockImplementation(() => response([tiktok, other]));
+  const accountIds = mixed ? [ACCOUNT_ID, SECOND_ID] : [ACCOUNT_ID];
+  const result = await run("schedule_post", {
+    ...scheduleArgs, dealId: DEAL_ID, accountIds, firstComment: "First comment", hashtags: "#organic",
+    ...(mixed ? { instagram: [{ accountId: SECOND_ID, trialReel: true }] } : {}),
+  });
+  const prepared = result.structuredContent!;
+  expect(result.isError).not.toBe(true);
+  expect(prepared).toMatchObject({ requiresReview: true, scheduledAt: UTC,
+    reviewUrl: expect.stringMatching(/\/posts\/create\?review=[a-f0-9]{64}$/),
+    targets: (mixed ? [tiktok, other] : [tiktok]).map(a => ({ accountId: a.id, platform: a.platform, username: a.username })),
+  });
+  expect(prepared).not.toHaveProperty("postId");
+  const [key, stored, ex, ttl, nx] = writeMocks.redisSet.mock.calls[0];
+  expect(key).toBe(`mcp:post-review:${new URL(String(prepared.reviewUrl)).searchParams.get("review")}`);
+  expect([ex, ttl, nx]).toEqual(["EX", 1800, "NX"]);
+  expect(JSON.parse(stored)).toEqual({
+    userId: "user-1",
+    draft: { videoId: VIDEO_ID, campaignId: DEAL_ID, accountIds, scheduledAt: UTC, caption: "", firstComment: "First comment",
+      hashtags: "#organic", ...(mixed ? { instagramSettings: { [SECOND_ID]: { trialReel: true, trialReelType: "manual" } } } : {}) },
+  });
+  expect(writeMocks.create).not.toHaveBeenCalled();
+  expect(writeMocks.audit).not.toHaveBeenCalled();
+});
+
+it("keeps one immutable review for simultaneous equivalent preparations and scopes the link to the grant", async () => {
+  writeMocks.accounts.mockImplementation(() => response([tiktok, { ...account, id: SECOND_ID }]));
+  const cache = new Map<string, string>();
+  writeMocks.redisSet.mockImplementation(async (id, value) => {
+    if (cache.has(id)) return null;
+    cache.set(id, value);
+    return "OK";
+  });
+  const args = { ...scheduleArgs, accountIds: [ACCOUNT_ID, SECOND_ID], idempotencyKey: "retry" };
+  const [first, retry] = await Promise.all([
+    run("schedule_post", args),
+    run("schedule_post", { ...args, accountIds: [SECOND_ID, ACCOUNT_ID], scheduledAt: UTC, caption: "", hashtags: "" }),
+  ]);
+  expect(first.structuredContent).toEqual(retry.structuredContent);
+  expect(cache.size).toBe(1);
+  const grant = await executeTool(tool("schedule_post"), args, { ...await actor(), grantId: "another-grant" });
+  expect(grant.structuredContent?.reviewUrl).not.toBe(first.structuredContent?.reviewUrl);
+  expect(cache.size).toBe(2);
+  expect(writeMocks.create).not.toHaveBeenCalled();
+});
+
+it("refuses selected accounts from a different campaign before preparing TikTok", async () => {
+  writeMocks.accounts.mockImplementation(req => response(req.nextUrl.searchParams.get("campaignId") ? [tiktok] : [tiktok, { ...account, id: SECOND_ID }]));
+  const result = await run("schedule_post", { ...scheduleArgs, dealId: DEAL_ID, accountIds: [ACCOUNT_ID, SECOND_ID] });
+  expect(result.isError).toBe(true);
+  expect(text(result)).toContain("accounts linked to this deal");
+  expect(writeMocks.redisSet).not.toHaveBeenCalled();
+  expect(writeMocks.create).not.toHaveBeenCalled();
+});
+
+it.each([
+  [{ trackingOnly: true }, "can't post"],
+  [{ tokenExpired: true }, "Reconnect"],
+  [{ needsTikTokBusinessReconnect: true }, "Reconnect"],
+  [{ partnerManaged: true, provider: "PARTNER" }, "Boosted posting has ended"],
+])(
+  "refuses unhealthy TikTok targets before preparing the review: %j",
+  async (blocked, message) => {
+    writeMocks.accounts.mockImplementation(() => response([{ ...tiktok, ...blocked }]));
+    const result = await run("schedule_post", scheduleArgs);
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain(message);
+    expect(writeMocks.redisSet).not.toHaveBeenCalled();
+    expect(writeMocks.create).not.toHaveBeenCalled();
+  },
+);
+
 it("uses identical not-found text for missing videos and accounts", async () => {
   writeMocks.video.mockResolvedValueOnce(null);
   const missingVideo = await run("schedule_post", scheduleArgs);
@@ -169,7 +247,9 @@ it("requires targets for empty rows and refuses added TikTok accounts", async ()
   writeMocks.get.mockImplementation(() => response(post({ targets: [] })));
   expect((await run("reschedule_post", { postId: POST_ID, scheduledAt: OFFSET })).isError).toBe(true);
   writeMocks.accounts.mockImplementation(() => response([{ ...account, platform: "TIKTOK" }]));
-  expect((await run("reschedule_post", { postId: POST_ID, scheduledAt: OFFSET, accountIds: [ACCOUNT_ID] })).isError).toBe(true);
+  const added = await run("reschedule_post", { postId: POST_ID, scheduledAt: OFFSET, accountIds: [ACCOUNT_ID] });
+  expect(added.isError).toBe(true);
+  expect(text(added)).toContain(`/posts/${POST_ID}`);
   expect(writeMocks.patch).not.toHaveBeenCalled();
 });
 it("allows a time-only change with existing TikTok settings", async () => {

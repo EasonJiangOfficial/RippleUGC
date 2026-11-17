@@ -95,6 +95,8 @@ export function PlatformsStep({
   youtubeSelected,
   instagramSelected,
   tiktokByAccount,
+  videoDurationSec,
+  onTikTokValidityChange,
   resolveYouTube,
   instagramByAccount,
   setTiktokByAccount,
@@ -146,6 +148,8 @@ export function PlatformsStep({
   readonly youtubeSelected: ReadonlyArray<ComposerAccount>;
   readonly instagramSelected: ReadonlyArray<ComposerAccount>;
   readonly tiktokByAccount: Record<string, TikTokSettings>;
+  readonly videoDurationSec?: number | null;
+  readonly onTikTokValidityChange?: (accountId: string, tooLong: boolean) => void;
   /** The SAME resolver the gate and the submit body use — see its definition. */
   readonly resolveYouTube: (accountId: string) => YouTubeSettings;
   readonly instagramByAccount: Record<string, InstagramSettings>;
@@ -348,6 +352,10 @@ export function PlatformsStep({
                   key={a.id}
                   accountId={a.id}
                   username={a.username}
+                  videoDurationSec={videoDurationSec}
+                  onValidityChange={onTikTokValidityChange
+                    ? ({ tooLong }) => onTikTokValidityChange(a.id, tooLong)
+                    : undefined}
                   settings={tiktokByAccount[a.id] ?? DEFAULT_TIKTOK_SETTINGS}
                   onChange={(next) =>
                     setTiktokByAccount((prev) => ({ ...prev, [a.id]: next }))

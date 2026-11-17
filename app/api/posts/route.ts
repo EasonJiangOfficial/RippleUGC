@@ -31,6 +31,8 @@ import {
   connectedAccountScopeWhere,
 } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
+import { readMcpPostReview } from "@/lib/mcp/post-review";
+import { headObject } from "@/lib/storage";
 import {
   isPostingPaused,
   POSTING_PAUSED_STATUS,
@@ -116,6 +118,7 @@ const createSchema = z.object({
   batchRunId: z.string().min(1).max(64).optional(),
   /** The batch item's stable `ref`. Meaningless without `batchRunId`. */
   batchItemRef: z.string().min(1).max(128).optional(),
+  mcpReviewId: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   videoId: z.string().min(1),
   // Caption is optional — a post may be published with no caption at all
   // (empty string allowed). Only the length ceiling is enforced beyond the
@@ -251,6 +254,8 @@ const createSchema = z.object({
 
 // ─── POST ─────────────────────────────────────────────────────────────────────
 
+class McpReviewChangedError extends Error {}
+
 export async function POST(req: NextRequest) {
   try {
   const { userId, error } = await requireSession();
@@ -295,7 +300,9 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const { videoId, description, script, scheduledAt, accountIds, campaignId, hashtags, firstComment, postNow, creatorRequireApproval: requestedRequireApproval, premiumRail, batchRunId, batchItemRef } = parsed.data;
+  const { videoId, description, script, scheduledAt, accountIds, campaignId, hashtags, firstComment, postNow, creatorRequireApproval: requestedRequireApproval, premiumRail, mcpReviewId } = parsed.data;
+  const batchRunId = mcpReviewId ? "mcp-post-review" : parsed.data.batchRunId;
+  const batchItemRef = mcpReviewId ?? parsed.data.batchItemRef;
 
   // ═══ REPLAY OF A BATCH ITEM THAT ALREADY COMMITTED ════════════════════════
   // Answered BEFORE any gate, any read and any write, so a retry of an item
@@ -334,6 +341,13 @@ export async function POST(req: NextRequest) {
         { status: 200 },
       );
     }
+  }
+  const review = mcpReviewId ? await readMcpPostReview(mcpReviewId, userId!) : null;
+  if (mcpReviewId && (!review || postNow || premiumRail || review.videoId !== videoId ||
+    review.campaignId !== (campaignId ?? null) ||
+    accountIds.some((id) => !review.accountIds.includes(id)) ||
+    (review.requireMyApproval && requestedRequireApproval !== true))) {
+    return NextResponse.json({ error: "This review link is unavailable. Ask for a new link." }, { status: 409 });
   }
   // `let` so Post Now can override it to "as soon as possible" below (the UI's
   // time picker is minute-granular, so without this Post Now waits for the next
@@ -406,10 +420,17 @@ export async function POST(req: NextRequest) {
 
   // Verify the video belongs to the user
   const video = await prisma.video.findFirst({
-    where: { id: videoId, userId: userId! },
+    where: { id: videoId, userId: userId!, ...(review ? { clipsDeletedAt: null } : {}) },
   });
   if (!video) {
     return NextResponse.json({ error: "Video not found" }, { status: 404 });
+  }
+
+  if (review) {
+    const object = await headObject(video.storagePath, AbortSignal.timeout(5_000));
+    if (!object || object.contentLength === 0) {
+      return NextResponse.json({ error: "This saved video is unavailable. Choose another video." }, { status: 409 });
+    }
   }
 
   // Verify all account IDs belong to the user AND are still connected.
@@ -418,9 +439,17 @@ export async function POST(req: NextRequest) {
   // an account disconnected in another tab, then silently CANCELLED by the
   // worker with the user none the wiser (scenarios P0-4).
   const accounts = await prisma.connectedAccount.findMany({
-    where: { id: { in: accountIds }, userId: userId!, disconnectedAt: null },
+    where: {
+      id: { in: accountIds },
+      userId: userId!,
+      disconnectedAt: null,
+      ...(review?.campaignId ? { campaignId: review.campaignId } : {}),
+    },
   });
   if (accounts.length !== accountIds.length) {
+    if (review) {
+      return NextResponse.json({ error: "The selected accounts changed. Ask for a new review link." }, { status: 404 });
+    }
     const foundIds = new Set(accounts.map((a) => a.id));
     const missingIds = accountIds.filter((id) => !foundIds.has(id));
     console.warn(`[posts] Missing/disconnected account IDs: ${missingIds.join(", ")}`);
@@ -834,6 +863,25 @@ export async function POST(req: NextRequest) {
         plan: requestEffectivePlan,
       },
       async () => {
+        // Lock the reviewed rows until the post references them. A concurrent
+        // disconnect, campaign move or retention update must complete first or wait.
+        if (review) {
+          const reviewedVideo = await db.$queryRaw<Array<{ id: string }>>`
+            SELECT id FROM "Video"
+            WHERE id = ${videoId} AND "userId" = ${userId!} AND "clipsDeletedAt" IS NULL
+            FOR SHARE
+          `;
+          const reviewedAccounts = await db.$queryRaw<Array<{ id: string }>>`
+            SELECT id FROM "ConnectedAccount"
+            WHERE id IN (${Prisma.join(accountIds)}) AND "userId" = ${userId!}
+              AND "disconnectedAt" IS NULL
+              AND (${review.campaignId}::text IS NULL OR "campaignId" = ${review.campaignId})
+            ORDER BY id FOR SHARE
+          `;
+          if (!reviewedVideo.length || reviewedAccounts.length !== accountIds.length) {
+            throw new McpReviewChangedError();
+          }
+        }
         const created = await db.scheduledPost.create({
           data: buildCreateData(scheduledAt),
           include: createInclude,
@@ -929,6 +977,10 @@ export async function POST(req: NextRequest) {
         { status: 409 },
       );
     }
+    if (err instanceof McpReviewChangedError) {
+      await releaseOpKey();
+      return NextResponse.json({ error: "The saved video or accounts changed. Ask for a new review link." }, { status: 409 });
+    }
     // A credit refusal is an ORDINARY, EXPECTED outcome, not a server fault, so
     // it gets 402 and the exact numbers the upsell needs. The debit and the
     // insert shared a transaction and both unwound, so this is a
@@ -1010,9 +1062,10 @@ export async function POST(req: NextRequest) {
       // gets a plain sentence instead of a silent no-op. `publishJobId` stays
       // null, so once POSTING_PAUSED is removed the overdue-recovery sweep
       // (lib/posts/recover-scheduled.ts) enqueues it and it publishes normally.
-      return NextResponse.json(postingPausedResponseBody(), {
-        status: POSTING_PAUSED_STATUS,
-      });
+      return NextResponse.json(
+        review ? { ...postingPausedResponseBody(), savedPostId: post.id } : postingPausedResponseBody(),
+        { status: POSTING_PAUSED_STATUS },
+      );
     } else {
       // ⛳ THE DESTINATION SEAM, NOT A RAW ENQUEUE (restored in the V2 merge).
       // This block briefly minted the `publish-post` job inline again —
