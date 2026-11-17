@@ -36,7 +36,7 @@ it("snapshots creator write tools including titles, hints, scopes and input sche
           "openWorldHint": true,
           "readOnlyHint": false,
         },
-        "description": "Schedule your uploaded video at least 15 minutes ahead. Ask for YouTube madeForKids; TikTok setup must happen in the app.",
+        "description": "Schedule an uploaded video on the exact accountIds you select, at least 15 minutes ahead. Use list_accounts with dealId and platform for campaign accounts. Ask for YouTube madeForKids. If any target is TikTok, this prepares a review link; the user completes TikTok settings and schedules all selected targets together in Ripple.",
         "execution": {
           "taskSupport": "forbidden",
         },
