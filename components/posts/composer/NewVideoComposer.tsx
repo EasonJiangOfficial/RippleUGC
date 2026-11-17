@@ -130,6 +130,7 @@ import {
   TikTokPostSettings,
   DEFAULT_TIKTOK_SETTINGS,
   isTikTokSettingsValid,
+  TikTokDisclaimer,
   type TikTokSettings,
 } from "@/components/posts/TikTokPostSettings";
 import {
@@ -204,6 +205,9 @@ import { MAX_INGREDIENTS_PER_REQUEST } from "@/lib/editor/ingredients";
 import { startCreditTopup } from "@/components/credits/start-topup";
 import { campaignEdgeColors } from "@/lib/campaign-edge-color";
 import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
+import { TikTokPreviewCard } from "@/components/posts/TikTokPreviewCard";
+import { buildFinalCaption } from "@/lib/posts/final-caption";
+import type { McpPostReview } from "@/lib/mcp/review-types";
 import { VideoCoverPicker } from "@/components/posts/VideoCoverPicker";
 import { formatHandle } from "@/lib/platform-display";
 import {
@@ -397,6 +401,7 @@ export interface ComposerCampaign {
 }
 
 export interface NewVideoComposerProps {
+  readonly reviewId?: string | null;
   readonly campaigns: ReadonlyArray<ComposerCampaign>;
   /** Called after a post is scheduled, so the Planner refetches. */
   readonly onCreated: () => void;
@@ -474,13 +479,56 @@ function eligibleAccounts(
 
 // ─── Component ──────────────────────────────────────────────────────────────
 
-export function NewVideoComposer({
+export function NewVideoComposer(props: NewVideoComposerProps) {
+  if (!props.reviewId) return <VideoComposer {...props} />;
+  return <McpReviewComposer key={props.reviewId} {...props} reviewId={props.reviewId} />;
+}
+
+function McpReviewComposer(props: NewVideoComposerProps & { reviewId: string }) {
+  const [review, setReview] = useState<McpPostReview | null>(null);
+  const [failed, setFailed] = useState(false);
+  const { reviewId } = props;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(`/api/posts/mcp-review?review=${encodeURIComponent(reviewId)}`, { signal: controller.signal })
+      .then(async (response) => response.ok ? safeJson<McpPostReview>(response) : null)
+      .then((data) => {
+        if (controller.signal.aborted) return;
+        if (data) setReview(data);
+        else setFailed(true);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setFailed(true);
+      });
+    return () => controller.abort();
+  }, [reviewId]);
+
+  if (review) return <VideoComposer {...props} review={review} />;
+
+  return (
+    <div className="mx-auto w-full max-w-2xl py-4 sm:py-8">
+      <Card className="p-4 sm:p-5">
+        {failed ? (
+          <p role="alert" className={LEAD_WARNING_CLASS}>Review link unavailable. Ask for a new link.</p>
+        ) : (
+          <RippleLoader variant="inline" label="Loading post" />
+        )}
+      </Card>
+    </div>
+  );
+}
+
+type SavedVideo = Pick<McpPostReview["video"], "id" | "filename" | "durationSec">;
+
+function VideoComposer({
+  review,
   campaigns,
   onCreated,
   onConnectAccounts,
   onOpenDriveAutoPost,
   editingAvailable,
-}: NewVideoComposerProps) {
+}: NewVideoComposerProps & { review?: McpPostReview }) {
   const toast = useToast();
 
   /** Shared by the clips step, the clips area on the video step, and the
@@ -492,7 +540,7 @@ export function NewVideoComposer({
    * final "Schedule it" submit; the Plan path stays open. */
   const postingPausedNow = usePostingPaused();
 
-  const [path, setPath] = useState<ComposerPath | null>(null);
+  const [path, setPath] = useState<ComposerPath | null>(review ? "post" : null);
   /**
    * "Require approval before publishing", OFF by default (owner, 2026-10-22:
    * *"make require approval off by defualt instead of on"*, superseding the
@@ -520,13 +568,15 @@ export function NewVideoComposer({
    */
   const requireApprovalDefault = useRequireApprovalDefault();
   const newPostApproval = requireApprovalDefault ?? NEW_POST_REQUIRE_APPROVAL;
-  const approvalTouchedRef = useRef(false);
+  const approvalTouchedRef = useRef(review?.requireMyApproval === true);
   useEffect(() => {
-    if (requireApprovalDefault != null && !approvalTouchedRef.current) {
+    if (review?.requireMyApproval) {
+      setRequireApproval(review.requireMyApproval);
+    } else if (requireApprovalDefault != null && !approvalTouchedRef.current) {
       setRequireApproval(requireApprovalDefault);
     }
-  }, [requireApprovalDefault]);
-  const [step, setStep] = useState<ComposerStepId>("campaign");
+  }, [requireApprovalDefault, review]);
+  const [step, setStep] = useState<ComposerStepId>(review ? "platforms" : "campaign");
   /**
    * Ties the visually-hidden Continue refusal to the button it refuses. Up
    * here with the other hooks on purpose: the render below has several early
@@ -803,16 +853,20 @@ export function NewVideoComposer({
    * without fetching anything.
    */
   const clipsEditing = useAwaitingEditor(postId, clipsAccess.editorName ?? null);
-  const [videoId, setVideoId] = useState<string | null>(null);
-  const [videoName, setVideoName] = useState<string>("");
-  const [caption, setCaption] = useState("");
-  const [hashtags, setHashtags] = useState("");
-  const [campaignId, setCampaignId] = useState("");
+  const [videoId, setVideoId] = useState<string | null>(review?.video.id ?? null);
+  const [videoName, setVideoName] = useState(review?.video.filename ?? "");
+  const [videoDurationSec, setVideoDurationSec] = useState<number | null>(review?.video.durationSec ?? null);
+  const [previewError, setPreviewError] = useState(false);
+  const [caption, setCaption] = useState(review?.caption ?? "");
+  const [hashtags, setHashtags] = useState(review?.hashtags || review?.campaignDefaultHashtags || "");
+  const [campaignId, setCampaignId] = useState(review?.campaignId ?? "");
   const campaignSeedConsumed = useRef(false);
-  const [accountIds, setAccountIds] = useState<string[]>([]);
+  const [accountIds, setAccountIds] = useState<string[]>(review?.accountIds ?? []);
   // Default to tomorrow morning-ish rather than "now": a schedule time must be
   // in the future, and a pre-filled past time is a guaranteed error toast.
-  const [scheduledAt, setScheduledAt] = useState(() => localDatetimeIn(60));
+  const [scheduledAt, setScheduledAt] = useState(() =>
+    review ? localDatetimeAt(new Date(review.scheduledAt).getTime()) : localDatetimeIn(60),
+  );
 
   /**
    * ⛳ "CREATE ON THIS DAY" ACTUALLY LANDS ON THAT DAY.
@@ -837,6 +891,7 @@ export function NewVideoComposer({
    * above exists to avoid. A past day falls back to the default silently.
    */
   useEffect(() => {
+    if (review) return;
     const raw = new URLSearchParams(window.location.search).get("scheduledAt");
     if (!raw) return;
     const ms = new Date(raw).getTime();
@@ -937,15 +992,31 @@ export function NewVideoComposer({
   const draftingRef = useRef(false);
 
   // Per-platform settings, keyed by accountId (same shape PlannerSlideout uses).
-  const [tiktokByAccount, setTiktokByAccount] = useState<
-    Record<string, TikTokSettings>
-  >({});
+  const [tiktokByAccount, setTiktokByAccount] = useState<Record<string, TikTokSettings>>(() => {
+    // The review creator chooses privacy and opts into each interaction.
+    const defaults: TikTokSettings = {
+      ...DEFAULT_TIKTOK_SETTINGS,
+      privacyLevel: "",
+      allowComment: false,
+      allowDuet: false,
+      allowStitch: false,
+    };
+    return Object.fromEntries(
+      (review?.accounts ?? []).filter((account) => account.platform === "TIKTOK").map((account) => [account.id, defaults]),
+    );
+  });
   const [youtubeByAccount, setYoutubeByAccount] = useState<
     Record<string, YouTubeSettings>
-  >({});
+  >(review?.youtubeSettings ?? {});
   const [instagramByAccount, setInstagramByAccount] = useState<
     Record<string, InstagramSettings>
-  >({});
+  >(review?.instagramSettings ?? {});
+  const [tiktokTooLong, setTiktokTooLong] = useState<Record<string, boolean>>({});
+  const checkTikTokDuration = useCallback((accountId: string, tooLong: boolean) => {
+    setTiktokTooLong((current) =>
+      Boolean(current[accountId]) === tooLong ? current : { ...current, [accountId]: tooLong },
+    );
+  }, []);
   const [swelloDefaultsByAccount, setSwelloDefaultsByAccount] = useState<Record<string, boolean>>({});
   const [swelloSoundByAccount, setSwelloSoundByAccount] = useState<Record<string, string>>({});
   const [facebookByAccount, setFacebookByAccount] = useState<Record<string, boolean | null>>({});
@@ -970,7 +1041,7 @@ export function NewVideoComposer({
   // the DISPLAY sites read `isPartnerRailCampaign` — the mark and the charge
   // are two
   // different questions.
-  const composerCampaignBoosted = campaign?.fulfilment === "BOOSTED";
+  const composerCampaignBoosted = !review && campaign?.fulfilment === "BOOSTED";
   /**
    * ⛳ THE CREATOR'S PER-POST RAIL CHOICE (owner, 2026-08-29: *"have the
    * boosted and normal toggle on the posting and planning flow"*). Both flows
@@ -1090,8 +1161,8 @@ export function NewVideoComposer({
    */
   const railForCampaign = useCallback(
     (c?: { readonly fulfilment?: string | null } | null): DisplayRail | null =>
-      !batch && c?.fulfilment === "BOOSTED" ? rail : null,
-    [batch, rail],
+      !review && !batch && c?.fulfilment === "BOOSTED" ? rail : null,
+    [batch, rail, review],
   );
   const listRail = railForCampaign(campaign);
 
@@ -1229,7 +1300,8 @@ export function NewVideoComposer({
    * Offering the union without that filter is the failure mode this pair
    * exists to avoid: a target accepted here and refused by the server there.
    */
-  const availableAccounts = useMemo(() => {
+  const availableAccounts = useMemo<ComposerAccount[]>(() => {
+    if (review) return review.accounts.map((account) => ({ ...account, tokenExpiresAt: null }));
     const pool =
       // ⚠️ ANY BATCH — see `batchCampaignIds`. Both paths pick a deal per video
       // on the `videos` step, so both need the union across those deals; the
@@ -1252,7 +1324,7 @@ export function NewVideoComposer({
       out.push(a);
     }
     return out;
-  }, [batch, batchCampaignIds, campaignById, campaign, listRail]);
+  }, [batch, batchCampaignIds, campaignById, campaign, listRail, review]);
 
   /**
    * ⛳ THE ACCOUNTS, GROUPED BY UGC DEAL — owner, 2026-08-23: *"sort these
@@ -1425,6 +1497,8 @@ export function NewVideoComposer({
   const tiktokSelected = selectedAccounts.filter(
     (a) => a.platform.toUpperCase() === "TIKTOK",
   );
+  const exceedsTikTokDuration = tiktokSelected.some((account) => tiktokTooLong[account.id]);
+  const needsTikTokPreview = Boolean(review && tiktokSelected.length && (videoDurationSec === null || previewError));
   const youtubeSelected = selectedAccounts.filter(
     (a) => a.platform.toUpperCase() === "YOUTUBE",
   );
@@ -1519,6 +1593,7 @@ export function NewVideoComposer({
   const flowOptions = useMemo(
     () => ({
       campaignCount: campaigns.length,
+      review: Boolean(review),
       // The Plan path's clips step exists only for a creator who can actually
       // hand off — an assigned editor AND their own auto-editing switch on.
       // While the access fetch is in flight this is false, so the flow starts
@@ -1549,6 +1624,7 @@ export function NewVideoComposer({
     [
       batch,
       campaigns.length,
+      review,
       clipsAccess.status,
       // ⚠️ `allowed`, MATCHING THE BODY. This read `hasAssignedEditor` while
       // the body had already moved to `allowed` (owner, 2026-08-27), so a
@@ -2039,6 +2115,7 @@ export function NewVideoComposer({
   useEffect(() => {
     // Campaign-page deep links seed once, only from the accessible roster.
     // Wait for asynchronous roster loading, and never overwrite a user's edit.
+    if (review) return;
     if (!campaignSeedConsumed.current && campaigns.length > 0) {
       campaignSeedConsumed.current = true;
       const requestedId = new URLSearchParams(window.location.search).get("campaignId");
@@ -2058,7 +2135,7 @@ export function NewVideoComposer({
         ).map((a) => a.id),
       );
     }
-  }, [campaigns, campaignId, railForCampaign]);
+  }, [campaigns, campaignId, railForCampaign, review]);
 
   // Both flow inputs arrive from fetches and can change MID-FLOW: `campaigns`
   // on a refetch or a campaign created in another tab, and `editingAvailable`
@@ -2098,7 +2175,8 @@ export function NewVideoComposer({
   // to empty when the new campaign has no defaults. The touched ref (set
   // synchronously by the hashtags input's onChange) still makes typed text
   // untouchable.
-  const hashtagsTouchedRef = useRef(false);
+  const hashtagsTouchedRef = useRef(Boolean(review));
+  const reviewHashtags = hashtags.trim() || review?.campaignDefaultHashtags?.trim() || "";
   useEffect(() => {
     if (hashtagsTouchedRef.current) return;
     /**
@@ -2304,7 +2382,7 @@ export function NewVideoComposer({
     caption.trim() !== "" || (hashtagsTouchedRef.current && hashtags.trim() !== "");
 
   useEffect(() => {
-    if (batch) return;
+    if (batch || review) return;
     if (!postId) {
       // Nothing a human typed yet ⇒ no row. Opening the composer and closing it
       // must leave the planner exactly as it was.
@@ -2328,6 +2406,7 @@ export function NewVideoComposer({
     draftHasTypedContent,
     ensureDraft,
     queueDraftSave,
+    review,
   ]);
 
   /**
@@ -2384,6 +2463,7 @@ export function NewVideoComposer({
     editSubmitKeyRef.current = null;
     setVideoId(null);
     setVideoName("");
+    setVideoDurationSec(null);
     setCaption("");
     // Re-seed rather than blank: `campaignId` deliberately SURVIVES a reset
     // (creators post to the same campaign over and over), so the seeding
@@ -2460,6 +2540,14 @@ export function NewVideoComposer({
 
   // ─── Upload ───────────────────────────────────────────────────────────────
 
+  const handleSavedVideo = useCallback((video: SavedVideo) => {
+    setVideoId(video.id);
+    setVideoName(video.filename);
+    setVideoDurationSec(video.durationSec);
+    setCaption((current) => current || video.filename.replace(/\.[^.]+$/, ""));
+    void ensureDraft();
+  }, [ensureDraft]);
+
   const handleFile = useCallback(
     async (file: File) => {
       setUploading(true);
@@ -2473,6 +2561,7 @@ export function NewVideoComposer({
         });
         setVideoId(id);
         setVideoName(file.name);
+        setVideoDurationSec(null);
         // Seed the caption from the filename when there's nothing better —
         // the same signal `derivePostTitle` falls back to, so the planner row
         // this becomes can never read "(untitled)".
@@ -3651,6 +3740,11 @@ export function NewVideoComposer({
       );
       return;
     }
+    if (exceedsTikTokDuration || needsTikTokPreview) {
+      setStep("platforms");
+      setAdvancedOpen(true);
+      return;
+    }
     const gap = settingsGaps[0];
     if (gap) {
       setStep("platforms");
@@ -3659,7 +3753,9 @@ export function NewVideoComposer({
       return;
     }
     // The date control IS on this step, so this one stays put.
-    const when = new Date(scheduledAt);
+    // Keep the connector's exact instant until the user edits the local time.
+    // Re-parsing a displayed time can pick the wrong side of the DST overlap.
+    const when = new Date(review && !scheduledTouchedRef.current ? review.scheduledAt : scheduledAt);
     if (Number.isNaN(when.getTime()) || when <= new Date()) {
       preflightError("Pick a schedule time in the future.");
       return;
@@ -3681,8 +3777,8 @@ export function NewVideoComposer({
     submittingRef.current = true;
     setSubmitting(true);
     try {
-      const id = await ensureDraft();
-      if (!id || generation !== composerGenerationRef.current) return;
+      const id = review ? null : await ensureDraft();
+      if ((!id && !review) || generation !== composerGenerationRef.current) return;
 
       const body: Record<string, unknown> = {
         description: caption,
@@ -3727,14 +3823,27 @@ export function NewVideoComposer({
       }
       }
 
-      const res = await fetch(`/api/posts/${id}`, {
-        method: "PATCH",
+      if (review) {
+        delete body.postToAccountIds;
+        body.accountIds = accountIds;
+        body.mcpReviewId = review.id;
+        if (reviewHashtags) body.hashtags = reviewHashtags;
+        else delete body.hashtags;
+        if (review.firstComment) body.firstComment = review.firstComment;
+      }
+      const res = await fetch(review ? "/api/posts" : `/api/posts/${id}`, {
+        method: review ? "POST" : "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
       if (generation !== composerGenerationRef.current) { if (res.ok) notifyCreditsChanged(); return; }
       if (!res.ok) {
-        const err = await safeJson<{ error?: string }>(res);
+        const err = await safeJson<{ error?: string; code?: string; savedPostId?: string }>(res);
+        if (review && err?.code === "POSTING_PAUSED" && err.savedPostId) {
+          toast.warning("Post saved. Publishing is paused.");
+          onCreated();
+          return;
+        }
         const message = err?.error ?? "Couldn't schedule the post.";
         const action = planRefusalAction(err);
         if (action) setPlanRefusal({ message, action });
@@ -3745,7 +3854,16 @@ export function NewVideoComposer({
       // ⛳ B8: a Boosted save answers with its outcome beside the row. Read it
       // before anything below can fail, so a held, blocked, refused or
       // unconfirmed save is never announced as "Scheduled".
-      const savedBody = await safeJson<unknown>(res);
+      const savedBody = await safeJson<{ status?: string; idempotentReplay?: boolean; scheduleWarning?: string }>(res);
+      if (review) {
+        notifyCreditsChanged();
+        if (savedBody?.scheduleWarning) toast.warning(savedBody.scheduleWarning);
+        else if (savedBody?.idempotentReplay) toast.info("This review was already submitted.");
+        else if (savedBody?.status === "PENDING_APPROVAL") toast.info("Pending approval.");
+        else toast.success("Scheduled. Ripple will post it for you.");
+        onCreated();
+        return;
+      }
       const savedNotice = boostedSaveNotice(res.status, savedBody, "");
       // ⛳ SCHEDULED — AND CHARGED, if this is a boosted deal. The
       // `PREMIUM_POST` debit lands in the same transaction as the targets, so
@@ -3767,6 +3885,7 @@ export function NewVideoComposer({
       // A changed client tier cannot silently drop already-staged material.
       // Let the server's fresh entitlement check refuse it and keep recovery open.
       if (
+        id &&
         path === "plan" &&
         autoEdit &&
         assets.length > 0
@@ -3814,9 +3933,11 @@ export function NewVideoComposer({
     campaignId,
     editingAvailable,
     ensureDraft,
+    exceedsTikTokDuration,
     hashtags,
     instagramByAccount,
     instagramSelected,
+    needsTikTokPreview,
     onCreated,
     path,
     preflightError,
@@ -3824,6 +3945,8 @@ export function NewVideoComposer({
     composerCampaignBoosted,
     resetAll,
     resolveYouTube,
+    review,
+    reviewHashtags,
     scheduledAt,
     sendToEditor,
     settingsGaps,
@@ -3855,10 +3978,11 @@ export function NewVideoComposer({
     }
     // First step: Back is the question the creator answered to get here, and
     // that is now "one or many" rather than "post or plan".
+    if (review) return;
     const from = path;
     resetAll();
     setCountFor(from);
-  }, [flowOptions, path, resetAll, step]);
+  }, [flowOptions, path, resetAll, review, step]);
 
   /**
    * Enter a path on ITS first step — which is `campaign` unless it was dropped
@@ -4206,14 +4330,14 @@ export function NewVideoComposer({
           re-send ten posts is a trap. */}
       {!outcomes && (
       <div className="mb-3 flex items-center gap-3">
-        <button
+        {(!review || currentIndex > 0) && <button
           type="button"
           onClick={goBack}
           className="inline-flex min-h-11 sm:min-h-0 items-center gap-1 rounded-md px-2 py-1 text-[12px] font-medium text-themed-muted transition-colors hover:bg-[var(--surface-hover)] hover:text-themed"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
           Back
-        </button>
+        </button>}
         <div className="flex flex-1 items-center gap-1.5" aria-hidden>
           {steps.map((s, i) => (
             <span
@@ -4238,11 +4362,11 @@ export function NewVideoComposer({
             ? "How it went"
             : (batchTitle ?? COMPOSER_STEP_TITLES[step])}
         </h2>
-        <p className="mt-0.5 text-[13px] text-themed-muted">
+        {!review && <p className="mt-0.5 text-[13px] text-themed-muted">
           {outcomes
             ? "One line per video. Anything that did not make it says why."
             : (batchHint ?? COMPOSER_STEP_HINTS[step])}
-        </p>
+        </p>}
         {/* Owner 2026-08-03: "there's no step for me to upload the video... I
             think that's a bug." Resolved as NOT a bug — the Plan flow plans
             first and films later by design — but the absence read as broken
@@ -4357,10 +4481,12 @@ export function NewVideoComposer({
                     uploadPct={uploadPct}
                     fileInputRef={fileInputRef}
                     onPick={(f) => void handleFile(f)}
+                    onPickSaved={handleSavedVideo}
                     onCancel={() => uploadAbortRef.current?.abort()}
                     onClear={() => {
                       setVideoId(null);
                       setVideoName("");
+                      setVideoDurationSec(null);
                     }}
                   />
                 </UploadArea>
@@ -5181,6 +5307,8 @@ export function NewVideoComposer({
               youtubeSelected={youtubeSelected}
               instagramSelected={instagramSelected}
               tiktokByAccount={tiktokByAccount}
+              videoDurationSec={videoDurationSec}
+              onTikTokValidityChange={checkTikTokDuration}
               resolveYouTube={resolveYouTube}
               instagramByAccount={instagramByAccount}
               setTiktokByAccount={setTiktokByAccount}
@@ -5350,6 +5478,28 @@ export function NewVideoComposer({
           )}
         </div>
 
+        {review && (step === "platforms" || step === "schedule") && tiktokSelected.length > 0 && (
+          <div className="mt-4 space-y-3">
+            <TikTokPreviewCard
+              accounts={tiktokSelected.map(({ id, username }) => ({
+                accountId: id,
+                username,
+                settings: tiktokByAccount[id] ?? DEFAULT_TIKTOK_SETTINGS,
+              }))}
+              caption={buildFinalCaption(caption, reviewHashtags, null)}
+              videoThumbnailUrl={review.video.previewUrl}
+              onVideoDuration={(duration) => {
+                setPreviewError(false);
+                setVideoDurationSec(duration);
+              }}
+              onVideoError={() => setPreviewError(true)}
+            />
+            {previewError && <p role="alert" className={LEAD_WARNING_CLASS}>Video preview unavailable. Ask for a new review link.</p>}
+            {step === "schedule" && (
+              <TikTokDisclaimer isBrandedContent={tiktokSelected.some(({ id }) => tiktokByAccount[id]?.isBrandedContent)} />
+            )}
+          </div>
+        )}
         {!outcomes && (
         <div className="mt-6 flex flex-wrap items-center justify-end gap-3 border-t border-themed pt-5">
           {/* ── THE REFUSAL: OFF SCREEN, STILL ANNOUNCED ────────────────────
@@ -5384,6 +5534,7 @@ export function NewVideoComposer({
             requiresPosting={isLastStep}
             disabled={
               !canAdvance(step, state) ||
+              ((exceedsTikTokDuration || needsTikTokPreview) && (step === "platforms" || step === "schedule")) ||
               submitting ||
               running ||
               uploading ||
@@ -5603,6 +5754,7 @@ function VideoStep({
   uploadPct,
   fileInputRef,
   onPick,
+  onPickSaved,
   onCancel,
   onClear,
 }: {
@@ -5612,9 +5764,44 @@ function VideoStep({
   readonly uploadPct: number;
   readonly fileInputRef: React.RefObject<HTMLInputElement | null>;
   readonly onPick: (file: File) => void;
+  readonly onPickSaved: (video: SavedVideo) => void;
   readonly onCancel: () => void;
   readonly onClear: () => void;
 }) {
+  const [savedVideos, setSavedVideos] = useState<SavedVideo[] | null>(null);
+  const [checkingVideo, setCheckingVideo] = useState(false);
+  const [unavailableVideo, setUnavailableVideo] = useState(false);
+  const [libraryState, setLibraryState] = useState<"idle" | "loading" | "error">("idle");
+  const loadSavedVideos = async (open: boolean) => {
+    if (!open || savedVideos || libraryState === "loading") return;
+    setLibraryState("loading");
+    try {
+      const response = await fetch("/api/videos?ready=1");
+      const videos = response.ok ? await safeJson<SavedVideo[]>(response) : null;
+      if (!Array.isArray(videos)) throw new Error("Saved videos unavailable");
+      setSavedVideos(videos);
+      setLibraryState("idle");
+    } catch {
+      setLibraryState("error");
+    }
+  };
+  const chooseSavedVideo = async (id: string) => {
+    setCheckingVideo(true);
+    setUnavailableVideo(false);
+    try {
+      const response = await fetch(`/api/videos?ready=1&id=${encodeURIComponent(id)}`);
+      const video = response.ok ? await safeJson<SavedVideo>(response) : null;
+      if (!video) throw new Error("Saved video unavailable");
+      onPickSaved(video);
+    } catch {
+      setUnavailableVideo(true);
+    } finally {
+      setCheckingVideo(false);
+    }
+  };
+  const savedVideoStatus = libraryState === "error" ? "Couldn't load saved videos"
+    : libraryState === "loading" ? "Loading saved videos" : "No saved videos";
+
   if (videoId) {
     return (
       <div className="flex items-center gap-3 rounded-xl border border-[color-mix(in_srgb,var(--color-success)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-success)_5%,transparent)] px-4 py-3">
@@ -5665,10 +5852,11 @@ function VideoStep({
   }
 
   return (
-    <>
+    <div className="space-y-3">
       <button
         type="button"
         onClick={() => fileInputRef.current?.click()}
+        disabled={checkingVideo}
         className="flex w-full flex-col items-center gap-2 rounded-2xl border border-dashed border-themed px-6 py-10 text-center transition-colors hover:border-[var(--color-primary)] hover:bg-[color-mix(in_srgb,var(--color-primary)_3%,transparent)]] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
       >
         <UploadCloud className="h-7 w-7 text-themed-dim" />
@@ -5688,7 +5876,27 @@ function VideoStep({
           e.target.value = "";
         }}
       />
-    </>
+      <SelectField
+        value=""
+        aria-label="Choose saved video"
+        placeholder={<span className="text-themed">{checkingVideo ? "Checking video" : "Choose saved video"}</span>}
+        className="h-8 flex-1 px-2 py-1 text-xs"
+        contentClassName="[&_[data-disabled]]:opacity-100"
+        disabled={checkingVideo}
+        onOpenChange={(open) => void loadSavedVideos(open)}
+        onValueChange={(id) => void chooseSavedVideo(id)}
+        options={savedVideos?.length
+          ? savedVideos.map(({ id, filename }) => ({
+              value: id, title: filename, textValue: filename,
+              label: <span className="block truncate">{filename}</span>,
+            }))
+          : [{
+              value: "status", disabled: true,
+              label: <span className="text-themed" role={libraryState === "error" ? "alert" : "status"}>{savedVideoStatus}</span>,
+            }]}
+      />
+      {unavailableVideo && <p role="alert" className={LEAD_WARNING_CLASS}>This saved video is unavailable. Choose another video.</p>}
+    </div>
   );
 }
 

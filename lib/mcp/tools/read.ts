@@ -20,7 +20,10 @@ import { callRoute, type RouteResult } from "../call-route";
 import { defineTool, type RouteToolResult, type ToolDef } from "../define-tool";
 import { appUrl, clip, fail, localTime, NOT_FOUND, ok, pageOf, resolveTimezone } from "../result";
 
+import { postingBlock } from "../account-availability";
+
 type Row = Record<string, unknown>;
+
 const object = (value: unknown): Row => value !== null && typeof value === "object" && !Array.isArray(value) ? value as Row : {};
 const rows = (value: unknown): Row[] => Array.isArray(value) ? value.map(object) : [];
 const text = (value: unknown): string | null => typeof value === "string" ? value : null;
@@ -319,7 +322,7 @@ const listVideos = readTool({
 });
 
 const listAccounts = readTool({
-  name: "list_accounts", title: "Your social accounts", description: "Read your social accounts and posting availability. Manage connections in Settings.",
+  name: "list_accounts", title: "Your social accounts", description: "Find posting accounts. Filter by dealId (UGC deal) and platform to select the exact accounts requested. Manage connections in Settings.",
   // GET /api/accounts never returns disconnected rows, so there is no includeDisconnected input.
   inputSchema: { platform: platform.optional(), dealId: id.optional() },
   async handler(args) {
@@ -329,12 +332,11 @@ const listAccounts = readTool({
     const error = routeError(response);
     if (error) return error;
     return ok({ accounts: rows(response.json).filter(a => (!args.platform || a.platform === args.platform) && !a.disconnectedAt).map(a => {
-      const supported = ["INSTAGRAM", "TIKTOK", "YOUTUBE", "FACEBOOK"].includes(a.platform as string);
-      const blockedBy = a.disconnectedAt ? "disconnected" : a.platform === "TIKTOK" ? "tiktok_in_app_only"
-        : a.trackingOnly || !supported ? "tracking_only" : a.tokenExpired ? "needs_reconnect" : null;
+      const blockedBy = postingBlock(a);
       return {
         id: text(a.id), platform: text(a.platform), username: text(a.username), displayName: text(a.displayName), followers: number(a.followersCount),
         deal: dealRef(a.campaign), canPost: blockedBy === null, blockedBy,
+        ...(a.platform === "TIKTOK" && !blockedBy ? { requiresReview: true } : {}),
         tokenExpiresInDays: number(a.tokenExpiresInDays), appUrl: appUrl("/settings"),
       };
     }) });

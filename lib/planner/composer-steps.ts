@@ -354,6 +354,8 @@ export const PLAN_STEPS: ReadonlyArray<ComposerStepId> = ["campaign", ...PLAN_TA
  * platforms, say) does not have to re-break every call site.
  */
 export interface ComposerFlowOptions {
+  /** The connector already supplied the deal, finished video and schedule. */
+  readonly review?: boolean;
   /** How many campaigns the creator can choose between. */
   readonly campaignCount: number;
   /**
@@ -398,6 +400,7 @@ export function stepsForPath(
   path: ComposerPath,
   options: ComposerFlowOptions,
 ): ReadonlyArray<ComposerStepId> {
+  if (options.review) return ["caption", "platforms", "schedule"];
   const tail = path === "post" ? POST_TAIL : PLAN_TAIL;
   // The first step is the batch's list, or the single video's deal — never
   // both, and the deal step only when choosing one is a real decision.

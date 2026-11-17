@@ -231,6 +231,7 @@ function AutoPosterPageInner() {
     (next: AutoPosterTab) => {
       const params = new URLSearchParams(searchParams.toString());
       params.set("tab", next);
+      if (next !== "new") params.delete("review");
       router.replace(`${pathname}?${params.toString()}`, { scroll: false });
     },
     [pathname, router, searchParams],
@@ -1047,6 +1048,7 @@ function AutoPosterPageInner() {
       ) : activeTab === "new" ? (
         <SectionErrorBoundary name="composer" label="the composer">
             <NewVideoComposer
+              reviewId={searchParams.get("review")}
               campaigns={campaigns.map((c) => ({
                 id: c.id,
                 name: c.name,

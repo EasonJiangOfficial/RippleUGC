@@ -80,6 +80,7 @@ test.describe('MCP connector — sealed QA lane (§9.4)', () => {
     videoId: '', goneVideoId: '', storagePath: `videos/mcp-e2e/${RUN}.mp4`, priorMode: 'OFF', postIds: [] as string[],
   };
   let redis: IORedis;
+  const reviewIds: string[] = [];
 
   test.beforeAll(async () => {
     expect(ORIGIN, 'QA_ORIGIN comes from scripts/qa/infra/env.sh').toMatch(/^http:\/\/localhost:\d+$/);
@@ -140,6 +141,7 @@ test.describe('MCP connector — sealed QA lane (§9.4)', () => {
     });
     await disconnectAccountForTestUser();
     await deleteStorageObject(seed.storagePath).catch(() => undefined);
+    if (reviewIds.length) await redis.del(...reviewIds.map(id => KEY(`mcp:post-review:${id}`)));
     await redis?.quit().catch(() => undefined);
   });
 
@@ -414,14 +416,14 @@ test.describe('MCP connector — sealed QA lane (§9.4)', () => {
       expect(r.data.client).toBe('claude-code');
     });
 
-    await step('11. list_accounts → IG present, forbidden-field walk, tracking-only + TikTok carry blockedBy', [A], async () => {
+    await step('11. list_accounts → IG present, forbidden-field walk, tracking-only blocker and TikTok review requirement', [A], async () => {
       const r = await tool(A!.access_token, 'list_accounts', {});
       expect(r.isError, r.text).toBe(false);
       const rows = r.data.accounts as Record<string, any>[];
       const byId = (id: string) => rows.find(a => a.id === id);
       expect(byId(ig)).toMatchObject({ platform: 'INSTAGRAM', canPost: true, blockedBy: null });
       expect(byId(seed.trackingId)).toMatchObject({ canPost: false, blockedBy: 'tracking_only' });
-      expect(byId(seed.tiktokId)).toMatchObject({ platform: 'TIKTOK', canPost: false, blockedBy: 'tiktok_in_app_only' });
+      expect(byId(seed.tiktokId)).toMatchObject({ platform: 'TIKTOK', canPost: true, blockedBy: null, requiresReview: true });
       const keys = new Set(keysDeep(r.data));
       expect((CONNECTED_ACCOUNT_FORBIDDEN_RESPONSE_FIELDS as readonly string[]).filter(f => keys.has(f))).toEqual([]);
       expect(JSON.stringify(r.data)).not.toContain('e2e-fixture-not-a-real-token');
@@ -460,6 +462,37 @@ test.describe('MCP connector — sealed QA lane (§9.4)', () => {
       expect(await postCount()).toBe(before);
     });
 
+    await step('14b. campaign TikTok-only and mixed requests prepare one review each without creating a post', [A, timezone], async () => {
+      const before = await postCount();
+      for (const accountIds of [[seed.tiktokId], [ig, seed.tiktokId]]) {
+        const args = { videoId: seed.videoId, dealId: seed.dealId, accountIds, scheduledAt: tenAm(timezone!, 4), caption: 'MCP TikTok review' };
+        const prepared = await tool(A!.access_token, 'schedule_post', args);
+        expect(prepared.isError, prepared.text).toBe(false);
+        expect(prepared.data).toMatchObject({ requiresReview: true, scheduledAt: new Date(args.scheduledAt).toISOString() });
+        expect(prepared.data).not.toHaveProperty('postId');
+        expect(prepared.data.targets.map((a: { accountId: string }) => a.accountId).sort()).toEqual([...accountIds].sort());
+        const url = new URL(prepared.data.reviewUrl);
+        expect(url.origin + url.pathname).toBe(`${ORIGIN}/posts/create`);
+        const review = url.searchParams.get('review')!;
+        expect(review).toMatch(/^[a-f0-9]{64}$/);
+        reviewIds.push(review);
+        expect(await redis.ttl(KEY(`mcp:post-review:${review}`))).toBeGreaterThan(0);
+
+        const replay = await tool(A!.access_token, 'schedule_post', { ...args, accountIds: [...accountIds].reverse() });
+        expect(replay.data.reviewUrl).toBe(prepared.data.reviewUrl);
+        const reviewUrl = `${ORIGIN}/api/posts/mcp-review?review=${review}`;
+        expect((await api.get(reviewUrl, { headers: { authorization: `Bearer ${A!.access_token}` }, maxRedirects: 0 })).status()).toBe(401);
+        const loaded = await page.request.get(reviewUrl);
+        expect(loaded.status()).toBe(200);
+        expect(loaded.headers()['cache-control']).toBe('private, no-store');
+        const draft = await loaded.json();
+        expect(draft).toMatchObject({ id: review, video: { id: seed.videoId, previewUrl: expect.stringMatching(/^https?:\/\//) }, campaignDefaultHashtags: null, campaignId: seed.dealId, caption: args.caption, firstComment: '' });
+        expect([...draft.accountIds].sort()).toEqual([...accountIds].sort());
+        expect((CONNECTED_ACCOUNT_FORBIDDEN_RESPONSE_FIELDS as readonly string[]).filter(f => keysDeep(draft).includes(f))).toEqual([]);
+      }
+      expect(await postCount()).toBe(before);
+    });
+
     const negatives: [string, () => Record<string, unknown>, RegExp | null][] = [
       ['past time', () => ({ scheduledAt: inZone(new Date(Date.now() - 86400_000), timezone!) }), /15 minutes ahead|future|past/i],
       ['10 min ahead', () => ({ scheduledAt: inZone(new Date(Date.now() + 10 * 60_000), timezone!) }), /15 minutes ahead/],
@@ -467,10 +500,9 @@ test.describe('MCP connector — sealed QA lane (§9.4)', () => {
       ['requireMyApproval:false', () => ({ requireMyApproval: false }), /requireMyApproval|true|literal/i],
       ['archived deal', () => ({ dealId: seed.archivedDealId }), null],
       ['tracking-only account', () => ({ accountIds: [seed.trackingId] }), null],
-      ['TikTok account (composer link)', () => ({ accountIds: [seed.tiktokId] }), new RegExp(`${ORIGIN.replace(/[.:/]/g, '\\$&')}/posts/create`)],
       ['clips-deleted video', () => ({ videoId: seed.goneVideoId }), /Re-upload/],
     ];
-    await step('15. negatives — each isError and no new row: past, 10 min, no offset, requireMyApproval:false, archived deal, tracking-only, TikTok (link), clips-deleted', [A, timezone], async () => {
+    await step('15. negatives — each isError and no new row: past, 10 min, no offset, requireMyApproval:false, archived deal, tracking-only, clips-deleted', [A, timezone], async () => {
       const problems: string[] = [];
       for (const [label, extra, pattern] of negatives) {
         const before = await postCount();
