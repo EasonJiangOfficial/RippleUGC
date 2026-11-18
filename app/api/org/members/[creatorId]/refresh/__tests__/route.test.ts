@@ -183,6 +183,23 @@ describe("POST · the refresh", () => {
     expect(body.matchJobId).toBe(m.match.mock.calls[0][2].jobId);
   });
 
+  // Vercel cost pass, 2026-11-16: the page polls `?match=` (#1928), so the POST
+  // waits ~8 s, not 45 s — the long wait only held a function and its memory.
+  it("stops waiting after ~8 s: a job still running at 10 s is handed to the page's poll", async () => {
+    let polls = 0;
+    m.state.mockImplementation(async () => {
+      polls += 1;
+      if (polls === 1) {
+        advance(10_000);
+        return "active";
+      }
+      return "completed"; // reached only if the route waited past 10 s
+    });
+    const { body } = await post();
+    expect(body.matched).toBe(false);
+    expect(polls).toBe(1);
+  });
+
   it("matched: no job id in the body", async () => {
     const { body } = await post();
     expect(body.matched).toBe(true);
