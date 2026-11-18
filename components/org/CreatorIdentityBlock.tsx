@@ -752,7 +752,7 @@ function RefreshButton({ creatorId, onRefreshed }: { creatorId: string; onRefres
   const [status, setStatus] = useState<CoachRefreshStatus | null>(null);
   // Owner, 2026-11-16: "when I reload it doesnt autoatmically match the vids
   // for some reason instantly, it should do that, I shouldnt have to refresh".
-  // The server waits 45 s for the matching; when it is still running
+  // The server waits ~8 s for the matching; when it is still running
   // (matched: false), poll its job and read the videos once it settles. One
   // fixed 30 s re-read used to miss any matching that ran longer.
   const unmounted = useRef<AbortController | null>(null);
