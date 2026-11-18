@@ -1,6 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "ignoreCommand": "node scripts/vercel-ignore-build.mjs",
+  "ignoreCommand": "node scripts/vercel-ignore-build-cli.mjs",
   "crons": [
     { "path": "/api/cron/worker-observer", "schedule": "*/15 * * * *" },
     { "path": "/api/cron/subscription-price-restore", "schedule": "0 * * * *" }
