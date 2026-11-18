@@ -312,11 +312,14 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
     fetchSources();
   }, [fetchSources]);
 
-  // Poll for scraping completion — re-fetch every 4s while any sources are loading
+  // Poll for scraping completion — re-fetch every 4s while any sources are loading.
+  // Skipped while the tab is hidden: the visibilitychange effect below re-syncs
+  // on return (a stuck "scraping" source otherwise polled a forgotten tab forever).
   useEffect(() => {
     if (scrapingSourceIds.size === 0) return;
 
     const interval = setInterval(async () => {
+      if (document.visibilityState === "hidden") return;
       try {
         const res = await fetch(`/api/campaigns/${campaignId}/inspiration`);
         if (!res.ok) return;
@@ -365,7 +368,7 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
   useEffect(() => {
     if (!hasErroredSource) return;
     const interval = setInterval(() => {
-      fetchSources();
+      if (document.visibilityState !== "hidden") fetchSources();
     }, 60000);
     return () => clearInterval(interval);
   }, [hasErroredSource, fetchSources]);

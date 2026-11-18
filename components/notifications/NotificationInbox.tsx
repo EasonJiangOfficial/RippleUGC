@@ -9,6 +9,7 @@ import { notificationSurfaceFor } from "@/lib/notifications/surface";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import type { Translator } from "@/lib/i18n/catalogue";
+import { pollWhileVisible } from "@/lib/hooks/poll-while-visible";
 
 interface NotificationItem {
   readonly id: string;
@@ -21,6 +22,12 @@ interface NotificationItem {
 }
 
 const POLL_INTERVAL_MS = 30_000;
+/**
+ * A hidden tab still polls, 4x slower: the chime and the OS notification exist
+ * for exactly the tab nobody is looking at. /api/notifications/count was the
+ * most-requested path in production (2026-11-16 sample: 25% of requests).
+ */
+const HIDDEN_POLL_INTERVAL_MS = 120_000;
 
 /**
  * Short two-tone chime via Web Audio (no asset). Best-effort: browsers may keep
@@ -177,8 +184,7 @@ export function NotificationInbox() {
   // Poll for unread count
   useEffect(() => {
     fetchUnreadCount();
-    const interval = setInterval(fetchUnreadCount, POLL_INTERVAL_MS);
-    return () => clearInterval(interval);
+    return pollWhileVisible(fetchUnreadCount, POLL_INTERVAL_MS, HIDDEN_POLL_INTERVAL_MS);
   }, [fetchUnreadCount]);
 
   // Fetch full list when dropdown opens

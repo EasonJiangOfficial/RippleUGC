@@ -52,3 +52,18 @@ describe("notification read persistence",()=>{
   await act(async()=>resolve(new Response('{"ok":true}')));
  });
 });
+describe("unread-count polling in a hidden tab",()=>{
+ let state:DocumentVisibilityState="visible";
+ beforeEach(()=>{state="visible";Object.defineProperty(document,"visibilityState",{configurable:true,get:()=>state});});
+ const counts=()=>fetchMock.mock.calls.filter(([url])=>String(url).includes("/count")).length;
+ it("skips ticks while hidden until 2 minutes pass, and re-reads the count on return",async()=>{
+  let now=1_000_000;vi.spyOn(Date,"now").mockImplementation(()=>now);
+  render(<NotificationInbox/>);await waitFor(()=>expect(counts()).toBe(1));
+  state="hidden";document.dispatchEvent(new Event("visibilitychange"));
+  now+=30_000;await act(async()=>poll());expect(counts()).toBe(1);
+  now+=90_000;await act(async()=>poll());expect(counts()).toBe(2); // 120 s: the chime still reaches a background tab
+  state="visible";await act(async()=>{document.dispatchEvent(new Event("visibilitychange"));});
+  expect(counts()).toBe(3);
+  now+=30_000;await act(async()=>poll());expect(counts()).toBe(4);
+ });
+});
