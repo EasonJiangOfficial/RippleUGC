@@ -45,3 +45,7 @@ The $105 is the whole team, not one project.
 | Preview deployments off for non-main branches | Project → Settings → Git | No preview URL per PR. |
 | UGM observability and memory | user-generated-motion project | Belongs to that project's own session. |
 | Observability Plus stays off | Team → Observability | Less log history and fewer query tools. |
+
+## Ignored-preview probe (PR #1931)
+
+The first push of this branch built a preview, because a branch's first deploy always builds. The second push changed only this file, so the Ignored Build Step should skip its preview. CLAUDE.md records what GitHub's `Vercel` check showed.
