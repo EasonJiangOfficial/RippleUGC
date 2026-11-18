@@ -52,6 +52,48 @@ describe("pollWhileVisible", () => {
     stop();
   });
 
+  it("a hidden tick that fires a hair early still runs on its count (timer jitter)", () => {
+    const fn = vi.fn();
+    const stop = pollWhileVisible(fn, 30_000, 120_000);
+    setVisibility("hidden");
+    vi.advanceTimersByTime(90_000);
+    // The wall clock reads 1 ms short of 120 s when the 4th tick lands.
+    vi.setSystemTime(Date.now() - 1);
+    vi.advanceTimersByTime(30_000);
+    expect(fn).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
+  it("returning right after a run does not fetch again, and the next tick is a full interval later", () => {
+    const fn = vi.fn();
+    const stop = pollWhileVisible(fn, 15_000);
+    vi.advanceTimersByTime(15_000); // a visible tick runs
+    expect(fn).toHaveBeenCalledTimes(1);
+    setVisibility("hidden");
+    vi.advanceTimersByTime(1_000);
+    setVisibility("visible"); // 1 s after the run: no second fetch
+    expect(fn).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(14_000); // the old interval's slot: restarted, so nothing
+    expect(fn).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1_000); // 15 s after the return
+    expect(fn).toHaveBeenCalledTimes(2);
+    stop();
+  });
+
+  it("the refresh on return restarts the interval, so no tick follows it within the interval", () => {
+    const fn = vi.fn();
+    const stop = pollWhileVisible(fn, 15_000);
+    setVisibility("hidden");
+    vi.advanceTimersByTime(20_000);
+    setVisibility("visible");
+    expect(fn).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(10_000); // the old interval would tick here, 10 s after the refresh
+    expect(fn).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(5_000);
+    expect(fn).toHaveBeenCalledTimes(2);
+    stop();
+  });
+
   it("states other than hidden (prerender) keep polling", () => {
     const fn = vi.fn();
     state = "prerender" as DocumentVisibilityState;

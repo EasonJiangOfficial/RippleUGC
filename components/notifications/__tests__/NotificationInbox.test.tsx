@@ -56,14 +56,22 @@ describe("unread-count polling in a hidden tab",()=>{
  let state:DocumentVisibilityState="visible";
  beforeEach(()=>{state="visible";Object.defineProperty(document,"visibilityState",{configurable:true,get:()=>state});});
  const counts=()=>fetchMock.mock.calls.filter(([url])=>String(url).includes("/count")).length;
- it("skips ticks while hidden until 2 minutes pass, and re-reads the count on return",async()=>{
+ it("reads the count on every 4th hidden tick (120 s), and re-reads it on return",async()=>{
+  let now=1_000_000;vi.spyOn(Date,"now").mockImplementation(()=>now);
+  const tick=async()=>{now+=30_000;await act(async()=>poll());};
+  render(<NotificationInbox/>);await waitFor(()=>expect(counts()).toBe(1));
+  state="hidden";document.dispatchEvent(new Event("visibilitychange"));
+  await tick();await tick();await tick();expect(counts()).toBe(1);
+  await tick();expect(counts()).toBe(2); // 120 s: the chime still reaches a background tab
+  now+=60_000;state="visible";await act(async()=>{document.dispatchEvent(new Event("visibilitychange"));});
+  expect(counts()).toBe(3);
+  await tick();expect(counts()).toBe(4);
+ });
+ it("returning to the tab right after a read does not read the count twice",async()=>{
   let now=1_000_000;vi.spyOn(Date,"now").mockImplementation(()=>now);
   render(<NotificationInbox/>);await waitFor(()=>expect(counts()).toBe(1));
   state="hidden";document.dispatchEvent(new Event("visibilitychange"));
-  now+=30_000;await act(async()=>poll());expect(counts()).toBe(1);
-  now+=90_000;await act(async()=>poll());expect(counts()).toBe(2); // 120 s: the chime still reaches a background tab
-  state="visible";await act(async()=>{document.dispatchEvent(new Event("visibilitychange"));});
-  expect(counts()).toBe(3);
-  now+=30_000;await act(async()=>poll());expect(counts()).toBe(4);
+  now+=2_000;state="visible";await act(async()=>{document.dispatchEvent(new Event("visibilitychange"));});
+  expect(counts()).toBe(1);
  });
 });
