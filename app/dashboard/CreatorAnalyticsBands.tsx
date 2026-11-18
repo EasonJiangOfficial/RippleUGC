@@ -26,9 +26,9 @@
  * (ConsistencyHeatmap, InstagramInsightsWidget, LatestPostsSection…) rather
  * than threading fetched state through page.tsx's props. What they share is
  * the REQUEST: mounts that ask for the same window within
- * `BANDS_JOIN_WINDOW_MS` of each other join one in-flight fetch (see
- * `fetchBands`). It used to be three identical requests per dashboard load,
- * 13 SQL each (2026-11-16 data-architecture audit, R6).
+ * `BANDS_JOIN_WINDOW_MS` of its start share one fetch (see `fetchBands`). It
+ * used to be three identical requests per dashboard load, 13 SQL each
+ * (2026-11-16 data-architecture audit, R6).
  *
  * RANGE WIRING (owner: "the pie chart components and the new components are
  * not really changing when the time range is changing"): both pieces accept
@@ -145,10 +145,14 @@ function AnalyticsBandsError({
 }
 
 /**
- * How long an in-flight bands request stays joinable. The three dashboard
- * mounts start within a few milliseconds of each other, so they share one
- * request. A load that starts later than this (a range flipped back, a late
- * mount) starts its own request, so nothing joins a request that has hung.
+ * How long a bands request stays joinable, from the moment it STARTS. The
+ * three dashboard mounts do not start together: `EngagementCard` mounts with
+ * the page, and the two `next/dynamic` cards commit about 300 ms later (React
+ * throttles a Suspense reveal; measured in the QA lane, 2026-11-18). A fast
+ * request has settled by then, so a successful result stays joinable for the
+ * whole window, not only while in flight. A load that starts later than this
+ * (a range flipped back, a late mount) starts its own request, so nothing
+ * joins a request that has hung, and no data older than this is reused.
  */
 export const BANDS_JOIN_WINDOW_MS = 3_000;
 
@@ -156,8 +160,17 @@ type BandsRequest = {
   promise: Promise<CreatorAnalyticsBandsData>;
   startedAt: number;
 };
-/** In-flight requests by URL. An entry leaves when its request settles. */
-const inflightBands = new Map<string, BandsRequest>();
+/** Requests by URL: in flight, or succeeded inside the window. */
+const sharedBands = new Map<string, BandsRequest>();
+
+/**
+ * Forget every shared request, so the next load of each card asks the server
+ * again. The dashboard's manual Refresh calls this before it remounts the
+ * cards: data fetched before the refresh must not be reused after it.
+ */
+export function forgetAnalyticsBands(): void {
+  sharedBands.clear();
+}
 
 async function requestBands(url: string): Promise<CreatorAnalyticsBandsData> {
   const res = await fetch(url);
@@ -169,27 +182,28 @@ async function requestBands(url: string): Promise<CreatorAnalyticsBandsData> {
 }
 
 /**
- * One request per window, shared by every mount that asks for it while it is
- * young. `fresh` (a Retry) never joins: it always starts a new request, so a
- * retry cannot wait on the hung or failed request it is retrying. A failed
- * request leaves the map as it settles, so the next load after a failure is
- * new too.
+ * One request per window, shared by every mount that asks for it within
+ * `BANDS_JOIN_WINDOW_MS` of its start. `fresh` (a Retry) never joins: it
+ * always starts a new request, so a retry cannot wait on the hung or failed
+ * request it is retrying. A failed request leaves the map as it settles, so
+ * the next load after a failure is new too.
  */
 function fetchBands(
   url: string,
   fresh: boolean,
 ): Promise<CreatorAnalyticsBandsData> {
   const now = Date.now();
-  const live = inflightBands.get(url);
-  if (!fresh && live && now - live.startedAt < BANDS_JOIN_WINDOW_MS) {
-    return live.promise;
+  // Drop entries past the window (custom ranges make a new URL each time).
+  for (const [key, old] of sharedBands) {
+    if (now - old.startedAt >= BANDS_JOIN_WINDOW_MS) sharedBands.delete(key);
   }
+  const live = sharedBands.get(url);
+  if (!fresh && live) return live.promise;
   const entry: BandsRequest = { promise: requestBands(url), startedAt: now };
-  inflightBands.set(url, entry);
-  const leave = () => {
-    if (inflightBands.get(url) === entry) inflightBands.delete(url);
-  };
-  entry.promise.then(leave, leave);
+  sharedBands.set(url, entry);
+  entry.promise.catch(() => {
+    if (sharedBands.get(url) === entry) sharedBands.delete(url);
+  });
   return entry.promise;
 }
 

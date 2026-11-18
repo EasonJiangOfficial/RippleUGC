@@ -103,6 +103,7 @@ import {
   BANDS_JOIN_WINDOW_MS,
   CreatorAnalyticsBands,
   EarningsOverTimeCard,
+  forgetAnalyticsBands,
 } from "@/app/dashboard/CreatorAnalyticsBands";
 import { EngagementCard } from "@/app/dashboard/EngagementCard";
 
@@ -185,6 +186,8 @@ function mockFetch() {
 }
 
 beforeEach(() => {
+  // Each test is its own dashboard load: nothing shared from the last one.
+  forgetAnalyticsBands();
   vi.stubGlobal("fetch", mockFetch());
 });
 
@@ -607,6 +610,48 @@ describe("one shared analytics-bands request", () => {
     expect(await screen.findByText("Views by platform")).toBeInTheDocument();
     // The Earnings card is still on its own hung retry, not on #3's data.
     expect(screen.queryByText("Earnings over time")).toBeNull();
+  });
+
+  it("a card that mounts after the shared request already SUCCEEDED, inside the window, reuses it (the next/dynamic cards commit ~300 ms late)", async () => {
+    const t0 = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(t0);
+    try {
+      render(
+        <EngagementCard
+          totalViews={1}
+          totalLikes={0}
+          totalComments={0}
+          totalEarnings={0}
+        />,
+      );
+      expect(fetch).toHaveBeenCalledTimes(1);
+      // Let that request settle before the late mounts arrive.
+      await new Promise((r) => setTimeout(r, 20));
+
+      clock.mockReturnValue(t0 + 300);
+      render(
+        <>
+          <EarningsOverTimeCard />
+          <CreatorAnalyticsBands />
+        </>,
+      );
+      expect(await screen.findByText("Views by platform")).toBeInTheDocument();
+      expect(screen.getByText("Earnings over time")).toBeInTheDocument();
+      expect(fetch).toHaveBeenCalledTimes(1);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("forgetAnalyticsBands (the dashboard's manual Refresh) makes the next load ask the server again", async () => {
+    render(<EarningsOverTimeCard key="before" />);
+    expect(await screen.findByText("Earnings over time")).toBeInTheDocument();
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    forgetAnalyticsBands();
+    render(<CreatorAnalyticsBands />);
+    expect(await screen.findByText("Views by platform")).toBeInTheDocument();
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 
   it("a load that starts after the join window does not wait on a request that hung", async () => {
