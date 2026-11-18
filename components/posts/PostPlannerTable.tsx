@@ -197,6 +197,7 @@ import { formatContextFor } from "@/lib/planner/format-context";
 import { VideoThumbnail } from "./VideoThumbnail";
 import { ReviewLinkShare } from "./ReviewLinkShare";
 import type { ReviewLinkSurface } from "@/lib/review-link/types";
+import { pollWhileVisible } from "@/lib/hooks/poll-while-visible";
 
 export interface PostPlannerTableProps {
   onRowClick: (
@@ -823,10 +824,9 @@ export function PostPlannerTable({
     }
   }, [refreshKey, fetchData]);
 
-  useEffect(() => {
-    const id = setInterval(() => fetchData(), 15_000);
-    return () => clearInterval(id);
-  }, [fetchData]);
+  // Paused while the tab is hidden, refreshed on return (each poll is two
+  // function invocations: /api/campaigns + /api/posts).
+  useEffect(() => pollWhileVisible(() => fetchData(), 15_000), [fetchData]);
 
   // The page turns `ripple:planner-refresh` into a `refreshKey` bump, so a
   // mounted-with-refreshKey table listening too would fetch twice per event

@@ -21,7 +21,7 @@
  */
 import { describe, it, expect } from "vitest";
 import { createRequire } from "node:module";
-import { existsSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { join } from "node:path";
 
 import { config } from "@/middleware";
@@ -85,6 +85,9 @@ describe("middleware matcher: asset extensions cannot skip the route gates", () 
     "/slider/ape-logo.png",
     "/models/brain.glb",
     "/images/paypal-wizard/step-1.png",
+    // The landing page's public/landing/ assets: 17% of sampled middleware runs.
+    "/landing/inspiration/tiles/1x/12.webp",
+    "/landing/devices/iphone-air/model.gltf",
   ])("skips middleware for the static asset %s", (pathname) => {
     expect(middlewareRuns(pathname)).toBe(false);
   });
@@ -99,18 +102,27 @@ describe("middleware matcher: asset extensions cannot skip the route gates", () 
 
   // The directory carve-outs are safe only while nothing in app/ answers on
   // those names. If a route is ever added there it would inherit the bypass,
-  // so fail loudly at that moment instead of shipping a silent hole.
+  // so fail loudly at that moment instead of shipping a silent hole. Route
+  // groups `(name)` and parallel slots `@name` are not URL segments, so
+  // app/(marketing)/landing answers on /landing: they are stripped first.
   it("has no app route under any excluded static directory", () => {
     const dirs = config.matcher
       .flatMap((m) => m.split("|"))
       .filter((part) => /^[a-z0-9-]+\/$/.test(part))
       .map((part) => part.slice(0, -1));
-    expect(dirs.length).toBeGreaterThan(0);
-    for (const dir of dirs) {
-      expect(
-        existsSync(join(process.cwd(), "app", dir)),
-        `app/${dir} exists but the middleware matcher excludes "${dir}/" as a static directory — that route would have no server-side gate`,
-      ).toBe(false);
-    }
+    expect(dirs).toContain("landing");
+    const offenders: string[] = [];
+    const walk = (rel: string[]) => {
+      const first = rel.find((seg) => !/^\(.+\)$/.test(seg) && !seg.startsWith("@"));
+      if (first && dirs.includes(first)) offenders.push(`app/${rel.join("/")}`);
+      for (const e of readdirSync(join(process.cwd(), "app", ...rel), { withFileTypes: true })) {
+        if (e.isDirectory()) walk([...rel, e.name]);
+      }
+    };
+    walk([]);
+    expect(
+      offenders,
+      "the middleware matcher excludes these first URL segments as static directories — a route there would have no server-side gate",
+    ).toEqual([]);
   });
 });

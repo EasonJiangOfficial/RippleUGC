@@ -252,6 +252,21 @@ describe("enabled", () => {
     ]);
   });
 
+  it("a no-op tick logs ONE summary line, not a line per skipped subscription", async () => {
+    // Production, 2026-11-16: 17 skip lines + 1 summary every hour (~430/day).
+    enable();
+    const f = fakeStripe([
+      sub("lite", ["price_lite_49"]),
+      sub("legacy948", ["price_max_948"]),
+      sub("legacy468", ["price_old_max_468"]),
+    ]);
+    logSpy.mockClear();
+    const r = await runSubscriptionPriceRestore(f.client, NOW);
+    expect(r.skipped).toHaveLength(3);
+    const lines = logSpy.mock.calls.map((c: unknown[]) => String(c[0]));
+    expect(lines).toEqual([expect.stringContaining("done: 0 swapped, 0 failed, 3 skipped, 3 scanned.")]);
+  });
+
   it("leaves LITE, the $948 legacy, the $468 legacy, unknown amounts and multi-item subscriptions untouched", async () => {
     enable();
     const f = fakeStripe([

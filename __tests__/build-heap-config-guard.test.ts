@@ -37,10 +37,28 @@
  * It deliberately asserts the FLOOR, not the exact number: raising the ceiling
  * later is a fine thing to do and should not fail the suite. Only losing it,
  * or dropping back to something that cannot fit the observed ~4GB peak, does.
+ *
+ * ═══ RULING UPDATE, 2026-11-16: PREVIEW BUILDS NO LONGER TYPE-CHECK ═══════
+ * next.config.ts sets `typescript.ignoreBuildErrors` to
+ * `process.env.VERCEL_ENV !== "production"`, so a PREVIEW `next build` skips
+ * the `Running TypeScript` worker that OOMed above. That step was 82 s of a
+ * 177 s Vercel build, billed per CPU-minute. Previews lean on the mandatory
+ * pre-push gate (scripts/pre-push-ripple.mjs), which runs `tsc --noEmit` over
+ * the whole tree and refuses a red push.
+ *
+ * The PRODUCTION build still type-checks and fails safe: it is the only build
+ * of main's merged tree, and it also checks Next's generated route validator
+ * (<distDir>/types/validator.ts), which a local tsc cannot. So the heap floor
+ * STAYS: production still runs the type-check worker in that heap. The second
+ * describe block below pins both halves of the trade: production keeps the
+ * check, and previews may skip it only while the pre-push gate provably runs
+ * tsc first and the installed hook really executes that gate.
  */
 import { describe, it, expect } from "vitest";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { join } from "node:path";
+import { runGate } from "../scripts/pre-push-ripple.mjs";
 
 const pkg = JSON.parse(
   readFileSync(join(process.cwd(), "package.json"), "utf8"),
@@ -121,5 +139,64 @@ describe("build scripts pin a raised Node heap", () => {
           `platform-set heap would be overridden instead of overriding`,
       ).toBeGreaterThan(ours);
     }
+  });
+});
+
+describe("previews may skip the build type-check only while pre-push runs tsc", () => {
+  const nextConfig = readFileSync(join(process.cwd(), "next.config.ts"), "utf8");
+
+  /** A pre-push run where every command succeeds; records what it ran. */
+  async function gateCalls(failing?: string) {
+    const calls: string[] = [];
+    const status = await runGate({
+      exists: () => true,
+      report: () => {},
+      acquire: async () => true,
+      release: () => {},
+      run: (argv: string[]) => {
+        const line = argv.join(" ");
+        calls.push(line);
+        const failed = failing !== undefined && line.includes(failing);
+        // `test-gate status` says "no receipt" so the full run is exercised too.
+        return { status: failed ? 1 : line.includes(" status .") ? 1 : 0, stdout: "" };
+      },
+    });
+    return { status, calls };
+  }
+
+  it("next.config.ts skips the type-check on previews only; production keeps it", () => {
+    // `true` would also skip it in production: the only build of main's merged
+    // tree and the only check of Next's generated route validator.
+    expect(nextConfig).toMatch(/ignoreBuildErrors:\s*process\.env\.VERCEL_ENV\s*!==\s*["']production["']/);
+  });
+
+  it("the pre-push gate runs `tsc --noEmit` before it accepts any receipt or runs tests", async () => {
+    const { calls } = await gateCalls();
+    const tsc = calls.findIndex((c) => /\btsc --noEmit\b/.test(c));
+    expect(tsc, "scripts/pre-push-ripple.mjs no longer runs tsc --noEmit — remove ignoreBuildErrors from next.config.ts or restore it").toBeGreaterThan(-1);
+    const testGate = calls.findIndex((c) => c.includes("test-gate"));
+    expect(testGate).toBeGreaterThan(tsc);
+  });
+
+  it("a red tsc refuses the push", async () => {
+    const { status, calls } = await gateCalls("tsc --noEmit");
+    expect(status).not.toBe(0);
+    expect(calls.some((c) => c.includes("test-gate"))).toBe(false);
+  });
+
+  it("this checkout's installed pre-push hook, when there is one, execs that gate", () => {
+    // The hook lives in the common git dir and is not committed, so a fresh
+    // clone (the main-canary's) has none and this check has nothing to read.
+    // Where a hook IS installed it must EXEC the gate (so the gate's exit code
+    // is the hook's), not merely mention its name in a comment or an echo.
+    let commonDir: string;
+    try {
+      commonDir = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { encoding: "utf8" }).trim();
+    } catch {
+      return;
+    }
+    const hook = join(commonDir, "hooks", "pre-push");
+    if (!existsSync(hook)) return;
+    expect(readFileSync(hook, "utf8")).toMatch(/^\s*exec\s+node\s+.*pre-push-ripple\.mjs/m);
   });
 });

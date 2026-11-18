@@ -212,7 +212,7 @@ describe("Refresh — the request and its states", () => {
       }
     });
 
-    it("stops at 3 minutes: one last read of the videos, and no more polling", async () => {
+    it("stops at 4 minutes: one last read of the videos, and no more polling", async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       try {
         const calls = installFetch(() => json({ ...OK, matched: false, matchJobId: JOB }));
@@ -220,7 +220,12 @@ describe("Refresh — the request and its states", () => {
         render(<CreatorIdentityBlock {...props({ onRefreshed })} />);
         fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
         await screen.findByRole("button", { name: "Matching…" });
-        await vi.advanceTimersByTimeAsync(MATCH_WAIT_MS + MATCH_POLL_MS);
+        // The server now waits only ~8 s inline (was 45 s), so the page keeps
+        // polling past the old 3 minutes to cover the same ~225 s.
+        await vi.advanceTimersByTimeAsync(3.5 * 60_000);
+        expect(onRefreshed).toHaveBeenCalledTimes(1);
+        expect(screen.getByRole("button", { name: "Matching…" })).toBeInTheDocument();
+        await vi.advanceTimersByTimeAsync(MATCH_WAIT_MS - 3.5 * 60_000 + MATCH_POLL_MS);
         await waitFor(() => expect(onRefreshed).toHaveBeenCalledTimes(2));
         expect(await screen.findByRole("button", { name: "Refresh" })).toBeEnabled();
         const reads = matchReads(calls);

@@ -7,7 +7,9 @@
  * GET  /api/org/members/[creatorId]/refresh?orgKind=community&match=<matchJobId>
  *   200 { match: "pending" | "done" | "failed" }   404 not on the roster / not this student's job
  *
- * MATCHING: the POST waits up to 45 s for the match job it enqueued. When that
+ * MATCHING: the POST waits up to 8 s for the match job it enqueued (it was 45 s;
+ * since #1928 the page polls, so a long inline wait only held a function
+ * instance and its provisioned memory — Vercel cost pass 2026-11-16). When that
  * job is still running, the body says `matched: false` with its `matchJobId`,
  * and the page polls the `?match=` read until it settles, then reads the videos
  * again (owner, 2026-11-16: "when I reload it doesnt autoatmically match the
@@ -194,7 +196,7 @@ export async function POST(req: NextRequest, { params }: Params) {
     label: "coach-refresh",
   });
   const matchResult = result.matchJobId
-    ? await awaitMatchJobs([result.matchJobId], { timeoutMs: 45_000, deadline: startedAt + 270_000 })
+    ? await awaitMatchJobs([result.matchJobId], { timeoutMs: 8_000, deadline: startedAt + 270_000 })
     : null;
   // No job (the enqueue failed): nothing to wait for, so the page must not wait.
   const matched = matchResult === null || (matchResult.pending === 0 && matchResult.failed === 0);
