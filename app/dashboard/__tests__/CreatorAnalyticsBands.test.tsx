@@ -86,16 +86,25 @@ vi.mock("framer-motion", () => {
     }
     return cache.get(tag);
   };
+  // EngagementCard (the third mount of the shared hook, rendered below) needs
+  // AnimatedNumber's motion values; nothing here asserts their animation.
+  function useMotionValue(initial: number) {
+    return { set: () => {}, get: () => initial, on: () => () => {} };
+  }
   return {
     AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
     motion: new Proxy({}, { get: (_t, tag: string) => passthrough(tag) }),
+    useMotionValue,
+    useSpring: (v: unknown) => v,
   };
 });
 
 import {
+  BANDS_JOIN_WINDOW_MS,
   CreatorAnalyticsBands,
   EarningsOverTimeCard,
 } from "@/app/dashboard/CreatorAnalyticsBands";
+import { EngagementCard } from "@/app/dashboard/EngagementCard";
 
 /** Zero-seeded 3-day series stubs (shape-faithful, minimal). */
 const bandsPayload = {
@@ -515,5 +524,149 @@ describe("View distribution empty state", () => {
         "This sorts your posts into view-count buckets. It needs at least one post in the all-time range.",
       ),
     ).toBeInTheDocument();
+  });
+});
+
+/**
+ * ONE request per dashboard load (2026-11-16 data-architecture audit, R6).
+ * The page mounts three consumers of `useAnalyticsBandsData` for the same
+ * window: EngagementCard, EarningsOverTimeCard and CreatorAnalyticsBands. They
+ * used to send three identical GETs, 13 SQL each. They now share the request,
+ * and each still owns its loading, error and Retry.
+ */
+describe("one shared analytics-bands request", () => {
+  const bandsUrls = () =>
+    vi.mocked(fetch).mock.calls.map((c) => String(c[0]));
+
+  function threeMounts(range: { from: string; to: string } | null = null) {
+    return (
+      <>
+        <EngagementCard
+          totalViews={1}
+          totalLikes={0}
+          totalComments={0}
+          totalEarnings={0}
+          range={range}
+        />
+        <EarningsOverTimeCard range={range} />
+        <CreatorAnalyticsBands range={range} />
+      </>
+    );
+  }
+
+  it("the three dashboard mounts send ONE request on load, and one per range change", async () => {
+    const { rerender } = render(threeMounts());
+    expect(await screen.findByText("Views by platform")).toBeInTheDocument();
+    expect(screen.getByText("Earnings over time")).toBeInTheDocument();
+    expect(bandsUrls()).toEqual(["/api/dashboard/analytics-bands?window=all"]);
+
+    rerender(threeMounts(juneWindow));
+    await waitFor(() => expect(bandsUrls()).toHaveLength(2));
+    // Give any stray per-card refetch a tick to fire, then assert none did.
+    await new Promise((r) => setTimeout(r, 20));
+    expect(bandsUrls()).toHaveLength(2);
+    expect(qsOf(1)).toContain("from=2026-06-01T00%3A00%3A00.000Z");
+  });
+
+  it("Retry after a failure starts a NEW request, per card, and never joins a retry that hangs", async () => {
+    let n = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => {
+        n += 1;
+        if (n === 1) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ error: "boom" }), { status: 500 }),
+          );
+        }
+        if (n === 2) return new Promise<Response>(() => {}); // hangs forever
+        return Promise.resolve(
+          new Response(JSON.stringify(bandsPayload), { status: 200 }),
+        );
+      }),
+    );
+
+    render(
+      <>
+        <EarningsOverTimeCard />
+        <CreatorAnalyticsBands />
+      </>,
+    );
+    // One shared load failed; each card shows its OWN error and Retry.
+    const [earningsRetry] = await screen.findAllByText("Retry");
+    expect(screen.getAllByText("boom")).toHaveLength(2);
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    // The Earnings card's retry is a new request (#2), which hangs.
+    fireEvent.click(earningsRetry);
+    expect(fetch).toHaveBeenCalledTimes(2);
+
+    // The bands card's retry must not wait on #2: it sends #3 and renders.
+    fireEvent.click(screen.getByText("Retry"));
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(await screen.findByText("Views by platform")).toBeInTheDocument();
+    // The Earnings card is still on its own hung retry, not on #3's data.
+    expect(screen.queryByText("Earnings over time")).toBeNull();
+  });
+
+  it("a load that starts after the join window does not wait on a request that hung", async () => {
+    const mayWindow = {
+      from: "2026-05-01T00:00:00.000Z",
+      to: "2026-05-07T00:00:00.000Z",
+    };
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(() => new Promise<Response>(() => {}))
+      .mockImplementation(mockFetch());
+    vi.stubGlobal("fetch", fetchMock);
+    const t0 = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(t0);
+    try {
+      render(<EarningsOverTimeCard range={mayWindow} />);
+      render(<EarningsOverTimeCard range={mayWindow} />);
+      expect(fetchMock).toHaveBeenCalledTimes(1); // inside the window: joined
+
+      clock.mockReturnValue(t0 + BANDS_JOIN_WINDOW_MS);
+      render(<CreatorAnalyticsBands range={mayWindow} />);
+      expect(fetchMock).toHaveBeenCalledTimes(2); // after it: its own request
+      expect(await screen.findByText("Views by platform")).toBeInTheDocument();
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("unmounting a card mid-request leaves the other mounts intact, and a failure after every unmount is not unhandled", async () => {
+    const settle: Array<(r: Response) => void> = [];
+    const fetchMock = vi.fn(
+      () => new Promise<Response>((resolve) => settle.push(resolve)),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const earnings = render(<EarningsOverTimeCard />);
+      const bands = render(<CreatorAnalyticsBands />);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      earnings.unmount();
+      settle[0](new Response(JSON.stringify(bandsPayload), { status: 200 }));
+      expect(await screen.findByText("Views by platform")).toBeInTheDocument();
+      expect(screen.queryByText("Earnings over time")).toBeNull();
+
+      // Every mount gone before a FAILED request settles: nothing throws,
+      // nothing is left unhandled, and the next load is a new request.
+      bands.unmount();
+      const again = render(<CreatorAnalyticsBands range={julyWindow} />);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      again.unmount();
+      settle[1](new Response(JSON.stringify({ error: "boom" }), { status: 500 }));
+      await new Promise((r) => setTimeout(r, 20));
+      render(<CreatorAnalyticsBands range={julyWindow} />);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      settle[2](new Response(JSON.stringify(bandsPayload), { status: 200 }));
+      expect(await screen.findByText("Views by platform")).toBeInTheDocument();
+      expect(consoleError).not.toHaveBeenCalled();
+    } finally {
+      consoleError.mockRestore();
+    }
   });
 });
