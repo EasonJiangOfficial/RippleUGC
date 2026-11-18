@@ -114,14 +114,44 @@ beforeEach(() => {
     }
     return [...groups.values()];
   });
-  mocks.prisma.scheduledPost.findMany.mockImplementation(async ({ where, take }) =>
+  // Like Prisma, a relation comes back only when the select asks for it.
+  mocks.prisma.scheduledPost.findMany.mockImplementation(async ({ where, take, select }) =>
     posts.filter((row) => matches(row, where))
       .sort((a, b) => b.scheduledAt.getTime() - a.scheduledAt.getTime() || b.id.localeCompare(a.id))
-      .slice(0, take),
+      .slice(0, take)
+      .map(({ campaign, ...row }) => (select?.campaign ? { ...row, campaign } : row)),
   );
 });
 
 describe("GET /api/dashboard/pipeline", () => {
+  it("names every video's deal from ONE campaign read, with no relation on the six lists", async () => {
+    // 2026-11-16 audit, finding R4: each list selected `campaign { name }`, one
+    // more statement per list, for names the single read already loads.
+    const { body } = await read();
+
+    expect(mocks.prisma.scheduledPost.findMany).toHaveBeenCalledTimes(PIPELINE_PHASES.length);
+    for (const [args] of mocks.prisma.scheduledPost.findMany.mock.calls) {
+      expect(args.select.campaign).toBeUndefined();
+      expect(args.select.video).toEqual({ select: { filename: true, thumbnailPath: true } });
+    }
+    expect(mocks.prisma.campaign.findMany).toHaveBeenCalledTimes(1);
+    expect(mocks.prisma.campaign.findMany.mock.calls[0][0].where.id.in.sort()).toEqual(["a", "b"]);
+    const nameOf = Object.fromEntries(body.videos.map((video) => [video.id, video.campaignName]));
+    expect(nameOf).toMatchObject({ a1: "Deal A", a3: "Deal A", b1: "Deal B", personal: "No deal" });
+  });
+
+  it("still names a deal that only the lists saw (a row written between the two reads)", async () => {
+    const real = mocks.prisma.scheduledPost.groupBy.getMockImplementation()!;
+    // The grouped read ran a moment earlier and never saw deal B's post.
+    mocks.prisma.scheduledPost.groupBy.mockImplementation(async (args) =>
+      (await real(args)).filter((group: { campaignId: string | null }) => group.campaignId !== "b"),
+    );
+
+    const { body } = await read();
+
+    expect(body.videos.find((video) => video.id === "b1")?.campaignName).toBe("Deal B");
+  });
+
   it("counts every row the planner lists, omits only the hidden shell, and includes every deal", async () => {
     const { response, body } = await read();
     expect(response.status).toBe(200);
