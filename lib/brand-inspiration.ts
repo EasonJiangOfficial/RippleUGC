@@ -972,10 +972,15 @@ async function resolvePublicCreators(
 
 /**
  * View-signal lookup for the given PublicCreator ids (see AccountViewSignal
- * in lib/inspiration/campaign-scope.ts). One indexed IN query regardless of
+ * in lib/inspiration/campaign-scope.ts). Two indexed IN queries regardless of
  * candidate-set size — `maxVideoViews` and `scrapeError` are plain scalars
- * already maintained by the popular-creator sync, and `_count.videos` is a
- * single indexed count per row (no per-video rows are fetched).
+ * already maintained by the popular-creator sync, and "has any video" is a
+ * grouped count over THESE creators' videos only.
+ *
+ * Not `_count: { select: { videos: true } }`: Prisma compiles a relation count
+ * to a GROUP BY over the whole child table, so that read counted all 61,031
+ * PublicCreatorVideo rows to answer for 2 to 17 creators (192 to 1,016 ms mean
+ * and 11,098 to 18,085 buffers a call in production; 2026-11-16 audit, R2).
  */
 async function fetchAccountViewSignals(
   publicCreatorIds: readonly string[],
@@ -983,18 +988,22 @@ async function fetchAccountViewSignals(
   const map = new Map<string, AccountViewSignal>();
   const ids = [...new Set(publicCreatorIds)];
   if (ids.length === 0) return map;
-  const rows = await prisma.publicCreator.findMany({
-    where: { id: { in: ids } },
-    select: {
-      id: true,
-      maxVideoViews: true,
-      scrapeError: true,
-      _count: { select: { videos: true } },
-    },
-  });
+  const [rows, videoGroups] = await Promise.all([
+    prisma.publicCreator.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, maxVideoViews: true, scrapeError: true },
+    }),
+    prisma.publicCreatorVideo.groupBy({
+      by: ["creatorId"],
+      where: { creatorId: { in: ids } },
+      _count: { _all: true },
+    }),
+  ]);
+  // A creator with no videos has no group.
+  const withVideos = new Set(videoGroups.map((g) => g.creatorId));
   for (const row of rows) {
     map.set(row.id, {
-      hasVideos: row._count.videos > 0,
+      hasVideos: withVideos.has(row.id),
       hasError: row.scrapeError !== null,
       viewSignal: row.maxVideoViews,
     });

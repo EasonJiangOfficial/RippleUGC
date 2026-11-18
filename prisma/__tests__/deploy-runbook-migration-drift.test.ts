@@ -568,11 +568,15 @@ const RUNBOOK_PATH = fileURLToPath(
 // 215 -> 216 on 2026-11-14: 20261114120000_user_auto_daily_rows (additive: one
 // defaulted boolean, User.autoDailyRowsEnabled DEFAULT true). The 10:54Z read-only
 // ledger read found all 215 prior names applied (mcp_connector at 2026-11-14T04:44:15Z).
-const EXPECTED_TOTAL_MIGRATION_DIRS = 216;
+// 216 -> 217 on 2026-11-16: 20261116120000_data_architecture_indexes (additive: seven
+// CREATE INDEX IF NOT EXISTS from the data-architecture audit). The 18:58Z read-only
+// ledger read found all 216 prior names applied (user_auto_daily_rows at
+// 2026-11-14T11:05:04Z), 424 distinct successful names, zero unresolved.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 217;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING: string[] = [
-  "20261114120000_user_auto_daily_rows",
+  "20261116120000_data_architecture_indexes",
 ];
 
 function migrationDirs(): string[] {

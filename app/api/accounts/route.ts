@@ -13,6 +13,7 @@ import { groupLiveAccountCards } from "@/lib/accounts/collapse-live-cards";
 import { needsTikTokBusinessReconnect } from "@/lib/providers/pfm-tiktok-business";
 import { youtubeDirectRolloutMode } from "@/lib/providers/youtube-rollout";
 import { youtubeDirectPromptAccountIds } from "@/lib/accounts/youtube-direct-prompt";
+import { countSyncedPosts } from "@/lib/connected-account/synced-post-counts";
 import {
   isPublicHandleAccount,
   isTrackingOnlyAccount,
@@ -86,10 +87,6 @@ export async function GET(req: NextRequest) {
       profileSyncedAt: true,
       // Facebook Page link metadata
       fbPageName: true,
-      // POST_FOR_ME accounts don't get mediaCount from upstream — fall
-      // back to counting synced PlatformPost rows. Single aggregated
-      // query, no N+1.
-      _count: { select: { platformPosts: true } },
     },
     orderBy: { createdAt: "desc" },
   });
@@ -99,8 +96,8 @@ export async function GET(req: NextRequest) {
   // the survivor must be the usable credential — see collapseLiveAccountCards.
   //
   // Grouped, not collapsed: a hidden row keeps its own PlatformPosts, so the
-  // `_count` roll-up below has to span the whole group. Reading the survivor's
-  // `_count` alone under-reported a collapsed card's post total.
+  // post-count roll-up below has to span the whole group. Reading the
+  // survivor's count alone under-reported a collapsed card's post total.
   const byId = new Map(accounts.map((a) => [a.id, a]));
   // A tracking-only row and a login row for the same handle are one card, and
   // the card must be the LOGIN row: it is the one that can post, and the one a
@@ -119,10 +116,13 @@ export async function GET(req: NextRequest) {
   // The "reconnect YouTube onto Ripple's own limit" prompt. With the rollout
   // off the field is absent and no query runs, so the response is unchanged.
   const ytMode = youtubeDirectRolloutMode();
-  const ytPromptIds =
-    ytMode === "off"
-      ? null
-      : await youtubeDirectPromptAccountIds(accounts, ytMode);
+  // POST_FOR_ME accounts don't get mediaCount from upstream — fall back to
+  // counting synced PlatformPost rows, for THESE accounts only (see
+  // countSyncedPosts for why this is not a relation `_count`).
+  const [ytPromptIds, postCounts] = await Promise.all([
+    ytMode === "off" ? null : youtubeDirectPromptAccountIds(accounts, ytMode),
+    countSyncedPosts(accounts.map((a) => a.id)),
+  ]);
 
   return NextResponse.json(
     groups.map(({ card: a, memberIds }) => {
@@ -134,12 +134,11 @@ export async function GET(req: NextRequest) {
         proxyUrl,
         profileSyncedAt,
         needsReauthAt,
-        _count,
         userId: _ownerId,
         ...rest
       } = a;
       const groupPostCount = memberIds.reduce(
-        (n, id) => n + (byId.get(id)?._count.platformPosts ?? 0),
+        (n, id) => n + (postCounts.get(id) ?? 0),
         0,
       );
       // Display marker for a boosted handle. Safety stays on the token

@@ -80,6 +80,41 @@ const STALL_ERROR_HOURS =
  */
 const INGEST_PLATFORMS = ["TIKTOK", "INSTAGRAM"] as const;
 
+/**
+ * The newest `TrendVideoMetric.capturedAt`: corpus-wide, or for one platform.
+ *
+ * Read as "the first row by capturedAt DESC", through `@@index([capturedAt])`.
+ * `aggregate({ _max })` cannot use that index: Prisma wraps an aggregate in a
+ * subquery, so Postgres read every row (47,694 rows, 478 ms cold, three times
+ * an hour; docs/perf/DATA-ARCHITECTURE-AUDIT-2026-11-16.md, finding S4).
+ *
+ * For one platform the index read looks only inside the WARN window. A sample
+ * in there means the platform is fresh, and that row IS its newest. No sample
+ * in there means stale or never ingested, and the exact time then comes from
+ * the aggregate as before: walking the index back through a long silence costs
+ * more than the scan. So the returned value is the true maximum on every path.
+ */
+async function newestSampleAt(
+  platform?: (typeof INGEST_PLATFORMS)[number],
+): Promise<Date | null> {
+  const newest = await prisma.trendVideoMetric.findFirst({
+    where: platform
+      ? {
+          capturedAt: { gte: new Date(Date.now() - STALL_WARN_HOURS * 3_600_000) },
+          trendVideo: { platform },
+        }
+      : undefined,
+    orderBy: { capturedAt: "desc" },
+    select: { capturedAt: true },
+  });
+  if (newest || !platform) return newest?.capturedAt ?? null;
+  const agg = await prisma.trendVideoMetric.aggregate({
+    _max: { capturedAt: true },
+    where: { trendVideo: { platform } },
+  });
+  return agg._max.capturedAt;
+}
+
 /** Per-niche video cap — overridable via env to control API spend. */
 function maxVideosPerNiche(): number {
   const v = Number(process.env.TREND_INGEST_MAX_VIDEOS_PER_NICHE);
@@ -124,10 +159,7 @@ function maxVideosPerNiche(): number {
  */
 export async function checkIngestFreshness(niches: number): Promise<void> {
   try {
-    const agg = await prisma.trendVideoMetric.aggregate({
-      _max: { capturedAt: true },
-    });
-    const lastIngestAt = agg._max.capturedAt;
+    const lastIngestAt = await newestSampleAt();
 
     // No samples have EVER been written — a fresh deployment with nothing to
     // be stale relative to. Staying silent here is deliberate: alerting on an
@@ -210,11 +242,7 @@ export async function checkIngestFreshness(niches: number): Promise<void> {
 export async function checkPlatformFreshness(): Promise<void> {
   for (const platform of INGEST_PLATFORMS) {
     try {
-      const agg = await prisma.trendVideoMetric.aggregate({
-        _max: { capturedAt: true },
-        where: { trendVideo: { platform } },
-      });
-      const lastIngestAt = agg._max.capturedAt;
+      const lastIngestAt = await newestSampleAt(platform);
       // Never ingested — see silence (2) above.
       if (!lastIngestAt) continue;
 

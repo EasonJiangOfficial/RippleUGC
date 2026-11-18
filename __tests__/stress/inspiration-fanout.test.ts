@@ -122,6 +122,12 @@ vi.mock("@/lib/prisma", () => {
         return store.publicCreators.get(key) ?? null;
       }),
     },
+    publicCreatorVideo: {
+      // fetchAccountViewSignals (lib/brand-inspiration.ts) counts videos per
+      // creator with a bounded groupBy. Its sibling id-IN publicCreator.findMany
+      // above returns no rows, so no creator has videos here either.
+      groupBy: vi.fn(async () => []),
+    },
     campaignRefreshLink: {
       // The diff-based sync reads existing links before adding missing ones.
       findMany: vi.fn(async ({ where }: { where?: Record<string, unknown> }) => {

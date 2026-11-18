@@ -16,6 +16,8 @@ import { HiddenCampaignDisclosure } from "@/components/dashboard/HiddenCampaignD
 import { AnimatedNumber, formatCompactNumber } from "@/app/dashboard/animated-number";
 import { fmtCompact } from "@/app/dashboard/format";
 import { EngagementCard } from "@/app/dashboard/EngagementCard";
+// Static, not lazy: EngagementCard already pulls this module into the page.
+import { forgetAnalyticsBands } from "@/app/dashboard/CreatorAnalyticsBands";
 import { SectionHeading } from "@/app/community/dashboard/charts/TrendsSection";
 import { useToast } from "@/lib/toast-context";
 import dynamic from "next/dynamic";
@@ -673,6 +675,10 @@ export default function DashboardPage() {
         await Promise.all([refetchPayload(), refetchSeed()]);
         // Remount the self-fetching sections (Latest Posts) so they re-pull
         // their own endpoints after the sync — community-dashboard parity.
+        // The analytics-bands cards share one request for a few seconds
+        // (CreatorAnalyticsBands.tsx, BANDS_JOIN_WINDOW_MS); forget it so the
+        // remounted cards read the refreshed numbers, not the pre-sync ones.
+        forgetAnalyticsBands();
         setRefreshNonce((n) => n + 1);
       }
     } catch {

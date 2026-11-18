@@ -170,6 +170,22 @@ describe("drainOutbox — query shape (ordering + batch size)", () => {
     expect(arg.take).toBe(50);
   });
 
+  it("both arms of the batch query are index-readable (no scan of every sent email)", async () => {
+    // 2026-11-16 audit, finding W3: `startsWith` alone made this OR a sequential
+    // scan of the whole table once a minute. The stale-claim arm must carry the
+    // range that says the same thing in a form the [status, createdAt] index
+    // can use, and keep `startsWith` as the exact filter.
+    prismaMock.emailOutbox.findMany.mockResolvedValueOnce([]);
+    await drainOutbox({ providers: [stubProvider("resend", { status: "sent", providerMessageId: "x" })] });
+
+    expect(prismaMock.emailOutbox.findMany).toHaveBeenCalledTimes(1);
+    const { where } = prismaMock.emailOutbox.findMany.mock.calls[0][0];
+    expect(where.OR).toHaveLength(2);
+    expect(where.OR[0]).toEqual({ status: "PENDING" });
+    expect(where.OR[1].status).toEqual({ gte: "SENDING", lt: "SENDINH", startsWith: "SENDING" });
+    expect(where.OR[1].createdAt.lt).toBeInstanceOf(Date);
+  });
+
   it("honours a caller-supplied batchSize override", async () => {
     prismaMock.emailOutbox.findMany.mockResolvedValueOnce([]);
     await drainOutbox({

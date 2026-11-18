@@ -576,15 +576,10 @@ export function createPrismaMock(store: InspoStore) {
         if (where?.handleDeadAt === null) {
           list = list.filter((pc) => pc.handleDeadAt === null);
         }
-        return list.map((pc) => {
-          const out = project(pc as any, select);
-          // `_count: { select: { videos: true } }` — mirrors the real
-          // Prisma relation-count select the view-signal lookup uses.
-          if (select?._count?.select?.videos) {
-            out._count = { videos: pc.videoCount };
-          }
-          return out;
-        });
+        // No `_count.videos` here on purpose. The view-signal lookup must not
+        // use that relation count (it scans every creator's videos; 2026-11-16
+        // audit, R2); it reads `publicCreatorVideo.groupBy` below.
+        return list.map((pc) => project(pc as any, select));
       },
       // Case-insensitive identity adopt (fix a): a target-less mixed-case row
       // must be ADOPTED rather than forked into a parallel lowercase row.
@@ -596,6 +591,18 @@ export function createPrismaMock(store: InspoStore) {
             matchScalarOrOps(pc.username, where?.username),
         );
         return match ? project(match as any, select) : null;
+      },
+    },
+    // The view-signal lookup's bounded "which of THESE creators have any
+    // video" read. Like Postgres, a creator with no videos returns no group.
+    publicCreatorVideo: {
+      groupBy: async ({ by, where }: any) => {
+        if (by?.[0] !== "creatorId" || !where?.creatorId?.in) {
+          throw new Error("store: unsupported publicCreatorVideo.groupBy shape");
+        }
+        return [...store.publicCreators.values()]
+          .filter((pc) => where.creatorId.in.includes(pc.id) && pc.videoCount > 0)
+          .map((pc) => ({ creatorId: pc.id, _count: { _all: pc.videoCount } }));
       },
     },
     campaignRefreshLink: {

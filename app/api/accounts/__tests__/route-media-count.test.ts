@@ -24,6 +24,10 @@ vi.mock("@/lib/prisma", () => ({
     connectedAccount: {
       findMany: (...a: unknown[]) => mockFindMany(...a),
     },
+    platformPost: {
+      groupBy: async (a: never) =>
+        (await import("@/__tests__/helpers/synced-post-counts-mock")).syncedPostGroupBy(mockFindMany)(a),
+    },
   },
 }));
 
@@ -86,6 +90,19 @@ describe("GET /api/accounts — mediaCount", () => {
     ]);
 
     const [acc] = await invoke();
+    expect(acc.mediaCount).toBe(51);
+  });
+
+  it("reads the roster with no relation _count (that count scanned every user's posts)", async () => {
+    // 2026-11-16 audit, finding R1. The fallback count now comes from a second
+    // read bounded to this user's accounts (countSyncedPosts).
+    mockFindMany.mockResolvedValue([
+      baseAccount({ mediaCount: null, _count: { platformPosts: 51 } }),
+    ]);
+
+    const [acc] = await invoke();
+
+    expect(mockFindMany.mock.calls[0][0].select._count).toBeUndefined();
     expect(acc.mediaCount).toBe(51);
   });
 
