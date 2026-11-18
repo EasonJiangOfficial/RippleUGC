@@ -42,7 +42,8 @@ describe("GET /api/videos/[id]/stream", () => {
     expect(res.status).toBe(302);
     expect(res.headers.get("location")).toBe(SIGNED);
     expect(res.headers.get("cache-control")).toBe("private, no-store");
-    expect(m.sign).toHaveBeenCalledWith("videos/u1/v1.mp4");
+    // 6 h: a player left open past a 1 h URL 403s on its next play or seek.
+    expect(m.sign).toHaveBeenCalledWith("videos/u1/v1.mp4", 6 * 3600);
     expect(m.download).not.toHaveBeenCalled();
     expect(m.findFirst.mock.calls[0][0].where).toEqual({ id: "v1", userId: "u1" });
   });
