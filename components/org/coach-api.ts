@@ -144,9 +144,13 @@ export interface CoachRefreshOk {
   matchJobId?: string;
 }
 
-/** How often the page reads a running match job, and for how long at most. */
+/**
+ * How often the page reads a running match job, and for how long at most.
+ * 4 min: the server's inline wait dropped from 45 s to ~8 s (Vercel cost pass,
+ * 2026-11-16), so the page waits longer to keep the ~225 s total it had.
+ */
 export const MATCH_POLL_MS = 3_000;
-export const MATCH_WAIT_MS = 3 * 60_000;
+export const MATCH_WAIT_MS = 4 * 60_000;
 
 /**
  * Poll the student's match job until it settles: "done" or "failed", "timeout"
