@@ -9,6 +9,19 @@ import { fileURLToPath } from "node:url";
 const gate = path.join(os.homedir(), ".claude/bin/test-gate");
 const qa = ["scripts/qa/infra/qa.sh"];
 
+/**
+ * The gate checks the WORKING TREE, not the commits being pushed, so an edited
+ * or staged tracked file would let tsc and the suite pass on code the push does
+ * not carry (or fail on code it does not). Untracked files are allowed: the
+ * main checkout always carries untracked artifacts/.
+ */
+function trackedEdits(io) {
+  const r = io.run(["git", "status", "--porcelain", "--untracked-files=no", "--", ".", ":(exclude)next-env.d.ts"]);
+  if (r.status !== 0) return "tracked files could not be checked";
+  const files = r.stdout.split("\n").filter(Boolean).map(line => line.slice(3));
+  return files.length ? `tracked files have uncommitted or staged edits (${files.slice(0, 5).join(", ")})` : null;
+}
+
 export async function runGate(io) {
   if (![".env.qa", ".claude/test-gate.json", "scripts/qa/infra/qa.sh", gate].every(io.exists)) {
     io.report("Required QA runner, configuration or test gate is missing; push refused.");
@@ -19,11 +32,21 @@ export async function runGate(io) {
     io.report("next-env.d.ts has edits or could not be checked; preserve them before running the QA TSC gate.");
     return 1;
   }
+  const edits = trackedEdits(io);
+  if (edits) {
+    io.report(`${edits}. The gate tests the working tree, not the pushed commits: commit or stash them, then push again. Push refused.`);
+    return 1;
+  }
   if (!await io.acquire()) { io.report("Full-suite lock unavailable; push refused."); return 1; }
   try {
     const current = io.run(["git", "status", "--porcelain", "--", "next-env.d.ts"]);
     if (current.status !== 0 || current.stdout.trim()) {
       io.report("next-env.d.ts changed while waiting for the lock; push refused.");
+      return 1;
+    }
+    const late = trackedEdits(io);
+    if (late) {
+      io.report(`${late} while waiting for the lock; push refused.`);
       return 1;
     }
     const tsc = io.run([...qa, "tsc", "--noEmit"]);
