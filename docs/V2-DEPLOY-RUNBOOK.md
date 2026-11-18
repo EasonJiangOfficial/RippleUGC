@@ -480,9 +480,18 @@ psql "$DIRECT_URL" -v ON_ERROR_STOP=1 \
 ```
 
 It ends with a guard that fails when an index is missing or INVALID. The migration then finds every
-index and does nothing. If this step is skipped, the Vercel production build creates the indexes with a
-plain `CREATE INDEX`: reads continue, and writes to `"PublicCreatorVideo"` (90 MB) and `"TrendVideo"`
-(28 MB) wait for some seconds while each one builds. The other five tables are under 5 MB.
+index and builds nothing; it still takes and releases each table's SHARE lock in milliseconds.
+
+If this step is skipped, the Vercel production build creates the indexes with a plain `CREATE INDEX`.
+`prisma migrate deploy` runs the seven statements as ONE transaction, so each table's writes wait from
+its build until the whole migration commits (reads continue). Measured on production 2026-11-18 with a
+scan-and-sort proxy: about 7.6 s in all with a cold cache (`"PublicCreatorVideo"` 5.5 s, `"TrendVideo"`
+1.7 s), about 0.15 s warm. The migration builds those two first and the publish tables
+(`"ScheduledPost"`, `"PostTarget"`) last, so a publish claim waits milliseconds, not seconds. The lock
+ends at the migration's COMMIT, before `next build` starts.
+
+`IF NOT EXISTS` matches by name only: an INVALID index from an interrupted manual run is skipped and the
+ledger still records success. The `indisvalid` check below is mandatory, not optional.
 
 **After the deploy (read-only).** Both must hold:
 

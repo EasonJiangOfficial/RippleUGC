@@ -8,14 +8,25 @@
 --
 -- ── WHEN TO RUN IT ─────────────────────────────────────────────────────────
 --   BEFORE the branch that carries the migration reaches production. The
---   migration then finds all seven indexes (IF NOT EXISTS) and does nothing.
+--   migration then finds all seven indexes (IF NOT EXISTS) and builds nothing.
+--   It still takes and releases the seven SHARE locks in milliseconds:
+--   Postgres locks the table before it checks the name.
 --
---   It is safe to skip. The migration then builds the indexes itself under a
---   SHARE lock: reads continue, and writes to "PublicCreatorVideo" (90 MB,
---   61,031 rows on 2026-11-16) and "TrendVideo" (28 MB) wait for some seconds
---   while each index builds. worker/popular-creator-daily-sync.ts,
---   worker/popular-creator-enrich.ts and worker/trend-ingest.ts write to those
---   tables all day. Running this file first is how that wait is avoided.
+--   It is safe to skip. The migration then builds the indexes itself under
+--   SHARE locks, in ONE transaction: reads continue, and writes to each table
+--   wait from its build until the whole migration commits. Production,
+--   2026-11-18, cold cache: about 7.6 s in all, 5.5 s of it
+--   "PublicCreatorVideo" and 1.7 s "TrendVideo"; about 0.15 s warm. The
+--   migration builds those two first and the publish tables ("ScheduledPost",
+--   "PostTarget") last, so the publish tables wait milliseconds, not seconds.
+--   worker/popular-creator-daily-sync.ts, worker/popular-creator-enrich.ts and
+--   worker/trend-ingest.ts write to the big tables all day. Running this file
+--   first is how that wait is avoided.
+--
+--   IF NOT EXISTS matches by NAME only. An INVALID index left by an interrupted
+--   run of this file is skipped by the migration, and the ledger still records
+--   success. The read-only check below (also the runbook's "After the deploy")
+--   is what catches it: run it after this file AND after the deploy.
 --
 -- ── WHY IT CANNOT LIVE IN prisma/migrations/ ───────────────────────────────
 --   `prisma migrate deploy` runs on every production build and sends each
@@ -59,26 +70,26 @@
 --
 -- ═══════════════════════════════════════════════════════════════════════════
 
-CREATE INDEX CONCURRENTLY IF NOT EXISTS "PostTarget_status_idx"
-  ON "PostTarget" ("status");
-
-CREATE INDEX CONCURRENTLY IF NOT EXISTS "ScheduledPost_status_videoId_idx"
-  ON "ScheduledPost" ("status", "videoId");
-
-CREATE INDEX CONCURRENTLY IF NOT EXISTS "UnifiedVideo_videoId_idx"
-  ON "UnifiedVideo" ("videoId");
-
-CREATE INDEX CONCURRENTLY IF NOT EXISTS "Notification_type_idx"
-  ON "Notification" ("type");
-
-CREATE INDEX CONCURRENTLY IF NOT EXISTS "TrendVideoMetric_capturedAt_idx"
-  ON "TrendVideoMetric" ("capturedAt");
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "PublicCreatorVideo_createdAt_id_idx"
+  ON "PublicCreatorVideo" ("createdAt" DESC, "id" DESC);
 
 CREATE INDEX CONCURRENTLY IF NOT EXISTS "TrendVideo_createdAt_id_idx"
   ON "TrendVideo" ("createdAt" DESC, "id" DESC);
 
-CREATE INDEX CONCURRENTLY IF NOT EXISTS "PublicCreatorVideo_createdAt_id_idx"
-  ON "PublicCreatorVideo" ("createdAt" DESC, "id" DESC);
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "TrendVideoMetric_capturedAt_idx"
+  ON "TrendVideoMetric" ("capturedAt");
+
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "Notification_type_idx"
+  ON "Notification" ("type");
+
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "UnifiedVideo_videoId_idx"
+  ON "UnifiedVideo" ("videoId");
+
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "ScheduledPost_status_videoId_idx"
+  ON "ScheduledPost" ("status", "videoId");
+
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "PostTarget_status_idx"
+  ON "PostTarget" ("status");
 
 -- Fail loudly when an index is missing or INVALID, instead of reporting success
 -- for an index the planner will never use.

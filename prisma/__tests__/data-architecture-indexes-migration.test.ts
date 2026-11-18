@@ -21,14 +21,24 @@ const manual = strip(readFileSync(path.join(PRISMA_DIR, "manual", `${NAME}.sql`)
 const schema = readFileSync(path.join(PRISMA_DIR, "schema.prisma"), "utf8");
 
 /** name, table, SQL column list, and the `@@index` line the schema must carry. */
+//
+// THE ORDER IS THE LOCK SCHEDULE. `prisma migrate deploy` sends migration.sql as
+// one multi-statement query, so Postgres runs it as one transaction and every
+// SHARE lock is held until COMMIT: a table locked first waits for every build
+// after it. Largest worker-only tables first, the publish tables last, so
+// ScheduledPost and PostTarget are write-locked for their own milliseconds, not
+// for the ~7.6 s cold PublicCreatorVideo + TrendVideo builds (production
+// scan-and-sort proxy, 2026-11-18). It also takes TrendVideo before
+// TrendVideoMetric and ScheduledPost before PostTarget, the order the app's
+// nested creates write in, so those pairs cannot form a lock cycle.
 const INDEXES = [
-  ["PostTarget_status_idx", "PostTarget", `"status"`, "@@index([status])"],
-  ["ScheduledPost_status_videoId_idx", "ScheduledPost", `"status", "videoId"`, "@@index([status, videoId])"],
-  ["UnifiedVideo_videoId_idx", "UnifiedVideo", `"videoId"`, "@@index([videoId])"],
-  ["Notification_type_idx", "Notification", `"type"`, "@@index([type])"],
-  ["TrendVideoMetric_capturedAt_idx", "TrendVideoMetric", `"capturedAt"`, "@@index([capturedAt])"],
-  ["TrendVideo_createdAt_id_idx", "TrendVideo", `"createdAt" DESC, "id" DESC`, "@@index([createdAt(sort: Desc), id(sort: Desc)])"],
   ["PublicCreatorVideo_createdAt_id_idx", "PublicCreatorVideo", `"createdAt" DESC, "id" DESC`, "@@index([createdAt(sort: Desc), id(sort: Desc)])"],
+  ["TrendVideo_createdAt_id_idx", "TrendVideo", `"createdAt" DESC, "id" DESC`, "@@index([createdAt(sort: Desc), id(sort: Desc)])"],
+  ["TrendVideoMetric_capturedAt_idx", "TrendVideoMetric", `"capturedAt"`, "@@index([capturedAt])"],
+  ["Notification_type_idx", "Notification", `"type"`, "@@index([type])"],
+  ["UnifiedVideo_videoId_idx", "UnifiedVideo", `"videoId"`, "@@index([videoId])"],
+  ["ScheduledPost_status_videoId_idx", "ScheduledPost", `"status", "videoId"`, "@@index([status, videoId])"],
+  ["PostTarget_status_idx", "PostTarget", `"status"`, "@@index([status])"],
 ] as const;
 
 const squash = (s: string) => s.replace(/\s+/g, " ").trim();
@@ -45,6 +55,13 @@ describe(NAME, () => {
     expect(statements).toEqual(
       INDEXES.map(([name, table, cols]) => `CREATE INDEX IF NOT EXISTS "${name}" ON "${table}"(${cols})`),
     );
+  });
+
+  it("locks the publish tables last, after the big worker-only builds", () => {
+    const tables = INDEXES.map(([, table]) => table);
+    expect(tables.slice(0, 2)).toEqual(["PublicCreatorVideo", "TrendVideo"]);
+    expect(tables.slice(-2)).toEqual(["ScheduledPost", "PostTarget"]);
+    expect(tables.indexOf("TrendVideo")).toBeLessThan(tables.indexOf("TrendVideoMetric"));
   });
 
   it("the manual twin builds the same seven indexes CONCURRENTLY, same names and columns", () => {
