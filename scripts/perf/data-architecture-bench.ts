@@ -246,6 +246,18 @@ async function measure(db: Db, statements: string[]): Promise<Measured> {
 class Rollback extends Error {}
 
 async function run(): Promise<void> {
+  // The freshness cases look at "the last 48 hours". Move the synthetic samples
+  // so the newest one is now, or a lane seeded days ago measures an empty
+  // window. VACUUM FULL, so the rewrite leaves no dead rows to inflate a scan.
+  const [{ stale }] = await prisma.$queryRawUnsafe<Array<{ stale: boolean }>>(
+    `SELECT coalesce(now() - max("capturedAt") > interval '1 hour', false) AS stale FROM "TrendVideoMetric" WHERE id LIKE 'syn_tm_%'`,
+  );
+  if (stale) {
+    await prisma.$executeRawUnsafe(
+      `UPDATE "TrendVideoMetric" SET "capturedAt" = "capturedAt" + (now() - (SELECT max("capturedAt") FROM "TrendVideoMetric" WHERE id LIKE 'syn_tm_%')) WHERE id LIKE 'syn_tm_%'`,
+    );
+  }
+  await prisma.$executeRawUnsafe(`VACUUM (FULL, ANALYZE) "TrendVideoMetric"`);
   console.log(`| Case | Before ms | Before buffers | Before scans | After ms | After buffers | After scans |`);
   console.log(`|---|---:|---:|---|---:|---:|---|`);
   for (const c of CASES) {

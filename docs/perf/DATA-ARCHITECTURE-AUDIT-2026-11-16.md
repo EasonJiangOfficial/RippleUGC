@@ -151,11 +151,11 @@ write the refreshed cookie back, so an open tab pays the larger number on every 
 |---|---|---|---|---|
 | R1 | `GET /api/accounts` (`app/api/accounts/route.ts:92`), `app/api/campaigns/[id]/stats/route.ts:258`, `app/api/portfolio/connected/accounts/route.ts:40` | `_count: { select: { platformPosts: true } }`. Prisma turns it into `LEFT JOIN (SELECT ... COUNT(*) FROM "PlatformPost" GROUP BY "connectedAccountId")`: a count over **every user's** posts. | 18,013 calls, **165 ms mean**, 5.4% of statement time. Plan: `Seq Scan on "PlatformPost"`, 53,604 rows, 5,089 buffers. The same count with `connectedAccountId IN (...)`: 135 buffers, 5.0 ms against 31.7 ms in the same probe. It grows with all users' posts. | **Fix now** |
 | R2 | Brand inspiration view signals (`lib/brand-inspiration.ts:992`) | `_count: { select: { videos: true } }` on `PublicCreator`: a count over all 61,031 creator videos, to learn whether 2 to 17 creators have any. The comment above it says "a single indexed count per row". It is not. | 1,789 calls, 192 to 1,016 ms mean, 11,098 to 18,085 buffers a call. Restricted count: 281 buffers, 16.8 ms. | **Fix now** |
-| R3 | `GET /api/dashboard` (`app/api/dashboard/route.ts`) | About 25 SQL in 3 stages. Line 356 counts published posts and the result is never used. Line 426 is a relation `_count` over every user's `SCHEDULED` posts (3,462 rows, 427 buffers, 2.7 ms). | *(recon)* for the count of statements; plans measured. | **Fix now** (the dead count and the `_count`) |
+| R3 | `GET /api/dashboard` (`app/api/dashboard/route.ts`) | About 25 SQL in 3 stages. Line 356 counts published posts and the result is never used. Line 426 is a relation `_count` over every user's `SCHEDULED` posts (3,462 rows, 427 buffers, 2.7 ms). | *(recon)* for the count of statements; plans measured. | **Fix now** for the dead count. The `_count` is **Not worth it** now: 2.7 ms, and five test files tell the two campaign reads apart by it. It grows with every user's scheduled rows, so it is listed in section 9. |
 | R4 | `GET /api/dashboard/pipeline` (`lib/dashboard/pipeline.ts:63`) | 21 SQL. Each of the 6 per-phase reads selects `campaign { name }` (6 SQL) though line 82 already loads every name. | *(recon)* | **Fix now** |
 | R5 | `GET /api/posts` (`app/api/posts/route.ts:1168`) | 17 SQL in 7 stages for a creator with videos. Five reads after the list (`:1381`, `:1425`, `:1440`, `:1448`, `:1454`) depend only on the list and run one after another. An open planner tab polls this every 15 s. | The list query itself: 6.5 ms for the largest user (650 rows), 2.3 ms for a median user. No N+1. | **Fix now** (run the five together) |
-| R6 | Dashboard analytics bands (`app/dashboard/CreatorAnalyticsBands.tsx:163`) | Three components each call `useAnalyticsBandsData`, so one dashboard load sends **three identical** `GET /api/dashboard/analytics-bands` requests, 13 SQL each, with two full-history `PlatformPost` reads each. | *(recon)* | **Fix now** (share one request) |
-| R7 | Session check (`lib/auth.ts:347`, `:374`) | With a stale role stamp, two reads of the same `User` row, one after the other, on every request. | *(recon)* | **Fix with care** (one read) |
+| R6 | Dashboard analytics bands (`app/dashboard/CreatorAnalyticsBands.tsx:163`) | Three components each call `useAnalyticsBandsData`, so one dashboard load sends **three identical** `GET /api/dashboard/analytics-bands` requests, 13 SQL each, with two full-history `PlatformPost` reads each. | *(recon)* | **Fix with care**, and **not done in this branch** (section 9): each card keeps its own retry, so a shared request must not make a retry join a hung one, and it is UI code that needs a browser pass. |
+| R7 | Session check (`lib/auth.ts:347`, `:374`) | With a stale role stamp, two reads of the same `User` row, one after the other, on every request. | *(recon)* | **Fix with care**, and **not done in this branch** (section 9): it is the session-revocation path and needs its own review under `docs/METHOD.md`. |
 | R8 | Community dashboard (`lib/dashboard/org-dashboard.ts:260-305`) | About 51 SQL. It reads the same all-time `PlatformPost` set for the community's members 6 times. The page then calls `/api/community/dashboard-leaderboard`, which computes the leaderboard again. | *(recon)*. The largest community has 20 members. | **Not worth it** now: the saving is real but the change spans five aggregators that share row shapes; do it when a community passes about 100 members. |
 | R9 | Inspiration Trending (`lib/inspiration/trending-feed.ts:193`, `:226`) | 4 to 6 SQL. 300 + 300 full rows (transcripts included) to return 60. | *(recon)* | **Not worth it** in this pass: every reader of the row shape needs checking; 600 rows of about 1.4 KB. |
 | R10 | `GET /api/finances` (`app/api/finances/route.ts`) | 9 SQL in 5 stages. `postTarget.findMany` at `:694` has no date window. Three reads could run together. | *(recon)*. Money path. | **Not worth it** in this pass: it is the earnings calculation, and the gain is two round trips. |
@@ -221,30 +221,43 @@ correctness-sensitive. **Needs its own change**; listed in section 9.
 
 ## 8. What this branch fixes
 
-Ranked by measured production time, then by what a person waits for. The lane columns come from
-`scripts/perf/data-architecture-bench.ts run`; the full table is in the pull request.
+Ranked by measured production time, then by what a person waits for. "Lane" is
+`scripts/perf/data-architecture-bench.ts run` on the lane database at production row counts: the
+old statement with the new index dropped, against the new statement with the index. Lane times are
+on a warm local disk and are small; the buffers and the plan are the comparison. "Production" is a
+read-only `EXPLAIN (ANALYZE, BUFFERS)` of both forms in one session, possible only where the fix
+needs no new index.
 
-| Rank | Finding | Fix |
-|---:|---|---|
-| 1 | S2 / W2 `ScheduledPost` sweeps (13.1%) | index `ScheduledPost(status, videoId)` |
-| 2 | S4 / W4 freshness watchdog (10.6%) | index `TrendVideoMetric(capturedAt)`; read the newest row, not `max()` |
-| 3 | S1 / W1 `PostTarget` sweeps (9.4%) | index `PostTarget(status)` |
-| 4 | W3 email outbox drain (7.3%) | two index reads in place of one `OR` scan |
-| 5 | R1 `/api/accounts` and two siblings (5.4%, 165 ms a call) | count only that user's accounts |
-| 6 | W5 trend ingest (2.7% for the updates) | skip the write when nothing changed |
-| 7 | S5 Inspiration Videos tab (1,147 ms a page) | indexes `(createdAt DESC, id DESC)` on both tables |
-| 8 | R2 view signals (192 to 1,016 ms a call) | count only the creators asked for |
-| 9 | S3 `UnifiedVideo(videoId)` | index |
-| 10 | S6 `Notification(type)` | index |
-| 11 | R3, R4, R5 dashboard, pipeline, planner | fewer statements and fewer stages |
-| 12 | R6 analytics bands | one request in place of three |
-| 13 | R7 session check | one `User` read in place of two |
+| Rank | Finding (share of statement time) | Fix | Commit | Before | After |
+|---:|---|---|---|---|---|
+| 1 | S2 / W2 `ScheduledPost` sweeps (13.1%) | index `ScheduledPost(status, videoId)` | `081111707` | Lane: 99 buffers (with targets), 240 (no targets) | 36, 177 |
+| 2 | S4 / W4 freshness watchdog (10.6%) | index `TrendVideoMetric(capturedAt)`; read the newest row, not `max()` | `081111707`, `7d168e6d3` | Lane: corpus 446 buffers; Instagram 1,340; TikTok 1,362. Production: 478 ms and 1,092 ms cold | 3; 6; 1,254 |
+| 3 | S1 / W1 `PostTarget` sweeps (9.4%) | index `PostTarget(status)` | `081111707` | Lane: 174 buffers (stuck), 315 (stranded), `Seq Scan` | 2, 146, index scan |
+| 4 | W3 email outbox drain (7.3%) | a range on the stale-claim arm, so both arms read the index | `fa0d3a456` | Production: `Seq Scan`, 2,765 buffers, 8.35 ms | `BitmapOr` of two index scans, 52 buffers, 0.17 ms |
+| 5 | R1 `/api/accounts` and two siblings (5.4%, 165 ms mean) | `countSyncedPosts`: count only the accounts on the page | `badaf2fbb` | Production, median creator: 5,089 buffers, 31.7 ms. Largest creator: 5,116 buffers | 135 buffers, 5.0 ms. 3,942 buffers |
+| 6 | W5 trend ingest updates (2.7%) | no write when no value changes | `4a0975017` | Production snapshot: 435 UPDATEs a tick | about 12 (423 of 435 rows are identical) |
+| 7 | S5 Inspiration Videos tab (1,147 ms a page) | indexes `(createdAt DESC, id DESC)` on both tables | `081111707` | Lane: 11,208 buffers (creator videos), 894 (trend videos), `Seq Scan` | 196, 195, index scan |
+| 8 | R2 view signals (192 to 1,016 ms mean) | count only the creators asked for | `6fe32ff8e` | Production statement log: 11,098 to 18,085 buffers a call. Lane: 196 | Production, bounded count: 281 buffers, 16.8 ms cold. Lane: 20 |
+| 9 | S3 `UnifiedVideo(videoId)` | index | `081111707` | Lane: `Video` delete check 126 buffers; retention sweep 90.0 ms | 2 buffers; 8.8 ms |
+| 10 | S6 `Notification(type)` | index | `081111707` | Lane: 255 buffers, `Seq Scan` | 4, index scan |
+| 11 | R4 pipeline | names from the one campaign read | `93a104a7e` | Lane, real statements for one call: 12 | 10 (one fewer per phase that holds a deal row, up to 6) |
+| 12 | R3 dashboard | the unread count is gone | `585eacc6d` | 5 `ScheduledPost` counts a load | 4 |
+| 13 | R5 planner list | the five follow-up reads run together | `78ef10f28` | up to 5 stages after the list | 1 stage, same statements |
+
+The statement families that ranks 1 to 10 touch were about 52% of the 52,194 s. The video-less
+shell counts inside rank 1 (852 s) are not helped and are left out of that figure. What production
+gains is not measured yet: read `pg_stat_statements` again a week after the deploy.
+
+**One case got slower, on purpose.** For a platform with no sample in the last 48 hours (the state the
+watchdog alerts on), the freshness read now costs 3,358 buffers against 893: a bounded index read that
+finds nothing, then the old scan for the exact time. Today both watched platforms are fresh.
 
 All seven indexes ship in one additive migration,
 `prisma/migrations/20261116120000_data_architecture_indexes`. Its twin
 `prisma/manual/20261116120000_data_architecture_indexes.sql` builds the same indexes `CONCURRENTLY`
-and is meant to run before the merge (`docs/V2-DEPLOY-RUNBOOK.md` section 1). The seven indexes are
-4.2 MB in the lane at production row counts.
+and is meant to run before the merge (`docs/V2-DEPLOY-RUNBOOK.md` section 1). In the lane the manual
+file ran in 0.24 s, the migration then applied as a no-op, and `prisma migrate diff` shows none of the
+seven as drift. The seven indexes are 4.2 MB in the lane at production row counts.
 
 ## 9. Needs the owner, and what is left open
 
@@ -262,6 +275,12 @@ and is meant to run before the merge (`docs/V2-DEPLOY-RUNBOOK.md` section 1). Th
 
 **Open engineering work, not done in this branch (each needs its own change and tests):**
 
+- R6 dashboard analytics bands: three identical requests per load. The largest saving a person would
+  feel on the dashboard that is still open.
+- R7 session check: two reads of the same `User` row on every request once the cookie is 5 minutes
+  old.
+- R3 the dashboard campaign cards' `_count.scheduledPosts` (a count over every user's scheduled
+  rows; 2.7 ms today).
 - R8 community dashboard repeated reads; R11 `/api/community/creators` (another agent's file).
 - R12 MCP sign-in cost; R10 finances stages; R9 and R13 narrower selects.
 - T2 / T3 video stream and serve routes: stream with `Range`, or redirect to the CDN.
