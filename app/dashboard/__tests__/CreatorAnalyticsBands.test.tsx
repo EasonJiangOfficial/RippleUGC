@@ -571,6 +571,15 @@ describe("one shared analytics-bands request", () => {
     expect(qsOf(1)).toContain("from=2026-06-01T00%3A00%3A00.000Z");
   });
 
+  it("StrictMode (as Next's app router runs it) still sends ONE request on load", async () => {
+    // StrictMode mounts, unmounts and remounts every effect. The shared entry
+    // must survive that cleanup, or each consumer re-requests.
+    render(<React.StrictMode>{threeMounts()}</React.StrictMode>);
+    expect(await screen.findByText("Views by platform")).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(bandsUrls()).toHaveLength(1);
+  });
+
   it("Retry after a failure starts a NEW request, per card, and never joins a retry that hangs", async () => {
     let n = 0;
     vi.stubGlobal(

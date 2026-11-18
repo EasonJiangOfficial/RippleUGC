@@ -405,10 +405,33 @@ export const authOptions: NextAuthOptions = {
           token.revoked = undefined;
           userRowRead = true;
         } catch (err) {
-          // Fail OPEN, matching the role re-check below: a transient DB blip
-          // must not log the entire user base out. The window is bounded by
-          // the next successful read, typically the very next request.
           console.error("[auth] session revocation check failed:", err);
+          // The combined read can fail on a role column alone (e.g. an enum
+          // value the deployed Prisma client cannot decode). That failure
+          // repeats on every request, because roleCheckedAt is not bumped, so
+          // without this fallback revocation would never run again. Retry the
+          // narrow read; it applies no role fields and bumps no stamp.
+          if (roleDue) {
+            try {
+              const row = await prisma.user.findUnique({
+                where: { id: token.id as string },
+                select: { sessionsValidFrom: true },
+              });
+              if (isTokenRevoked(token.authAt, row?.sessionsValidFrom)) {
+                token.revoked = true;
+                return token;
+              }
+              token.revoked = undefined;
+            } catch (narrowErr) {
+              // Fail OPEN, matching the role re-check below: a transient DB
+              // blip must not log the entire user base out. The window is
+              // bounded by the next successful read.
+              console.error(
+                "[auth] session revocation check failed:",
+                narrowErr,
+              );
+            }
+          }
         }
       }
 

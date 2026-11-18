@@ -278,6 +278,50 @@ describe("one User read per validation, revocation intact", () => {
     const second = (await callJwt(first)) as Record<string, unknown>;
     expect(second.adminRole).toBe("USER");
     expect(second.roleCheckedAt as number).toBeGreaterThan(0);
+    // 1 failed combined read + 1 narrow revocation fallback, then 1 combined.
+    expect(mocks.prisma.user.findUnique).toHaveBeenCalledTimes(3);
+  });
+  it("a failed combined read falls back to the narrow revocation read, and revokes a token minted before a reset", async () => {
+    // Deploy skew: a role column holds an enum value the deployed client
+    // cannot decode, so the wide read throws on every request. The narrow
+    // read must still revoke.
+    mocks.prisma.user.findUnique
+      .mockRejectedValueOnce(new Error("cannot decode enum"))
+      .mockResolvedValueOnce({ sessionsValidFrom: new Date(T0 + 60_000) });
+    const token = (await callJwt(
+      liveToken({ roleCheckedAt: 0 }),
+    )) as Record<string, unknown>;
+
+    expect(token.revoked).toBe(true);
+    expect(await callSession(token)).toBeNull();
+    expect(mocks.prisma.user.findUnique).toHaveBeenCalledTimes(2);
+    expect(userSelects()[1]).toEqual({ sessionsValidFrom: true });
+  });
+
+  it("a failed combined read with an older stamp keeps the token and leaves the role snapshot untouched", async () => {
+    mocks.prisma.user.findUnique
+      .mockRejectedValueOnce(new Error("cannot decode enum"))
+      .mockResolvedValueOnce({ sessionsValidFrom: new Date(T0 - 60_000) });
+    const token = (await callJwt(
+      liveToken({ adminRole: "SUPER_ADMIN", roleCheckedAt: 0, revoked: true }),
+    )) as Record<string, unknown>;
+
+    expect(token.revoked).toBeUndefined();
+    expect(token.role).toBe("CREATOR");
+    expect(token.adminRole).toBe("SUPER_ADMIN");
+    expect(token.roleCheckedAt).toBe(0);
+    expect(mocks.prisma.user.findUnique).toHaveBeenCalledTimes(2);
+  });
+
+  it("both reads failing fails open, exactly as before", async () => {
+    mocks.prisma.user.findUnique.mockRejectedValue(new Error("db down"));
+    const token = (await callJwt(
+      liveToken({ adminRole: "SUPER_ADMIN", roleCheckedAt: 0 }),
+    )) as Record<string, unknown>;
+    expect(token.revoked).toBeFalsy();
+    expect(token.adminRole).toBe("SUPER_ADMIN");
+    expect(token.roleCheckedAt).toBe(0);
+    expect(await callSession(token)).not.toBeNull();
     expect(mocks.prisma.user.findUnique).toHaveBeenCalledTimes(2);
   });
 });
