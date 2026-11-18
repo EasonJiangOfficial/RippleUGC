@@ -38,19 +38,21 @@
  * later is a fine thing to do and should not fail the suite. Only losing it,
  * or dropping back to something that cannot fit the observed ~4GB peak, does.
  *
- * ═══ RULING UPDATE, 2026-11-16: THE BUILD NO LONGER TYPE-CHECKS ═══════════
- * next.config.ts now sets `typescript.ignoreBuildErrors: true`, so `next build`
- * skips the `Running TypeScript` worker that OOMed above. That step was 82 s
- * of a 177 s Vercel build, billed per CPU-minute on every preview and
- * production deploy. The type-check did not disappear — it moved to the
- * mandatory pre-push gate (scripts/pre-push-ripple.mjs), which runs
- * `tsc --noEmit` over the whole tree and refuses a red push.
+ * ═══ RULING UPDATE, 2026-11-16: PREVIEW BUILDS NO LONGER TYPE-CHECK ═══════
+ * next.config.ts sets `typescript.ignoreBuildErrors` to
+ * `process.env.VERCEL_ENV !== "production"`, so a PREVIEW `next build` skips
+ * the `Running TypeScript` worker that OOMed above. That step was 82 s of a
+ * 177 s Vercel build, billed per CPU-minute. Previews lean on the mandatory
+ * pre-push gate (scripts/pre-push-ripple.mjs), which runs `tsc --noEmit` over
+ * the whole tree and refuses a red push.
  *
- * The heap floor STAYS. It costs nothing, the compile still shares that heap,
- * and the day someone reverts `ignoreBuildErrors` the type-check comes straight
- * back into the build and needs the room again. The second describe block
- * below is the safety half of the trade: skipping the build's type-check is
- * only allowed while the pre-push gate provably runs tsc first.
+ * The PRODUCTION build still type-checks and fails safe: it is the only build
+ * of main's merged tree, and it also checks Next's generated route validator
+ * (<distDir>/types/validator.ts), which a local tsc cannot. So the heap floor
+ * STAYS: production still runs the type-check worker in that heap. The second
+ * describe block below pins both halves of the trade: production keeps the
+ * check, and previews may skip it only while the pre-push gate provably runs
+ * tsc first and the installed hook really executes that gate.
  */
 import { describe, it, expect } from "vitest";
 import { existsSync, readFileSync } from "node:fs";
@@ -140,9 +142,8 @@ describe("build scripts pin a raised Node heap", () => {
   });
 });
 
-describe("the build may skip its type-check only while pre-push runs tsc", () => {
+describe("previews may skip the build type-check only while pre-push runs tsc", () => {
   const nextConfig = readFileSync(join(process.cwd(), "next.config.ts"), "utf8");
-  const skipsTypeCheck = /ignoreBuildErrors:\s*true/.test(nextConfig);
 
   /** A pre-push run where every command succeeds; records what it ran. */
   async function gateCalls(failing?: string) {
@@ -163,10 +164,10 @@ describe("the build may skip its type-check only while pre-push runs tsc", () =>
     return { status, calls };
   }
 
-  it("next.config.ts skips the build type-check (the measured 82 s of 177 s)", () => {
-    // If this flips back to false the build type-checks again; the guard below
-    // then still passes, so this pin is what makes the trade visible.
-    expect(skipsTypeCheck).toBe(true);
+  it("next.config.ts skips the type-check on previews only; production keeps it", () => {
+    // `true` would also skip it in production: the only build of main's merged
+    // tree and the only check of Next's generated route validator.
+    expect(nextConfig).toMatch(/ignoreBuildErrors:\s*process\.env\.VERCEL_ENV\s*!==\s*["']production["']/);
   });
 
   it("the pre-push gate runs `tsc --noEmit` before it accepts any receipt or runs tests", async () => {
@@ -183,10 +184,11 @@ describe("the build may skip its type-check only while pre-push runs tsc", () =>
     expect(calls.some((c) => c.includes("test-gate"))).toBe(false);
   });
 
-  it("this checkout's installed pre-push hook, when there is one, routes to that gate", () => {
+  it("this checkout's installed pre-push hook, when there is one, execs that gate", () => {
     // The hook lives in the common git dir and is not committed, so a fresh
     // clone (the main-canary's) has none and this check has nothing to read.
-    // Where a hook IS installed it must be the gate, not a stale copy.
+    // Where a hook IS installed it must EXEC the gate (so the gate's exit code
+    // is the hook's), not merely mention its name in a comment or an echo.
     let commonDir: string;
     try {
       commonDir = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { encoding: "utf8" }).trim();
@@ -195,6 +197,6 @@ describe("the build may skip its type-check only while pre-push runs tsc", () =>
     }
     const hook = join(commonDir, "hooks", "pre-push");
     if (!existsSync(hook)) return;
-    expect(readFileSync(hook, "utf8")).toMatch(/pre-push-ripple\.mjs|pre-push-test-gate/);
+    expect(readFileSync(hook, "utf8")).toMatch(/^\s*exec\s+node\s+.*pre-push-ripple\.mjs/m);
   });
 });

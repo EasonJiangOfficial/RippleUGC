@@ -53,17 +53,19 @@ const INVOICE_FONT_FILES = [
 ];
 
 const nextConfig: NextConfig = {
-  // ⛳ THE BUILD DOES NOT TYPE-CHECK (2026-11-16, Vercel cost pass).
-  // `Running TypeScript` was 82 s of a 177 s production build (measured on
-  // dpl_61mZ121GweSWJ4uUiK6R7x7XC1tD) — 46% of every build, preview and
-  // production, on an 8-vCPU Enhanced machine billed per CPU-minute — and it
-  // is the step that OOMed the build twice (see __tests__/build-heap-config-guard.test.ts).
-  // Every push already runs `tsc --noEmit` over the WHOLE tree (tests too) in
-  // the mandatory pre-push gate, scripts/pre-push-ripple.mjs, and a red tsc
-  // refuses the push. That guard is pinned by build-heap-config-guard.test.ts:
-  // if the gate ever stops running tsc, the suite goes red until this flag is
-  // removed again. `tsconfigPath` stays so a revert is one line.
-  typescript: { tsconfigPath: "tsconfig.build.json", ignoreBuildErrors: true },
+  // ⛳ PREVIEW BUILDS DO NOT TYPE-CHECK; PRODUCTION DOES (2026-11-16, Vercel cost pass).
+  // `Running TypeScript` was 82 s of a 177 s build (measured on
+  // dpl_61mZ121GweSWJ4uUiK6R7x7XC1tD), billed per CPU-minute on an 8-vCPU
+  // Enhanced machine, and it is the step that OOMed the build twice (see
+  // __tests__/build-heap-config-guard.test.ts). Previews skip it: every push
+  // already runs `tsc --noEmit` over the whole tree in the mandatory pre-push
+  // gate (scripts/pre-push-ripple.mjs), and a red tsc refuses the push.
+  // The production build still type-checks and fails safe. It is the only build
+  // of main's merged tree (two green branches can merge into a red main), and
+  // it also checks Next's generated route validator (<distDir>/types/validator.ts),
+  // which a local `tsc` cannot. Vercel sets VERCEL_ENV in the build env. Pinned
+  // by build-heap-config-guard.test.ts.
+  typescript: { tsconfigPath: "tsconfig.build.json", ignoreBuildErrors: process.env.VERCEL_ENV !== "production" },
   // ⛔ PARALLEL QA LANES. Next 16 refuses a SECOND `next dev` started from the
   // same project DIRECTORY, whatever port it is given:
   //
