@@ -284,7 +284,6 @@ export async function GET(_req: NextRequest) {
     publishedToday,
     publishedThisWeek,
     failedTotal,
-    totalPosted,
     recentPosts,
     campaigns,
     statsPosts,
@@ -353,9 +352,10 @@ export async function GET(_req: NextRequest) {
       where: { userId: userId!, status: "FAILED", ...scopedScheduledWhere },
     }),
 
-    prisma.scheduledPost.count({
-      where: { userId: userId!, status: "PUBLISHED", ...scopedScheduledWhere },
-    }),
+    // No all-time PUBLISHED count here. The response's `totalPosted` is the
+    // unique-video count from the stats lane below; a count of published
+    // ScheduledPost rows ran on every load and was never read (2026-11-16
+    // audit, finding R3).
 
     prisma.scheduledPost.findMany({
       // Exclude empty planner backlog placeholders — the ensure-daily-rows

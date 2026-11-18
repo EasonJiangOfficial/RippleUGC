@@ -101,6 +101,21 @@ beforeEach(() => {
 });
 
 describe("GET /api/dashboard — full-account scope", () => {
+  it("runs four ScheduledPost counts, and none is an unread all-time PUBLISHED count", async () => {
+    // 2026-11-16 audit, finding R3: a fifth count (every PUBLISHED post of the
+    // user, no date bound) ran on every load and its result was thrown away;
+    // `totalPosted` comes from the stats lane.
+    const body = await (await GET(req())).json();
+
+    const wheres = mocks.prisma.scheduledPost.count.mock.calls.map(
+      ([args]) => args.where as { status?: string; updatedAt?: unknown },
+    );
+    expect(wheres).toHaveLength(4);
+    expect(wheres.filter((w) => w.status === "PUBLISHED" && w.updatedAt === undefined)).toEqual([]);
+    expect(wheres.map((w) => w.status)).toEqual(["SCHEDULED", "PUBLISHED", "PUBLISHED", "FAILED"]);
+    expect(body.totalPosted).toBe(2);
+  });
+
   it("totals include posts NOT published via Ripple (PlatformPost stats lane)", async () => {
     const res = await GET(req());
     const body = await res.json();
