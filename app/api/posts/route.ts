@@ -1377,15 +1377,6 @@ export async function GET(req: NextRequest) {
         .filter((id): id is string => !!id),
     ),
   ];
-  const formats = formatIds.length > 0
-    ? await prisma.trendingFormat.findMany({
-        where: { id: { in: formatIds } },
-        select: { id: true, name: true, description: true },
-      })
-    : [];
-  const formatById = new Map(
-    formats.map((f) => [f.id, { name: f.name, description: f.description }]),
-  );
 
   /**
    * ── THE REVIEW LINK ON EVERY ROW WITH A VIDEO (owner ruling 2026-07-26) ──
@@ -1420,14 +1411,6 @@ export async function GET(req: NextRequest) {
    */
   const needsOwnerKillSwitch =
     !impersonating && scopedPosts.some((p) => p.videoId != null);
-  const ownerLinksDisabled = needsOwnerKillSwitch
-    ? ((
-        await prisma.user.findUnique({
-          where: { id: userId! },
-          select: { reviewLinksDisabled: true },
-        })
-      )?.reviewLinksDisabled ?? false)
-    : false;
 
   // The approval rule's campaign input for every row that could carry a link
   // (owner 2026-10-23: no link unless approval is on). One batched read, only
@@ -1435,24 +1418,45 @@ export async function GET(req: NextRequest) {
   const linkCampaignIds = needsOwnerKillSwitch
     ? [...new Set(scopedPosts.flatMap((p) => (p.videoId != null && p.campaignId ? [p.campaignId] : [])))]
     : [];
-  const linkCampaignById = new Map(
-    (linkCampaignIds.length > 0
-      ? await prisma.campaign.findMany({
-          where: { id: { in: linkCampaignIds } },
-          select: { id: true, ...REVIEW_LINK_APPROVAL_SELECT.campaign.select },
-        })
-      : []
-    ).map((c) => [c.id, c] as const),
-  );
-
-  const providerTimes = await loadSwelloTargetDetails(scopedPosts.map(post => ({ ...post, visibleAccountIds: post.targets.map(t => t.connectedAccount.id) })));
   // Held Boosted rows carry the SAME approval deadline the post GET serves
   // (spec §2.7), from ONE batched journal read for the whole page, so the
   // planner row and the slideout never disagree.
   const heldBoosted = scopedPosts.filter(post => post.status === "PENDING_APPROVAL" && post.premiumRail && (post.publishTransport === "SWELLO" || post.publishTransport === "SWELLO_PENDING"));
-  const heldOps = heldBoosted.length
-    ? await prisma.swelloOperation.findMany({ where: { scheduledPostId: { in: heldBoosted.map(post => post.id) } }, select: { ...APPROVAL_DEADLINE_OP_SELECT, scheduledPostId: true }, orderBy: { id: "asc" } })
-    : [];
+
+  // ⛳ ONE STAGE, NOT FIVE. These five reads need only the page of rows above,
+  // never each other. Awaited one after another they were up to five round
+  // trips in a row on a list an open planner polls every 15 s (2026-11-16
+  // audit, finding R5). Each one is still skipped when the page does not need
+  // it, exactly as before.
+  const [formats, owner, linkCampaigns, providerTimes, heldOps] = await Promise.all([
+    formatIds.length > 0
+      ? prisma.trendingFormat.findMany({
+          where: { id: { in: formatIds } },
+          select: { id: true, name: true, description: true },
+        })
+      : [],
+    needsOwnerKillSwitch
+      ? prisma.user.findUnique({
+          where: { id: userId! },
+          select: { reviewLinksDisabled: true },
+        })
+      : null,
+    linkCampaignIds.length > 0
+      ? prisma.campaign.findMany({
+          where: { id: { in: linkCampaignIds } },
+          select: { id: true, ...REVIEW_LINK_APPROVAL_SELECT.campaign.select },
+        })
+      : [],
+    loadSwelloTargetDetails(scopedPosts.map(post => ({ ...post, visibleAccountIds: post.targets.map(t => t.connectedAccount.id) }))),
+    heldBoosted.length
+      ? prisma.swelloOperation.findMany({ where: { scheduledPostId: { in: heldBoosted.map(post => post.id) } }, select: { ...APPROVAL_DEADLINE_OP_SELECT, scheduledPostId: true }, orderBy: { id: "asc" } })
+      : [],
+  ]);
+  const formatById = new Map(
+    formats.map((f) => [f.id, { name: f.name, description: f.description }]),
+  );
+  const ownerLinksDisabled = owner?.reviewLinksDisabled ?? false;
+  const linkCampaignById = new Map(linkCampaigns.map((c) => [c.id, c] as const));
   const listNow = new Date();
   const approvalByPost = new Map(heldBoosted.map(post => {
     const ops = heldOps.filter(op => op.scheduledPostId === post.id);

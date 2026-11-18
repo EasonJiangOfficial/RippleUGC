@@ -39,6 +39,7 @@ vi.mock("@/lib/messaging", () => ({ notifyApprovalRequest: vi.fn() }));
 vi.mock("@/lib/swello/target-schedule", () => ({ loadSwelloTargetDetails: vi.fn(async () => new Map()) }));
 
 import { GET } from "@/app/api/posts/route";
+import { loadSwelloTargetDetails } from "@/lib/swello/target-schedule";
 
 const USER = "user-1";
 const HOUR = 3_600_000;
@@ -149,5 +150,37 @@ describe("GET /api/posts — the approval deadline of a held Boosted row", () =>
     rows = [row("scheduled-boosted", { status: "SCHEDULED" })];
     await list();
     expect(mocks.prisma.swelloOperation.findMany).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * 2026-11-16 audit, finding R5. After the list itself, the route reads formats,
+ * the owner's review-link switch, the approval campaigns, Swello's times and
+ * the held rows' journal. None needs another, and an open planner polls this
+ * route every 15 s, so they must be ONE stage of round trips, not five.
+ */
+describe("GET /api/posts — the follow-up reads run together", () => {
+  it("has all five in flight before any of them has answered", async () => {
+    // One row that needs every read: a held Boosted post with a video, a deal
+    // and a format.
+    rows = [row("held-live", { videoId: "v-1", video: { id: "v-1", filename: "a.mp4", storagePath: "u/v-1.mp4", thumbnailPath: null }, trendingFormatId: "fmt-1" })];
+    const answers: Array<() => void> = [];
+    const held = <T,>(value: T) => () => new Promise<T>((resolve) => answers.push(() => resolve(value)));
+    mocks.prisma.trendingFormat.findMany.mockImplementation(held([]));
+    mocks.prisma.user.findUnique.mockImplementation(held({ reviewLinksDisabled: false }));
+    mocks.prisma.campaign.findMany.mockImplementation(held([]));
+    mocks.prisma.swelloOperation.findMany.mockImplementation(held([]));
+    vi.mocked(loadSwelloTargetDetails).mockImplementation(held(new Map()) as never);
+    try {
+      const response = GET(new NextRequest("http://localhost/api/posts"));
+
+      // Sequential awaits would leave four of these unstarted behind the first.
+      await vi.waitFor(() => expect(answers).toHaveLength(5));
+      answers.forEach((answer) => answer());
+
+      expect((await response).status).toBe(200);
+    } finally {
+      vi.mocked(loadSwelloTargetDetails).mockImplementation(async () => new Map());
+    }
   });
 });
