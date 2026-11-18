@@ -11,7 +11,14 @@ const mocks = vi.hoisted(() => ({
   resolveActingUserId: vi.fn(),
   prisma: {
     campaign: { findFirst: vi.fn() },
-    platformPost: { aggregate: vi.fn(), count: vi.fn() },
+    platformPost: {
+      aggregate: vi.fn(),
+      count: vi.fn(),
+      groupBy: async (a: never) =>
+        (await import("@/__tests__/helpers/synced-post-counts-mock")).syncedPostGroupBy(
+          mocks.prisma.connectedAccount.findMany,
+        )(a),
+    },
     unifiedVideo: { count: vi.fn() },
     connectedAccount: { findMany: vi.fn() },
     $queryRaw: vi.fn(),

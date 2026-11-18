@@ -413,6 +413,7 @@ async function upsertTrendVideo(
       id: true,
       caption: true,
       thumbnailUrl: true,
+      thumbnailMirroredAt: true,
       mediaUrl: true,
       viewCount: true,
       likeCount: true,
@@ -437,26 +438,58 @@ async function upsertTrendVideo(
 
   if (existing) {
     // Update engagement counts; only overwrite metadata when we have a value.
+    const caption = video.caption ?? existing.caption;
+    const mediaUrl = video.mediaUrl ?? existing.mediaUrl;
+    // A pass that produced NO thumbnail keeps the stored one — and must
+    // leave `thumbnailMirroredAt` alone (field omitted → Prisma no-op),
+    // because the stored URL's durability is unchanged by a pass that
+    // never replaced it. Nulling the stamp here would flag a perfectly
+    // good mirrored row as needing a re-mirror on every sweep.
+    const thumbnailFields = thumbnail.url ? thumbnailMirrorFields(thumbnail) : null;
+    const countsMoved =
+      video.viewCount !== existing.viewCount ||
+      video.likeCount !== existing.likeCount ||
+      video.commentCount !== existing.commentCount;
+    // The app, lib and worker read `thumbnailMirroredAt` only as "is the
+    // stored URL durable" (null or not), so a pass that would only re-stamp it
+    // with a new time changes nothing they can see. One reader DOES read it as
+    // an age: the hand-run diagnostic scripts/probe-bare-s3-freshness.ts
+    // ("mirrored in the last N hours"). Since this skip, a re-stamp happens
+    // only on a pass that writes for another reason (counts, caption, media or
+    // the thumbnail moved), so that probe's window under-counts TrendVideo
+    // rows whose durable URL did not change. Read its TrendVideo line with
+    // that in mind.
+    const thumbnailChanged =
+      thumbnailFields !== null &&
+      (thumbnailFields.thumbnailUrl !== existing.thumbnailUrl ||
+        (thumbnailFields.thumbnailMirroredAt === null) !==
+          (existing.thumbnailMirroredAt === null));
+    // ⛳ NO WRITE WHEN NOTHING CHANGED. The popular-creator lane returns its
+    // whole pool every hour, and most videos have not moved: production ran
+    // 844,313 of these updates for 33,442 real count changes, each one a new
+    // row version of a row that carries a transcript
+    // (docs/perf/DATA-ARCHITECTURE-AUDIT-2026-11-16.md, finding W5).
+    if (
+      !countsMoved &&
+      !thumbnailChanged &&
+      caption === existing.caption &&
+      mediaUrl === existing.mediaUrl
+    ) {
+      return { created: false, metricAppended: false };
+    }
     await prisma.trendVideo.update({
       where: { id: existing.id },
       data: {
         viewCount: video.viewCount,
         likeCount: video.likeCount,
         commentCount: video.commentCount,
-        caption: video.caption ?? existing.caption,
-        // A pass that produced NO thumbnail keeps the stored one — and must
-        // leave `thumbnailMirroredAt` alone (field omitted → Prisma no-op),
-        // because the stored URL's durability is unchanged by a pass that
-        // never replaced it. Nulling the stamp here would flag a perfectly
-        // good mirrored row as needing a re-mirror on every sweep.
-        ...(thumbnail.url ? thumbnailMirrorFields(thumbnail) : {}),
-        mediaUrl: video.mediaUrl ?? existing.mediaUrl,
+        caption,
+        ...(thumbnailFields ?? {}),
+        mediaUrl,
       },
+      // The result is not read. Without this Prisma returns the whole row.
+      select: { id: true },
     });
-    const countsMoved =
-      video.viewCount !== existing.viewCount ||
-      video.likeCount !== existing.likeCount ||
-      video.commentCount !== existing.commentCount;
     if (!countsMoved) return { created: false, metricAppended: false };
 
     await prisma.trendVideoMetric.create({

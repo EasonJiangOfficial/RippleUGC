@@ -18,7 +18,14 @@ const mocks = vi.hoisted(() => ({
   resolveActingUserId: vi.fn(),
   prisma: {
     campaign: { findFirst: vi.fn() },
-    platformPost: { count: vi.fn(), findMany: vi.fn() },
+    platformPost: {
+      count: vi.fn(),
+      findMany: vi.fn(),
+      groupBy: async (a: never) =>
+        (await import("@/__tests__/helpers/synced-post-counts-mock")).syncedPostGroupBy(
+          mocks.prisma.connectedAccount.findMany,
+        )(a),
+    },
     unifiedVideo: { count: vi.fn() },
     connectedAccount: { findMany: vi.fn() },
     $queryRaw: vi.fn(),
@@ -108,6 +115,9 @@ describe("a tracking-only handle on the deal", () => {
       provider: { not: "PARTNER" },
     });
     expect(body.connectedAccounts.map((a: { id: string }) => a.id)).toEqual(["handle-ig"]);
+    // The synced-post count reaches the wire (countSyncedPosts over THIS
+    // roster's ids), and stands in for the missing platform mediaCount.
+    expect(body.connectedAccounts[0]).toMatchObject({ mediaCount: 1, syncedPostCount: 1 });
     // Alone on its platform it cannot have a second copy: no extra read.
     expect(mocks.prisma.platformPost.findMany).not.toHaveBeenCalled();
     expect(bucketExclusion()).toBeUndefined();

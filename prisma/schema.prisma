@@ -2813,6 +2813,10 @@ model ScheduledPost {
   @@index([scheduledAt])
   @@index([status])
   @@index([status, scheduledAt])
+  /// The 60s publish sweeps want "SCHEDULED and has a video". Production holds
+  /// about 3,400 SCHEDULED planner rows with NO video and about 15 with one, so
+  /// `[status, scheduledAt]` made every sweep read all 3,400 (2026-11-16 audit).
+  @@index([status, videoId])
   /// ⛳ DECLARES AN INDEX THAT ALREADY EXISTS IN EVERY DATABASE.
   /// `20260731130000` created `ScheduledPost_publishHandoff_scheduledAt_idx`,
   /// but no model ever declared it, so `prisma migrate diff` reported permanent
@@ -2952,6 +2956,11 @@ model PostTarget {
   // The cap-recovery cron scans for due retries: status=FAILED AND
   // autoRetryAt <= now. Index the schedule column so that sweep stays cheap.
   @@index([autoRetryAt])
+  /// The three 60s publish-recovery sweeps (lib/posting/publish-recovery.ts)
+  /// filter on a rare status (PUBLISHING, or SCHEDULED under a settled post).
+  /// Without this every tick read the whole table: 818,442 sequential scans
+  /// and 8.2 billion rows read in production (2026-11-16 audit).
+  @@index([status])
 }
 
 // ─── Post Logs ────────────────────────────────────────────────────────────────
@@ -3797,6 +3806,10 @@ model PublicCreatorVideo {
   /// candidate lookup across this large table — index it so that scan stays
   /// cheap. Applied CONCURRENTLY on the live DB (see the migration).
   @@index([postUrl])
+  /// The Inspiration "Videos" tab pages by `createdAt DESC, id DESC`
+  /// (lib/inspiration/videos-list.ts). Without this every page scanned and
+  /// sorted the whole table: 1.1 s in production (2026-11-16 audit).
+  @@index([createdAt(sort: Desc), id(sort: Desc)])
 }
 
 /// Cross-table transcript cache keyed by NORMALIZED MEDIA IDENTITY (see
@@ -4204,6 +4217,9 @@ model TrendVideo {
   /// candidate lookup across this large table — index it so that scan stays
   /// cheap. Applied CONCURRENTLY on the live DB (see the migration).
   @@index([postUrl])
+  /// The Inspiration "Videos" tab pages by `createdAt DESC, id DESC`
+  /// (lib/inspiration/videos-list.ts). Without this every page sorted the table.
+  @@index([createdAt(sort: Desc), id(sort: Desc)])
 }
 
 /// Engagement timeseries — one row appended per ingestion refresh of a
@@ -4220,6 +4236,9 @@ model TrendVideoMetric {
   trendVideo TrendVideo @relation(fields: [trendVideoId], references: [id], onDelete: Cascade)
 
   @@index([trendVideoId, capturedAt])
+  /// The hourly freshness watchdog (worker/trend-ingest.ts) reads the newest
+  /// sample. This index makes that a one-row read.
+  @@index([capturedAt])
 }
 
 /// An async "Ask" RAG research query. POST /api/inspiration/ask does the
@@ -4361,6 +4380,9 @@ model UnifiedVideo {
   links UnifiedVideoLink[]
 
   @@index([userId])
+  /// The foreign key had no index: every Video delete (SET NULL) and the clip
+  /// retention sweep's EXISTS probe scanned the whole table (2026-11-16 audit).
+  @@index([videoId])
 }
 
 model UnifiedVideoLink {
@@ -6434,6 +6456,8 @@ model Notification {
 
   @@index([userId, read])
   @@index([userId, createdAt])
+  /// worker/daily-target-reminders.ts reads every row of ONE type each tick.
+  @@index([type])
 }
 
 // ─── Enrichment Batch Run (daily enrichment → format-discovery chain) ──────

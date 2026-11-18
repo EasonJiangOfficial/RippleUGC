@@ -13,7 +13,13 @@ vi.mock("@/lib/session", () => ({
   requireSession: async () => ({ userId: "student", error: null }),
 }));
 vi.mock("@/lib/prisma", () => ({
-  prisma: { connectedAccount: { findMany: (...a: unknown[]) => mockFindMany(...a) } },
+  prisma: {
+    connectedAccount: { findMany: (...a: unknown[]) => mockFindMany(...a) },
+    platformPost: {
+      groupBy: async (a: never) =>
+        (await import("@/__tests__/helpers/synced-post-counts-mock")).syncedPostGroupBy(mockFindMany)(a),
+    },
+  },
 }));
 
 import { GET } from "@/app/api/accounts/route";

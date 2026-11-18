@@ -131,6 +131,11 @@ vi.mock("@/lib/prisma", () => {
       // through to the publicCreator upsert path.
       findMany: async () => [],
     },
+    publicCreatorVideo: {
+      // No videos are modeled, so the view-signal lookup finds none (as it did
+      // when this read was a relation count on rows this store never returned).
+      groupBy: async () => [],
+    },
     publicCreator: {
       upsert: async ({ where, create }: any) => {
         const key = `${where.platform_username.platform}:${where.platform_username.username}`;

@@ -72,12 +72,16 @@ export async function getCreatorPipeline(
         status: true,
         creativePhase: true,
         video: { select: { filename: true, thumbnailPath: true } },
-        campaign: { select: { name: true } },
+        // No `campaign: { select: { name } }` here. A nested relation is one more
+        // statement per list (six in all), and the one read below already
+        // loads every name these rows can need (2026-11-16 audit, finding R4).
       },
     }))),
   ]);
-  const campaignIds = [...new Set(groups.flatMap((group) =>
-    group.campaignId === null ? [] : [group.campaignId],
+  // Both sources: the lists are a subset of the groups, but they are two reads,
+  // so a row written between them must still find its deal's name.
+  const campaignIds = [...new Set([...groups, ...phasePosts.flat()].flatMap((row) =>
+    row.campaignId === null ? [] : [row.campaignId],
   ))];
   const names = await prisma.campaign.findMany({
     where: { id: { in: campaignIds } },
@@ -122,7 +126,7 @@ export async function getCreatorPipeline(
       campaignId: post.campaignId,
       campaignName: post.campaignId === null
         ? "No deal"
-        : post.campaign?.name ?? nameById.get(post.campaignId) ?? "Untitled deal",
+        : nameById.get(post.campaignId) ?? "Untitled deal",
       phase: post.creativePhase,
       status: post.status,
       scheduledAt: post.scheduledAt.toISOString(),

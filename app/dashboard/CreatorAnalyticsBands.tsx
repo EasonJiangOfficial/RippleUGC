@@ -20,11 +20,15 @@
  *     on desktop (`lg:grid-cols-3`). Calendar lives ON each platform card.
  *
  * Both call the SAME endpoint (GET /api/dashboard/analytics-bands) through
- * the shared `useAnalyticsBandsData` hook below — each mount gets its OWN
- * request (two cheap JSON fetches, not a shared cache) so both pieces stay
- * self-contained/self-healing exactly like every other dashboard section
+ * the shared `useAnalyticsBandsData` hook below, and so does `EngagementCard`.
+ * Each mount keeps its OWN state, loading, error and Retry, so every piece
+ * stays self-contained/self-healing like every other dashboard section
  * (ConsistencyHeatmap, InstagramInsightsWidget, LatestPostsSection…) rather
- * than threading fetched state through page.tsx's props.
+ * than threading fetched state through page.tsx's props. What they share is
+ * the REQUEST: mounts that ask for the same window within
+ * `BANDS_JOIN_WINDOW_MS` of its start share one fetch (see `fetchBands`). It
+ * used to be three identical requests per dashboard load, 13 SQL each
+ * (2026-11-16 data-architecture audit, R6).
  *
  * RANGE WIRING (owner: "the pie chart components and the new components are
  * not really changing when the time range is changing"): both pieces accept
@@ -141,10 +145,73 @@ function AnalyticsBandsError({
 }
 
 /**
- * Shared fetch+retry logic. Each caller gets its OWN request/state — see the
- * file header for why that's the intentional trade-off here. Exported so
- * `EngagementCard` (the Engagement-tile sparklines, `app/dashboard/
- * EngagementCard.tsx`) can be a THIRD independent mount of the same
+ * How long a bands request stays joinable, from the moment it STARTS. The
+ * three dashboard mounts do not start together: `EngagementCard` mounts with
+ * the page, and the two `next/dynamic` cards commit about 300 ms later (React
+ * throttles a Suspense reveal; measured in the QA lane, 2026-11-18). A fast
+ * request has settled by then, so a successful result stays joinable for the
+ * whole window, not only while in flight. A load that starts later than this
+ * (a range flipped back, a late mount) starts its own request, so nothing
+ * joins a request that has hung, and no data older than this is reused.
+ */
+export const BANDS_JOIN_WINDOW_MS = 3_000;
+
+type BandsRequest = {
+  promise: Promise<CreatorAnalyticsBandsData>;
+  startedAt: number;
+};
+/** Requests by URL: in flight, or succeeded inside the window. */
+const sharedBands = new Map<string, BandsRequest>();
+
+/**
+ * Forget every shared request, so the next load of each card asks the server
+ * again. The dashboard's manual Refresh calls this before it remounts the
+ * cards: data fetched before the refresh must not be reused after it.
+ */
+export function forgetAnalyticsBands(): void {
+  sharedBands.clear();
+}
+
+async function requestBands(url: string): Promise<CreatorAnalyticsBandsData> {
+  const res = await fetch(url);
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({ error: "Request failed" }));
+    throw new Error(body.error ?? `HTTP ${res.status}`);
+  }
+  return (await res.json()) as CreatorAnalyticsBandsData;
+}
+
+/**
+ * One request per window, shared by every mount that asks for it within
+ * `BANDS_JOIN_WINDOW_MS` of its start. `fresh` (a Retry) never joins: it
+ * always starts a new request, so a retry cannot wait on the hung or failed
+ * request it is retrying. A failed request leaves the map as it settles, so
+ * the next load after a failure is new too.
+ */
+function fetchBands(
+  url: string,
+  fresh: boolean,
+): Promise<CreatorAnalyticsBandsData> {
+  const now = Date.now();
+  // Drop entries past the window (custom ranges make a new URL each time).
+  for (const [key, old] of sharedBands) {
+    if (now - old.startedAt >= BANDS_JOIN_WINDOW_MS) sharedBands.delete(key);
+  }
+  const live = sharedBands.get(url);
+  if (!fresh && live) return live.promise;
+  const entry: BandsRequest = { promise: requestBands(url), startedAt: now };
+  sharedBands.set(url, entry);
+  entry.promise.catch(() => {
+    if (sharedBands.get(url) === entry) sharedBands.delete(url);
+  });
+  return entry.promise;
+}
+
+/**
+ * Shared fetch+retry logic. Each caller keeps its OWN state, loading, error
+ * and Retry; the request itself is shared (`fetchBands`) — see the file
+ * header. Exported so `EngagementCard` (the Engagement-tile sparklines,
+ * `app/dashboard/EngagementCard.tsx`) can be a THIRD mount of the same
  * endpoint, rather than a 4th ad-hoc fetch implementation.
  *
  * `range`/`pending` are `app/dashboard/page.tsx`'s own `win`/`customPending`
@@ -174,7 +241,7 @@ export function useAnalyticsBandsData(
   // one (same discipline as every other dashboard section).
   const requestIdRef = useRef(0);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (fresh = false) => {
     const reqId = ++requestIdRef.current;
     setError("");
     try {
@@ -188,16 +255,10 @@ export function useAnalyticsBandsData(
         // report: "All time" highlighted while the card read "last 30 days").
         params.set("window", "all");
       }
-      const res = await fetch(
+      const json = await fetchBands(
         `/api/dashboard/analytics-bands?${params.toString()}`,
+        fresh,
       );
-      if (!res.ok) {
-        const body = await res
-          .json()
-          .catch(() => ({ error: "Request failed" }));
-        throw new Error(body.error ?? `HTTP ${res.status}`);
-      }
-      const json = (await res.json()) as CreatorAnalyticsBandsData;
       if (reqId !== requestIdRef.current) return;
       setData(json);
     } catch (err: unknown) {
@@ -209,12 +270,22 @@ export function useAnalyticsBandsData(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [range?.from, range?.to]);
 
+  // Retry is always a NEW request (never joins the one that failed or hung).
+  // Wrapped, not `load` itself: `onClick` passes the click event as the first
+  // argument.
+  const retry = useCallback(() => void load(true), [load]);
+
   // Mount: initial fetch for whatever range is active on first render — same
   // unconditional-on-mount behavior as the page's own `refetchPayload` (a
   // custom-pending URL at mount falls through to the all-time default,
   // matching the page-level precedent rather than special-casing it here).
+  // Unmount: bump the request id, so a shared request that settles after this
+  // card is gone never writes its state (the other mounts still get theirs).
   useEffect(() => {
     void load();
+    return () => {
+      requestIdRef.current += 1;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -234,7 +305,7 @@ export function useAnalyticsBandsData(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [range?.from, range?.to, pending]);
 
-  return { data, error, retry: load, isRefetching };
+  return { data, error, retry, isRefetching };
 }
 
 /**

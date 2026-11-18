@@ -12,6 +12,7 @@
 import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import { countSyncedPosts } from "@/lib/connected-account/synced-post-counts";
 
 export async function GET() {
   const { userId, error } = await requireSession();
@@ -37,10 +38,10 @@ export async function GET() {
             brand: { select: { brandName: true } },
           },
         },
-        _count: { select: { platformPosts: true } },
       },
       orderBy: { createdAt: "desc" },
     });
+    const postCounts = await countSyncedPosts(accounts.map((a) => a.id));
 
     return NextResponse.json({
       accounts: accounts.map((a) => ({
@@ -50,7 +51,7 @@ export async function GET() {
         displayName: a.displayName,
         profilePictureUrl: a.profilePictureUrl,
         followersCount: a.followersCount,
-        postCount: a._count.platformPosts,
+        postCount: postCounts.get(a.id) ?? 0,
         brandName: a.campaign?.brand?.brandName ?? null,
         campaignName: a.campaign?.name ?? null,
       })),

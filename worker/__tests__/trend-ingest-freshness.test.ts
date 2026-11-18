@@ -17,13 +17,17 @@
  */
 import { describe, it, expect, vi, beforeEach, beforeAll } from "vitest";
 
+const mockFindFirst = vi.hoisted(() => vi.fn());
 const mockAggregate = vi.hoisted(() => vi.fn());
 const mockRecordAlert = vi.hoisted(() => vi.fn());
 const mockResolveAlert = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
-    trendVideoMetric: { aggregate: (...a: unknown[]) => mockAggregate(...a) },
+    trendVideoMetric: {
+      findFirst: (...a: unknown[]) => mockFindFirst(...a),
+      aggregate: (...a: unknown[]) => mockAggregate(...a),
+    },
     niche: { findMany: vi.fn() },
   },
 }));
@@ -67,6 +71,21 @@ import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 const HOUR = 60 * 60 * 1000;
 const hoursAgo = (h: number) => new Date(Date.now() - h * HOUR);
 
+/**
+ * One corpus whose newest sample, on every platform, is `at`. `findFirst` is
+ * the newest-row read and honours the `capturedAt >= cutoff` bound the
+ * per-platform read carries; `aggregate` is that read's fallback.
+ */
+function newestSample(at: Date | null) {
+  mockFindFirst.mockImplementation(
+    async (args: { where?: { capturedAt?: { gte?: Date } } }) => {
+      const cutoff = args?.where?.capturedAt?.gte;
+      return at && (!cutoff || at >= cutoff) ? { capturedAt: at } : null;
+    },
+  );
+  mockAggregate.mockResolvedValue({ _max: { capturedAt: at } });
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   mockResolveAlert.mockResolvedValue(0);
@@ -77,7 +96,7 @@ describe("checkIngestFreshness", () => {
   it("stays silent when no metric sample has ever been written", async () => {
     // A brand-new environment has nothing to be stale relative to. Alerting
     // here would page on day one of every deployment.
-    mockAggregate.mockResolvedValue({ _max: { capturedAt: null } });
+    newestSample(null);
 
     await checkIngestFreshness(15);
 
@@ -89,7 +108,7 @@ describe("checkIngestFreshness", () => {
     // Closing on recovery is load-bearing: recordAlert dedupes on the
     // (source, code) fingerprint, so without this a LATER stall would fold
     // into the stale row instead of reopening as a fresh incident.
-    mockAggregate.mockResolvedValue({ _max: { capturedAt: hoursAgo(3) } });
+    newestSample(hoursAgo(3));
 
     await checkIngestFreshness(15);
 
@@ -101,7 +120,7 @@ describe("checkIngestFreshness", () => {
   });
 
   it("files a WARN once the corpus is past the staleness threshold", async () => {
-    mockAggregate.mockResolvedValue({ _max: { capturedAt: hoursAgo(60) } });
+    newestSample(hoursAgo(60));
 
     await checkIngestFreshness(15);
 
@@ -116,7 +135,7 @@ describe("checkIngestFreshness", () => {
 
   it("escalates to ERROR after a full week of nothing", async () => {
     // The reported incident was 17 straight days at zero.
-    mockAggregate.mockResolvedValue({ _max: { capturedAt: hoursAgo(17 * 24) } });
+    newestSample(hoursAgo(17 * 24));
 
     await checkIngestFreshness(15);
 
@@ -128,17 +147,25 @@ describe("checkIngestFreshness", () => {
     // POST /api/admin/inspiration/seed-trend-from-creators creates TrendVideo
     // rows with NO metric sample. Reading TrendVideo's own timestamps would
     // let a manual seed reset the clock on a dead cron.
-    mockAggregate.mockResolvedValue({ _max: { capturedAt: hoursAgo(200) } });
+    newestSample(hoursAgo(200));
 
     await checkIngestFreshness(15);
 
-    expect(mockAggregate).toHaveBeenCalledWith({ _max: { capturedAt: true } });
+    // The newest row by capturedAt, with no filter: one row through
+    // @@index([capturedAt]). `aggregate({ _max })` read all 47,694 rows for the
+    // same answer (2026-11-16 audit), so the corpus-wide probe must not use it.
+    expect(mockFindFirst).toHaveBeenCalledWith({
+      where: undefined,
+      orderBy: { capturedAt: "desc" },
+      select: { capturedAt: true },
+    });
+    expect(mockAggregate).not.toHaveBeenCalled();
     expect(mockRecordAlert).toHaveBeenCalledTimes(1);
   });
 
   it("never propagates a probe failure into the fan-out", async () => {
     // A watchdog that can break the job it watches is worse than none.
-    mockAggregate.mockRejectedValue(new Error("db down"));
+    mockFindFirst.mockRejectedValue(new Error("db down"));
 
     await expect(checkIngestFreshness(15)).resolves.toBeUndefined();
     expect(mockRecordAlert).not.toHaveBeenCalled();

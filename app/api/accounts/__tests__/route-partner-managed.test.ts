@@ -19,6 +19,10 @@ vi.mock("@/lib/prisma", () => ({
     connectedAccount: {
       findMany: (...a: unknown[]) => mockFindMany(...a),
     },
+    platformPost: {
+      groupBy: async (a: never) =>
+        (await import("@/__tests__/helpers/synced-post-counts-mock")).syncedPostGroupBy(mockFindMany)(a),
+    },
   },
 }));
 

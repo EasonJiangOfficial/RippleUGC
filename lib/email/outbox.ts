@@ -196,6 +196,16 @@ const MAX_RETRYABLE_ATTEMPTS = 6;
 const STATUS_SENDING = "SENDING";
 
 /**
+ * The first string after every `SENDING…` value: the same text with its last
+ * letter moved one up (G to H). Every claim (`SENDING:<ms>:<nonce>`) and the
+ * legacy bare `SENDING` sort inside [STATUS_SENDING, SENDING_RANGE_END), and
+ * PENDING, SENT, FAILED and UNKNOWN sort outside it. Read from production's
+ * en_US.UTF-8 collation on 2026-11-16 and pinned on real Postgres by
+ * __tests__/qa/perf/outbox-drain-index.db.test.ts.
+ */
+const SENDING_RANGE_END = "SENDINH";
+
+/**
  * One claim's transient status: `SENDING:<claimedAtMs>:<nonce>`.
  *
  * The nonce is what makes the CAS below exclusive — two drainers that read the
@@ -292,8 +302,21 @@ export async function drainOutbox(
         // half of the `[status, createdAt]` index and it bounds how many
         // in-flight rows can crowd a batch); the claim time below is what
         // actually decides whether a row is a crash orphan.
+        //
+        // `gte` / `lt` say the same thing as `startsWith` in a form the index
+        // can use. A prefix match on text cannot use a btree under the
+        // database's en_US collation, so with `startsWith` alone this OR was a
+        // sequential scan of every email ever sent, once a minute (20,370 rows
+        // and 2,735 buffers to return nothing; 2026-11-16 audit, finding W3).
+        // With the range both arms are index scans. `startsWith` stays as the
+        // exact filter, so the range can only narrow what is read, never widen
+        // what is claimed. See SENDING_RANGE_END.
         {
-          status: { startsWith: STATUS_SENDING },
+          status: {
+            gte: STATUS_SENDING,
+            lt: SENDING_RANGE_END,
+            startsWith: STATUS_SENDING,
+          },
           createdAt: { lt: staleSendingBefore },
         },
       ],
