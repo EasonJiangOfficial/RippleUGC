@@ -22,10 +22,35 @@ function trackedEdits(io) {
   return files.length ? `tracked files have uncommitted or staged edits (${files.slice(0, 5).join(", ")})` : null;
 }
 
+/**
+ * git feeds a pre-push hook one line per ref: `<local ref> <local sha> <remote ref> <remote sha>`.
+ * Deletions (an all-zero local sha) and tags carry no new code to test.
+ */
+export function parsePushedRefs(text) {
+  return String(text ?? "")
+    .split("\n")
+    .map(line => line.trim().split(/\s+/))
+    .filter(parts => parts.length >= 4)
+    .map(([localRef, localSha]) => ({ localRef, localSha }))
+    .filter(({ localRef, localSha }) => !/^0+$/.test(localSha) && !localRef.startsWith("refs/tags/"));
+}
+
 export async function runGate(io) {
   if (![".env.qa", ".claude/test-gate.json", "scripts/qa/infra/qa.sh", gate].every(io.exists)) {
     io.report("Required QA runner, configuration or test gate is missing; push refused.");
     return 1;
+  }
+  // The gate tests this checkout's HEAD. A push of any other commit (e.g.
+  // `git push origin other-branch` or `HEAD~3:feat`) would go out untested.
+  const pushed = io.pushed ? io.pushed() : [];
+  if (pushed.length > 0) {
+    const head = io.run(["git", "rev-parse", "HEAD"]);
+    const headSha = head.status === 0 ? head.stdout.trim() : "";
+    const other = pushed.find(ref => ref.localSha !== headSha);
+    if (!headSha || other) {
+      io.report(`pushing ${other ? other.localRef : "a ref"} at a commit that is not this checkout's HEAD; the gate only tests HEAD. Check it out and push from there. Push refused.`);
+      return 1;
+    }
   }
   const dirty = io.run(["git", "status", "--porcelain", "--", "next-env.d.ts"]);
   if (dirty.status !== 0 || dirty.stdout.trim()) {
@@ -82,7 +107,18 @@ export function productionIO(registerSignals = true, files = fs, now = Date.now)
     process.once("SIGTERM", () => { release(); process.exit(143); });
     process.once("exit", release);
   }
+  // The hook's stdin lists the refs being pushed. A manual run from a terminal
+  // has a TTY there and nothing to read.
+  let pushedRefs = null;
   return {
+    pushed: () => {
+      if (pushedRefs === null) {
+        let text = "";
+        try { if (!process.stdin.isTTY) text = files.readFileSync(0, "utf8"); } catch { text = ""; }
+        pushedRefs = parsePushedRefs(text);
+      }
+      return pushedRefs;
+    },
     exists: value => files.existsSync(value),
     report: message => console.error(`pre-push: ${message}`),
     run: argv => {

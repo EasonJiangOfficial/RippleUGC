@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { runGate, productionIO } from "../pre-push-ripple.mjs";
+import { runGate, productionIO, parsePushedRefs } from "../pre-push-ripple.mjs";
 afterEach(() => vi.restoreAllMocks());
 
 function fixture() {
@@ -141,5 +141,40 @@ describe("shared suite ownership protocol", () => {
     const files = fakeFiles(); files.mkdirSync.mockImplementation(() => { throw Object.assign(new Error("busy"), { code: "EEXIST" }); });
     const now = vi.fn().mockReturnValueOnce(0).mockReturnValueOnce(0).mockReturnValue(900_001);
     expect(await productionIO(false, files, now).acquire()).toBe(false); expect(files.rmdirSync).not.toHaveBeenCalled();
+  });
+});
+
+describe("pushed refs must be this checkout's HEAD", () => {
+  const HEAD = "a".repeat(40);
+  const gitIo = (pushed: { localRef: string; localSha: string }[]) => {
+    const { io, calls } = fixture();
+    io.run.mockImplementation((argv: string[]) => {
+      calls.push(argv.join(" "));
+      if (argv[0] === "git" && argv[1] === "rev-parse") return { status: 0, stdout: `${HEAD}\n` };
+      return { status: 0, stdout: "" };
+    });
+    return { io: { ...io, pushed: () => pushed }, calls };
+  };
+  it("parses hook stdin and drops deletions and tags", () => {
+    const zero = "0".repeat(40);
+    const text = [
+      `refs/heads/feat ${HEAD} refs/heads/feat ${"b".repeat(40)}`,
+      `refs/heads/gone ${zero} refs/heads/gone ${"c".repeat(40)}`,
+      `refs/tags/v1 ${"d".repeat(40)} refs/tags/v1 ${zero}`,
+      "",
+    ].join("\n");
+    expect(parsePushedRefs(text)).toEqual([{ localRef: "refs/heads/feat", localSha: HEAD }]);
+    expect(parsePushedRefs("")).toEqual([]);
+  });
+  it("refuses a push of a commit that is not HEAD, before any lock or test", async () => {
+    const { io } = gitIo([{ localRef: "refs/heads/other", localSha: "e".repeat(40) }]);
+    expect(await runGate(io)).toBe(1);
+    expect(io.acquire).not.toHaveBeenCalled();
+    expect(io.report).toHaveBeenCalledWith(expect.stringContaining("refs/heads/other"));
+  });
+  it("lets a push of HEAD through to the normal gate", async () => {
+    const { io, calls } = gitIo([{ localRef: "refs/heads/feat", localSha: HEAD }]);
+    expect(await runGate(io)).toBe(0);
+    expect(calls).toContain("scripts/qa/infra/qa.sh tsc --noEmit");
   });
 });

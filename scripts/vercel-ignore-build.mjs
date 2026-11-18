@@ -29,8 +29,11 @@ export function isSkippable(file) {
  * @returns {{ skip: boolean, reason: string }}
  */
 export function decide(env, changedFiles) {
-  if (env.VERCEL_ENV !== "preview" || env.VERCEL_GIT_COMMIT_REF === "main") {
-    return { skip: false, reason: `not a preview of a branch (VERCEL_ENV=${env.VERCEL_ENV ?? "unset"})` };
+  if (env.VERCEL_ENV !== "preview") {
+    return { skip: false, reason: `not a preview (VERCEL_ENV=${env.VERCEL_ENV ?? "unset"})` };
+  }
+  if (env.VERCEL_GIT_COMMIT_REF === "main") {
+    return { skip: false, reason: "a deploy of main always builds" };
   }
   const base = env.VERCEL_GIT_PREVIOUS_SHA;
   if (!base) return { skip: false, reason: "first deployment of this branch" };
