@@ -439,7 +439,7 @@ test.describe('MCP connector — sealed QA lane (§9.4)', () => {
     let scheduledAt: string | undefined;
     await step('13. DB schedule assert: schedule_post (+2 days 10:00 local, offset, key e2e-1) → SCHEDULED row + delayed publish-post job', [A, timezone], async () => {
       scheduledAt = tenAm(timezone!, 2);
-      const r = await tool(A!.access_token, 'schedule_post', { videoId: seed.videoId, accountIds: [ig], scheduledAt, caption: 'MCP E2E', idempotencyKey: 'e2e-1' });
+      const r = await tool(A!.access_token, 'schedule_post', { videoId: seed.videoId, accountIds: [ig], dealId: seed.dealId, scheduledAt, caption: 'MCP E2E', idempotencyKey: 'e2e-1' });
       expect(r.isError, r.text).toBe(false);
       expect(r.data).toMatchObject({ status: 'SCHEDULED', replay: false });
       postId = r.data.postId; seed.postIds.push(postId!);
@@ -454,7 +454,7 @@ test.describe('MCP connector — sealed QA lane (§9.4)', () => {
 
     await step('14. the same call again → same id, replay:true, row count unchanged', [postId, scheduledAt], async () => {
       const before = await postCount();
-      const r = await tool(A!.access_token, 'schedule_post', { videoId: seed.videoId, accountIds: [ig], scheduledAt, caption: 'MCP E2E', idempotencyKey: 'e2e-1' });
+      const r = await tool(A!.access_token, 'schedule_post', { videoId: seed.videoId, accountIds: [ig], dealId: seed.dealId, scheduledAt, caption: 'MCP E2E', idempotencyKey: 'e2e-1' });
       expect(r.isError, r.text).toBe(false);
       expect(r.data).toMatchObject({ postId, replay: true });
       expect(await postCount()).toBe(before);
@@ -474,7 +474,7 @@ test.describe('MCP connector — sealed QA lane (§9.4)', () => {
       const problems: string[] = [];
       for (const [label, extra, pattern] of negatives) {
         const before = await postCount();
-        const r = await tool(A!.access_token, 'schedule_post', { videoId: seed.videoId, accountIds: [ig], scheduledAt: tenAm(timezone!, 4), caption: `neg ${label}`, ...extra() });
+        const r = await tool(A!.access_token, 'schedule_post', { videoId: seed.videoId, accountIds: [ig], dealId: seed.dealId, scheduledAt: tenAm(timezone!, 4), caption: `neg ${label}`, ...extra() });
         const after = await postCount();
         console.log(`[mcp-e2e 15] ${label}: http=${r.status} isError=${r.isError} rpcError=${r.rpcError ? r.rpcError.code : '-'} text=${r.text.slice(0, 220)}`);
         if (!r.isError) problems.push(`${label}: not an error (${r.text.slice(0, 160)})`);

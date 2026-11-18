@@ -16,6 +16,7 @@ import { GET as topGet } from "@/app/api/dashboard/top-videos/route";
 import { GET as financesGet } from "@/app/api/finances/route";
 import { GET as importGet } from "@/app/api/videos/import/[id]/route";
 import { GET as creatorInfoGet } from "@/app/api/accounts/[id]/tiktok-creator-info/route";
+import { postingBlock } from "@/lib/connected-account/deal-posting";
 import type { McpActor } from "../actor";
 import { callRoute, type RouteResult } from "../call-route";
 import { defineTool, type RouteToolResult, type ToolDef } from "../define-tool";
@@ -140,7 +141,10 @@ function dealRow(d: Row): Row {
     brandName: text(brand.brandName) ?? text(brand.name), archived: !!d.archivedAt,
     requiredPlatforms: strings(d.requiredPlatforms), dailyVideoTarget: number(d.dailyVideos),
     approval: { required: d.requireApproval === true, mode: text(d.approvalMode) },
-    accountCount: rows(d.connectedAccounts).length, appUrl: appUrl(`/campaigns/${encodeURIComponent(text(d.id) ?? "")}`),
+    accountCount: rows(d.connectedAccounts).length,
+    // From the same payload the composer reads; no extra query.
+    postableAccounts: Object.fromEntries(["INSTAGRAM", "TIKTOK", "YOUTUBE", "FACEBOOK"].map(p => [p, rows(d.connectedAccounts).filter(a => a.platform === p && !postingBlock(a)).length])),
+    appUrl: appUrl(`/campaigns/${encodeURIComponent(text(d.id) ?? "")}`),
   };
 }
 function approval(p: Row) {
@@ -330,9 +334,8 @@ const listAccounts = readTool({
     const error = routeError(response);
     if (error) return error;
     return ok({ accounts: rows(response.json).filter(a => (!args.platform || a.platform === args.platform) && !a.disconnectedAt).map(a => {
-      const supported = ["INSTAGRAM", "TIKTOK", "YOUTUBE", "FACEBOOK"].includes(a.platform as string);
-      const blockedBy = a.disconnectedAt ? "disconnected"
-        : a.trackingOnly || !supported ? "tracking_only" : a.tokenExpired ? "needs_reconnect" : null;
+      // The composer's rule (lib/connected-account/deal-posting.ts), not a second notion.
+      const blockedBy = postingBlock(a);
       return {
         id: text(a.id), platform: text(a.platform), username: text(a.username), displayName: text(a.displayName), followers: number(a.followersCount),
         deal: dealRef(a.campaign), canPost: blockedBy === null, blockedBy,
@@ -368,7 +371,7 @@ const getDeal = readTool({
     const summary = dealRow(d);
     const sum = (key: string) => rows(s.timeseries).reduce((total, day) => total + (number(day[key]) ?? 0), 0);
     return ok({
-      ...summary, accounts: rows(d.connectedAccounts).map(a => ({ id: text(a.id), platform: text(a.platform), username: text(a.username) })),
+      ...summary, accounts: rows(d.connectedAccounts).map(a => ({ id: text(a.id), platform: text(a.platform), username: text(a.username), canPost: !postingBlock(a), blockedBy: postingBlock(a) })),
       stats: { videos: number(s.postCount), views: sum("views"), likes: sum("likes"), comments: sum("comments") },
       payTerms: summary.kind === "community" ? null : {
         paymentPerVideo: number(d.paymentPerVideo), basePayMinViews: number(d.basePayMinViews), cpmRate: number(d.cpmRate),

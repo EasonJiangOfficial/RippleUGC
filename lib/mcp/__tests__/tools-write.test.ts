@@ -4,7 +4,7 @@ import { actor, mocks, setupMcp } from "./mcp-fixture";
 
 const writeMocks = vi.hoisted(() => ({
   create: vi.fn(), get: vi.fn(), patch: vi.fn(), approve: vi.fn(), planner: vi.fn(), accounts: vi.fn(),
-  video: vi.fn(), audit: vi.fn(), importStart: vi.fn(), creatorInfo: vi.fn(), presign: vi.fn(), uploadMissing: vi.fn(),
+  video: vi.fn(), audit: vi.fn(), importStart: vi.fn(), creatorInfo: vi.fn(), presign: vi.fn(), uploadMissing: vi.fn(), deal: vi.fn(),
 }));
 vi.mock("@/app/api/posts/route", () => ({ POST: writeMocks.create }));
 vi.mock("@/app/api/posts/[id]/route", () => ({ GET: writeMocks.get, PATCH: writeMocks.patch }));
@@ -14,6 +14,7 @@ vi.mock("@/app/api/accounts/route", () => ({ GET: writeMocks.accounts }));
 vi.mock("@/app/api/videos/import/route", () => ({ POST: writeMocks.importStart }));
 vi.mock("@/app/api/accounts/[id]/tiktok-creator-info/route", () => ({ GET: writeMocks.creatorInfo }));
 vi.mock("@/app/api/videos/presign/route", () => ({ POST: writeMocks.presign }));
+vi.mock("@/app/api/campaigns/[id]/route", () => ({ GET: writeMocks.deal }));
 vi.mock("@/lib/videos/upload-state", () => ({ uploadNotFinished: writeMocks.uploadMissing }));
 import { prisma } from "@/lib/prisma";
 import { writeTools } from "../tools/write";
@@ -677,6 +678,97 @@ describe("create_upload and the upload check", () => {
   it("update_post refuses to attach a video whose upload never finished", async () => {
     writeMocks.uploadMissing.mockResolvedValue(true);
     expect(text(await run("update_post", { postId: POST_ID, videoId: CUID2_VIDEO }))).toContain("upload not finished");
+    expect(writeMocks.patch).not.toHaveBeenCalled();
+  });
+});
+
+describe("posting to a deal's connected accounts (Unit C)", () => {
+  const DEAL = "cm00000000000000000000010";
+  const OTHER = "cm00000000000000000000011";
+  const on = (n: number, extra: Record<string, unknown>) => ({ id: `cm0000000000000000000002${n}`, username: `acct${n}`, campaignId: DEAL, campaign: { id: DEAL, name: "Sponsor deal" }, tokenExpired: false, ...extra });
+  const ig = on(0, { platform: "INSTAGRAM", provider: "META_DIRECT" });
+  const fb = on(1, { platform: "FACEBOOK", provider: "META_DIRECT" });
+  const tracking = on(2, { platform: "INSTAGRAM", provider: "PUBLIC_HANDLE", trackingOnly: true });
+  const snap = on(3, { platform: "SNAPCHAT", provider: "SWELLO" });
+  const stale = on(4, { platform: "INSTAGRAM", provider: "POST_FOR_ME", tokenExpired: true });
+  const yt = on(5, { platform: "YOUTUBE", provider: "YOUTUBE_DIRECT" });
+  const foreign = { ...on(6, { platform: "INSTAGRAM", provider: "META_DIRECT" }), campaignId: OTHER, campaign: { id: OTHER, name: "Other deal" } };
+  const personal = { ...account, campaignId: null, campaign: null };
+  beforeEach(() => {
+    writeMocks.accounts.mockImplementation(() => response([ig, fb, tracking, snap, stale, foreign, personal]));
+    writeMocks.deal.mockImplementation(() => response({ id: DEAL, name: "Sponsor deal", connectedAccounts: [] }));
+  });
+  const deal = { videoId: VIDEO_ID, scheduledAt: OFFSET, dealId: DEAL };
+  it("dealId alone posts to every postable account on the deal", async () => {
+    const result = await run("schedule_post", deal);
+    expect(result.isError, text(result)).not.toBe(true);
+    expect(await body(writeMocks.create)).toMatchObject({ accountIds: [ig.id, fb.id], campaignId: DEAL });
+  });
+  it("platforms narrows the deal's accounts", async () => {
+    await run("schedule_post", { ...deal, platforms: ["FACEBOOK"] });
+    expect((await body(writeMocks.create)).accountIds).toEqual([fb.id]);
+  });
+  it("refuses another deal's account and lists this deal's accounts", async () => {
+    const result = await run("schedule_post", { ...deal, accountIds: [ig.id, foreign.id] });
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain("@acct6");
+    expect(text(result)).toContain("@acct0");
+    expect(writeMocks.create).not.toHaveBeenCalled();
+  });
+  it("names every account and its reason when the deal has none that can post", async () => {
+    writeMocks.accounts.mockImplementation(() => response([tracking, snap, stale]));
+    const result = await run("schedule_post", deal);
+    expect(result.isError).toBe(true);
+    for (const name of ["@acct2", "@acct3", "@acct4", "reconnect"]) expect(text(result)).toContain(name);
+    expect(writeMocks.create).not.toHaveBeenCalled();
+  });
+  it("tells an empty deal from a missing one", async () => {
+    writeMocks.accounts.mockImplementation(() => response([personal]));
+    expect(text(await run("schedule_post", deal))).toContain("no connected accounts");
+    writeMocks.deal.mockImplementation(() => response({ error: "Not found" }, 404));
+    expect(text(await run("schedule_post", deal))).toBe("Not found in your account. Use list_* to get ids.");
+    expect(writeMocks.create).not.toHaveBeenCalled();
+  });
+  it.each([["tracking-only", tracking], ["Snapchat", snap]])("refuses a named %s account on the deal", async (_label, named) => {
+    const result = await run("schedule_post", { ...deal, accountIds: [named.id] });
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain(`@${named.username}`);
+    expect(writeMocks.create).not.toHaveBeenCalled();
+  });
+  it("applies the per-platform settings rules to the resolved accounts", async () => {
+    writeMocks.accounts.mockImplementation(() => response([ig, yt]));
+    const result = await run("schedule_post", deal);
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain("YouTube");
+    expect(writeMocks.create).not.toHaveBeenCalled();
+  });
+  it("needs accountIds or dealId, and not platforms with accountIds", async () => {
+    expect((await run("schedule_post", { videoId: VIDEO_ID, scheduledAt: OFFSET })).isError).toBe(true);
+    expect((await run("schedule_post", { ...deal, accountIds: [ig.id], platforms: ["INSTAGRAM"] })).isError).toBe(true);
+    expect(writeMocks.create).not.toHaveBeenCalled();
+  });
+  it("without dealId keeps today's behaviour for accounts on no deal", async () => {
+    const result = await run("schedule_post", { videoId: VIDEO_ID, scheduledAt: OFFSET, accountIds: [personal.id] });
+    expect(result.isError).not.toBe(true);
+    const sent = await body(writeMocks.create);
+    expect(sent.accountIds).toEqual([personal.id]);
+    expect(sent).not.toHaveProperty("campaignId");
+  });
+  it("without dealId refuses an account that belongs to a deal, naming the deal to pass", async () => {
+    const result = await run("schedule_post", { videoId: VIDEO_ID, scheduledAt: OFFSET, accountIds: [ig.id] });
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain(DEAL);
+    expect(writeMocks.create).not.toHaveBeenCalled();
+  });
+  it("reschedule_post refuses adding an account from another deal", async () => {
+    writeMocks.get.mockImplementation(() => response(post({ campaignId: DEAL, campaign: { id: DEAL, name: "Sponsor deal" }, targets: [{ connectedAccountId: ig.id, connectedAccount: ig }] })));
+    expect(text(await run("reschedule_post", { postId: POST_ID, scheduledAt: OFFSET, accountIds: [ig.id, foreign.id] }))).toContain("@acct6");
+    expect((await run("reschedule_post", { postId: POST_ID, scheduledAt: OFFSET, accountIds: [ig.id, fb.id] })).isError).not.toBe(true);
+    expect(writeMocks.patch).toHaveBeenCalledTimes(1);
+  });
+  it("update_post refuses adding an account from another deal", async () => {
+    writeMocks.get.mockImplementation(() => response(post({ campaignId: DEAL, campaign: { id: DEAL, name: "Sponsor deal" }, targets: [{ connectedAccountId: ig.id, connectedAccount: ig }] })));
+    expect(text(await run("update_post", { postId: POST_ID, accountIds: [ig.id, foreign.id] }))).toContain("@acct6");
     expect(writeMocks.patch).not.toHaveBeenCalled();
   });
 });

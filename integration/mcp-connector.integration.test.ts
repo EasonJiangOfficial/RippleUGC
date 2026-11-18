@@ -209,7 +209,7 @@ describe("MCP connector U8 — sealed QA lane, real Postgres + Redis", () => {
     for (const n of ["get_me", "list_posts", "schedule_post", "cancel_post"]) expect(names).toContain(n);
 
     const scheduledAt = offsetTime(2);
-    const scheduled = await tool(pair.access_token, "schedule_post", { videoId: c.videoId, accountIds: [c.accountId], scheduledAt, caption: "U8 flow", idempotencyKey: "u8-flow" });
+    const scheduled = await tool(pair.access_token, "schedule_post", { videoId: c.videoId, accountIds: [c.accountId], dealId: c.campaignId, scheduledAt, caption: "U8 flow", idempotencyKey: "u8-flow" });
     expect(scheduled.isError, scheduled.text).toBe(false);
     expect(scheduled.data).toMatchObject({ status: "SCHEDULED", replay: false });
     const postId = String(scheduled.data.postId);
@@ -309,7 +309,7 @@ describe("MCP connector U8 — sealed QA lane, real Postgres + Redis", () => {
   it("two parallel identical schedule_post calls create one ScheduledPost and one BatchOperation", async () => {
     const c = await creator();
     const pair = await connect(c);
-    const args = { videoId: c.videoId, accountIds: [c.accountId], scheduledAt: offsetTime(3), caption: "U8 twin", idempotencyKey: "u8-twin" };
+    const args = { videoId: c.videoId, accountIds: [c.accountId], dealId: c.campaignId, scheduledAt: offsetTime(3), caption: "U8 twin", idempotencyKey: "u8-twin" };
     const [a, b] = await Promise.all([tool(pair.access_token, "schedule_post", args), tool(pair.access_token, "schedule_post", args)]);
     console.info(`[U8] parallel creates: ${JSON.stringify([a.isError ? a.text : a.data.replay, b.isError ? b.text : b.data.replay])}`);
     expect(await db.scheduledPost.count({ where: { userId: c.userId, videoId: c.videoId } })).toBe(1);

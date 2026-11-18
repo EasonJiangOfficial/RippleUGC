@@ -484,3 +484,20 @@ describe("get_tiktok_posting_options", () => {
     expect(JSON.stringify(result.content)).toContain("please reconnect this account");
   });
 });
+
+describe("deal accounts in reads (Unit C)", () => {
+  it("get_deal shows canPost and blockedBy for each of the deal's accounts", async () => {
+    mocks.deal.mockImplementation(async () => response({ ...deal(), connectedAccounts: [account(), { ...account(), id: ids.missing, provider: "PUBLIC_HANDLE" }, { ...account(), id: ids.foreign, tokenExpired: true }] }));
+    const data = await body("get_deal", { dealId: ids.deal });
+    expect(data.accounts.map((a: any) => [a.id, a.canPost, a.blockedBy])).toEqual([[ids.account, true, null], [ids.missing, false, "tracking_only"], [ids.foreign, false, "needs_reconnect"]]);
+  });
+  it("list_deals counts postable accounts per platform from the same payload", async () => {
+    mocks.deals.mockImplementation(async () => response([{ ...deal(), connectedAccounts: [account(), { ...account(), platform: "TIKTOK" }, { ...account(), provider: "PUBLIC_HANDLE" }, { ...account(), platform: "SNAPCHAT" }] }]));
+    expect((await body("list_deals")).deals[0].postableAccounts).toEqual({ INSTAGRAM: 1, TIKTOK: 1, YOUTUBE: 0, FACEBOOK: 0 });
+    expect(mocks.accounts).not.toHaveBeenCalled();
+  });
+  it("list_accounts blocks partner (Boosted) handles like the composer does", async () => {
+    mocks.accounts.mockImplementation(async () => response([{ ...account(), provider: "PARTNER" }]));
+    expect((await body("list_accounts")).accounts[0]).toMatchObject({ canPost: false, blockedBy: "tracking_only" });
+  });
+});

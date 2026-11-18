@@ -38,7 +38,7 @@ it("snapshots creator write tools including titles, hints, scopes and input sche
           "openWorldHint": true,
           "readOnlyHint": false,
         },
-        "description": "Schedule your uploaded video at least 15 minutes ahead. Ask the user for YouTube madeForKids. For each TikTok account, call get_tiktok_posting_options and send a tiktok entry with the user's own choices; never choose them.",
+        "description": "Schedule your uploaded video at least 15 minutes ahead. To post for a deal, pass dealId: leave accountIds out to post to every account on that deal that can post now, or pass platforms to pick some. Accounts must be on the deal; an account on a deal needs that dealId. Ask the user for YouTube madeForKids. For each TikTok account, call get_tiktok_posting_options and send a tiktok entry with the user's own choices; never choose them.",
         "execution": {
           "taskSupport": "forbidden",
         },
@@ -98,6 +98,20 @@ it("snapshots creator write tools including titles, hints, scopes and input sche
                 "type": "object",
               },
               "maxItems": 10,
+              "type": "array",
+            },
+            "platforms": {
+              "items": {
+                "enum": [
+                  "INSTAGRAM",
+                  "TIKTOK",
+                  "YOUTUBE",
+                  "FACEBOOK",
+                ],
+                "type": "string",
+              },
+              "maxItems": 4,
+              "minItems": 1,
               "type": "array",
             },
             "postNow": {
@@ -213,7 +227,6 @@ it("snapshots creator write tools including titles, hints, scopes and input sche
           },
           "required": [
             "videoId",
-            "accountIds",
             "scheduledAt",
           ],
           "type": "object",
