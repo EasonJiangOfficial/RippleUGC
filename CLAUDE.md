@@ -78,10 +78,12 @@ You can do every job here. What good work looks like is a method, and this is th
   `crash` / `typecheck`.
 - ⚠️ **Tests run at PUSH time, not per turn (2026-09-05).** The per-turn Stop hook
   (`enforce-tests.sh`) is no longer registered — owner: "just run the tests in the pre-push
-  test gate." `.git/hooks/pre-push` → `~/.claude/bin/pre-push-test-gate` runs `tsc --noEmit`
-  then `test-gate run` and REFUSES a red push (`SKIP_TEST_GATE=1 git push` to override). It
-  skips the run when test-gate already holds a green receipt for the exact tree, and it takes
-  the same `/private/tmp/ripple-fullsuite.lock` mutex (via `scripts/fullsuite.sh`) so it
+  test gate." `.git/hooks/pre-push` execs `scripts/pre-push-ripple.mjs`, which runs
+  `qa.sh tsc --noEmit` then `test-gate run` and REFUSES a red push (`git push --no-verify`
+  skips the hook). It tests the WORKING TREE, not the pushed commits, so it also refuses while
+  any tracked file is edited or staged; untracked files pass. It skips the run when test-gate
+  already holds a green receipt for the exact tree, and it takes the same
+  `/private/tmp/ripple-fullsuite.lock` mutex so it
   queues behind a running suite instead of manufacturing a false red under load — the
   2026-08-24 lesson (`Tests 1 failed | 28097 passed` at load 47 for a file that passed alone).
   The hook lives in the common git dir, so every worktree is covered.
@@ -98,6 +100,15 @@ You can do every job here. What good work looks like is a method, and this is th
 ## Merging (agents)
 - Canonical Vercel project: `ripple-ugc`. GitHub Actions is OFF for PRs; do not wait for a `test`
   check. Wait for the `Vercel` check, then squash-merge.
+- Previews that change only docs, tests or QA files do not build: `vercel.json` `ignoreCommand`
+  runs `scripts/vercel-ignore-build-cli.mjs`, which skips a preview when every file changed since
+  its last deployment is under `docs/`, `e2e/`, `integration/`, `scripts/qa/`, `.claude/` or a
+  `__tests__/` folder, or is a `*.test.*` or `*.md` file. `e2e/visual/**` always builds (the
+  `app/review/harness/**` pages import it); production, `main` and any error always build.
+- Previews skip `next build`'s type-check; the production build keeps it (see ## Build heap).
+- On a `*.vercel.app` preview, `VideoThumbnail` frame capture through `/api/videos/[id]/stream`
+  fails: the route 302s to S3, and the bucket's CORS allows only www, the apex and
+  `localhost:3000`. Check frame capture on production or locally.
 - NEVER `gh pr merge --auto` (it merges immediately in this repo). Procedure:
   `gh pr checks <n> --watch --fail-fast`, `git worktree remove <path>` if checked out,
   `gh pr merge <n> --squash --delete-branch`.
@@ -120,6 +131,11 @@ You can do every job here. What good work looks like is a method, and this is th
 - `npm run build` pins `NODE_OPTIONS=--max-old-space-size=6144` (guarded by
   `__tests__/build-heap-config-guard.test.ts`). A Vercel build stuck on `Running TypeScript` past
   5 minutes is this OOM, not a slow queue; the Railway log prints it explicitly.
+- Only the PRODUCTION build type-checks (2026-11-16): `typescript.ignoreBuildErrors` is
+  `process.env.VERCEL_ENV !== "production"` in `next.config.ts`. Previews skip the ~82 s step and
+  lean on the pre-push tsc. Production is the only build of main's merged tree and the only run
+  of Next's route validator (`<distDir>/types/validator.ts`), which a local tsc cannot check, so
+  it keeps the check and the heap floor. Pinned by the same guard test.
 - Railway workers build with `npx prisma generate` only (`railway.toml`, guarded by
   `__tests__/railway-worker-build-guard.test.ts`).
 
