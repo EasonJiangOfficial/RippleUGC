@@ -13,12 +13,12 @@
   // Test files are not in the production bundle, so type-checking them during
   // the BUILD buys nothing — it only has to fit in memory.
   //
-  // ⚠️ TYPE SAFETY IS NOT REDUCED. Tests are still fully type-checked by BOTH
-  // gates that actually protect main:
-  //   · .github/workflows/test.yml runs `tsc --noEmit` on every PR, and
-  //   · the pre-merge gate runs the same command locally,
-  // and both use tsconfig.json, which still includes everything. This file is
-  // read ONLY by `next build` (next.config.ts -> typescript.tsconfigPath).
+  // ⚠️ TYPE SAFETY IS NOT REDUCED. Tests are still fully type-checked by the
+  // mandatory pre-push gate (scripts/pre-push-ripple.mjs runs `tsc --noEmit`
+  // and refuses a red push), which uses tsconfig.json and so includes
+  // everything. GitHub Actions no longer runs on PRs (2026-07-25). This file is
+  // read ONLY by `next build` (next.config.ts -> typescript.tsconfigPath), and
+  // only the production build type-checks with it; previews skip the check.
   // ─────────────────────────────────────────────────────────────────────────
   "extends": "./tsconfig.json",
   "exclude": [

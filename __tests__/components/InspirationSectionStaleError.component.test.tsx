@@ -197,6 +197,32 @@ describe("InspirationSection — stale scrapeError self-heals in the background"
     expect(screen.queryByText("Couldn't fetch")).toBeNull();
   });
 
+  it("a source that failed while the tab was hidden drops its spinner and shows Retry on return", async () => {
+    const SCRAPING = { ...STALE_ERRORED_SOURCE, scrapeError: null, lastScrapedAt: null, videos: [] };
+    installGetInspiration([SCRAPING]);
+    render(<InspirationSection campaignId="c1" />);
+    await flushMount();
+    expect(screen.getByText("Fetching videos…")).toBeInTheDocument();
+
+    // Hidden: the 4 s scraping poll is paused, and the scrape fails meanwhile.
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+    installGetInspiration([{ ...SCRAPING, scrapeError: "Account is private", lastScrapedAt: "2026-07-21T06:00:00Z" }]);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(inspirationCallCount()).toBe(1);
+
+    // Back: the visibility re-sync alone (no 4 s tick yet) must clear the spinner.
+    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.queryByText("Fetching videos…")).toBeNull();
+    expect(screen.getByText("Couldn't fetch")).toBeInTheDocument();
+    expect(screen.getByTitle("Retry fetch")).toBeInTheDocument();
+  });
+
   it("ignores a visibilitychange firing while the tab is being hidden (not visible)", async () => {
     installGetInspiration([STALE_ERRORED_SOURCE]);
     render(<InspirationSection campaignId="c1" />);

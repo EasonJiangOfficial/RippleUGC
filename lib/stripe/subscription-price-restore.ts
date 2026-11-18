@@ -276,9 +276,10 @@ export async function runSubscriptionPriceRestore(
       if (verdict.manual) {
         result.needsManual.push({ subscriptionId: sub.id, reason: verdict.skip });
         console.error(`${LOG} NEEDS MANUAL ${sub.id}: on a retired price, ${verdict.skip}; this job will never move it`);
-      } else {
-        console.log(`${LOG} skip ${sub.id}: ${verdict.skip}`);
       }
+      // A plain skip is a no-op and is NOT logged: one line per subscription
+      // per hourly tick was 17 of the job's 18 lines (~410 log lines a day).
+      // The reasons stay in `result.skipped`; the count is in the `done` line.
     } else {
       result.changes.push(verdict.change);
     }

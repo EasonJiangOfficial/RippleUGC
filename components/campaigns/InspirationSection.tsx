@@ -293,14 +293,11 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
       // editable. A non-OK / thrown request never reaches here, so the state
       // stays "unknown" → mutation controls hidden.
       setEditState(data.readOnly === true ? "readonly" : "editable");
-      // Seed polling from sources still mid-scrape (see isCampaignSourceScraping).
-      setScrapingSourceIds((prev) => {
-        const next = new Set(prev);
-        for (const s of fresh) {
-          if (isCampaignSourceScraping(s)) next.add(s.id);
-        }
-        return next;
-      });
+      // The server's answer replaces the scraping set (see
+      // isCampaignSourceScraping). A union with the previous set kept the
+      // spinner, and hid Retry, on a source that finished or failed while the
+      // tab was hidden and the 4 s poll was paused.
+      setScrapingSourceIds(new Set(fresh.filter(isCampaignSourceScraping).map((s) => s.id)));
     } catch (err: any) {
       setError(err.message);
     } finally {
@@ -312,11 +309,14 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
     fetchSources();
   }, [fetchSources]);
 
-  // Poll for scraping completion — re-fetch every 4s while any sources are loading
+  // Poll for scraping completion — re-fetch every 4s while any sources are loading.
+  // Skipped while the tab is hidden: the visibilitychange effect below re-syncs
+  // on return (a stuck "scraping" source otherwise polled a forgotten tab forever).
   useEffect(() => {
     if (scrapingSourceIds.size === 0) return;
 
     const interval = setInterval(async () => {
+      if (document.visibilityState === "hidden") return;
       try {
         const res = await fetch(`/api/campaigns/${campaignId}/inspiration`);
         if (!res.ok) return;
@@ -365,7 +365,7 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
   useEffect(() => {
     if (!hasErroredSource) return;
     const interval = setInterval(() => {
-      fetchSources();
+      if (document.visibilityState !== "hidden") fetchSources();
     }, 60000);
     return () => clearInterval(interval);
   }, [hasErroredSource, fetchSources]);
