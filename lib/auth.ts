@@ -2,6 +2,7 @@ import { newCreatorTrialOfferData } from "@/lib/plan/creator-trial-offer-date";
 import { NextAuthOptions } from "next-auth";
 import CredentialsProvider from "next-auth/providers/credentials";
 import GoogleProvider from "next-auth/providers/google";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
@@ -57,6 +58,23 @@ export function shouldRefreshRole(
 ): boolean {
   return now - (roleCheckedAt ?? 0) > ROLE_REFRESH_INTERVAL_MS;
 }
+
+/**
+ * The User fields the periodic role re-check copies onto the token. Selected
+ * together with `sessionsValidFrom` in the jwt callback's one per-request read
+ * when the snapshot is due (see `jwt` below).
+ */
+const ROLE_SNAPSHOT_SELECT = {
+  role: true,
+  adminRole: true,
+  adminCapabilities: true,
+  orgType: true,
+  brandName: true,
+  isCoachingAccount: true,
+  showNotificationBell: true,
+  isCreatorEnabled: true,
+} as const;
+type RoleSnapshot = Prisma.UserGetPayload<{ select: typeof ROLE_SNAPSHOT_SELECT }>;
 
 /** Minimal shape of the request NextAuth hands `authorize` (headers only). */
 interface AuthorizeRequest {
@@ -339,20 +357,53 @@ export const authOptions: NextAuthOptions = {
       // callback on every server request, so a revoked token stops working
       // app-wide (see the `session` callback for how it becomes a 401).
       //
-      // Costs one primary-key read of a single column per session validation.
-      // That is the price of real revocation in a stateless-JWT app; the
-      // alternative is a window during which a reset provably does nothing.
+      // Costs one primary-key read per session validation. That is the price
+      // of real revocation in a stateless-JWT app; the alternative is a window
+      // during which a reset provably does nothing.
+      //
+      // ── Periodic role re-check (audit scenarios P1-8) ──────────────────────
+      // `role`/`adminRole` gate privileged routes in middleware.ts. They are
+      // baked into the JWT at sign-in, so without this an admin demotion or a
+      // CREATOR↔BRAND change wouldn't take effect until the token expired. Re-
+      // read them from the DB once the snapshot is older than the refresh
+      // interval. Runs only between full refreshes (not on the `update`
+      // trigger, which already does a full re-read below).
+      //
+      // ONE read serves both. When the role snapshot is due, the revocation
+      // read also selects the role fields, so a stale cookie costs one read of
+      // the User row, not two (2026-11-16 data-architecture audit, R7). The
+      // revocation check still runs first, on every call, from that same row.
+      const roleDue =
+        !user &&
+        trigger !== "update" &&
+        !!token.id &&
+        shouldRefreshRole(token.roleCheckedAt as number | undefined);
+      let fresh: RoleSnapshot | null = null;
+      let userRowRead = false;
       if (!user && token.id) {
         try {
-          const revocation = await prisma.user.findUnique({
-            where: { id: token.id as string },
-            select: { sessionsValidFrom: true },
-          });
-          if (isTokenRevoked(token.authAt, revocation?.sessionsValidFrom)) {
+          const where = { id: token.id as string };
+          let validFrom: Date | null | undefined;
+          if (roleDue) {
+            const row = await prisma.user.findUnique({
+              where,
+              select: { sessionsValidFrom: true, ...ROLE_SNAPSHOT_SELECT },
+            });
+            validFrom = row?.sessionsValidFrom;
+            fresh = row;
+          } else {
+            const row = await prisma.user.findUnique({
+              where,
+              select: { sessionsValidFrom: true },
+            });
+            validFrom = row?.sessionsValidFrom;
+          }
+          if (isTokenRevoked(token.authAt, validFrom)) {
             token.revoked = true;
             return token;
           }
           token.revoked = undefined;
+          userRowRead = true;
         } catch (err) {
           // Fail OPEN, matching the role re-check below: a transient DB blip
           // must not log the entire user base out. The window is bounded by
@@ -361,97 +412,79 @@ export const authOptions: NextAuthOptions = {
         }
       }
 
-      // ── Periodic role re-check (audit scenarios P1-8) ──────────────────────
-      // `role`/`adminRole` gate privileged routes in middleware.ts. They are
-      // baked into the JWT at sign-in, so without this an admin demotion or a
-      // CREATOR↔BRAND change wouldn't take effect until the token expired. Re-
-      // read them from the DB once the snapshot is older than the refresh
-      // interval. Runs only between full refreshes (not on the `update`
-      // trigger, which already does a full re-read below).
-      if (!user && trigger !== "update" && token.id) {
-        if (shouldRefreshRole(token.roleCheckedAt as number | undefined)) {
-          try {
-            const fresh = await prisma.user.findUnique({
-              where: { id: token.id as string },
-              select: {
-                role: true,
-                adminRole: true,
-                adminCapabilities: true,
-                orgType: true,
-                brandName: true,
-                isCoachingAccount: true,
-                showNotificationBell: true,
-                isCreatorEnabled: true,
-              },
-            });
-            if (fresh) {
-              token.role = fresh.role;
-              token.adminRole = fresh.adminRole ?? "USER";
-              token.adminCapabilities = sanitizeGrants(
-                fresh.adminCapabilities,
-              );
-              token.orgType = fresh.orgType;
-              token.isCoachingAccount = fresh.isCoachingAccount;
-              // Dual-account creator opt-in — refreshed on the SAME cadence as
-              // role so flipping the flag in Settings reaches middleware within
-              // ~5 min without a re-login (the immediate path is the `update`
-              // trigger below, fired by the enable/disable route). Undefined
-              // reads as false (locked) everywhere.
-              token.isCreatorEnabled = fresh.isCreatorEnabled ?? false;
-              // showNotificationBell only ever means "this org's OWN owner
-              // session" — mirrors orgType's own team-member limitation (a
-              // team member's token reflects THEIR row, not the org they
-              // manage). ALWAYS assign (even to undefined) so a role flip
-              // clears a stale claim, same principle as teamMemberships.
-              token.showNotificationBell =
-                fresh.role === "BRAND"
-                  ? (fresh.showNotificationBell ?? true)
-                  : undefined;
-              // Refresh team memberships alongside the role snapshot so an
-              // EXISTING creator who was just added to a brand/community team
-              // (coaching status alongside their creator account) can reach
-              // the org workspace within ~5 min instead of only after a full
-              // re-login. BRAND-role orgs are always their own OWNER seat.
-              if (fresh.role === "BRAND") {
-                token.teamMemberships = [
-                  {
-                    brandId: token.id as string,
-                    role: "OWNER",
-                    brandName: fresh.brandName ?? null,
-                    orgType: fresh.orgType,
-                  },
-                ];
-              } else {
-                token.teamMemberships = await loadTeamMembershipClaims(
-                  token.id as string,
-                );
-              }
+      // A failed read leaves the snapshot as it is and does NOT bump
+      // roleCheckedAt: the re-check then rides the very next request's
+      // revocation read, which runs anyway, so retrying costs no extra query.
+      if (roleDue && userRowRead) {
+        try {
+          if (fresh) {
+            token.role = fresh.role;
+            token.adminRole = fresh.adminRole ?? "USER";
+            token.adminCapabilities = sanitizeGrants(
+              fresh.adminCapabilities,
+            );
+            token.orgType = fresh.orgType;
+            token.isCoachingAccount = fresh.isCoachingAccount;
+            // Dual-account creator opt-in — refreshed on the SAME cadence as
+            // role so flipping the flag in Settings reaches middleware within
+            // ~5 min without a re-login (the immediate path is the `update`
+            // trigger below, fired by the enable/disable route). Undefined
+            // reads as false (locked) everywhere.
+            token.isCreatorEnabled = fresh.isCreatorEnabled ?? false;
+            // showNotificationBell only ever means "this org's OWN owner
+            // session" — mirrors orgType's own team-member limitation (a
+            // team member's token reflects THEIR row, not the org they
+            // manage). ALWAYS assign (even to undefined) so a role flip
+            // clears a stale claim, same principle as teamMemberships.
+            token.showNotificationBell =
+              fresh.role === "BRAND"
+                ? (fresh.showNotificationBell ?? true)
+                : undefined;
+            // Refresh team memberships alongside the role snapshot so an
+            // EXISTING creator who was just added to a brand/community team
+            // (coaching status alongside their creator account) can reach
+            // the org workspace within ~5 min instead of only after a full
+            // re-login. BRAND-role orgs are always their own OWNER seat.
+            if (fresh.role === "BRAND") {
+              token.teamMemberships = [
+                {
+                  brandId: token.id as string,
+                  role: "OWNER",
+                  brandName: fresh.brandName ?? null,
+                  orgType: fresh.orgType,
+                },
+              ];
             } else {
-              // The user no longer exists (deleted as part of access
-              // revocation). The JWT can't be force-invalidated here, but we
-              // can strip every privilege so a deleted admin's lingering
-              // token can't reach admin tooling (audit codex review) — and
-              // every COACHING claim, or a deleted coach's token keeps
-              // org-workspace routing/layout access until the cookie expires
-              // (Bugbot). API guards re-check the DB regardless; this closes
-              // the client-side window.
-              token.role = "CREATOR";
-              token.adminRole = "USER";
-              token.adminCapabilities = [];
-              token.isCoachingAccount = false;
-              token.teamMemberships = undefined;
-              // Strip the creator opt-in too so a deleted row's lingering token
-              // can't keep an unlocked surface (mirrors the role/admin strip).
-              token.isCreatorEnabled = false;
+              token.teamMemberships = await loadTeamMembershipClaims(
+                token.id as string,
+              );
             }
-          } catch (err) {
-            // A transient DB error must not invalidate the session — keep the
-            // existing snapshot and retry on the next access.
-            console.error("[auth] role re-check failed:", err);
+          } else {
+            // The user no longer exists (deleted as part of access
+            // revocation). The JWT can't be force-invalidated here, but we
+            // can strip every privilege so a deleted admin's lingering
+            // token can't reach admin tooling (audit codex review) — and
+            // every COACHING claim, or a deleted coach's token keeps
+            // org-workspace routing/layout access until the cookie expires
+            // (Bugbot). API guards re-check the DB regardless; this closes
+            // the client-side window.
+            token.role = "CREATOR";
+            token.adminRole = "USER";
+            token.adminCapabilities = [];
+            token.isCoachingAccount = false;
+            token.teamMemberships = undefined;
+            // Strip the creator opt-in too so a deleted row's lingering token
+            // can't keep an unlocked surface (mirrors the role/admin strip).
+            token.isCreatorEnabled = false;
           }
-          // Bump regardless so a DB blip doesn't hot-loop the query.
-          token.roleCheckedAt = Date.now();
+        } catch (err) {
+          // A transient DB error (the membership read) must not invalidate
+          // the session — keep the existing snapshot.
+          console.error("[auth] role re-check failed:", err);
         }
+        // Bump once the row was read, even if the membership read failed, so
+        // a blip there does not re-run it on every request.
+        token.roleCheckedAt = Date.now();
       }
       // Handle session update (e.g. name change from settings page)
       if (trigger === "update" && updateData?.name) {
