@@ -202,8 +202,8 @@ correctness-sensitive. **Needs its own change**; listed in section 9.
 | # | Finding | Evidence | Verdict |
 |---|---|---|---|
 | T1 | A new `S3Client` for every presign, HEAD, PUT and GET | `lib/storage.ts:129-131`, 19 call sites | **Not worth it** in this pass: presigning is local CPU; one shared client changes connection reuse on every upload path and wants its own test run. |
-| T2 | `GET /api/videos/[id]/stream` downloads the whole object for every request, Range requests included | `app/api/videos/[id]/stream/route.ts:15-60`, `lib/storage.ts:985-997` | **Needs its own change**: a UI video path; see section 9. |
-| T3 | `/api/videos/serve` proxies a public CDN URL through the function and ignores `Range` | `app/api/videos/serve/route.ts:62-100` | Same as T2. |
+| T2 | `GET /api/videos/[id]/stream` downloads the whole object for every request, Range requests included | `app/api/videos/[id]/stream/route.ts:15-60`, `lib/storage.ts:985-997` | **Fixed in #1930** (2026-11-18): the route checks the session and owner, then 302s to a 6 h presigned S3 URL. |
+| T3 | `/api/videos/serve` proxies a public CDN URL through the function and ignores `Range` | `app/api/videos/serve/route.ts:62-100` | **Needs its own change**: stream with `Range`, or redirect to the CDN; see section 9. |
 | T4 | No `Cache-Control` on any S3 upload | no `CacheControl` in `lib/`, `worker/`, `app/` | **Needs the owner**: the CDN default decides today; see section 9. |
 | T5 | Thumbnails for inspiration, posts and avatars share one flat prefix `inspiration/example-videos/` | `lib/inspiration/thumbnail-mirror.ts:301` | **Not worth it**: a key change orphans every stored thumbnail. |
 | T6 | BullMQ retention | Every queue sets `removeOnComplete` and `removeOnFail`. Largest: `video-import` keeps 50,000 jobs for 24 h (`lib/queue.ts:1811`); `lib/refresh/account-retry.ts:22` keeps 7 days with no count cap. | **Not worth it.** |
@@ -331,7 +331,7 @@ indexed).
   build (about 12 ms). One migration directory per index would remove it.
 - R8 community dashboard repeated reads; R11 `/api/community/creators` (another agent's file).
 - R12 MCP sign-in cost; R10 finances stages; R9 and R13 narrower selects.
-- T2 / T3 video stream and serve routes: stream with `Range`, or redirect to the CDN.
+- T3 `/api/videos/serve`: stream with `Range`, or redirect to the CDN. (T2, the stream route, is fixed by #1930.)
 - W12 `FOR UPDATE` to `FOR NO KEY UPDATE` at the 51 lock sites, and the three Discord paths that hold
   a row lock across a network call.
 - W8 format clustering read.
