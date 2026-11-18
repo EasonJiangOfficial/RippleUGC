@@ -5,8 +5,10 @@
  *
  * Service-only: the same fail-closed CRON_SECRET bearer as the worker
  * observer, no session. DRY-RUN unless SUBSCRIPTION_PRICE_RESTORE_ENABLED is
- * "true". The response carries counts only; the per-subscription list is in
- * the function log, so no customer id leaves through this body.
+ * "true". The response carries counts only, so no customer id leaves through
+ * this body. The function log names each swap (or DRY-RUN would-swap), each
+ * failure and each NEEDS MANUAL subscription; plain skips are only counted, in
+ * the closing summary line.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { isAuthorizedCronObserver } from "@/lib/auth/cron-observer";
