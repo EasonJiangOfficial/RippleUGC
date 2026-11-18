@@ -171,7 +171,10 @@ const CASES: Case[] = [
     before: [`SELECT "id","userId","dedupeKey","title","body" FROM "Notification" WHERE "type" = 'DAILY_TARGET_BEHIND' OFFSET 0`],
   },
   {
-    name: "clip retention sweep: videos still referenced",
+    // The statement is lib/alerts/storage-probe.ts:33's sample read (an EXISTS
+    // on unifiedVideos), not the clip-retention sweep's, which never reads
+    // UnifiedVideo.
+    name: "storage probe: videos still referenced",
     index: "UnifiedVideo_videoId_idx",
     before: [`SELECT v."id", v."storagePath", v."sizeBytes" FROM "Video" v WHERE (v."clipsDeletedAt" IS NULL AND v."sizeBytes" > 0 AND v."createdAt" < now() - interval '1 day' AND (EXISTS(SELECT t0."videoId" FROM "ScheduledPost" t0 WHERE (1=1 AND v."id" = t0."videoId" AND t0."videoId" IS NOT NULL)) OR EXISTS(SELECT t1."editedVideoId" FROM "ScheduledPost" t1 WHERE (1=1 AND v."id" = t1."editedVideoId" AND t1."editedVideoId" IS NOT NULL)) OR EXISTS(SELECT t2."videoId" FROM "UnifiedVideo" t2 WHERE (1=1 AND v."id" = t2."videoId" AND t2."videoId" IS NOT NULL)))) ORDER BY v."createdAt" DESC LIMIT 200 OFFSET 0`],
   },
