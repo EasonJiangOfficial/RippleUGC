@@ -4,7 +4,7 @@ import { actor, mocks, setupMcp } from "./mcp-fixture";
 
 const writeMocks = vi.hoisted(() => ({
   create: vi.fn(), get: vi.fn(), patch: vi.fn(), approve: vi.fn(), planner: vi.fn(), accounts: vi.fn(),
-  video: vi.fn(), audit: vi.fn(), importStart: vi.fn(),
+  video: vi.fn(), audit: vi.fn(), importStart: vi.fn(), creatorInfo: vi.fn(),
 }));
 vi.mock("@/app/api/posts/route", () => ({ POST: writeMocks.create }));
 vi.mock("@/app/api/posts/[id]/route", () => ({ GET: writeMocks.get, PATCH: writeMocks.patch }));
@@ -12,6 +12,7 @@ vi.mock("@/app/api/posts/[id]/self-approve/route", () => ({ POST: writeMocks.app
 vi.mock("@/app/api/posts/batch-plan/route", () => ({ POST: writeMocks.planner }));
 vi.mock("@/app/api/accounts/route", () => ({ GET: writeMocks.accounts }));
 vi.mock("@/app/api/videos/import/route", () => ({ POST: writeMocks.importStart }));
+vi.mock("@/app/api/accounts/[id]/tiktok-creator-info/route", () => ({ GET: writeMocks.creatorInfo }));
 import { prisma } from "@/lib/prisma";
 import { writeTools } from "../tools/write";
 import { executeTool } from "../define-tool";
@@ -61,7 +62,7 @@ it("converts create offsets, defaults the caption and preserves the user's appro
   expect(result.isError).not.toBe(true);
   expect(await body(writeMocks.create)).toMatchObject({ scheduledAt: UTC, description: "", batchRunId: "mcp_grant-user-1" });
   expect(await body(writeMocks.create)).not.toHaveProperty("creatorRequireApproval");
-  expect(writeMocks.video).toHaveBeenCalledWith({ where: { id: VIDEO_ID, userId: "user-1" }, select: { clipsDeletedAt: true } });
+  expect(writeMocks.video).toHaveBeenCalledWith({ where: { id: VIDEO_ID, userId: "user-1" }, select: { clipsDeletedAt: true, durationSec: true } });
   expect(writeMocks.audit).toHaveBeenCalledTimes(1);
   expect(writeMocks.audit.mock.calls[0][0].data.message).toBe(`Scheduled from Claude to ${UTC}`);
 });
@@ -80,7 +81,7 @@ it("passes true approval and maps YouTube and Instagram settings by account ID",
 it.each([
   { scheduledAt: "2026-11-20T10:00:00" }, { scheduledAt: "2026-11-13T12:10:00Z" },
   { scheduledAt: "2025-11-13T12:10:00Z" }, { postNow: false }, { postNow: true },
-  { tiktok: [] }, { tiktokSettings: {} }, { requireMyApproval: false },
+  { tiktokSettings: {} }, { requireMyApproval: false },
 ])("refuses unsafe scheduling inputs before any write: %j", async extra => {
   expect((await run("schedule_post", { ...scheduleArgs, ...extra })).isError).toBe(true);
   expect(writeMocks.create).not.toHaveBeenCalled();
@@ -105,7 +106,7 @@ it("refuses a TikTok account and YouTube without madeForKids before the write", 
     writeMocks.accounts.mockImplementation(() => response([{ ...account, platform }]));
     const result = await run("schedule_post", scheduleArgs);
     expect(result.isError).toBe(true);
-    expect(text(result)).toContain(platform === "TIKTOK" ? "/posts/create" : "madeForKids");
+    expect(text(result)).toContain(platform === "TIKTOK" ? "get_tiktok_posting_options" : "madeForKids");
   }
   const result = await run("schedule_post", { ...scheduleArgs, youtube: [{ accountId: ACCOUNT_ID, title: "Video", privacy: "public", categoryId: "22" }] });
   expect(text(result)).toContain("madeForKids");
@@ -478,7 +479,7 @@ describe("video import and attach", () => {
     const result = await run("update_post", { postId: POST_ID, videoId: CUID2_VIDEO });
     expect(result.isError).toBe(true);
     expect(text(result)).toContain("Re-upload this video in the app");
-    expect(writeMocks.video).toHaveBeenCalledWith({ where: { id: CUID2_VIDEO, userId: "user-1" }, select: { clipsDeletedAt: true } });
+    expect(writeMocks.video).toHaveBeenCalledWith({ where: { id: CUID2_VIDEO, userId: "user-1" }, select: { clipsDeletedAt: true, durationSec: true } });
     expect(writeMocks.patch).not.toHaveBeenCalled();
   });
   it("update_post refuses a video that is not the actor's", async () => {
@@ -509,5 +510,123 @@ describe("video import and attach", () => {
     const result = await run("schedule_post", { ...scheduleArgs, videoId: CUID2_VIDEO });
     expect(result.isError).not.toBe(true);
     expect(await body(writeMocks.create)).toMatchObject({ videoId: CUID2_VIDEO });
+  });
+});
+
+describe("TikTok from chat (spec Q1 option b)", () => {
+  const tiktokAccount = { ...account, platform: "TIKTOK", username: "studywitheeshan" };
+  const native = { privacyLevel: "PUBLIC_TO_EVERYONE", allowComment: true, allowDuet: false, allowStitch: false, disclosureEnabled: false, isBrandOrganic: false, isBrandedContent: false };
+  const entry = { accountId: ACCOUNT_ID, ...native, userConfirmed: true };
+  const info = { creatorUsername: "studywitheeshan", creatorNickname: "Eeshan", privacyLevelOptions: ["PUBLIC_TO_EVERYONE", "SELF_ONLY"], commentDisabled: false, duetDisabled: false, stitchDisabled: false, maxVideoPostDurationSec: 600 };
+  beforeEach(() => {
+    writeMocks.accounts.mockImplementation(() => response([tiktokAccount]));
+    writeMocks.creatorInfo.mockImplementation(() => response(info));
+    writeMocks.video.mockResolvedValue({ clipsDeletedAt: null, durationSec: 30 });
+  });
+  it("refuses a TikTok account without a tiktok entry, naming every field and the options tool", async () => {
+    const result = await run("schedule_post", scheduleArgs);
+    expect(result.isError).toBe(true);
+    for (const field of ["privacyLevel", "allowComment", "allowDuet", "allowStitch", "disclosureEnabled", "isBrandOrganic", "isBrandedContent", "get_tiktok_posting_options", "@studywitheeshan"]) expect(text(result)).toContain(field);
+    expect(writeMocks.create).not.toHaveBeenCalled();
+  });
+  it("refuses a privacy level the account does not offer", async () => {
+    const result = await run("schedule_post", { ...scheduleArgs, tiktok: [{ ...entry, privacyLevel: "MUTUAL_FOLLOW_FRIENDS" }] });
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain("PUBLIC_TO_EVERYONE, SELF_ONLY");
+    expect(writeMocks.create).not.toHaveBeenCalled();
+  });
+  it.each([["commentDisabled", "allowComment"], ["duetDisabled", "allowDuet"], ["stitchDisabled", "allowStitch"]])("refuses %s with %s on", async (flag, field) => {
+    writeMocks.creatorInfo.mockImplementation(() => response({ ...info, [flag]: true }));
+    const result = await run("schedule_post", { ...scheduleArgs, tiktok: [{ ...entry, [field]: true }] });
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain(field);
+    expect(writeMocks.create).not.toHaveBeenCalled();
+  });
+  it("refuses a video over the account's maximum duration, and skips the check when either is unknown", async () => {
+    writeMocks.video.mockResolvedValue({ clipsDeletedAt: null, durationSec: 601 });
+    const result = await run("schedule_post", { ...scheduleArgs, tiktok: [entry] });
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain("600");
+    expect(writeMocks.create).not.toHaveBeenCalled();
+    writeMocks.video.mockResolvedValue({ clipsDeletedAt: null, durationSec: null });
+    expect((await run("schedule_post", { ...scheduleArgs, tiktok: [entry] })).isError).not.toBe(true);
+    writeMocks.video.mockResolvedValue({ clipsDeletedAt: null, durationSec: 601 });
+    writeMocks.creatorInfo.mockImplementation(() => response({ ...info, maxVideoPostDurationSec: null }));
+    expect((await run("schedule_post", { ...scheduleArgs, tiktok: [entry] })).isError).not.toBe(true);
+  });
+  it.each([{ userConfirmed: undefined }, { userConfirmed: false }])("needs userConfirmed true in the schema: %j", async confirmed => {
+    const tiktok = [{ ...entry, ...confirmed }];
+    expect(z.object(tool("schedule_post").inputSchema).safeParse({ ...scheduleArgs, tiktok }).success).toBe(false);
+    expect((await run("schedule_post", { ...scheduleArgs, tiktok })).isError).toBe(true);
+    expect(writeMocks.create).not.toHaveBeenCalled();
+  });
+  it.each(Object.keys(native))("has no default for %s", async field => {
+    const tiktok = [Object.fromEntries(Object.entries(entry).filter(([key]) => key !== field))];
+    expect(z.object(tool("schedule_post").inputSchema).safeParse({ ...scheduleArgs, tiktok }).success).toBe(false);
+  });
+  it("refuses a disclosure choice that does not match its brand flags", async () => {
+    for (const bad of [{ disclosureEnabled: true }, { isBrandOrganic: true }, { disclosureEnabled: true, isBrandedContent: true, privacyLevel: "SELF_ONLY" }]) {
+      expect((await run("schedule_post", { ...scheduleArgs, tiktok: [{ ...entry, ...bad }] })).isError).toBe(true);
+    }
+    expect(writeMocks.create).not.toHaveBeenCalled();
+  });
+  it("sends tiktokSettings keyed by account with exactly the native fields and no userConfirmed", async () => {
+    const result = await run("schedule_post", { ...scheduleArgs, tiktok: [{ ...entry, disclosureEnabled: true, isBrandedContent: true }] });
+    expect(result.isError).not.toBe(true);
+    expect(await writeMocks.creatorInfo.mock.calls[0][1].params).toEqual({ id: ACCOUNT_ID });
+    expect((await body(writeMocks.create)).tiktokSettings).toEqual({ [ACCOUNT_ID]: { ...native, disclosureEnabled: true, isBrandedContent: true } });
+  });
+  it("passes the route's creator-info refusal (tracking-only, reconnect) before any write", async () => {
+    writeMocks.creatorInfo.mockImplementation(() => response({ error: "Token refresh failed, please reconnect this account" }, 401));
+    const result = await run("schedule_post", { ...scheduleArgs, tiktok: [entry] });
+    expect(text(result)).toContain("please reconnect this account");
+    expect(writeMocks.create).not.toHaveBeenCalled();
+  });
+  it("refuses settings for an account that is not TikTok", async () => {
+    writeMocks.accounts.mockImplementation(() => response([account]));
+    expect(text(await run("schedule_post", { ...scheduleArgs, tiktok: [entry] }))).toContain("match the account platform");
+  });
+  it("still refuses postNow with valid TikTok settings", async () => {
+    expect((await run("schedule_post", { ...scheduleArgs, tiktok: [entry], postNow: true })).isError).toBe(true);
+    expect(writeMocks.create).not.toHaveBeenCalled();
+  });
+  it("reschedule_post adds a TikTok account with checked settings", async () => {
+    writeMocks.get.mockImplementation(() => response(post({ video: { id: VIDEO_ID, durationSec: 30 }, targets: [] })));
+    const result = await run("reschedule_post", { postId: POST_ID, scheduledAt: OFFSET, accountIds: [ACCOUNT_ID], tiktok: [entry] });
+    expect(result.isError).not.toBe(true);
+    expect(await body(writeMocks.patch)).toEqual({ scheduledAt: UTC, postToAccountIds: [ACCOUNT_ID], tiktokSettings: { [ACCOUNT_ID]: native } });
+    writeMocks.get.mockImplementation(() => response(post({ video: { id: VIDEO_ID, durationSec: 900 }, targets: [] })));
+    expect((await run("reschedule_post", { postId: POST_ID, scheduledAt: OFFSET, accountIds: [ACCOUNT_ID], tiktok: [entry] })).isError).toBe(true);
+    expect(writeMocks.patch).toHaveBeenCalledTimes(1);
+  });
+  it("reschedule_post refuses an added TikTok account without settings", async () => {
+    writeMocks.get.mockImplementation(() => response(post({ targets: [] })));
+    expect(text(await run("reschedule_post", { postId: POST_ID, scheduledAt: OFFSET, accountIds: [ACCOUNT_ID] }))).toContain("get_tiktok_posting_options");
+    expect(writeMocks.patch).not.toHaveBeenCalled();
+  });
+  it("reschedule_post keeps existing TikTok settings on a time-only change", async () => {
+    writeMocks.get.mockImplementation(() => response(post({ targets: [{ connectedAccountId: ACCOUNT_ID, connectedAccount: tiktokAccount }] })));
+    expect((await run("reschedule_post", { postId: POST_ID, scheduledAt: OFFSET })).isError).not.toBe(true);
+    expect(await body(writeMocks.patch)).toEqual({ scheduledAt: UTC });
+    expect(writeMocks.creatorInfo).not.toHaveBeenCalled();
+  });
+  it("update_post adds a TikTok account with checked settings", async () => {
+    writeMocks.get.mockImplementation(() => response(post({ video: { id: VIDEO_ID, durationSec: 30 }, targets: [{ connectedAccountId: SECOND_ID, connectedAccount: { ...account, id: SECOND_ID } }] })));
+    const result = await run("update_post", { postId: POST_ID, accountIds: [SECOND_ID, ACCOUNT_ID], tiktok: [entry] });
+    expect(result.isError).not.toBe(true);
+    expect(await body(writeMocks.patch)).toEqual({ postToAccountIds: [SECOND_ID, ACCOUNT_ID], tiktokSettings: { [ACCOUNT_ID]: native } });
+  });
+  it("update_post changes settings on an existing TikTok target and refuses an unoffered privacy level", async () => {
+    writeMocks.get.mockImplementation(() => response(post({ video: { id: VIDEO_ID, durationSec: 30 }, targets: [{ connectedAccountId: ACCOUNT_ID, connectedAccount: tiktokAccount }] })));
+    expect((await run("update_post", { postId: POST_ID, tiktok: [{ ...entry, privacyLevel: "SELF_ONLY" }] })).isError).not.toBe(true);
+    expect(await body(writeMocks.patch)).toEqual({ tiktokSettings: { [ACCOUNT_ID]: { ...native, privacyLevel: "SELF_ONLY" } } });
+    expect((await run("update_post", { postId: POST_ID, tiktok: [{ ...entry, privacyLevel: "FOLLOWER_OF_CREATOR" }] })).isError).toBe(true);
+    expect(writeMocks.patch).toHaveBeenCalledTimes(1);
+  });
+  it("update_post time-free caption edits on TikTok posts touch no settings", async () => {
+    writeMocks.get.mockImplementation(() => response(post({ targets: [{ connectedAccountId: ACCOUNT_ID, connectedAccount: tiktokAccount }] })));
+    expect((await run("update_post", { postId: POST_ID, caption: "new" })).isError).not.toBe(true);
+    expect(await body(writeMocks.patch)).toEqual({ description: "new" });
+    expect(writeMocks.creatorInfo).not.toHaveBeenCalled();
   });
 });

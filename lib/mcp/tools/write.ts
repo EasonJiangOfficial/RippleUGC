@@ -8,11 +8,13 @@ import { GET as getAccounts } from "@/app/api/accounts/route";
 import { POST as startImport } from "@/app/api/videos/import/route";
 import { prisma } from "@/lib/prisma";
 import { POSTING_PAUSED_MESSAGE } from "@/lib/posting/maintenance";
+import { nativeTikTokSettingsSchema } from "@/lib/swello/tiktok-settings";
 import type { McpActor, McpClientKind } from "../actor";
 import { callRoute, type RouteResult } from "../call-route";
 import { defineTool, type ToolDef, type RouteToolResult } from "../define-tool";
 import { appUrl, clip, fail, localTime, NOT_FOUND, ok, mapHandlerResult, resolveTimezone } from "../result";
 import { redactMcpSecrets } from "../redact";
+import { tiktokPostingOptions } from "./read";
 
 const id = z.string().cuid().max(40);
 // Video ids are minted by cuid2 (presign, multipart, from-drive, import), which
@@ -30,9 +32,16 @@ const youtube = z.array(z.object({
 const instagram = z.array(z.object({
   accountId: id, trialReel: z.boolean(), trialReelType: z.enum(["manual", "performance"]).optional(),
 }).strict()).max(10).optional();
+// Spec Q1 option (b): the native TikTok fields, every one required, no defaults.
+// userConfirmed means the user saw consentText and chose each value.
+const TIKTOK_FIELDS = Object.keys(nativeTikTokSettingsSchema.shape);
+const tiktok = z.array(nativeTikTokSettingsSchema.extend({
+  accountId: id,
+  userConfirmed: z.literal(true, { errorMap: () => ({ message: "Send true only after the user saw consentText and chose every value." }) }),
+}).strict()).max(10).optional();
 // The SDK strips unknown top-level fields. Explicit never fields ensure these
 // dangerous inputs are refused there, before they can disappear during parsing.
-const forbidden = { postNow: z.never().optional(), tiktok: z.never().optional(), tiktokSettings: z.never().optional() };
+const forbidden = { postNow: z.never().optional() };
 const approval = z.literal(true).optional();
 const key = z.string().max(64).optional();
 const MIN_LEAD_MS = 15 * 60 * 1000;
@@ -118,25 +127,49 @@ async function selectedAccounts(accountIds: string[]) {
   if (selected.some(a => !a)) return { error: fail(NOT_FOUND) };
   return { accounts: selected as Row[] };
 }
-function platformSettings(args: Row, selected: Row[], existingIds: string[] = []) {
-  if (selected.some(a => a.platform === "TIKTOK" && !existingIds.includes(String(a.id)))) {
-    return { error: fail(`Set up TikTok posts in the app: ${appUrl("/posts/create")}`) };
+const handle = (account: Row) => `@${str(account.username) ?? "account"}`;
+/** TikTok CSG checks against creator_info, before any write. The model never picks these values. */
+async function checkTikTok(entries: Row[], selected: Row[], durationSec: number | null): Promise<RouteToolResult | ReturnType<typeof fail> | undefined> {
+  for (const s of entries) {
+    const who = `TikTok ${handle(selected.find(a => a.id === s.accountId) ?? {})}`;
+    if (s.disclosureEnabled !== (s.isBrandOrganic === true || s.isBrandedContent === true)) {
+      return fail(`${who}: disclosureEnabled is true only when isBrandOrganic or isBrandedContent is true. Ask the user whether it promotes their own brand, branded content, or neither.`);
+    }
+    if (s.isBrandedContent === true && s.privacyLevel === "SELF_ONLY") return fail(`${who}: branded content cannot use SELF_ONLY (Only me). Ask the user for another privacy level.`);
+    const result = await tiktokPostingOptions(String(s.accountId));
+    if ("error" in result) return result.error;
+    const o = result.options;
+    if (!o.privacyLevelOptions.includes(String(s.privacyLevel))) return fail(`${who}: privacyLevel ${String(s.privacyLevel)} is not offered. Ask the user to choose one of: ${o.privacyLevelOptions.join(", ")}.`);
+    for (const [field, off, label] of [["allowComment", o.commentDisabled, "comments"], ["allowDuet", o.duetDisabled, "duets"], ["allowStitch", o.stitchDisabled, "stitches"]] as const) {
+      if (off && s[field] === true) return fail(`${who}: this account has ${label} turned off in TikTok. Send ${field}: false.`);
+    }
+    if (durationSec !== null && o.maxVideoDurationSec !== null && durationSec > o.maxVideoDurationSec) {
+      return fail(`${who}: this video is ${durationSec} s and this account allows at most ${o.maxVideoDurationSec} s. Use a shorter video.`);
+    }
   }
+}
+async function platformSettings(args: Row, selected: Row[], existingIds: string[] = [], durationSec: number | null = null) {
   const yt = rows(args.youtube);
   const ig = rows(args.instagram);
-  for (const settings of [...yt, ...ig]) {
+  const tt = rows(args.tiktok);
+  for (const settings of [...yt, ...ig, ...tt]) {
     const account = selected.find(a => a.id === settings.accountId);
     if (!account) return { error: fail(NOT_FOUND) };
-    if (account.platform === "TIKTOK") return { error: fail(`Set up TikTok posts in the app: ${appUrl("/posts/create")}`) };
-    if (account.platform !== (yt.includes(settings) ? "YOUTUBE" : "INSTAGRAM")) return { error: fail("Settings must match the account platform.") };
+    if (account.platform !== (yt.includes(settings) ? "YOUTUBE" : ig.includes(settings) ? "INSTAGRAM" : "TIKTOK")) return { error: fail("Settings must match the account platform.") };
   }
-  if (new Set(yt.map(a => a.accountId)).size !== yt.length || new Set(ig.map(a => a.accountId)).size !== ig.length) return { error: fail("Send settings only once per account.") };
+  if ([yt, ig, tt].some(list => new Set(list.map(a => a.accountId)).size !== list.length)) return { error: fail("Send settings only once per account.") };
   for (const account of selected) {
     if (account.platform === "YOUTUBE" && !existingIds.includes(String(account.id)) && !yt.some(s => s.accountId === account.id)) {
       return { error: fail("Ask the user for YouTube title, privacy, categoryId and madeForKids for each YouTube account.") };
     }
+    if (account.platform === "TIKTOK" && !existingIds.includes(String(account.id)) && !tt.some(s => s.accountId === account.id)) {
+      return { error: fail(`TikTok ${handle(account)} needs a tiktok entry with ${TIKTOK_FIELDS.join(", ")} and userConfirmed. Call get_tiktok_posting_options for this account and ask the user to choose each value. Never choose them yourself.`) };
+    }
   }
+  const tiktokError = await checkTikTok(tt, selected, durationSec);
+  if (tiktokError) return { error: tiktokError };
   const body: Row = {};
+  if (args.tiktok !== undefined) body.tiktokSettings = Object.fromEntries(tt.map(s => [String(s.accountId), Object.fromEntries(TIKTOK_FIELDS.map(field => [field, s[field]]))]));
   if (args.youtube !== undefined) body.youtubeSettings = Object.fromEntries(yt.map(s => [String(s.accountId), { title: s.title, privacy: s.privacy, categoryId: s.categoryId, madeForKids: s.madeForKids }]));
   // The native route requires trialReelType even when trialReel is false.
   // Manual graduation is the conservative default for the optional tool field.
@@ -166,19 +199,19 @@ function write(def: Omit<ToolDef, "scope">) {
 
 const schedulePost = write({
   name: "schedule_post", title: "Schedule a post", openWorldHint: true,
-  description: "Schedule your uploaded video at least 15 minutes ahead. Ask for YouTube madeForKids; TikTok setup must happen in the app.",
-  inputSchema: { videoId: videoRef, accountIds: accounts, scheduledAt: time, dealId: id.optional(), caption: caption.optional(), hashtags: caption.optional(), firstComment: caption.optional(), requireMyApproval: approval, youtube, instagram, idempotencyKey: key },
+  description: "Schedule your uploaded video at least 15 minutes ahead. Ask the user for YouTube madeForKids. For each TikTok account, call get_tiktok_posting_options and send a tiktok entry with the user's own choices; never choose them.",
+  inputSchema: { videoId: videoRef, accountIds: accounts, scheduledAt: time, dealId: id.optional(), caption: caption.optional(), hashtags: caption.optional(), firstComment: caption.optional(), requireMyApproval: approval, youtube, instagram, tiktok, idempotencyKey: key },
   async handler(args, actor) {
     const timezone = await zone(actor);
     const scheduledAt = new Date(String(args.scheduledAt)).toISOString();
     const early = leadTime(scheduledAt, timezone);
     if (early) return early;
-    const video = await prisma.video.findFirst({ where: { id: String(args.videoId), userId: actor.userId }, select: { clipsDeletedAt: true } });
+    const video = await prisma.video.findFirst({ where: { id: String(args.videoId), userId: actor.userId }, select: { clipsDeletedAt: true, durationSec: true } });
     if (!video) return fail(NOT_FOUND);
     if (video.clipsDeletedAt) return fail(`Re-upload this video in the app. uploadUrl: ${appUrl("/posts/create")}`);
     const selected = await selectedAccounts(args.accountIds as string[]);
     if (selected.error) return selected.error;
-    const settings = platformSettings(args, selected.accounts!);
+    const settings = await platformSettings(args, selected.accounts!, [], video.durationSec ?? null);
     if (settings.error) return settings.error;
     if (!actor.grantId) return fail("Reconnect before scheduling a post.");
     const body: Row = { videoId: args.videoId, accountIds: args.accountIds, scheduledAt, description: args.caption ?? "", ...settings.body };
@@ -216,10 +249,38 @@ const schedulePost = write({
   },
 });
 
+/** Targets and per-platform settings for a PATCH: shared by reschedule_post and update_post. */
+async function retarget(args: Row, post: Row, durationSec: number | null) {
+  const existingIds = rows(post.targets).map(t => String(t.connectedAccountId ?? row(t.connectedAccount).id));
+  const accountIds = args.accountIds as string[] ?? existingIds;
+  const newIds = accountIds.filter(accountId => !existingIds.includes(accountId));
+  const added = newIds.length ? await selectedAccounts(newIds) : { accounts: [] };
+  if (added.error) return { error: added.error };
+  const selected = accountIds.map(accountId => {
+    const target = rows(post.targets).find(t => (t.connectedAccountId ?? row(t.connectedAccount).id) === accountId);
+    return target ? { ...row(target.connectedAccount), id: accountId } : added.accounts!.find(a => a.id === accountId)!;
+  });
+  const settings = await platformSettings(args, selected, existingIds, durationSec);
+  if (settings.error) return { error: settings.error };
+  const body: Row = { ...settings.body };
+  if (args.accountIds !== undefined) body.postToAccountIds = args.accountIds;
+  return { body };
+}
+/** A PATCH 400 about TikTok: say how to fix it from chat, and keep the app link. */
+function tiktokPatchError(response: RouteResult): RouteToolResult | undefined {
+  const json = row(response.json);
+  if (response.status !== 400 || !(/tiktok/i.test(str(json.error) ?? "") || Object.keys(row(json.fieldErrors)).some(key => /tiktok/i.test(key)))) return;
+  return routeError({ status: 400, json: { error: `${str(json.error) ?? "TikTok settings are needed."} Call get_tiktok_posting_options, ask the user, and send a tiktok entry, or finish in the app: ${appUrl("/posts/create")}`, fieldErrors: json.fieldErrors } });
+}
+
+const videoDuration = (post: Row) => {
+  const seconds = row(post.video).durationSec;
+  return typeof seconds === "number" && Number.isFinite(seconds) ? seconds : null;
+};
 const reschedulePost = write({
   name: "reschedule_post", title: "Reschedule a post", openWorldHint: true,
-  description: "Move one post, including a failed post, to a time at least 15 minutes ahead. Existing TikTok targets may keep their app settings.",
-  inputSchema: { postId: id, scheduledAt: time, accountIds: accounts.optional(), youtube, instagram, requireMyApproval: approval },
+  description: "Move one post, including a failed post, to a time at least 15 minutes ahead. Existing TikTok targets keep their settings. Adding a TikTok account needs a tiktok entry with the user's own choices (get_tiktok_posting_options).",
+  inputSchema: { postId: id, scheduledAt: time, accountIds: accounts.optional(), youtube, instagram, tiktok, requireMyApproval: approval },
   async handler(args, actor) {
     const timezone = await zone(actor);
     const scheduledAt = new Date(String(args.scheduledAt)).toISOString();
@@ -229,25 +290,14 @@ const reschedulePost = write({
     const found = await readPost(postId);
     if (!successful(found)) return routeError(found);
     const post = row(found.json);
-    const existingIds = rows(post.targets).map(t => String(t.connectedAccountId ?? row(t.connectedAccount).id));
-    if (!existingIds.length && args.accountIds === undefined) return fail("accountIds is required for a post with no targets.");
-    const accountIds = args.accountIds as string[] ?? existingIds;
-    const newIds = accountIds.filter(accountId => !existingIds.includes(accountId));
-    const added = newIds.length ? await selectedAccounts(newIds) : { accounts: [] };
-    if (added.error) return added.error;
-    const selected = accountIds.map(accountId => {
-      const target = rows(post.targets).find(t => (t.connectedAccountId ?? row(t.connectedAccount).id) === accountId);
-      return target ? { ...row(target.connectedAccount), id: accountId } : added.accounts!.find(a => a.id === accountId)!;
-    });
-    const settings = platformSettings(args, selected, existingIds);
-    if (settings.error) return settings.error;
-    const body: Row = { scheduledAt, ...settings.body };
-    if (args.accountIds !== undefined) body.postToAccountIds = args.accountIds;
+    if (!rows(post.targets).length && args.accountIds === undefined) return fail("accountIds is required for a post with no targets.");
+    const targets = await retarget(args, post, videoDuration(post));
+    if (targets.error) return targets.error;
+    const body: Row = { scheduledAt, ...targets.body };
     if (post.status === "FAILED") body.status = "SCHEDULED";
     const response = await patch(postId, body);
-    if (response.status === 400 && (/tiktok/i.test(str(row(response.json).error) ?? "") || Object.keys(row(row(response.json).fieldErrors)).some(key => /tiktok/i.test(key)))) {
-      return routeError({ status: response.status, json: { error: `${str(row(response.json).error) ?? "Update TikTok settings in the app."} ${appUrl("/posts/create")}`, fieldErrors: row(response.json).fieldErrors } });
-    }
+    const tiktokError = tiktokPatchError(response);
+    if (tiktokError) return tiktokError;
     if (!successful(response)) return { ...routeError(response), postingPaused: patchPaused };
     await audit(actor, postId, "reschedule_post", "Rescheduled", scheduledAt);
     const refreshed = await readPost(postId);
@@ -258,23 +308,35 @@ const reschedulePost = write({
 const updatePost = write({
   // openWorldHint: attaching a video to a SCHEDULED post means it can publish.
   name: "update_post", title: "Update a post", openWorldHint: true,
-  description: "Edit the caption, hashtags or script of one post, or attach a video (videoId from get_video_import or list_videos). The first comment is set only when the post is scheduled.",
-  inputSchema: { postId: id, caption: caption.optional(), hashtags: caption.nullable().optional(), script: z.string().max(5000).nullable().optional(), videoId: videoRef.optional() },
+  description: "Edit the caption, hashtags or script of one post, attach a video (videoId from get_video_import or list_videos), or change its accounts (accountIds is the full new list) and their settings. Adding a TikTok account or changing TikTok settings needs a tiktok entry with the user's own choices (get_tiktok_posting_options). The first comment is set only when the post is scheduled.",
+  inputSchema: { postId: id, caption: caption.optional(), hashtags: caption.nullable().optional(), script: z.string().max(5000).nullable().optional(), videoId: videoRef.optional(), accountIds: accounts.optional(), youtube, instagram, tiktok },
   async handler(args, actor) {
-    if (!["caption", "hashtags", "script", "videoId"].some(k => args[k] !== undefined)) return fail("Send at least one of caption, hashtags, script or videoId.");
+    const fields = ["caption", "hashtags", "script", "videoId", "accountIds", "youtube", "instagram", "tiktok"];
+    if (!fields.some(k => args[k] !== undefined)) return fail("Send at least one of caption, hashtags, script, videoId, accountIds, youtube, instagram or tiktok.");
     const postId = String(args.postId);
     const body: Row = {};
+    let durationSec: number | null = null;
     if (args.videoId !== undefined) {
       // The same pre-check as schedule_post: never attach footage whose clips are gone.
-      const video = await prisma.video.findFirst({ where: { id: String(args.videoId), userId: actor.userId }, select: { clipsDeletedAt: true } });
+      const video = await prisma.video.findFirst({ where: { id: String(args.videoId), userId: actor.userId }, select: { clipsDeletedAt: true, durationSec: true } });
       if (!video) return fail(NOT_FOUND);
       if (video.clipsDeletedAt) return fail(`Re-upload this video in the app. uploadUrl: ${appUrl("/posts/create")}`);
       body.videoId = args.videoId;
+      durationSec = video.durationSec ?? null;
+    }
+    if (["accountIds", "youtube", "instagram", "tiktok"].some(k => args[k] !== undefined)) {
+      const found = await readPost(postId);
+      if (!successful(found)) return routeError(found);
+      const targets = await retarget(args, row(found.json), args.videoId !== undefined ? durationSec : videoDuration(row(found.json)));
+      if (targets.error) return targets.error;
+      Object.assign(body, targets.body);
     }
     if (args.caption !== undefined) body.description = args.caption;
     if (args.hashtags !== undefined) body.hashtags = args.hashtags;
     if (args.script !== undefined) body.script = args.script;
     const response = await patch(postId, body);
+    const tiktokError = tiktokPatchError(response);
+    if (tiktokError) return tiktokError;
     if (successful(response)) await audit(actor, postId, "update_post", "Updated", String(row(response.json).status));
     return { ...response, postingPaused: patchPaused, project: json => {
       const post = row(json);

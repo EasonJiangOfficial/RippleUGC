@@ -414,14 +414,14 @@ test.describe('MCP connector — sealed QA lane (§9.4)', () => {
       expect(r.data.client).toBe('claude-code');
     });
 
-    await step('11. list_accounts → IG present, forbidden-field walk, tracking-only + TikTok carry blockedBy', [A], async () => {
+    await step('11. list_accounts → IG present, forbidden-field walk, tracking-only carries blockedBy, TikTok can post', [A], async () => {
       const r = await tool(A!.access_token, 'list_accounts', {});
       expect(r.isError, r.text).toBe(false);
       const rows = r.data.accounts as Record<string, any>[];
       const byId = (id: string) => rows.find(a => a.id === id);
       expect(byId(ig)).toMatchObject({ platform: 'INSTAGRAM', canPost: true, blockedBy: null });
       expect(byId(seed.trackingId)).toMatchObject({ canPost: false, blockedBy: 'tracking_only' });
-      expect(byId(seed.tiktokId)).toMatchObject({ platform: 'TIKTOK', canPost: false, blockedBy: 'tiktok_in_app_only' });
+      expect(byId(seed.tiktokId)).toMatchObject({ platform: 'TIKTOK', canPost: true, blockedBy: null });
       const keys = new Set(keysDeep(r.data));
       expect((CONNECTED_ACCOUNT_FORBIDDEN_RESPONSE_FIELDS as readonly string[]).filter(f => keys.has(f))).toEqual([]);
       expect(JSON.stringify(r.data)).not.toContain('e2e-fixture-not-a-real-token');
@@ -467,10 +467,10 @@ test.describe('MCP connector — sealed QA lane (§9.4)', () => {
       ['requireMyApproval:false', () => ({ requireMyApproval: false }), /requireMyApproval|true|literal/i],
       ['archived deal', () => ({ dealId: seed.archivedDealId }), null],
       ['tracking-only account', () => ({ accountIds: [seed.trackingId] }), null],
-      ['TikTok account (composer link)', () => ({ accountIds: [seed.tiktokId] }), new RegExp(`${ORIGIN.replace(/[.:/]/g, '\\$&')}/posts/create`)],
+      ['TikTok account without a tiktok entry', () => ({ accountIds: [seed.tiktokId] }), /get_tiktok_posting_options/],
       ['clips-deleted video', () => ({ videoId: seed.goneVideoId }), /Re-upload/],
     ];
-    await step('15. negatives — each isError and no new row: past, 10 min, no offset, requireMyApproval:false, archived deal, tracking-only, TikTok (link), clips-deleted', [A, timezone], async () => {
+    await step('15. negatives — each isError and no new row: past, 10 min, no offset, requireMyApproval:false, archived deal, tracking-only, TikTok without settings, clips-deleted', [A, timezone], async () => {
       const problems: string[] = [];
       for (const [label, extra, pattern] of negatives) {
         const before = await postCount();

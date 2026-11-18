@@ -35,7 +35,7 @@ async function list() {
 it("snapshots creator read tools through the real SDK, including hints, security schemes and schemas", async () => {
   mocks.prisma.mcpToken.findUnique.mockResolvedValue(token("user-1", ["ripple:read"]));
   const tools = await list();
-  expect(tools).toHaveLength(13);
+  expect(tools).toHaveLength(14);
   expect(tools).toMatchSnapshot();
 });
 

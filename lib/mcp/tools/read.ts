@@ -15,6 +15,7 @@ import { GET as bandsGet } from "@/app/api/dashboard/analytics-bands/route";
 import { GET as topGet } from "@/app/api/dashboard/top-videos/route";
 import { GET as financesGet } from "@/app/api/finances/route";
 import { GET as importGet } from "@/app/api/videos/import/[id]/route";
+import { GET as creatorInfoGet } from "@/app/api/accounts/[id]/tiktok-creator-info/route";
 import type { McpActor } from "../actor";
 import { callRoute, type RouteResult } from "../call-route";
 import { defineTool, type RouteToolResult, type ToolDef } from "../define-tool";
@@ -330,7 +331,7 @@ const listAccounts = readTool({
     if (error) return error;
     return ok({ accounts: rows(response.json).filter(a => (!args.platform || a.platform === args.platform) && !a.disconnectedAt).map(a => {
       const supported = ["INSTAGRAM", "TIKTOK", "YOUTUBE", "FACEBOOK"].includes(a.platform as string);
-      const blockedBy = a.disconnectedAt ? "disconnected" : a.platform === "TIKTOK" ? "tiktok_in_app_only"
+      const blockedBy = a.disconnectedAt ? "disconnected"
         : a.trackingOnly || !supported ? "tracking_only" : a.tokenExpired ? "needs_reconnect" : null;
       return {
         id: text(a.id), platform: text(a.platform), username: text(a.username), displayName: text(a.displayName), followers: number(a.followersCount),
@@ -521,4 +522,41 @@ const getUploadLink = readTool({
   },
 });
 
-export const readTools: ToolDef[] = [listPosts, getPost, listPublished, listVideos, listAccounts, listDeals, getDeal, analytics, viewsOverTime, topVideos, earnings, getVideoImport, getUploadLink];
+// TikTok Content Sharing Guidelines point 4, worded as the composer's
+// TikTokDisclaimer (components/posts/TikTokPostSettings.tsx) shows it.
+const MUSIC_USAGE = "TikTok's Music Usage Confirmation (https://www.tiktok.com/legal/page/global/music-usage-confirmation/en)";
+export const TIKTOK_CONSENT_TEXT = {
+  standard: `By posting, you agree to ${MUSIC_USAGE}.`,
+  withBrandedContent: `By posting, you agree to TikTok's Branded Content Policy (https://www.tiktok.com/legal/page/global/bc-policy/en) and ${MUSIC_USAGE}.`,
+};
+export interface TikTokPostingOptions {
+  accountId: string; username: string | null; nickname: string | null; privacyLevelOptions: string[];
+  commentDisabled: boolean; duetDisabled: boolean; stitchDisabled: boolean; maxVideoDurationSec: number | null;
+}
+/** TikTok creator_info (CSG point 1) for one of the actor's accounts. Shared with the write checks. */
+export async function tiktokPostingOptions(accountId: string): Promise<{ error: RouteToolResult } | { options: TikTokPostingOptions }> {
+  const route = await callRoute(creatorInfoGet, { method: "GET", path: `/api/accounts/${accountId}/tiktok-creator-info`, params: { id: accountId } });
+  // The route answers 401 for "reconnect this account"; the shared map reads 401 as wiring.
+  const error = routeError(route.status === 401 ? { ...route, status: 400 } : route);
+  if (error) return { error };
+  const b = object(route.json);
+  return { options: {
+    accountId, username: text(b.creatorUsername), nickname: text(b.creatorNickname), privacyLevelOptions: strings(b.privacyLevelOptions),
+    commentDisabled: b.commentDisabled === true, duetDisabled: b.duetDisabled === true, stitchDisabled: b.stitchDisabled === true,
+    maxVideoDurationSec: number(b.maxVideoPostDurationSec),
+  } };
+}
+const getTikTokPostingOptions = readTool({
+  name: "get_tiktok_posting_options", title: "TikTok posting options",
+  description: "Read what one of your TikTok accounts allows before a TikTok post. Show the user the nickname, ask them to choose every field in mustAskUser, and show consentText. A disabled comment, duet or stitch must be sent false. Never choose these values for the user.",
+  inputSchema: { accountId: id },
+  async handler(args) {
+    const result = await tiktokPostingOptions(String(args.accountId));
+    if ("error" in result) return result.error;
+    const o = result.options;
+    const interactions = ([["allowComment", o.commentDisabled], ["allowDuet", o.duetDisabled], ["allowStitch", o.stitchDisabled]] as const).filter(([, off]) => !off).map(([field]) => field);
+    return ok({ ...o, mustAskUser: ["privacyLevel", ...interactions, "disclosureEnabled", "isBrandOrganic", "isBrandedContent"], consentText: TIKTOK_CONSENT_TEXT });
+  },
+});
+
+export const readTools: ToolDef[] = [listPosts, getPost, listPublished, listVideos, listAccounts, listDeals, getDeal, analytics, viewsOverTime, topVideos, earnings, getVideoImport, getUploadLink, getTikTokPostingOptions];

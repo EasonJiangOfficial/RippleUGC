@@ -36,7 +36,7 @@ it("snapshots creator write tools including titles, hints, scopes and input sche
           "openWorldHint": true,
           "readOnlyHint": false,
         },
-        "description": "Schedule your uploaded video at least 15 minutes ahead. Ask for YouTube madeForKids; TikTok setup must happen in the app.",
+        "description": "Schedule your uploaded video at least 15 minutes ahead. Ask the user for YouTube madeForKids. For each TikTok account, call get_tiktok_posting_options and send a tiktok entry with the user's own choices; never choose them.",
         "execution": {
           "taskSupport": "forbidden",
         },
@@ -110,10 +110,59 @@ it("snapshots creator write tools including titles, hints, scopes and input sche
               "type": "string",
             },
             "tiktok": {
-              "not": {},
-            },
-            "tiktokSettings": {
-              "not": {},
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "accountId": {
+                    "$ref": "#/properties/accountIds/items",
+                  },
+                  "allowComment": {
+                    "type": "boolean",
+                  },
+                  "allowDuet": {
+                    "type": "boolean",
+                  },
+                  "allowStitch": {
+                    "type": "boolean",
+                  },
+                  "disclosureEnabled": {
+                    "type": "boolean",
+                  },
+                  "isBrandOrganic": {
+                    "type": "boolean",
+                  },
+                  "isBrandedContent": {
+                    "type": "boolean",
+                  },
+                  "privacyLevel": {
+                    "enum": [
+                      "PUBLIC_TO_EVERYONE",
+                      "MUTUAL_FOLLOW_FRIENDS",
+                      "FOLLOWER_OF_CREATOR",
+                      "SELF_ONLY",
+                    ],
+                    "type": "string",
+                  },
+                  "userConfirmed": {
+                    "const": true,
+                    "type": "boolean",
+                  },
+                },
+                "required": [
+                  "privacyLevel",
+                  "allowComment",
+                  "allowDuet",
+                  "allowStitch",
+                  "disclosureEnabled",
+                  "isBrandOrganic",
+                  "isBrandedContent",
+                  "accountId",
+                  "userConfirmed",
+                ],
+                "type": "object",
+              },
+              "maxItems": 10,
+              "type": "array",
             },
             "videoId": {
               "pattern": "^[a-z][a-z0-9]{19,39}$",
@@ -187,7 +236,7 @@ it("snapshots creator write tools including titles, hints, scopes and input sche
           "openWorldHint": true,
           "readOnlyHint": false,
         },
-        "description": "Move one post, including a failed post, to a time at least 15 minutes ahead. Existing TikTok targets may keep their app settings.",
+        "description": "Move one post, including a failed post, to a time at least 15 minutes ahead. Existing TikTok targets keep their settings. Adding a TikTok account needs a tiktok entry with the user's own choices (get_tiktok_posting_options).",
         "execution": {
           "taskSupport": "forbidden",
         },
@@ -247,10 +296,59 @@ it("snapshots creator write tools including titles, hints, scopes and input sche
               "type": "string",
             },
             "tiktok": {
-              "not": {},
-            },
-            "tiktokSettings": {
-              "not": {},
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "accountId": {
+                    "$ref": "#/properties/postId",
+                  },
+                  "allowComment": {
+                    "type": "boolean",
+                  },
+                  "allowDuet": {
+                    "type": "boolean",
+                  },
+                  "allowStitch": {
+                    "type": "boolean",
+                  },
+                  "disclosureEnabled": {
+                    "type": "boolean",
+                  },
+                  "isBrandOrganic": {
+                    "type": "boolean",
+                  },
+                  "isBrandedContent": {
+                    "type": "boolean",
+                  },
+                  "privacyLevel": {
+                    "enum": [
+                      "PUBLIC_TO_EVERYONE",
+                      "MUTUAL_FOLLOW_FRIENDS",
+                      "FOLLOWER_OF_CREATOR",
+                      "SELF_ONLY",
+                    ],
+                    "type": "string",
+                  },
+                  "userConfirmed": {
+                    "const": true,
+                    "type": "boolean",
+                  },
+                },
+                "required": [
+                  "privacyLevel",
+                  "allowComment",
+                  "allowDuet",
+                  "allowStitch",
+                  "disclosureEnabled",
+                  "isBrandOrganic",
+                  "isBrandedContent",
+                  "accountId",
+                  "userConfirmed",
+                ],
+                "type": "object",
+              },
+              "maxItems": 10,
+              "type": "array",
             },
             "youtube": {
               "items": {
@@ -319,7 +417,7 @@ it("snapshots creator write tools including titles, hints, scopes and input sche
           "openWorldHint": true,
           "readOnlyHint": false,
         },
-        "description": "Edit the caption, hashtags or script of one post, or attach a video (videoId from get_video_import or list_videos). The first comment is set only when the post is scheduled.",
+        "description": "Edit the caption, hashtags or script of one post, attach a video (videoId from get_video_import or list_videos), or change its accounts (accountIds is the full new list) and their settings. Adding a TikTok account or changing TikTok settings needs a tiktok entry with the user's own choices (get_tiktok_posting_options). The first comment is set only when the post is scheduled.",
         "execution": {
           "taskSupport": "forbidden",
         },
@@ -327,6 +425,14 @@ it("snapshots creator write tools including titles, hints, scopes and input sche
           "$schema": "http://json-schema.org/draft-07/schema#",
           "additionalProperties": false,
           "properties": {
+            "accountIds": {
+              "items": {
+                "$ref": "#/properties/postId",
+              },
+              "maxItems": 10,
+              "minItems": 1,
+              "type": "array",
+            },
             "caption": {
               "maxLength": 2200,
               "type": "string",
@@ -340,6 +446,33 @@ it("snapshots creator write tools including titles, hints, scopes and input sche
                   "type": "null",
                 },
               ],
+            },
+            "instagram": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "accountId": {
+                    "$ref": "#/properties/postId",
+                  },
+                  "trialReel": {
+                    "type": "boolean",
+                  },
+                  "trialReelType": {
+                    "enum": [
+                      "manual",
+                      "performance",
+                    ],
+                    "type": "string",
+                  },
+                },
+                "required": [
+                  "accountId",
+                  "trialReel",
+                ],
+                "type": "object",
+              },
+              "maxItems": 10,
+              "type": "array",
             },
             "postId": {
               "maxLength": 40,
@@ -361,14 +494,103 @@ it("snapshots creator write tools including titles, hints, scopes and input sche
               ],
             },
             "tiktok": {
-              "not": {},
-            },
-            "tiktokSettings": {
-              "not": {},
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "accountId": {
+                    "$ref": "#/properties/postId",
+                  },
+                  "allowComment": {
+                    "type": "boolean",
+                  },
+                  "allowDuet": {
+                    "type": "boolean",
+                  },
+                  "allowStitch": {
+                    "type": "boolean",
+                  },
+                  "disclosureEnabled": {
+                    "type": "boolean",
+                  },
+                  "isBrandOrganic": {
+                    "type": "boolean",
+                  },
+                  "isBrandedContent": {
+                    "type": "boolean",
+                  },
+                  "privacyLevel": {
+                    "enum": [
+                      "PUBLIC_TO_EVERYONE",
+                      "MUTUAL_FOLLOW_FRIENDS",
+                      "FOLLOWER_OF_CREATOR",
+                      "SELF_ONLY",
+                    ],
+                    "type": "string",
+                  },
+                  "userConfirmed": {
+                    "const": true,
+                    "type": "boolean",
+                  },
+                },
+                "required": [
+                  "privacyLevel",
+                  "allowComment",
+                  "allowDuet",
+                  "allowStitch",
+                  "disclosureEnabled",
+                  "isBrandOrganic",
+                  "isBrandedContent",
+                  "accountId",
+                  "userConfirmed",
+                ],
+                "type": "object",
+              },
+              "maxItems": 10,
+              "type": "array",
             },
             "videoId": {
               "pattern": "^[a-z][a-z0-9]{19,39}$",
               "type": "string",
+            },
+            "youtube": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "accountId": {
+                    "$ref": "#/properties/postId",
+                  },
+                  "categoryId": {
+                    "minLength": 1,
+                    "type": "string",
+                  },
+                  "madeForKids": {
+                    "type": "boolean",
+                  },
+                  "privacy": {
+                    "enum": [
+                      "public",
+                      "unlisted",
+                      "private",
+                    ],
+                    "type": "string",
+                  },
+                  "title": {
+                    "maxLength": 100,
+                    "minLength": 1,
+                    "type": "string",
+                  },
+                },
+                "required": [
+                  "accountId",
+                  "title",
+                  "privacy",
+                  "categoryId",
+                  "madeForKids",
+                ],
+                "type": "object",
+              },
+              "maxItems": 10,
+              "type": "array",
             },
           },
           "required": [
@@ -439,12 +661,6 @@ it("snapshots creator write tools including titles, hints, scopes and input sche
               },
               "type": "object",
             },
-            "tiktok": {
-              "not": {},
-            },
-            "tiktokSettings": {
-              "not": {},
-            },
           },
           "required": [
             "postId",
@@ -488,12 +704,6 @@ it("snapshots creator write tools including titles, hints, scopes and input sche
             "postNow": {
               "not": {},
             },
-            "tiktok": {
-              "not": {},
-            },
-            "tiktokSettings": {
-              "not": {},
-            },
           },
           "required": [
             "postId",
@@ -534,12 +744,6 @@ it("snapshots creator write tools including titles, hints, scopes and input sche
               "type": "string",
             },
             "postNow": {
-              "not": {},
-            },
-            "tiktok": {
-              "not": {},
-            },
-            "tiktokSettings": {
               "not": {},
             },
           },
@@ -614,12 +818,6 @@ it("snapshots creator write tools including titles, hints, scopes and input sche
             "postNow": {
               "not": {},
             },
-            "tiktok": {
-              "not": {},
-            },
-            "tiktokSettings": {
-              "not": {},
-            },
           },
           "required": [
             "items",
@@ -665,12 +863,6 @@ it("snapshots creator write tools including titles, hints, scopes and input sche
             "postNow": {
               "not": {},
             },
-            "tiktok": {
-              "not": {},
-            },
-            "tiktokSettings": {
-              "not": {},
-            },
           },
           "type": "object",
         },
@@ -690,7 +882,8 @@ it("does not expose write tools to a read-only grant", async () => {
   mocks.prisma.mcpToken.findUnique.mockResolvedValue(token("user-1", ["ripple:read"]));
   expect(await writeList()).toEqual([]);
 });
-it.each([{ postNow: false }, { tiktokSettings: {} }, { requireMyApproval: false }])("SDK refuses forbidden fields before dropping them: %j", async extra => {
+const unconfirmed = { tiktok: [{ accountId: "cm00000000000000000000003", privacyLevel: "PUBLIC_TO_EVERYONE", allowComment: false, allowDuet: false, allowStitch: false, disclosureEnabled: false, isBrandOrganic: false, isBrandedContent: false }] };
+it.each([{ postNow: false }, unconfirmed, { requireMyApproval: false }])("SDK refuses forbidden fields before dropping them: %j", async extra => {
   const result = await POST(request(call("schedule_post", { videoId: "cm00000000000000000000002", accountIds: ["cm00000000000000000000003"], scheduledAt: "2099-11-20T10:00:00-05:00", ...extra })));
   expect((await result.json()).result.isError).toBe(true);
 });

@@ -4,7 +4,7 @@ import type { McpActor } from "../actor";
 const mocks = vi.hoisted(() => ({
   prisma: { user: { findUnique: vi.fn() }, video: { findMany: vi.fn() }, scheduledPost: { findMany: vi.fn() } },
   posts: vi.fn(), post: vi.fn(), history: vi.fn(), accounts: vi.fn(), deals: vi.fn(), deal: vi.fn(), stats: vi.fn(),
-  dashboard: vi.fn(), published: vi.fn(), bands: vi.fn(), top: vi.fn(), finances: vi.fn(), importStatus: vi.fn(),
+  dashboard: vi.fn(), published: vi.fn(), bands: vi.fn(), top: vi.fn(), finances: vi.fn(), importStatus: vi.fn(), creatorInfo: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 vi.mock("@/lib/plan", () => ({ countPostsCreatedToday: vi.fn(), planLimitsFor: vi.fn(), todayWindow: vi.fn() }));
@@ -23,6 +23,7 @@ vi.mock("@/app/api/dashboard/analytics-bands/route", () => ({ GET: mocks.bands }
 vi.mock("@/app/api/dashboard/top-videos/route", () => ({ GET: mocks.top }));
 vi.mock("@/app/api/finances/route", () => ({ GET: mocks.finances }));
 vi.mock("@/app/api/videos/import/[id]/route", () => ({ GET: mocks.importStatus }));
+vi.mock("@/app/api/accounts/[id]/tiktok-creator-info/route", () => ({ GET: mocks.creatorInfo }));
 
 import { readTools } from "../tools/read";
 import { executeTool } from "../define-tool";
@@ -90,6 +91,7 @@ beforeEach(() => {
   mocks.importStatus.mockImplementation(async () => response({ ...poison, status: "done", videoId: "vid123vid123vid123vid1" }));
   mocks.history.mockImplementation(async () => response({ ...poison, series: [{ ...poison, id: ids.post, platform: "INSTAGRAM", username: "creator", points: [{ ...poison, capturedAt: stamped, views: 100, likes: 2, comments: 1 }] }] }));
   mocks.accounts.mockImplementation(async () => response([account()]));
+  mocks.creatorInfo.mockImplementation(async () => response({ ...poison, creatorAvatarUrl: "https://p16.tiktokcdn.com/a.jpg", creatorUsername: "studywitheeshan", creatorNickname: "Eeshan", privacyLevelOptions: ["PUBLIC_TO_EVERYONE", "FOLLOWER_OF_CREATOR", "SELF_ONLY"], commentDisabled: false, duetDisabled: true, stitchDisabled: false, maxVideoPostDurationSec: 600 }));
   mocks.deals.mockImplementation(async () => response([deal()]));
   mocks.deal.mockImplementation(async () => response(deal()));
   mocks.stats.mockImplementation(async () => response({ ...poison, postCount: 3, timeseries: [{ ...poison, date: "2026-11-20", views: 100, likes: 10, comments: 2 }] }));
@@ -109,7 +111,7 @@ afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
 describe("creator read tools", () => {
   it("registers exactly catalog rows 2–12 plus the two video-import reads as read tools", () => {
-    expect(readTools.map(t => t.name)).toEqual(["list_posts", "get_post", "list_published_posts", "list_videos", "list_accounts", "list_deals", "get_deal", "get_analytics_summary", "get_views_over_time", "get_top_videos", "get_earnings", "get_video_import", "get_upload_link"]);
+    expect(readTools.map(t => t.name)).toEqual(["list_posts", "get_post", "list_published_posts", "list_videos", "list_accounts", "list_deals", "get_deal", "get_analytics_summary", "get_views_over_time", "get_top_videos", "get_earnings", "get_video_import", "get_upload_link", "get_tiktok_posting_options"]);
     expect(readTools.every(t => t.scope === "ripple:read" && t.planGate !== false)).toBe(true);
   });
   it("selects only the specified video columns under the owner, with no videos route", async () => {
@@ -161,8 +163,8 @@ describe("creator read tools", () => {
     ]));
     // The handler never returns disconnected rows; a stray one is dropped, not shown.
     const data = await body("list_accounts");
-    expect(data.accounts.map((a: any) => a.blockedBy)).toEqual([null, "tiktok_in_app_only", "tracking_only", "needs_reconnect", "tracking_only"]);
-    expect(data.accounts.map((a: any) => a.canPost)).toEqual([true, false, false, false, false]);
+    expect(data.accounts.map((a: any) => a.blockedBy)).toEqual([null, null, "tracking_only", "needs_reconnect", "tracking_only"]);
+    expect(data.accounts.map((a: any) => a.canPost)).toEqual([true, true, false, false, false]);
     expect(data.accounts[0]).not.toHaveProperty("syncFailingSince");
     mocks.published.mockImplementation(async () => response({ posts: [{ ...published(), comments: undefined, shares: undefined }], total: 1 }));
     const row = (await body("list_published_posts")).posts[0];
@@ -301,7 +303,8 @@ describe("creator read tools", () => {
 it.each([
   ["get_post", { postId: ids.post, includeViewHistory: true }], ["get_deal", { dealId: ids.deal }],
   ["get_video_import", { importId: "imp123imp123imp123imp1" }], ["get_upload_link", { postId: ids.post }],
-  ...readTools.filter(t => !["get_post", "get_deal", "get_video_import", "get_upload_link"].includes(t.name)).map(t => [t.name, {}]),
+  ["get_tiktok_posting_options", { accountId: ids.account }],
+  ...readTools.filter(t => !["get_post", "get_deal", "get_video_import", "get_upload_link", "get_tiktok_posting_options"].includes(t.name)).map(t => [t.name, {}]),
 ] as [string, Record<string, unknown>][]) ("SR-35 recursively strips poisoned handler fields: %s", async (name, args) => {
   const data = await body(name, args);
   walk(data);
@@ -312,9 +315,11 @@ it.each([
 it.each([
   ["get_post", "postId"], ["get_deal", "dealId"], ["list_posts", "dealId"], ["list_posts", "accountId"],
   ["list_published_posts", "dealId"], ["list_accounts", "dealId"], ["get_top_videos", "dealId"],
+  ["get_tiktok_posting_options", "accountId"],
 ]) ("SR-37 foreign and missing ids have identical text: %s %s", async (name, field) => {
   mocks.deal.mockImplementation(async () => response({ error: "Private foreign deal" }, 404));
   mocks.post.mockImplementation(async () => response({ error: "Private foreign post" }, 404));
+  mocks.creatorInfo.mockImplementation(async () => response({ error: "TikTok account not found" }, 404));
   const foreign = await run(name, { [field]: ids.foreign });
   mocks.deal.mockImplementation(async () => response({ error: "No such deal" }, 404));
   mocks.post.mockImplementation(async () => response({ error: "No such post" }, 404));
@@ -448,5 +453,34 @@ describe("get_video_import and get_upload_link", () => {
     const result = await call("get_upload_link", { postId: ids.foreign });
     expect(result.isError).toBe(true);
     expect(JSON.stringify(result)).not.toContain("attach=video");
+  });
+});
+
+describe("get_tiktok_posting_options", () => {
+  const call = (args: Record<string, unknown>) => executeTool(readTools.find(t => t.name === "get_tiktok_posting_options")!, args, actor);
+  it("maps creator info under the actor and lists what the user must choose", async () => {
+    const result = await call({ accountId: ids.account });
+    expect(result.isError).not.toBe(true);
+    expect(await mocks.creatorInfo.mock.calls[0][1].params).toEqual({ id: ids.account });
+    const data = result.structuredContent as Record<string, any>;
+    expect(data).toMatchObject({
+      accountId: ids.account, username: "studywitheeshan", nickname: "Eeshan",
+      privacyLevelOptions: ["PUBLIC_TO_EVERYONE", "FOLLOWER_OF_CREATOR", "SELF_ONLY"],
+      commentDisabled: false, duetDisabled: true, stitchDisabled: false, maxVideoDurationSec: 600,
+      mustAskUser: ["privacyLevel", "allowComment", "allowStitch", "disclosureEnabled", "isBrandOrganic", "isBrandedContent"],
+    });
+    expect(data.consentText.standard).toContain("Music Usage Confirmation");
+    expect(data.consentText.withBrandedContent).toContain("Branded Content Policy");
+    expect(data).not.toHaveProperty("creatorAvatarUrl");
+  });
+  it("refuses another user's account with the not-found text", async () => {
+    mocks.creatorInfo.mockImplementation(async () => response({ error: "TikTok account not found" }, 404));
+    expect((await call({ accountId: ids.foreign })).content).toEqual([{ type: "text", text: NOT_FOUND }]);
+  });
+  it("passes a reconnect 401 as the route's message, not an internal error", async () => {
+    mocks.creatorInfo.mockImplementation(async () => response({ error: "Token refresh failed, please reconnect this account", campaignId: ids.deal }, 401));
+    const result = await call({ accountId: ids.account });
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result.content)).toContain("please reconnect this account");
   });
 });

@@ -27,6 +27,8 @@ const allowed: Record<string, string[]> = {
   // import_video / get_video_import: enqueue and read a background import.
   // The download runs in the worker; app/api/videos/route.ts stays off (C36).
   "videos/import/route": ["POST"], "videos/import/[id]/route": ["GET"],
+  // get_tiktok_posting_options and the TikTok checks in the post writes (spec Q1 (b)).
+  "accounts/[id]/tiktok-creator-info/route": ["GET"],
 };
 
 function scan(source: string, filename: string): string[] {
