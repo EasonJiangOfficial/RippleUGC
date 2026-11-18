@@ -42,6 +42,7 @@ vi.mock("next/server", async () => ({
 }));
 
 import { sharedRedis } from "@/lib/rate-limit";
+import { uploadBuffer } from "@/lib/storage";
 import { invalidateSettingsCache } from "@/lib/site-settings";
 import { GET as authorizeGET } from "@/app/api/mcp-oauth/authorize/route";
 import { POST as decisionPOST } from "@/app/api/mcp-oauth/decision/route";
@@ -72,8 +73,12 @@ async function creator(): Promise<Creator> {
     userId: user.id, platform: "INSTAGRAM", provider: "META_DIRECT", platformUserId: `u8-${uniq()}`,
     username: "u8_ig", accessToken: "u8-fixture-not-a-real-token", campaignId: campaign.id,
   } });
+  const storagePath = `videos/u8/${uniq()}.mp4`;
+  // schedule_post HEADs the object (lib/videos/upload-state.ts). With no lane
+  // storage the HEAD errors and the check does not refuse, so a failed put is fine.
+  await uploadBuffer(storagePath, Buffer.alloc(1024), "video/mp4").catch(() => undefined);
   const video = await db.video.create({ data: {
-    userId: user.id, filename: "u8.mp4", storagePath: `videos/u8/${uniq()}.mp4`, sizeBytes: BigInt(1024), mimeType: "video/mp4", durationSec: 3,
+    userId: user.id, filename: "u8.mp4", storagePath, sizeBytes: BigInt(1024), mimeType: "video/mp4", durationSec: 3,
   } });
   return { userId: user.id, email, accountId: account.id, videoId: video.id, campaignId: campaign.id };
 }

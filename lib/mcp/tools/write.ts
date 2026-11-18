@@ -6,9 +6,12 @@ import { POST as approvePost } from "@/app/api/posts/[id]/self-approve/route";
 import { POST as planPosts } from "@/app/api/posts/batch-plan/route";
 import { GET as getAccounts } from "@/app/api/accounts/route";
 import { POST as startImport } from "@/app/api/videos/import/route";
+import { POST as presignUpload } from "@/app/api/videos/presign/route";
 import { prisma } from "@/lib/prisma";
 import { POSTING_PAUSED_MESSAGE } from "@/lib/posting/maintenance";
 import { nativeTikTokSettingsSchema } from "@/lib/swello/tiktok-settings";
+import { uploadNotFinished } from "@/lib/videos/upload-state";
+import { ALLOWED_VIDEO_MIME, MAX_VIDEO_SIZE_BYTES, MAX_VIDEO_SIZE_LABEL } from "@/lib/videos/upload-limits";
 import type { McpActor, McpClientKind } from "../actor";
 import { callRoute, type RouteResult } from "../call-route";
 import { defineTool, type ToolDef, type RouteToolResult } from "../define-tool";
@@ -19,7 +22,7 @@ import { tiktokPostingOptions } from "./read";
 const id = z.string().cuid().max(40);
 // Video ids are minted by cuid2 (presign, multipart, from-drive, import), which
 // zod's cuid() refuses whenever the first letter is not "c". Accept both forms.
-const videoRef = z.string().regex(/^[a-z][a-z0-9]{19,39}$/, "Use a videoId from list_videos or get_video_import.");
+const videoRef = z.string().regex(/^[a-z][a-z0-9]{19,39}$/, "Use a videoId from list_videos, get_video_import or create_upload.");
 const link = z.string().url().max(2048);
 const time = z.string().datetime({ offset: true, message: "Send an ISO-8601 time with an offset. Call get_me for your time zone and current offset." });
 const caption = z.string().max(2200);
@@ -56,6 +59,7 @@ const readPost = (postId: string) => callRoute(getPost, { method: "GET", path: p
 const patch = (postId: string, body: Row) => callRoute(patchPost, { method: "PATCH", path: postPath(postId), params: { id: postId }, body });
 const routeError = (response: RouteResult): RouteToolResult => ({ ...response, project: () => ({}) });
 const patchPaused = async () => fail("Not changed: posting is paused right now. Try again later.");
+const UPLOAD_NOT_FINISHED = "Video upload not finished: Ripple has no complete file for this videoId. PUT the exact file to the uploadUrl from create_upload (or add it with import_video), then try again.";
 
 async function zone(actor: McpActor) {
   const user = await prisma.user.findUnique({ where: { id: actor.userId }, select: { timezone: true } });
@@ -209,6 +213,7 @@ const schedulePost = write({
     const video = await prisma.video.findFirst({ where: { id: String(args.videoId), userId: actor.userId }, select: { clipsDeletedAt: true, durationSec: true } });
     if (!video) return fail(NOT_FOUND);
     if (video.clipsDeletedAt) return fail(`Re-upload this video in the app. uploadUrl: ${appUrl("/posts/create")}`);
+    if (await uploadNotFinished(String(args.videoId), actor.userId)) return fail(UPLOAD_NOT_FINISHED);
     const selected = await selectedAccounts(args.accountIds as string[]);
     if (selected.error) return selected.error;
     const settings = await platformSettings(args, selected.accounts!, [], video.durationSec ?? null);
@@ -308,7 +313,7 @@ const reschedulePost = write({
 const updatePost = write({
   // openWorldHint: attaching a video to a SCHEDULED post means it can publish.
   name: "update_post", title: "Update a post", openWorldHint: true,
-  description: "Edit the caption, hashtags or script of one post, attach a video (videoId from get_video_import or list_videos), or change its accounts (accountIds is the full new list) and their settings. Adding a TikTok account or changing TikTok settings needs a tiktok entry with the user's own choices (get_tiktok_posting_options). The first comment is set only when the post is scheduled.",
+  description: "Edit the caption, hashtags or script of one post, attach a video (videoId from get_video_import, list_videos or create_upload), or change its accounts (accountIds is the full new list) and their settings. Adding a TikTok account or changing TikTok settings needs a tiktok entry with the user's own choices (get_tiktok_posting_options). The first comment is set only when the post is scheduled.",
   inputSchema: { postId: id, caption: caption.optional(), hashtags: caption.nullable().optional(), script: z.string().max(5000).nullable().optional(), videoId: videoRef.optional(), accountIds: accounts.optional(), youtube, instagram, tiktok },
   async handler(args, actor) {
     const fields = ["caption", "hashtags", "script", "videoId", "accountIds", "youtube", "instagram", "tiktok"];
@@ -321,6 +326,7 @@ const updatePost = write({
       const video = await prisma.video.findFirst({ where: { id: String(args.videoId), userId: actor.userId }, select: { clipsDeletedAt: true, durationSec: true } });
       if (!video) return fail(NOT_FOUND);
       if (video.clipsDeletedAt) return fail(`Re-upload this video in the app. uploadUrl: ${appUrl("/posts/create")}`);
+      if (await uploadNotFinished(String(args.videoId), actor.userId)) return fail(UPLOAD_NOT_FINISHED);
       body.videoId = args.videoId;
       durationSec = video.durationSec ?? null;
     }
@@ -456,4 +462,27 @@ const importVideo = write({
   },
 });
 
-export const writeTools: ToolDef[] = [schedulePost, reschedulePost, updatePost, setPostPhase, cancelPost, approveOwnPost, addPlannerRows, importVideo];
+const PRESIGN_RATE_LIMITED = "Too many upload requests. Please slow down.";
+const createUpload = write({
+  name: "create_upload", title: "Upload a video file", openWorldHint: true, idempotentHint: false,
+  description: `For agents that can read a local file and make an HTTP PUT (Claude Code, Codex, Cursor). Returns a signed uploadUrl and a videoId. PUT the exact file bytes with the given Content-Type within 15 minutes, then pass the videoId to schedule_post or update_post. Each call counts against the user's daily upload limit, like an upload in the app. Chat apps that cannot PUT a file should use import_video with a public link, or get_upload_link. Up to ${MAX_VIDEO_SIZE_LABEL}.`,
+  inputSchema: { filename: z.string().trim().min(1).max(255), contentType: z.enum(ALLOWED_VIDEO_MIME), sizeBytes: z.number().int().positive().max(MAX_VIDEO_SIZE_BYTES) },
+  async handler(args) {
+    const response = await callRoute(presignUpload, { method: "POST", path: "/api/videos/presign", body: { filename: args.filename, contentType: args.contentType, sizeBytes: args.sizeBytes } });
+    // presign answers 429 for its own burst limit AND for the daily cap; the
+    // shared map would call both a rate limit. Send the cap as the plan message.
+    const json = row(response.json);
+    if (response.status === 429 && str(json.error) !== PRESIGN_RATE_LIMITED) {
+      return { status: 403, json: { error: str(json.error) ?? "Daily upload limit reached.", upgradeRequired: true }, project: () => ({}) };
+    }
+    const contentType = String(args.contentType);
+    return { ...response, project: body => ({
+      videoId: str(row(body).videoId), uploadUrl: str(row(body).uploadUrl), method: "PUT", headers: { "Content-Type": contentType },
+      // createSignedUploadUrl signs for 900 s (lib/storage.ts).
+      expiresInSeconds: 900,
+      next: `PUT the exact bytes to uploadUrl (e.g. curl -T <file> -H 'Content-Type: ${contentType}' '<uploadUrl>'), then pass videoId to schedule_post or update_post`,
+    }) };
+  },
+});
+
+export const writeTools: ToolDef[] = [schedulePost, reschedulePost, updatePost, setPostPhase, cancelPost, approveOwnPost, addPlannerRows, importVideo, createUpload];

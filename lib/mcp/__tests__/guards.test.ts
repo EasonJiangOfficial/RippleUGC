@@ -29,6 +29,8 @@ const allowed: Record<string, string[]> = {
   "videos/import/route": ["POST"], "videos/import/[id]/route": ["GET"],
   // get_tiktok_posting_options and the TikTok checks in the post writes (spec Q1 (b)).
   "accounts/[id]/tiktok-creator-info/route": ["GET"],
+  // create_upload: the app's own presign (caps, plan gate, signed size). Never the storage path.
+  "videos/presign/route": ["POST"],
 };
 
 function scan(source: string, filename: string): string[] {

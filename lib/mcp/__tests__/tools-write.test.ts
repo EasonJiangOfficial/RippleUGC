@@ -4,7 +4,7 @@ import { actor, mocks, setupMcp } from "./mcp-fixture";
 
 const writeMocks = vi.hoisted(() => ({
   create: vi.fn(), get: vi.fn(), patch: vi.fn(), approve: vi.fn(), planner: vi.fn(), accounts: vi.fn(),
-  video: vi.fn(), audit: vi.fn(), importStart: vi.fn(), creatorInfo: vi.fn(),
+  video: vi.fn(), audit: vi.fn(), importStart: vi.fn(), creatorInfo: vi.fn(), presign: vi.fn(), uploadMissing: vi.fn(),
 }));
 vi.mock("@/app/api/posts/route", () => ({ POST: writeMocks.create }));
 vi.mock("@/app/api/posts/[id]/route", () => ({ GET: writeMocks.get, PATCH: writeMocks.patch }));
@@ -13,6 +13,8 @@ vi.mock("@/app/api/posts/batch-plan/route", () => ({ POST: writeMocks.planner })
 vi.mock("@/app/api/accounts/route", () => ({ GET: writeMocks.accounts }));
 vi.mock("@/app/api/videos/import/route", () => ({ POST: writeMocks.importStart }));
 vi.mock("@/app/api/accounts/[id]/tiktok-creator-info/route", () => ({ GET: writeMocks.creatorInfo }));
+vi.mock("@/app/api/videos/presign/route", () => ({ POST: writeMocks.presign }));
+vi.mock("@/lib/videos/upload-state", () => ({ uploadNotFinished: writeMocks.uploadMissing }));
 import { prisma } from "@/lib/prisma";
 import { writeTools } from "../tools/write";
 import { executeTool } from "../define-tool";
@@ -41,6 +43,7 @@ beforeEach(() => {
   vi.setSystemTime(new Date("2026-11-13T12:00:00Z"));
   Object.assign(prisma, { video: { findFirst: writeMocks.video }, postLog: { create: writeMocks.audit } });
   writeMocks.video.mockResolvedValue({ clipsDeletedAt: null });
+  writeMocks.uploadMissing.mockResolvedValue(false);
   writeMocks.audit.mockResolvedValue({});
   writeMocks.accounts.mockImplementation(() => response([account]));
   writeMocks.create.mockImplementation(() => response(post(), 201));
@@ -628,5 +631,52 @@ describe("TikTok from chat (spec Q1 option b)", () => {
     expect((await run("update_post", { postId: POST_ID, caption: "new" })).isError).not.toBe(true);
     expect(await body(writeMocks.patch)).toEqual({ description: "new" });
     expect(writeMocks.creatorInfo).not.toHaveBeenCalled();
+  });
+});
+
+describe("create_upload and the upload check", () => {
+  const CUID2_VIDEO = "tz4a98xxat96iws9zmbrgj3a";
+  const UPLOAD_URL = "https://ripple.s3.amazonaws.com/u/x.mp4?X-Amz-Signature=abc";
+  const args = { filename: "clip.mp4", contentType: "video/mp4", sizeBytes: 1048576 };
+  beforeEach(() => writeMocks.presign.mockImplementation(() => response({ videoId: CUID2_VIDEO, uploadUrl: UPLOAD_URL, storagePath: "user-1/secret.mp4" })));
+  it("maps to the presign route and returns a PUT recipe without the storage path", async () => {
+    const result = await run("create_upload", args);
+    expect(result.isError).not.toBe(true);
+    expect(await body(writeMocks.presign)).toEqual(args);
+    expect(writeMocks.presign.mock.calls[0][0].method).toBe("POST");
+    expect(result.structuredContent).toMatchObject({ videoId: CUID2_VIDEO, uploadUrl: UPLOAD_URL, method: "PUT", headers: { "Content-Type": "video/mp4" }, expiresInSeconds: 900 });
+    expect(String(result.structuredContent!.next)).toContain("schedule_post");
+    expect(text(result)).not.toMatch(/storagePath|secret\.mp4/);
+  });
+  it("passes an over-cap refusal as the plan message, and a rate limit as a retry", async () => {
+    writeMocks.presign.mockImplementation(() => response({ error: "Daily limit reached: 5 posts per day on your plan." }, 429));
+    const message = text(await run("create_upload", args));
+    expect(message).toContain("/pricing/decide");
+    writeMocks.presign.mockImplementation(() => response({ error: "Too many upload requests. Please slow down." }, 429));
+    expect(text(await run("create_upload", args))).toContain("Rate limited");
+  });
+  it.each([{ contentType: "image/png" }, { sizeBytes: 0 }, { sizeBytes: 600 * 1024 * 1024 }, { filename: "" }])("refuses %j before presigning", async bad => {
+    expect((await run("create_upload", { ...args, ...bad })).isError).toBe(true);
+    expect(writeMocks.presign).not.toHaveBeenCalled();
+  });
+  it("is a write tool that says it counts against the upload limit and is for agents with file access", () => {
+    const def = writeTools.find(t => t.name === "create_upload")!;
+    expect(def.scope).toBe("ripple:write");
+    expect(def.idempotentHint).toBe(false);
+    expect(def.description).toMatch(/upload limit/);
+    expect(def.description).toContain("import_video");
+  });
+  it("schedule_post refuses a video whose upload never finished, before the write", async () => {
+    writeMocks.uploadMissing.mockResolvedValue(true);
+    const result = await run("schedule_post", scheduleArgs);
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain("upload not finished");
+    expect(writeMocks.uploadMissing).toHaveBeenCalledWith(VIDEO_ID, "user-1");
+    expect(writeMocks.create).not.toHaveBeenCalled();
+  });
+  it("update_post refuses to attach a video whose upload never finished", async () => {
+    writeMocks.uploadMissing.mockResolvedValue(true);
+    expect(text(await run("update_post", { postId: POST_ID, videoId: CUID2_VIDEO }))).toContain("upload not finished");
+    expect(writeMocks.patch).not.toHaveBeenCalled();
   });
 });

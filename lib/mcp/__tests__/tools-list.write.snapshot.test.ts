@@ -6,6 +6,8 @@ vi.mock("@/app/api/posts/[id]/self-approve/route", () => ({ POST: vi.fn() }));
 vi.mock("@/app/api/posts/batch-plan/route", () => ({ POST: vi.fn() }));
 vi.mock("@/app/api/accounts/route", () => ({ GET: vi.fn() }));
 vi.mock("@/app/api/videos/import/route", () => ({ POST: vi.fn() }));
+vi.mock("@/app/api/videos/presign/route", () => ({ POST: vi.fn() }));
+vi.mock("@/app/api/accounts/[id]/tiktok-creator-info/route", () => ({ GET: vi.fn() }));
 import { POST } from "@/app/api/mcp/route";
 import { WRITE_TOOL_NAMES } from "../auth";
 
@@ -417,7 +419,7 @@ it("snapshots creator write tools including titles, hints, scopes and input sche
           "openWorldHint": true,
           "readOnlyHint": false,
         },
-        "description": "Edit the caption, hashtags or script of one post, attach a video (videoId from get_video_import or list_videos), or change its accounts (accountIds is the full new list) and their settings. Adding a TikTok account or changing TikTok settings needs a tiktok entry with the user's own choices (get_tiktok_posting_options). The first comment is set only when the post is scheduled.",
+        "description": "Edit the caption, hashtags or script of one post, attach a video (videoId from get_video_import, list_videos or create_upload), or change its accounts (accountIds is the full new list) and their settings. Adding a TikTok account or changing TikTok settings needs a tiktok entry with the user's own choices (get_tiktok_posting_options). The first comment is set only when the post is scheduled.",
         "execution": {
           "taskSupport": "forbidden",
         },
@@ -868,6 +870,64 @@ it("snapshots creator write tools including titles, hints, scopes and input sche
         },
         "name": "import_video",
         "title": "Import a video",
+      },
+      {
+        "_meta": {
+          "securitySchemes": [
+            {
+              "scopes": [
+                "ripple:write",
+              ],
+              "type": "oauth2",
+            },
+          ],
+        },
+        "annotations": {
+          "destructiveHint": true,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": false,
+        },
+        "description": "For agents that can read a local file and make an HTTP PUT (Claude Code, Codex, Cursor). Returns a signed uploadUrl and a videoId. PUT the exact file bytes with the given Content-Type within 15 minutes, then pass the videoId to schedule_post or update_post. Each call counts against the user's daily upload limit, like an upload in the app. Chat apps that cannot PUT a file should use import_video with a public link, or get_upload_link. Up to 500 MB.",
+        "execution": {
+          "taskSupport": "forbidden",
+        },
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "additionalProperties": false,
+          "properties": {
+            "contentType": {
+              "enum": [
+                "video/mp4",
+                "video/quicktime",
+                "video/x-msvideo",
+                "video/webm",
+              ],
+              "type": "string",
+            },
+            "filename": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string",
+            },
+            "postNow": {
+              "not": {},
+            },
+            "sizeBytes": {
+              "exclusiveMinimum": 0,
+              "maximum": 524288000,
+              "type": "integer",
+            },
+          },
+          "required": [
+            "filename",
+            "contentType",
+            "sizeBytes",
+          ],
+          "type": "object",
+        },
+        "name": "create_upload",
+        "title": "Upload a video file",
       },
     ]
   `);
