@@ -48,7 +48,13 @@ const statusOf = async (tag: string) =>
   (await prisma.emailOutbox.findUniqueOrThrow({ where: { messageKey: `${RUN}:${tag}` } })).status;
 
 beforeAll(async () => {
-  await prisma.emailOutbox.deleteMany({ where: { messageKey: { startsWith: "obx-" } } });
+  // Only rows a crashed earlier run left behind (over an hour old). A run in
+  // flight right now seeds rows 12 minutes old, and deleting them would fail it.
+  // The drain below still claims any PENDING row in the lane DB: assertions
+  // are on this run's rows only.
+  await prisma.emailOutbox.deleteMany({
+    where: { messageKey: { startsWith: "obx-" }, createdAt: { lt: new Date(Date.now() - 60 * MIN) } },
+  });
   await seed("pending", "PENDING");
   // A drainer claimed this 11 minutes ago and died: a crash orphan.
   await seed("orphan", `SENDING:${Date.now() - 11 * MIN}:k3x9q2aa`);

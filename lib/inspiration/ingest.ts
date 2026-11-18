@@ -450,9 +450,15 @@ async function upsertTrendVideo(
       video.viewCount !== existing.viewCount ||
       video.likeCount !== existing.likeCount ||
       video.commentCount !== existing.commentCount;
-    // `thumbnailMirroredAt` is read as "is the stored URL durable" (null or
-    // not), never as an age, so a pass that would only re-stamp it with a new
-    // time changes nothing a reader can see.
+    // The app, lib and worker read `thumbnailMirroredAt` only as "is the
+    // stored URL durable" (null or not), so a pass that would only re-stamp it
+    // with a new time changes nothing they can see. One reader DOES read it as
+    // an age: the hand-run diagnostic scripts/probe-bare-s3-freshness.ts
+    // ("mirrored in the last N hours"). Since this skip, a re-stamp happens
+    // only on a pass that writes for another reason (counts, caption, media or
+    // the thumbnail moved), so that probe's window under-counts TrendVideo
+    // rows whose durable URL did not change. Read its TrendVideo line with
+    // that in mind.
     const thumbnailChanged =
       thumbnailFields !== null &&
       (thumbnailFields.thumbnailUrl !== existing.thumbnailUrl ||

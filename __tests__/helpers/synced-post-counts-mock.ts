@@ -11,6 +11,11 @@
  * for an account with no posts, and only the accounts the call asked for.
  *
  *   platformPost: { groupBy: syncedPostGroupBy(mockFindMany) }
+ *
+ * It answers from the MOST RECENT `connectedAccount.findMany` result that holds
+ * an asked id, not blindly from the last call, so a route that later adds a
+ * second account read (a different id set) cannot make it count the wrong
+ * fixtures.
  */
 type FindManyMock = { mock: { results: Array<{ value: unknown }> } };
 type AccountFixture = { id: string; _count?: { platformPosts?: number } };
@@ -18,8 +23,14 @@ type AccountFixture = { id: string; _count?: { platformPosts?: number } };
 export function syncedPostGroupBy(accountFindMany: FindManyMock) {
   return async (args: { where: { connectedAccountId: { in: string[] } } }) => {
     const asked = new Set(args.where.connectedAccountId.in);
-    const last = accountFindMany.mock.results.at(-1);
-    const fixtures = ((await last?.value) ?? []) as AccountFixture[];
+    let fixtures: AccountFixture[] = [];
+    for (const result of [...accountFindMany.mock.results].reverse()) {
+      const rows = ((await Promise.resolve(result.value).catch(() => [])) ?? []) as AccountFixture[];
+      if (Array.isArray(rows) && rows.some((a) => asked.has(a.id))) {
+        fixtures = rows;
+        break;
+      }
+    }
     return fixtures
       .filter((a) => asked.has(a.id) && (a._count?.platformPosts ?? 0) > 0)
       .map((a) => ({ connectedAccountId: a.id, _count: { _all: a._count!.platformPosts! } }));

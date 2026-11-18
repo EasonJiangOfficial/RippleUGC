@@ -171,9 +171,11 @@ const MAX_LIMIT = 100;
  *     window 144 → 2/24,                  17 distinct
  *     window 192 → 2/24,                  19 distinct   ← chosen
  *     window 240 → 2/24,                  21 distinct
- * 192 is the knee of that curve. Neither table has an index on `createdAt`,
- * so the query already sorts the whole table and a larger `take` costs
- * almost nothing on top.
+ * 192 is the knee of that curve. Both tables now have an index on this order
+ * (`TrendVideo_createdAt_id_idx` and `PublicCreatorVideo_createdAt_id_idx`,
+ * 2026-11-16 data-architecture audit, S5), so the query reads `take` rows off
+ * the index instead of sorting the whole table: a larger window is no longer
+ * free, it costs a proportionally wider index scan.
  */
 const DIVERSITY_WINDOW_PAGES = 8;
 /** Hard ceiling on the window regardless of the requested page size. */
