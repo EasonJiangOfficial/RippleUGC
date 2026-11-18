@@ -156,7 +156,7 @@ describe("vercel-ignore-build-cli.mjs (the ignoreCommand)", () => {
   const cleanEnv = () => {
     const env: Record<string, string> = {};
     for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith("VERCEL_")) env[k] = v;
-    return { ...env, ...gitEnv };
+    return { ...env, ...gitEnv } as NodeJS.ProcessEnv;
   };
   const git = (...args: string[]) =>
     execFileSync("git", args, { cwd: repo, env: cleanEnv(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
