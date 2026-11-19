@@ -662,7 +662,7 @@ describe("TikTok from chat (spec Q1 option b)", () => {
     expect(await body(writeMocks.patch)).toEqual({ videoId: VIDEO_ID });
   });
   it("warns per TikTok target when Ripple has not read the video's length yet, on schedule, reschedule and update", async () => {
-    const warning = "Ripple has not read this video's length yet, so TikTok's limit of 600 s for @studywitheeshan was not checked. If it is longer, the TikTok post will fail.";
+    const warning = "Ripple has not read this video's length yet, so TikTok's length limit for @studywitheeshan was not checked. If the video is too long, the TikTok post will fail.";
     writeMocks.video.mockResolvedValue({ clipsDeletedAt: null, durationSec: null });
     const scheduled = await run("schedule_post", { ...scheduleArgs, tiktok: [entry] });
     expect(scheduled.isError, text(scheduled)).not.toBe(true);
@@ -675,6 +675,34 @@ describe("TikTok from chat (spec Q1 option b)", () => {
     const updated = await run("update_post", { postId: POST_ID, videoId: VIDEO_ID });
     expect(updated.isError, text(updated)).not.toBe(true);
     expect(updated.structuredContent!.warnings).toEqual([warning]);
+  });
+  it.each([
+    ["a 5xx", { error: "TikTok API error" }, 502],
+    ["a reconnect 401", { error: "Token refresh failed, please reconnect this account" }, 401],
+    ["a tracking-only 409", { error: "This account is tracking-only" }, 409],
+    ["a not-authenticated 400", { error: "TikTok account not authenticated" }, 400],
+  ])("update_post attaches a video of unknown length to a TikTok post with no creator-info call, so %s cannot fail it", async (_label, json, status) => {
+    writeMocks.creatorInfo.mockImplementation(() => response(json, status));
+    writeMocks.get.mockImplementation(() => response(post({ targets: [{ connectedAccountId: ACCOUNT_ID, connectedAccount: tiktokAccount }] })));
+    writeMocks.video.mockResolvedValue({ clipsDeletedAt: null, durationSec: null });
+    const result = await run("update_post", { postId: POST_ID, videoId: VIDEO_ID });
+    expect(result.isError, text(result)).not.toBe(true);
+    expect(writeMocks.creatorInfo).not.toHaveBeenCalled();
+    expect(await body(writeMocks.patch)).toEqual({ videoId: VIDEO_ID });
+    expect(result.structuredContent!.warnings).toEqual(["Ripple has not read this video's length yet, so TikTok's length limit for @studywitheeshan was not checked. If the video is too long, the TikTok post will fail."]);
+  });
+  it("gives no length warning when the post has no video, and one when its video's length is unread", async () => {
+    writeMocks.get.mockImplementation(() => response(post({ videoId: null, video: null, targets: [] })));
+    const moved = await run("reschedule_post", { postId: POST_ID, scheduledAt: OFFSET, accountIds: [ACCOUNT_ID], tiktok: [entry] });
+    expect(moved.isError, text(moved)).not.toBe(true);
+    expect(moved.structuredContent!.warnings).toEqual([]);
+    const updated = await run("update_post", { postId: POST_ID, accountIds: [ACCOUNT_ID], tiktok: [entry] });
+    expect(updated.isError, text(updated)).not.toBe(true);
+    expect(updated.structuredContent!.warnings).toEqual([]);
+    writeMocks.get.mockImplementation(() => response(post({ videoId: VIDEO_ID, video: { id: VIDEO_ID, durationSec: null }, targets: [] })));
+    const unread = await run("update_post", { postId: POST_ID, accountIds: [ACCOUNT_ID], tiktok: [entry] });
+    expect(unread.structuredContent!.warnings).toHaveLength(1);
+    expect(unread.structuredContent!.warnings[0]).toContain("has not read this video's length");
   });
   it("does not warn about length when it is known, or when the account sets no limit", async () => {
     const scheduled = await run("schedule_post", { ...scheduleArgs, tiktok: [entry] });

@@ -216,20 +216,23 @@ async function postAccounts(args: Row) {
 }
 type CheckResult = RouteToolResult | ReturnType<typeof fail> | undefined;
 /**
- * A video over the account's limit fails. An unread length is not refused:
- * Video.durationSec is written only after upload (worker/filmstrip.ts), and
- * old videos may never get one, so the user is warned instead.
+ * A video's length: a number, `null` when Ripple has not read it yet
+ * (Video.durationSec is written only after upload, worker/filmstrip.ts, and old
+ * videos may never get one), or `undefined` when the post has no video.
  */
-function tooLong(account: Row, durationSec: number | null, max: number | null, warnings: string[]) {
-  if (max === null) return;
+type Duration = number | null | undefined;
+const unreadLength = (account: Row) => `Ripple has not read this video's length yet, so TikTok's length limit for ${handle(account)} was not checked. If the video is too long, the TikTok post will fail.`;
+/** A video over the account's limit fails. An unread length is not refused: the user is warned instead. */
+function tooLong(account: Row, durationSec: Duration, max: number | null, warnings: string[]) {
+  if (max === null || durationSec === undefined) return;
   if (durationSec === null) {
-    warnings.push(`Ripple has not read this video's length yet, so TikTok's limit of ${max} s for ${handle(account)} was not checked. If it is longer, the TikTok post will fail.`);
+    warnings.push(unreadLength(account));
     return;
   }
   if (durationSec > max) return fail(`TikTok ${handle(account)}: this video is ${durationSec} s and this account allows at most ${max} s. Use a shorter video.`);
 }
 /** TikTok CSG checks against creator_info, before any write. The model never picks these values. */
-async function checkTikTok(entries: Row[], selected: Row[], durationSec: number | null, warnings: string[]): Promise<CheckResult> {
+async function checkTikTok(entries: Row[], selected: Row[], durationSec: Duration, warnings: string[]): Promise<CheckResult> {
   for (const s of entries) {
     const account = selected.find(a => a.id === s.accountId) ?? {};
     const who = `TikTok ${handle(account)}`;
@@ -253,16 +256,24 @@ async function checkTikTok(entries: Row[], selected: Row[], durationSec: number 
     if (long) return long;
   }
 }
-/** A new video on a post: its saved TikTok targets must still allow its length (CSG point 1). */
+/**
+ * A new video on a post: its saved TikTok targets must still allow its length (CSG point 1).
+ * An unread length makes no creator-info call: there is nothing to check, so a
+ * TikTok outage or a reconnect must not fail the edit; the user is warned instead.
+ */
 async function checkTikTokDuration(accounts: Row[], durationSec: number | null, warnings: string[]): Promise<CheckResult> {
   for (const account of accounts) {
+    if (durationSec === null) {
+      warnings.push(unreadLength(account));
+      continue;
+    }
     const result = await tiktokPostingOptions(String(account.id), handle(account));
     if ("error" in result) return result.error;
     const long = tooLong(account, durationSec, result.options.maxVideoDurationSec, warnings);
     if (long) return long;
   }
 }
-async function platformSettings(args: Row, selected: Row[], existingIds: string[] = [], durationSec: number | null = null) {
+async function platformSettings(args: Row, selected: Row[], existingIds: string[], durationSec: Duration) {
   const yt = rows(args.youtube);
   const ig = rows(args.instagram);
   const tt = rows(args.tiktok);
@@ -370,7 +381,7 @@ const targetAccounts = (post: Row): Row[] => rows(post.targets).map(t => {
   return { ...account, id: String(t.connectedAccountId ?? account.id), platform: str(account.platform) ?? str(t.platform) };
 });
 /** Targets and per-platform settings for a PATCH: shared by reschedule_post and update_post. */
-async function retarget(args: Row, post: Row, durationSec: number | null) {
+async function retarget(args: Row, post: Row, durationSec: Duration) {
   const existing = targetAccounts(post);
   const existingIds = existing.map(a => String(a.id));
   const accountIds = args.accountIds as string[] ?? existingIds;
@@ -391,7 +402,8 @@ function tiktokPatchError(response: RouteResult): RouteToolResult | undefined {
   return routeError({ status: 400, json: { error: `${str(json.error) ?? "TikTok settings are needed."} Call get_tiktok_posting_options, ask the user, and send a tiktok entry, or finish in the app: ${appUrl("/posts/create")}`, fieldErrors: json.fieldErrors } });
 }
 
-const videoDuration = (post: Row) => {
+const videoDuration = (post: Row): Duration => {
+  if (!str(post.videoId) && !str(row(post.video).id)) return undefined;
   const seconds = row(post.video).durationSec;
   return typeof seconds === "number" && Number.isFinite(seconds) ? seconds : null;
 };
@@ -426,7 +438,7 @@ const reschedulePost = write({
 const updatePost = write({
   // openWorldHint: attaching a video to a SCHEDULED post means it can publish.
   name: "update_post", title: "Update a post", openWorldHint: true,
-  description: "Edit the caption, hashtags or script of one post, attach a video (videoId from get_video_import, list_videos or create_upload), or change its accounts (accountIds is the full new list) and their settings. Adding a TikTok account or changing TikTok settings needs a tiktok entry with the user's own choices (get_tiktok_posting_options). When the post has TikTok targets, attaching a video needs TikTok to answer for each, to check the video's length; if TikTok does not answer, tell the user why it failed. The first comment is set only when the post is scheduled.",
+  description: "Edit the caption, hashtags or script of one post, attach a video (videoId from get_video_import, list_videos or create_upload), or change its accounts (accountIds is the full new list) and their settings. Adding a TikTok account or changing TikTok settings needs a tiktok entry with the user's own choices (get_tiktok_posting_options). When the post has TikTok targets and Ripple knows the video's length, attaching a video needs TikTok to answer for each, to check that length; if TikTok does not answer, tell the user why it failed. When Ripple has not read the length yet, the video is attached with a warning. The first comment is set only when the post is scheduled.",
   inputSchema: { postId: id, caption: caption.optional(), hashtags: caption.nullable().optional(), script: z.string().max(5000).nullable().optional(), videoId: videoRef.optional(), accountIds: accounts.optional(), youtube, instagram, tiktok },
   async handler(args, actor) {
     const fields = ["caption", "hashtags", "script", "videoId", "accountIds", "youtube", "instagram", "tiktok"];
@@ -595,7 +607,7 @@ const createUpload = write({
   name: "create_upload", title: "Upload a video file", openWorldHint: true, idempotentHint: false,
   // Each call spends an upload the moment it is presigned: keep a retry loop slow.
   limit: { maxRequests: 5, windowSec: 60 },
-  description: `For agents that can read a local file and make an HTTP PUT (Claude Code, Codex, Cursor). Returns a signed uploadUrl and a videoId. PUT the exact file bytes with the given Content-Type within 15 minutes, then pass the videoId to schedule_post or update_post. Each call counts against the user's daily upload limit, like an upload in the app: call it once per file. If the PUT fails, retry the PUT to the same uploadUrl. Calling again for the same file within 60 minutes, before its PUT finished, returns the same videoId with a new uploadUrl and does not count again. Chat apps that cannot PUT a file should use import_video with a public link, or get_upload_link. Up to ${MAX_VIDEO_SIZE_LABEL}.`,
+  description: `For agents that can read a local file and make an HTTP PUT (Claude Code, Codex, Cursor). Returns a signed uploadUrl and a videoId. PUT the exact file bytes with the given Content-Type within 15 minutes, then pass the videoId to schedule_post or update_post. Each call counts against the user's daily upload limit, like an upload in the app: call it once per file. If the PUT fails, retry the PUT to the same uploadUrl. Calling again for the same file within 60 minutes, before its PUT finished, returns the same videoId with a new uploadUrl and does not count again; the plan limit still applies, so a user at the daily cap gets the plan message instead. Chat apps that cannot PUT a file should use import_video with a public link, or get_upload_link. Up to ${MAX_VIDEO_SIZE_LABEL}.`,
   inputSchema: { filename: z.string().trim().min(1).max(255), contentType: z.enum(ALLOWED_VIDEO_MIME), sizeBytes: z.number().int().positive().max(MAX_VIDEO_SIZE_BYTES) },
   async handler(args) {
     const response = await callRoute(presignUpload, { method: "POST", path: "/api/videos/presign", body: { filename: args.filename, contentType: args.contentType, sizeBytes: args.sizeBytes, reuseUnfinished: true } });

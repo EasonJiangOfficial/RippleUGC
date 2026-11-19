@@ -432,7 +432,7 @@ it("snapshots creator write tools including titles, hints, scopes and input sche
           "openWorldHint": true,
           "readOnlyHint": false,
         },
-        "description": "Edit the caption, hashtags or script of one post, attach a video (videoId from get_video_import, list_videos or create_upload), or change its accounts (accountIds is the full new list) and their settings. Adding a TikTok account or changing TikTok settings needs a tiktok entry with the user's own choices (get_tiktok_posting_options). When the post has TikTok targets, attaching a video needs TikTok to answer for each, to check the video's length; if TikTok does not answer, tell the user why it failed. The first comment is set only when the post is scheduled.",
+        "description": "Edit the caption, hashtags or script of one post, attach a video (videoId from get_video_import, list_videos or create_upload), or change its accounts (accountIds is the full new list) and their settings. Adding a TikTok account or changing TikTok settings needs a tiktok entry with the user's own choices (get_tiktok_posting_options). When the post has TikTok targets and Ripple knows the video's length, attaching a video needs TikTok to answer for each, to check that length; if TikTok does not answer, tell the user why it failed. When Ripple has not read the length yet, the video is attached with a warning. The first comment is set only when the post is scheduled.",
         "execution": {
           "taskSupport": "forbidden",
         },
@@ -901,7 +901,7 @@ it("snapshots creator write tools including titles, hints, scopes and input sche
           "openWorldHint": true,
           "readOnlyHint": false,
         },
-        "description": "For agents that can read a local file and make an HTTP PUT (Claude Code, Codex, Cursor). Returns a signed uploadUrl and a videoId. PUT the exact file bytes with the given Content-Type within 15 minutes, then pass the videoId to schedule_post or update_post. Each call counts against the user's daily upload limit, like an upload in the app: call it once per file. If the PUT fails, retry the PUT to the same uploadUrl. Calling again for the same file within 60 minutes, before its PUT finished, returns the same videoId with a new uploadUrl and does not count again. Chat apps that cannot PUT a file should use import_video with a public link, or get_upload_link. Up to 500 MB.",
+        "description": "For agents that can read a local file and make an HTTP PUT (Claude Code, Codex, Cursor). Returns a signed uploadUrl and a videoId. PUT the exact file bytes with the given Content-Type within 15 minutes, then pass the videoId to schedule_post or update_post. Each call counts against the user's daily upload limit, like an upload in the app: call it once per file. If the PUT fails, retry the PUT to the same uploadUrl. Calling again for the same file within 60 minutes, before its PUT finished, returns the same videoId with a new uploadUrl and does not count again; the plan limit still applies, so a user at the daily cap gets the plan message instead. Chat apps that cannot PUT a file should use import_video with a public link, or get_upload_link. Up to 500 MB.",
         "execution": {
           "taskSupport": "forbidden",
         },
