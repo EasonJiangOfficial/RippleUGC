@@ -139,14 +139,16 @@ async function selectedAccounts(accountIds: string[]) {
 const handle = (account: Row) => `@${str(account.username) ?? "account"}`;
 const label = (account: Row) => `${handle(account)} (${str(account.platform) ?? "account"})`;
 const dealOf = (account: Row) => str(account.campaignId) ?? str(row(account.campaign).id);
-const BLOCK_TEXT: Record<PostingBlock, string> = {
+// A function, not a module constant: appUrl() needs MCP_ISSUER, which preview
+// builds lack, and `next build` imports this module to collect page data.
+const blockText = (block: PostingBlock): string => ({
   disconnected: "is disconnected",
   tracking_only: "cannot post through Ripple (added by username, a Boosted handle, or Snapchat)",
   needs_reconnect: `needs reconnecting in Settings (${appUrl("/settings")})`,
-};
+} satisfies Record<PostingBlock, string>)[block];
 const dealListing = (offered: Row[]) => offered.map(a => {
   const block = postingBlock(a);
-  return `${label(a)}${block ? ` ${BLOCK_TEXT[block]}` : ""}`;
+  return `${label(a)}${block ? ` ${blockText(block)}` : ""}`;
 }).join("; ") || "none";
 /**
  * The accounts a deal offers, read from the deal payload as the composer reads
@@ -161,7 +163,7 @@ async function dealAccounts(dealId: string) {
 const blocked = (chosen: Row[]) => {
   for (const account of chosen) {
     const block = postingBlock(account);
-    if (block) return fail(`${label(account)} ${BLOCK_TEXT[block]}. Choose another account.`);
+    if (block) return fail(`${label(account)} ${blockText(block)}. Choose another account.`);
   }
 };
 /**
