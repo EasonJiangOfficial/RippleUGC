@@ -105,6 +105,9 @@ You can do every job here. What good work looks like is a method, and this is th
   its last deployment is under `docs/`, `e2e/`, `integration/`, `scripts/qa/`, `.claude/` or a
   `__tests__/` folder, or is a `*.test.*` or `*.md` file. `e2e/visual/**` always builds (the
   `app/review/harness/**` pages import it); production, `main` and any error always build.
+  A branch's FIRST deploy always builds. Measured on #1931 (2026-11-18): an ignored preview's
+  `Vercel` status reads `pending` for about 3 min, then `success` / "Canceled by Ignored Build
+  Step", so `gh pr checks --watch --fail-fast` exits 0 and the merge procedure is unchanged.
 - Previews skip `next build`'s type-check; the production build keeps it (see ## Build heap).
 - On a `*.vercel.app` preview, `VideoThumbnail` frame capture through `/api/videos/[id]/stream`
   fails: the route 302s to S3, and the bucket's CORS allows only www, the apex and
