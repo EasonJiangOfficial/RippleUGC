@@ -392,7 +392,9 @@ test.describe('MCP connector — sealed QA lane (§9.4)', () => {
       const read = snapshotNames('lib/mcp/__tests__/__snapshots__/tools-list.read.snapshot.test.ts.snap');
       const write = snapshotNames('lib/mcp/__tests__/tools-list.write.snapshot.test.ts');
       const org = snapshotNames('lib/mcp/__tests__/tools-list.org.snapshot.test.ts');
-      expect(read.length).toBe(11); expect(write.length).toBe(7); expect(org.length).toBe(7);
+      // 2026-11-15 added get_video_import, get_upload_link, import_video; 2026-11-18
+      // get_tiktok_posting_options and create_upload.
+      expect(read.length).toBe(14); expect(write.length).toBe(9); expect(org.length).toBe(7);
       const expected = [...me, ...read, ...write].sort();
       for (const protocol of [PROTOCOL, null]) {
         const r = await mcp(A!.access_token, 'tools/list', {}, protocol);
