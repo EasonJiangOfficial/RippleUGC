@@ -76,7 +76,7 @@ async function creator(): Promise<Creator> {
   const storagePath = `videos/u8/${uniq()}.mp4`;
   // schedule_post HEADs the object (lib/videos/upload-state.ts). With no lane
   // storage the HEAD errors and the check does not refuse, so a failed put is fine.
-  await uploadBuffer(storagePath, Buffer.alloc(1024), "video/mp4").catch(() => undefined);
+  await uploadBuffer(storagePath, Buffer.alloc(1024), "video/mp4").catch(error => console.warn("[mcp-integration] fixture upload failed; schedule_post may answer \"upload not finished\"", error));
   const video = await db.video.create({ data: {
     userId: user.id, filename: "u8.mp4", storagePath, sizeBytes: BigInt(1024), mimeType: "video/mp4", durationSec: 3,
   } });

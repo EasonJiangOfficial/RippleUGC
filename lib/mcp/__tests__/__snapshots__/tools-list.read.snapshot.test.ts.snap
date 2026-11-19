@@ -675,7 +675,7 @@ exports[`snapshots creator read tools through the real SDK, including hints, sec
       "openWorldHint": false,
       "readOnlyHint": true,
     },
-    "description": "Read what one of your TikTok accounts allows before a TikTok post. Show the user the nickname, ask them to choose every field in mustAskUser, and show consentText. A disabled comment, duet or stitch must be sent false. Never choose these values for the user.",
+    "description": "Read what one of your TikTok accounts allows before a TikTok post. Show the user the nickname, ask them to choose every field in mustAskUser, and show consentText. When they turn on disclosure, show disclosureText.explanation and the label line for their choice. A disabled comment, duet or stitch must be sent false; so must all three for SELF_ONLY. Never choose these values for the user.",
     "execution": {
       "taskSupport": "forbidden",
     },

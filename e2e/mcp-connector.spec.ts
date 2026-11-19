@@ -76,7 +76,7 @@ test.describe('MCP connector — sealed QA lane (§9.4)', () => {
   test.describe.configure({ timeout: 15 * 60_000 });
 
   const seed = {
-    userId: '', igId: '', tiktokId: '', trackingId: '', dealId: '', archivedDealId: '',
+    userId: '', igId: '', tiktokId: '', trackingId: '', archivedIgId: '', dealId: '', archivedDealId: '',
     videoId: '', goneVideoId: '', storagePath: `videos/mcp-e2e/${RUN}.mp4`, priorMode: 'OFF', postIds: [] as string[],
   };
   let redis: IORedis;
@@ -116,6 +116,12 @@ test.describe('MCP connector — sealed QA lane (§9.4)', () => {
         userId: user.id, platform: 'INSTAGRAM', provider: 'PUBLIC_HANDLE', platformUserId: `${MARK}-track`, username: 'e2e_mcp_tracking',
         accessToken: '', campaignId: deal.id,
       } })).id;
+      // An account on the archived deal, so the archived-deal negative passes the
+      // MCP's deal-account check and is refused by the route's plannable check.
+      seed.archivedIgId = (await prisma.connectedAccount.create({ data: {
+        userId: user.id, platform: 'INSTAGRAM', provider: 'META_DIRECT', platformUserId: `${MARK}-arch`, username: 'e2e_mcp_archived',
+        accessToken: 'e2e-fixture-not-a-real-token', campaignId: archived.id,
+      } })).id;
       seed.videoId = (await prisma.video.create({ data: {
         userId: user.id, filename: `${MARK}-ok.mp4`, storagePath: seed.storagePath, sizeBytes: BigInt(24), mimeType: 'video/mp4', durationSec: 1,
       } })).id;
@@ -133,7 +139,7 @@ test.describe('MCP connector — sealed QA lane (§9.4)', () => {
       await prisma.scheduledPost.deleteMany({ where: { id: { in: ids } } }).catch(e => console.warn('[mcp-e2e cleanup] posts', e));
       await prisma.mcpGrant.deleteMany({ where: { userId: seed.userId } });
       await prisma.video.deleteMany({ where: { id: { in: [seed.videoId, seed.goneVideoId].filter(Boolean) } } }).catch(e => console.warn('[mcp-e2e cleanup] videos', e));
-      await prisma.connectedAccount.deleteMany({ where: { platformUserId: { in: [`${MARK}-tt`, `${MARK}-track`] } } });
+      await prisma.connectedAccount.deleteMany({ where: { platformUserId: { in: [`${MARK}-tt`, `${MARK}-track`, `${MARK}-arch`] } } });
       await prisma.campaign.deleteMany({ where: { id: { in: [seed.dealId, seed.archivedDealId].filter(Boolean) } } }).catch(e => console.warn('[mcp-e2e cleanup] campaigns', e));
       await prisma.siteSettings.update({ where: { id: 'default' }, data: { mcpConnectorMode: seed.priorMode } }).catch(() => undefined);
       await prisma.emailOutbox.deleteMany({ where: { to: TEST_USER_EMAIL, subject: { contains: 'connected to your RippleUGC' } } }).catch(() => undefined);
@@ -465,7 +471,9 @@ test.describe('MCP connector — sealed QA lane (§9.4)', () => {
       ['10 min ahead', () => ({ scheduledAt: inZone(new Date(Date.now() + 10 * 60_000), timezone!) }), /15 minutes ahead/],
       ['no offset', () => ({ scheduledAt: tenAm(timezone!, 3).slice(0, 19) }), /scheduledAt|offset|date|datetime/i],
       ['requireMyApproval:false', () => ({ requireMyApproval: false }), /requireMyApproval|true|literal/i],
-      ['archived deal', () => ({ dealId: seed.archivedDealId }), null],
+      // POST /api/posts answers 404 "UGC Deal not found or is archived" → the not-found text;
+      // the MCP's own deal-account refusal reads "is not connected to this deal".
+      ['archived deal', () => ({ dealId: seed.archivedDealId, accountIds: [seed.archivedIgId] }), /Not found in your account/],
       ['tracking-only account', () => ({ accountIds: [seed.trackingId] }), null],
       ['TikTok account without a tiktok entry', () => ({ accountIds: [seed.tiktokId] }), /get_tiktok_posting_options/],
       ['clips-deleted video', () => ({ videoId: seed.goneVideoId }), /Re-upload/],
@@ -537,7 +545,7 @@ test.describe('MCP connector — sealed QA lane (§9.4)', () => {
       expect(list.status).toBe(200);
       const names = (list.body.result.tools as { name: string }[]).map(t => t.name);
       expect(names).toContain('get_me');
-      expect(names.filter(n => ['schedule_post', 'reschedule_post', 'update_post', 'set_post_phase', 'cancel_post', 'approve_own_post', 'add_planner_rows'].includes(n))).toEqual([]);
+      expect(names.filter(n => ['schedule_post', 'reschedule_post', 'update_post', 'set_post_phase', 'cancel_post', 'approve_own_post', 'add_planner_rows', 'import_video', 'create_upload'].includes(n))).toEqual([]);
       const forced = await mcp(B!.access_token, 'tools/call', { name: 'schedule_post', arguments: { videoId: seed.videoId, accountIds: [ig], scheduledAt: tenAm(timezone ?? 'America/New_York', 5) } });
       expect(forced.status).toBe(403);
       expect(forced.headers['www-authenticate']).toContain('error="insufficient_scope"');

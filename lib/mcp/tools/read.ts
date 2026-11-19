@@ -21,6 +21,7 @@ import type { McpActor } from "../actor";
 import { callRoute, type RouteResult } from "../call-route";
 import { defineTool, type RouteToolResult, type ToolDef } from "../define-tool";
 import { appUrl, clip, fail, localTime, NOT_FOUND, ok, pageOf, resolveTimezone } from "../result";
+import { redactMcpSecrets } from "../redact";
 
 type Row = Record<string, unknown>;
 const object = (value: unknown): Row => value !== null && typeof value === "object" && !Array.isArray(value) ? value as Row : {};
@@ -525,13 +526,21 @@ const getUploadLink = readTool({
   },
 });
 
-// TikTok Content Sharing Guidelines point 4, worded as the composer's
-// TikTokDisclaimer (components/posts/TikTokPostSettings.tsx) shows it.
-const MUSIC_USAGE = "TikTok's Music Usage Confirmation (https://www.tiktok.com/legal/page/global/music-usage-confirmation/en)";
+// TikTok Content Sharing Guidelines point 4, word for word the composer's
+// TikTokDisclaimer (components/posts/TikTokPostSettings.tsx), links added.
+const MUSIC_USAGE = "Music Usage Confirmation (https://www.tiktok.com/legal/page/global/music-usage-confirmation/en)";
 export const TIKTOK_CONSENT_TEXT = {
-  standard: `By posting, you agree to ${MUSIC_USAGE}.`,
+  standard: `By posting, you agree to TikTok's ${MUSIC_USAGE}.`,
   withBrandedContent: `By posting, you agree to TikTok's Branded Content Policy (https://www.tiktok.com/legal/page/global/bc-policy/en) and ${MUSIC_USAGE}.`,
 };
+// CSG points 3 and 4: the composer's disclosure explanation and label previews,
+// verbatim. Branded content wins when both boxes are on, as in the composer.
+export const TIKTOK_DISCLOSURE_TEXT = {
+  explanation: "Turn on to disclose that this video promotes goods or services in exchange for something of value, or that it promotes your own business.",
+  isBrandOrganic: "Your photo/video will be labeled as 'Promotional content'",
+  isBrandedContent: "Your photo/video will be labeled as 'Paid partnership'",
+};
+const TIKTOK_UPSTREAM = "TikTok did not answer for this account. Try again in a few minutes.";
 export interface TikTokPostingOptions {
   accountId: string; username: string | null; nickname: string | null; privacyLevelOptions: string[];
   commentDisabled: boolean; duetDisabled: boolean; stitchDisabled: boolean; maxVideoDurationSec: number | null;
@@ -539,6 +548,11 @@ export interface TikTokPostingOptions {
 /** TikTok creator_info (CSG point 1) for one of the actor's accounts. Shared with the write checks. */
 export async function tiktokPostingOptions(accountId: string): Promise<{ error: RouteToolResult } | { options: TikTokPostingOptions }> {
   const route = await callRoute(creatorInfoGet, { method: "GET", path: `/api/accounts/${accountId}/tiktok-creator-info`, params: { id: accountId } });
+  // A 5xx carries TikTok's or axios's own text: never pass third-party text to the model.
+  if (route.status >= 500) {
+    console.warn(redactMcpSecrets({ evt: "mcp.tiktok_creator_info_failed", status: route.status }));
+    return { error: { status: 502, json: { error: TIKTOK_UPSTREAM }, project: () => ({}) } };
+  }
   // The route answers 401 for "reconnect this account"; the shared map reads 401 as wiring.
   const error = routeError(route.status === 401 ? { ...route, status: 400 } : route);
   if (error) return { error };
@@ -551,14 +565,16 @@ export async function tiktokPostingOptions(accountId: string): Promise<{ error: 
 }
 const getTikTokPostingOptions = readTool({
   name: "get_tiktok_posting_options", title: "TikTok posting options",
-  description: "Read what one of your TikTok accounts allows before a TikTok post. Show the user the nickname, ask them to choose every field in mustAskUser, and show consentText. A disabled comment, duet or stitch must be sent false. Never choose these values for the user.",
+  description: "Read what one of your TikTok accounts allows before a TikTok post. Show the user the nickname, ask them to choose every field in mustAskUser, and show consentText. When they turn on disclosure, show disclosureText.explanation and the label line for their choice. A disabled comment, duet or stitch must be sent false; so must all three for SELF_ONLY. Never choose these values for the user.",
+  // creator_info can refresh the token and counts against TikTok's per-token limit.
+  limit: { maxRequests: 10, windowSec: 60 },
   inputSchema: { accountId: id },
   async handler(args) {
     const result = await tiktokPostingOptions(String(args.accountId));
     if ("error" in result) return result.error;
     const o = result.options;
     const interactions = ([["allowComment", o.commentDisabled], ["allowDuet", o.duetDisabled], ["allowStitch", o.stitchDisabled]] as const).filter(([, off]) => !off).map(([field]) => field);
-    return ok({ ...o, mustAskUser: ["privacyLevel", ...interactions, "disclosureEnabled", "isBrandOrganic", "isBrandedContent"], consentText: TIKTOK_CONSENT_TEXT });
+    return ok({ ...o, mustAskUser: ["privacyLevel", ...interactions, "disclosureEnabled", "isBrandOrganic", "isBrandedContent"], consentText: TIKTOK_CONSENT_TEXT, disclosureText: TIKTOK_DISCLOSURE_TEXT });
   },
 });
 

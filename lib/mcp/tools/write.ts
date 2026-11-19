@@ -11,7 +11,7 @@ import { POST as presignUpload } from "@/app/api/videos/presign/route";
 import { prisma } from "@/lib/prisma";
 import { POSTING_PAUSED_MESSAGE } from "@/lib/posting/maintenance";
 import { nativeTikTokSettingsSchema } from "@/lib/swello/tiktok-settings";
-import { onDeal, postingBlock, type PostingBlock } from "@/lib/connected-account/deal-posting";
+import { postingBlock, type PostingBlock } from "@/lib/connected-account/deal-posting";
 import { uploadNotFinished } from "@/lib/videos/upload-state";
 import { ALLOWED_VIDEO_MIME, MAX_VIDEO_SIZE_BYTES, MAX_VIDEO_SIZE_LABEL } from "@/lib/videos/upload-limits";
 import type { McpActor, McpClientKind } from "../actor";
@@ -133,7 +133,7 @@ async function selectedAccounts(accountIds: string[]) {
   const all = rows(response.json);
   const selected = accountIds.map(accountId => all.find(a => a.id === accountId));
   if (selected.some(a => !a)) return { error: fail(NOT_FOUND) };
-  return { accounts: selected as Row[], all };
+  return { accounts: selected as Row[] };
 }
 const handle = (account: Row) => `@${str(account.username) ?? "account"}`;
 const label = (account: Row) => `${handle(account)} (${str(account.platform) ?? "account"})`;
@@ -141,22 +141,61 @@ const dealOf = (account: Row) => str(account.campaignId) ?? str(row(account.camp
 const BLOCK_TEXT: Record<PostingBlock, string> = {
   disconnected: "is disconnected",
   tracking_only: "cannot post through Ripple (added by username, a Boosted handle, or Snapchat)",
-  needs_reconnect: "needs reconnecting in Settings",
+  needs_reconnect: `needs reconnecting in Settings (${appUrl("/settings")})`,
 };
-const dealListing = (all: Row[], dealId: string) => all.filter(a => onDeal(a, dealId)).map(a => {
+const dealListing = (offered: Row[]) => offered.map(a => {
   const block = postingBlock(a);
   return `${label(a)}${block ? ` ${BLOCK_TEXT[block]}` : ""}`;
 }).join("; ") || "none";
-/** The composer only offers a deal's own accounts, never a tracking-only or Boosted one (lib/connected-account/deal-posting.ts). */
-function dealMismatch(chosen: Row[], all: Row[], dealId: string | null) {
+/**
+ * The accounts a deal offers, read from the deal payload as the composer reads
+ * `campaign.connectedAccounts`. GET /api/accounts collapses duplicate live rows
+ * into one card, so a deal's row hidden behind a card would be invisible there.
+ */
+async function dealAccounts(dealId: string) {
+  const deal = await callRoute(getDeal, { method: "GET", path: `/api/campaigns/${dealId}`, params: { id: dealId } });
+  if (!successful(deal)) return { error: routeError(deal) };
+  return { accounts: rows(row(deal.json).connectedAccounts) };
+}
+const blocked = (chosen: Row[]) => {
   for (const account of chosen) {
-    if (dealId && !onDeal(account, dealId)) return fail(`${label(account)} is not connected to this deal. This deal's accounts: ${dealListing(all, dealId)}.`);
-    if (!dealId && dealOf(account)) {
-      return fail(`${label(account)} is connected to the deal "${str(row(account.campaign).name) ?? "a deal"}" (dealId ${dealOf(account)}). Pass that dealId to post for it; ask the user which deal when they have more than one.`);
-    }
     const block = postingBlock(account);
-    if (block && block !== "needs_reconnect") return fail(`${label(account)} ${BLOCK_TEXT[block]}. Choose another account.`);
+    if (block) return fail(`${label(account)} ${BLOCK_TEXT[block]}. Choose another account.`);
   }
+};
+/**
+ * Named accounts, checked the composer's way (lib/connected-account/deal-posting.ts):
+ * with a deal, each must be one of that deal's accounts; never a blocked one.
+ * With no deal, an account on a deal is refused with that deal's id. `onPost`:
+ * the caller edits an existing post, which cannot take a dealId.
+ */
+async function namedAccounts(accountIds: string[], dealId: string | null, onPost = false) {
+  if (dealId) {
+    const deal = await dealAccounts(dealId);
+    if (deal.error) return { error: deal.error };
+    const offered = deal.accounts!;
+    const outside = accountIds.filter(accountId => !offered.some(a => a.id === accountId));
+    if (outside.length) {
+      // Name the account when it is the user's; otherwise the same not-found text.
+      const mine = await selectedAccounts(outside);
+      if (mine.error) return { error: mine.error };
+      return { error: fail(`${label(mine.accounts![0])} is not connected to this deal. This deal's accounts: ${dealListing(offered)}.`) };
+    }
+    const chosen = accountIds.map(accountId => offered.find(a => a.id === accountId)!);
+    const refusal = blocked(chosen);
+    return refusal ? { error: refusal } : { accounts: chosen };
+  }
+  const selected = await selectedAccounts(accountIds);
+  if (selected.error) return { error: selected.error };
+  for (const account of selected.accounts!) {
+    if (!dealOf(account)) continue;
+    const deal = `the deal "${str(row(account.campaign).name) ?? "a deal"}" (dealId ${dealOf(account)})`;
+    return { error: fail(onPost
+      ? `${label(account)} is connected to ${deal}. This post has no deal, so it cannot post to that account. Choose an account on no deal, or schedule a new post with schedule_post and that dealId.`
+      : `${label(account)} is connected to ${deal}. Pass that dealId to post for it; ask the user which deal when they have more than one.`) };
+  }
+  const refusal = blocked(selected.accounts!);
+  return refusal ? { error: refusal } : { accounts: selected.accounts! };
 }
 /** schedule_post's accounts: the explicit list checked against the deal, or every account the deal offers that can post now. */
 async function postAccounts(args: Row) {
@@ -164,44 +203,51 @@ async function postAccounts(args: Row) {
   const wanted = args.platforms as string[] | undefined;
   if (args.accountIds === undefined && !dealId) return { error: fail("Send accountIds, or dealId to post to every account on that deal.") };
   if (args.accountIds !== undefined && wanted) return { error: fail("Send accountIds or platforms, not both.") };
-  if (args.accountIds !== undefined) {
-    const selected = await selectedAccounts(args.accountIds as string[]);
-    if (selected.error) return { error: selected.error };
-    const mismatch = dealMismatch(selected.accounts!, selected.all!, dealId ?? null);
-    return mismatch ? { error: mismatch } : { accounts: selected.accounts! };
-  }
-  const response = await callRoute(getAccounts, { method: "GET", path: "/api/accounts" });
-  if (!successful(response)) return { error: routeError(response) };
-  const all = rows(response.json);
-  const offered = all.filter(a => onDeal(a, dealId!));
-  if (!offered.length) {
-    const deal = await callRoute(getDeal, { method: "GET", path: `/api/campaigns/${dealId}`, params: { id: dealId! } });
-    if (!successful(deal)) return { error: routeError(deal) };
-    return { error: fail(`This deal has no connected accounts. Connect one to it in Settings: ${appUrl("/settings")}`) };
-  }
+  if (args.accountIds !== undefined) return namedAccounts(args.accountIds as string[], dealId ?? null);
+  const deal = await dealAccounts(dealId!);
+  if (deal.error) return { error: deal.error };
+  const offered = deal.accounts!;
+  if (!offered.length) return { error: fail(`This deal has no connected accounts. Connect one to it in Settings: ${appUrl("/settings")}`) };
   const postable = offered.filter(a => !postingBlock(a) && (!wanted || wanted.includes(String(a.platform))));
-  if (!postable.length) return { error: fail(`No account on this deal can post now${wanted ? ` on ${wanted.join(", ")}` : ""}. This deal's accounts: ${dealListing(all, dealId!)}.`) };
+  if (!postable.length) return { error: fail(`No account on this deal can post now${wanted ? ` on ${wanted.join(", ")}` : ""}. This deal's accounts: ${dealListing(offered)}.`) };
   if (postable.length > 10) return { error: fail(`This deal has ${postable.length} accounts that can post. Pass platforms or accountIds to choose at most 10.`) };
   return { accounts: postable };
 }
+type CheckResult = RouteToolResult | ReturnType<typeof fail> | undefined;
+const tooLong = (who: string, durationSec: number | null, max: number | null) => durationSec !== null && max !== null && durationSec > max
+  ? fail(`${who}: this video is ${durationSec} s and this account allows at most ${max} s. Use a shorter video.`) : undefined;
 /** TikTok CSG checks against creator_info, before any write. The model never picks these values. */
-async function checkTikTok(entries: Row[], selected: Row[], durationSec: number | null): Promise<RouteToolResult | ReturnType<typeof fail> | undefined> {
+async function checkTikTok(entries: Row[], selected: Row[], durationSec: number | null): Promise<CheckResult> {
   for (const s of entries) {
     const who = `TikTok ${handle(selected.find(a => a.id === s.accountId) ?? {})}`;
     if (s.disclosureEnabled !== (s.isBrandOrganic === true || s.isBrandedContent === true)) {
       return fail(`${who}: disclosureEnabled is true only when isBrandOrganic or isBrandedContent is true. Ask the user whether it promotes their own brand, branded content, or neither.`);
     }
     if (s.isBrandedContent === true && s.privacyLevel === "SELF_ONLY") return fail(`${who}: branded content cannot use SELF_ONLY (Only me). Ask the user for another privacy level.`);
+    // The composer forces all three off for Only me; TikTok rejects any interaction on it.
+    const on = (["allowComment", "allowDuet", "allowStitch"] as const).filter(field => s[field] === true);
+    if (s.privacyLevel === "SELF_ONLY" && on.length) return fail(`${who}: SELF_ONLY (Only me) posts allow no comments, duets or stitches. Send ${on.join(", ")}: false.`);
     const result = await tiktokPostingOptions(String(s.accountId));
     if ("error" in result) return result.error;
     const o = result.options;
+    // The composer blocks submit when creator_info lists no privacy level.
+    if (!o.privacyLevelOptions.length) return fail(`${who}: TikTok returned no privacy options for this account, so it cannot post now. Reconnect it in Settings (${appUrl("/settings")}) or try again later.`);
     if (!o.privacyLevelOptions.includes(String(s.privacyLevel))) return fail(`${who}: privacyLevel ${String(s.privacyLevel)} is not offered. Ask the user to choose one of: ${o.privacyLevelOptions.join(", ")}.`);
     for (const [field, off, noun] of [["allowComment", o.commentDisabled, "comments"], ["allowDuet", o.duetDisabled, "duets"], ["allowStitch", o.stitchDisabled, "stitches"]] as const) {
       if (off && s[field] === true) return fail(`${who}: this account has ${noun} turned off in TikTok. Send ${field}: false.`);
     }
-    if (durationSec !== null && o.maxVideoDurationSec !== null && durationSec > o.maxVideoDurationSec) {
-      return fail(`${who}: this video is ${durationSec} s and this account allows at most ${o.maxVideoDurationSec} s. Use a shorter video.`);
-    }
+    const long = tooLong(who, durationSec, o.maxVideoDurationSec);
+    if (long) return long;
+  }
+}
+/** A new video on a post: its saved TikTok targets must still allow its length (CSG point 1). */
+async function checkTikTokDuration(accounts: Row[], durationSec: number | null): Promise<CheckResult> {
+  if (durationSec === null) return;
+  for (const account of accounts) {
+    const result = await tiktokPostingOptions(String(account.id));
+    if ("error" in result) return result.error;
+    const long = tooLong(`TikTok ${handle(account)}`, durationSec, result.options.maxVideoDurationSec);
+    if (long) return long;
   }
 }
 async function platformSettings(args: Row, selected: Row[], existingIds: string[] = [], durationSec: number | null = null) {
@@ -210,16 +256,16 @@ async function platformSettings(args: Row, selected: Row[], existingIds: string[
   const tt = rows(args.tiktok);
   for (const settings of [...yt, ...ig, ...tt]) {
     const account = selected.find(a => a.id === settings.accountId);
-    if (!account) return { error: fail(NOT_FOUND) };
+    if (!account) return { error: fail(`A settings entry's accountId ${String(settings.accountId)} is not one of the accounts this post goes to (${selected.map(a => `${label(a)} ${String(a.id)}`).join("; ") || "none"}). Send settings only for those accounts.`) };
     if (account.platform !== (yt.includes(settings) ? "YOUTUBE" : ig.includes(settings) ? "INSTAGRAM" : "TIKTOK")) return { error: fail("Settings must match the account platform.") };
   }
   if ([yt, ig, tt].some(list => new Set(list.map(a => a.accountId)).size !== list.length)) return { error: fail("Send settings only once per account.") };
   for (const account of selected) {
     if (account.platform === "YOUTUBE" && !existingIds.includes(String(account.id)) && !yt.some(s => s.accountId === account.id)) {
-      return { error: fail("Ask the user for YouTube title, privacy, categoryId and madeForKids for each YouTube account.") };
+      return { error: fail(`YouTube ${handle(account)} (accountId ${String(account.id)}) needs a youtube entry. Ask the user for its title, privacy, categoryId and madeForKids.`) };
     }
     if (account.platform === "TIKTOK" && !existingIds.includes(String(account.id)) && !tt.some(s => s.accountId === account.id)) {
-      return { error: fail(`TikTok ${handle(account)} needs a tiktok entry with ${TIKTOK_FIELDS.join(", ")} and userConfirmed. Call get_tiktok_posting_options for this account and ask the user to choose each value. Never choose them yourself.`) };
+      return { error: fail(`TikTok ${handle(account)} (accountId ${String(account.id)}) needs a tiktok entry with ${TIKTOK_FIELDS.join(", ")} and userConfirmed. Call get_tiktok_posting_options for this account and ask the user to choose each value. Never choose them yourself.`) };
     }
   }
   const tiktokError = await checkTikTok(tt, selected, durationSec);
@@ -306,24 +352,24 @@ const schedulePost = write({
   },
 });
 
+const targetAccounts = (post: Row): Row[] => rows(post.targets).map(t => {
+  const account = row(t.connectedAccount);
+  return { ...account, id: String(t.connectedAccountId ?? account.id), platform: str(account.platform) ?? str(t.platform) };
+});
 /** Targets and per-platform settings for a PATCH: shared by reschedule_post and update_post. */
 async function retarget(args: Row, post: Row, durationSec: number | null) {
-  const existingIds = rows(post.targets).map(t => String(t.connectedAccountId ?? row(t.connectedAccount).id));
+  const existing = targetAccounts(post);
+  const existingIds = existing.map(a => String(a.id));
   const accountIds = args.accountIds as string[] ?? existingIds;
   const newIds = accountIds.filter(accountId => !existingIds.includes(accountId));
-  const added = newIds.length ? await selectedAccounts(newIds) : { accounts: [], all: [] };
+  const added = newIds.length ? await namedAccounts(newIds, str(post.campaignId) ?? str(row(post.campaign).id), true) : { accounts: [] as Row[] };
   if (added.error) return { error: added.error };
-  const mismatch = dealMismatch(added.accounts!, added.all!, str(post.campaignId) ?? str(row(post.campaign).id));
-  if (mismatch) return { error: mismatch };
-  const selected = accountIds.map(accountId => {
-    const target = rows(post.targets).find(t => (t.connectedAccountId ?? row(t.connectedAccount).id) === accountId);
-    return target ? { ...row(target.connectedAccount), id: accountId } : added.accounts!.find(a => a.id === accountId)!;
-  });
+  const selected = accountIds.map(accountId => existing.find(a => a.id === accountId) ?? added.accounts!.find(a => a.id === accountId)!);
   const settings = await platformSettings(args, selected, existingIds, durationSec);
   if (settings.error) return { error: settings.error };
   const body: Row = { ...settings.body };
   if (args.accountIds !== undefined) body.postToAccountIds = args.accountIds;
-  return { body };
+  return { body, selected };
 }
 /** A PATCH 400 about TikTok: say how to fix it from chat, and keep the app link. */
 function tiktokPatchError(response: RouteResult): RouteToolResult | undefined {
@@ -384,12 +430,25 @@ const updatePost = write({
       body.videoId = args.videoId;
       durationSec = video.durationSec ?? null;
     }
-    if (["accountIds", "youtube", "instagram", "tiktok"].some(k => args[k] !== undefined)) {
+    const retargets = ["accountIds", "youtube", "instagram", "tiktok"].some(k => args[k] !== undefined);
+    if (retargets || args.videoId !== undefined) {
       const found = await readPost(postId);
       if (!successful(found)) return routeError(found);
-      const targets = await retarget(args, row(found.json), args.videoId !== undefined ? durationSec : videoDuration(row(found.json)));
-      if (targets.error) return targets.error;
-      Object.assign(body, targets.body);
+      const post = row(found.json);
+      let selected = targetAccounts(post);
+      if (retargets) {
+        const targets = await retarget(args, post, args.videoId !== undefined ? durationSec : videoDuration(post));
+        if (targets.error) return targets.error;
+        Object.assign(body, targets.body);
+        selected = targets.selected!;
+      }
+      // TikTok targets with a new entry were checked in retarget; the rest keep
+      // their saved settings and need only the new video's length checked.
+      if (args.videoId !== undefined) {
+        const checked = rows(args.tiktok).map(s => s.accountId);
+        const duration = await checkTikTokDuration(selected.filter(a => a.platform === "TIKTOK" && !checked.includes(a.id)), durationSec);
+        if (duration) return duration;
+      }
     }
     if (args.caption !== undefined) body.description = args.caption;
     if (args.hashtags !== undefined) body.hashtags = args.hashtags;
@@ -519,7 +578,9 @@ const importVideo = write({
 const PRESIGN_RATE_LIMITED = "Too many upload requests. Please slow down.";
 const createUpload = write({
   name: "create_upload", title: "Upload a video file", openWorldHint: true, idempotentHint: false,
-  description: `For agents that can read a local file and make an HTTP PUT (Claude Code, Codex, Cursor). Returns a signed uploadUrl and a videoId. PUT the exact file bytes with the given Content-Type within 15 minutes, then pass the videoId to schedule_post or update_post. Each call counts against the user's daily upload limit, like an upload in the app. Chat apps that cannot PUT a file should use import_video with a public link, or get_upload_link. Up to ${MAX_VIDEO_SIZE_LABEL}.`,
+  // Each call spends an upload the moment it is presigned: keep a retry loop slow.
+  limit: { maxRequests: 5, windowSec: 60 },
+  description: `For agents that can read a local file and make an HTTP PUT (Claude Code, Codex, Cursor). Returns a signed uploadUrl and a videoId. PUT the exact file bytes with the given Content-Type within 15 minutes, then pass the videoId to schedule_post or update_post. Each call counts against the user's daily upload limit, like an upload in the app: call it once per file. If the PUT fails, retry the PUT to the same uploadUrl; do not call create_upload again. Chat apps that cannot PUT a file should use import_video with a public link, or get_upload_link. Up to ${MAX_VIDEO_SIZE_LABEL}.`,
   inputSchema: { filename: z.string().trim().min(1).max(255), contentType: z.enum(ALLOWED_VIDEO_MIME), sizeBytes: z.number().int().positive().max(MAX_VIDEO_SIZE_BYTES) },
   async handler(args) {
     const response = await callRoute(presignUpload, { method: "POST", path: "/api/videos/presign", body: { filename: args.filename, contentType: args.contentType, sizeBytes: args.sizeBytes } });
@@ -534,7 +595,7 @@ const createUpload = write({
       videoId: str(row(body).videoId), uploadUrl: str(row(body).uploadUrl), method: "PUT", headers: { "Content-Type": contentType },
       // createSignedUploadUrl signs for 900 s (lib/storage.ts).
       expiresInSeconds: 900,
-      next: `PUT the exact bytes to uploadUrl (e.g. curl -T <file> -H 'Content-Type: ${contentType}' '<uploadUrl>'), then pass videoId to schedule_post or update_post`,
+      next: `PUT the exact bytes to uploadUrl (e.g. curl -T <file> -H 'Content-Type: ${contentType}' '<uploadUrl>'), then pass videoId to schedule_post or update_post. If the PUT fails, retry the PUT; a new create_upload uses another upload.`,
     }) };
   },
 });

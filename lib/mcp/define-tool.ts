@@ -22,6 +22,8 @@ export interface ToolDef {
   planGate?: boolean;
   idempotentHint?: boolean;
   openWorldHint?: boolean;
+  /** A tighter per-user limit on top of the scope's, for a tool that spends something scarce. */
+  limit?: { maxRequests: number; windowSec: number };
   handler: (args: Record<string, unknown>, actor: McpActor) => Promise<CallToolResult | RouteToolResult>;
 }
 
@@ -45,6 +47,7 @@ export async function executeTool(def: ToolDef, args: Record<string, unknown>, a
     const limits = write
       ? [{ key: `mcp:w:${actor.userId}`, maxRequests: 20, windowSec: 60, failClosed: true }, { key: `mcp:wd:${actor.userId}`, maxRequests: 200, windowSec: 86400, failClosed: true }]
       : [{ key: `mcp:r:${actor.grantId}`, maxRequests: 120, windowSec: 60, failClosed: false }];
+    if (def.limit) limits.push({ key: `mcp:t:${def.name}:${actor.userId}`, ...def.limit, failClosed: write });
     for (const { key, ...options } of limits) {
       let limit;
       try { limit = await checkRateLimit(key, options); }

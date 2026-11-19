@@ -901,7 +901,7 @@ it("snapshots creator write tools including titles, hints, scopes and input sche
           "openWorldHint": true,
           "readOnlyHint": false,
         },
-        "description": "For agents that can read a local file and make an HTTP PUT (Claude Code, Codex, Cursor). Returns a signed uploadUrl and a videoId. PUT the exact file bytes with the given Content-Type within 15 minutes, then pass the videoId to schedule_post or update_post. Each call counts against the user's daily upload limit, like an upload in the app. Chat apps that cannot PUT a file should use import_video with a public link, or get_upload_link. Up to 500 MB.",
+        "description": "For agents that can read a local file and make an HTTP PUT (Claude Code, Codex, Cursor). Returns a signed uploadUrl and a videoId. PUT the exact file bytes with the given Content-Type within 15 minutes, then pass the videoId to schedule_post or update_post. Each call counts against the user's daily upload limit, like an upload in the app: call it once per file. If the PUT fails, retry the PUT to the same uploadUrl; do not call create_upload again. Chat apps that cannot PUT a file should use import_video with a public link, or get_upload_link. Up to 500 MB.",
         "execution": {
           "taskSupport": "forbidden",
         },

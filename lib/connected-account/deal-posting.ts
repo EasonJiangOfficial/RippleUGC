@@ -10,7 +10,14 @@ import { selectablePlatform } from "./selectable-platform";
  * `connectedAccounts` (`ConnectedAccount.campaignId`; one deal per account), on
  * the normal rail: never a tracking-only (PUBLIC_HANDLE) row, never a partner
  * (Boosted) handle, never Snapchat (Boosted posting ended), never a stale token.
- * With no deal chosen the composer offers no accounts at all.
+ * With no deal chosen the composer offers no accounts at all. The MCP keeps one
+ * deliberate exception (brief 2026-11-18, "with no dealId, keep today's
+ * behaviour"): with no dealId it still posts to accounts that are on no deal,
+ * and refuses an account on a deal until the caller sends that deal's id.
+ *
+ * The deal's accounts come from the deal payload (`campaign.connectedAccounts`,
+ * as the composer reads them), not from GET /api/accounts, which collapses
+ * duplicate live rows into one card.
  *
  * Display/selection only, like the predicates it composes. What stops a publish
  * is still `hasApiRail` / `sameRailWhere` in POST /api/posts.
