@@ -4,7 +4,7 @@
  *   MCP_ISSUER=<lane origin> TEST_ADMIN_EMAIL=… scripts/qa/infra/qa.sh playwright --project=setup-admin
  *   MCP_ISSUER=<lane origin> TEST_ADMIN_EMAIL=… scripts/qa/infra/qa.sh playwright --reporter=list e2e/mcp-connector.spec.ts
  *
- * ONE test, 27 named steps. A step that fails is recorded and the rest keep
+ * ONE test, 28 named steps. A step that fails is recorded and the rest keep
  * going; a step whose input came from a failed step is recorded as BLOCKED.
  * The test fails at the end if any step did not pass, and the step table is
  * written to artifacts/mcp-e2e/steps.json. Screenshots go to the same folder.
@@ -81,7 +81,9 @@ test.describe('MCP connector — sealed QA lane (§9.4)', () => {
   };
   let redis: IORedis;
 
-  test.beforeAll(async () => {
+  test.beforeAll(async ({ playwright }) => {
+    // The consent-page wait below can take up to 90 s, plus a first dev compile.
+    test.setTimeout(5 * 60_000);
     expect(ORIGIN, 'QA_ORIGIN comes from scripts/qa/infra/env.sh').toMatch(/^http:\/\/localhost:\d+$/);
     fs.mkdirSync(ART, { recursive: true });
     redis = new IORedis(process.env.REDIS_URL!, { lazyConnect: true, maxRetriesPerRequest: 1 });
@@ -129,6 +131,46 @@ test.describe('MCP connector — sealed QA lane (§9.4)', () => {
         userId: user.id, filename: `${MARK}-gone.mp4`, storagePath: `videos/mcp-e2e/${RUN}-gone.mp4`, sizeBytes: BigInt(24), mimeType: 'video/mp4', clipsDeletedAt: new Date(),
       } })).id;
     });
+
+    // The consent page reads the mode in mcpAvailableFor through getSiteSettings
+    // (lib/site-settings.ts: a module-level cache, 30 s). The /api/mcp poll in
+    // the test does not prove the page sees ALL. The lane's prior mode is OFF
+    // (read 2026-11-18), so in round 3 /api/mcp answering 401 meant the route
+    // saw ALL, and the consent page still refused with mode_off. The route and the page
+    // hold separate copies of that cache, and the page's copy can still hold OFF
+    // from before beforeAll (guess: from the setup project's sign-in). An
+    // unauthenticated /api/mcp also answers 401 under ADMIN. So wait on the page
+    // itself, as the test user: one authorize, then reload the consent page until
+    // it renders the write toggle (a refusal card carries data-refusal instead).
+    // The authorize route reads the same cache (503 while it holds OFF), so it
+    // is polled too, until it issues one request id. 5 s apart: authorize
+    // allows 30 a minute per IP and steps 3-5 authorize again right after.
+    const probe = await playwright.request.newContext({ baseURL: ORIGIN, storageState: STORAGE_STATE });
+    try {
+      const { challenge } = pkce();
+      const u = new URL('/api/mcp-oauth/authorize', ORIGIN);
+      for (const [k, v] of Object.entries({ response_type: 'code', client_id: CLIENT_ID, redirect_uri: REDIRECT, code_challenge: challenge, code_challenge_method: 'S256', state: 'probe', resource: RESOURCE })) u.searchParams.set(k, v);
+      let consent: string | null = null;
+      let last = 'no response';
+      try {
+        await expect.poll(async () => {
+          if (!consent) {
+            const az = await probe.get(u.toString(), { maxRedirects: 0, failOnStatusCode: false });
+            last = `authorize HTTP ${az.status()}`;
+            if (az.status() !== 302) return false;
+            const loc = new URL(az.headers()['location'], ORIGIN);
+            consent = `${loc.pathname}${loc.search}`;
+          }
+          const res = await probe.get(consent, { failOnStatusCode: false, timeout: 180_000 });
+          const html = await res.text();
+          last = `consent page HTTP ${res.status()}, data-refusal=${html.match(/data-refusal="([^"]*)"/)?.[1] ?? 'none'}`;
+          return html.includes('consent-write-toggle');
+        }, { timeout: 90_000, intervals: [5_000] }).toBe(true);
+      } catch {
+        throw new Error(`beforeAll: within 90 s the consent page never showed the connector enabled for the test user after mode ALL was written (last: ${last}). The site-settings cache or another refusal is in the way.`);
+      }
+      console.log(`[mcp-e2e] consent page sees the connector enabled (${last})`);
+    } finally { await probe.dispose(); }
   });
 
   test.afterAll(async () => {
@@ -224,11 +266,13 @@ test.describe('MCP connector — sealed QA lane (§9.4)', () => {
         await p.route('http://127.0.0.1:53682/**', route => route.fulfill({ status: 200, contentType: 'text/html', body: '<p>callback</p>' }));
         routed.add(p);
       }
+      // Explicit timeouts: on a refusal card there is no toggle, and an unbounded
+      // click would eat the whole 15-min test instead of failing this step.
       const toggle = p.getByTestId('consent-write-toggle');
-      if (!write) { await toggle.click(); await expect(toggle).toHaveAttribute('aria-checked', 'false'); }
-      else await expect(toggle).toHaveAttribute('aria-checked', 'true');
+      if (!write) { await toggle.click({ timeout: 30_000 }); await expect(toggle).toHaveAttribute('aria-checked', 'false', { timeout: 30_000 }); }
+      else await expect(toggle).toHaveAttribute('aria-checked', 'true', { timeout: 30_000 });
       const callback = p.waitForRequest(r => r.url().startsWith('http://127.0.0.1:53682/'), { timeout: 60_000 });
-      await p.getByRole('button', { name: 'Allow' }).click();
+      await p.getByRole('button', { name: 'Allow' }).click({ timeout: 30_000 });
       const url = new URL((await callback).url());
       await p.waitForURL(u => u.href.startsWith('http://127.0.0.1:53682/'), { timeout: 60_000 });
       return url;
@@ -536,25 +580,25 @@ test.describe('MCP connector — sealed QA lane (§9.4)', () => {
       expect(again.data).toMatchObject({ alreadyCancelled: true });
     });
 
-    await step('19b. create_upload twice for the same file with no PUT → same videoId, no second Video row, upload count unchanged', [A], async () => {
+    await step('19b. create_upload twice for the same file with no PUT → same videoId, exactly one Video row', [A], async () => {
       const file = { filename: `${MARK}-upload.mp4`, contentType: 'video/mp4', sizeBytes: 24 };
-      const counts = () => withPrisma(async p => ({
-        rows: await p.video.count({ where: { userId: seed.userId, filename: file.filename } }),
-        uploads: (await p.user.findUniqueOrThrow({ where: { id: seed.userId }, select: { dailyUploadCount: true } })).dailyUploadCount,
-      }));
+      // Uploads use no cap (canUploadVideo is the posts/day check; the legacy
+      // dailyUploadCount gates nothing), so the row count is the assertion.
+      const rows = () => withPrisma(p => p.video.count({ where: { userId: seed.userId, filename: file.filename } }));
       const first = await tool(A!.access_token, 'create_upload', file);
-      expect(first.isError, first.text).toBe(false);
       const videoId = first.data.videoId as string;
+      if (videoId) seed.uploadVideoIds.push(videoId);
+      expect(first.isError, first.text).toBe(false);
       expect(videoId).toBeTruthy();
-      seed.uploadVideoIds.push(videoId);
       expect(first.data).toMatchObject({ method: 'PUT', headers: { 'Content-Type': 'video/mp4' } });
-      const afterFirst = await counts();
-      expect(afterFirst.rows).toBe(1);
+      expect(await rows()).toBe(1);
       const second = await tool(A!.access_token, 'create_upload', file);
+      // Cleanup first, so a regression that makes a second row cannot leak it.
+      if (second.data.videoId && second.data.videoId !== videoId) seed.uploadVideoIds.push(second.data.videoId as string);
       expect(second.isError, second.text).toBe(false);
       expect(second.data.videoId).toBe(videoId);
       expect(second.data.uploadUrl).toBeTruthy();
-      expect(await counts()).toEqual(afterFirst);
+      expect(await rows()).toBe(1);
     });
 
     // ─── 20–26: scopes, refresh, Settings, impersonation, bubble, kill switch ──
