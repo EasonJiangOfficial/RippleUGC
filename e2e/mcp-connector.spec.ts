@@ -4,7 +4,7 @@
  *   MCP_ISSUER=<lane origin> TEST_ADMIN_EMAIL=… scripts/qa/infra/qa.sh playwright --project=setup-admin
  *   MCP_ISSUER=<lane origin> TEST_ADMIN_EMAIL=… scripts/qa/infra/qa.sh playwright --reporter=list e2e/mcp-connector.spec.ts
  *
- * ONE test, 26 named steps. A step that fails is recorded and the rest keep
+ * ONE test, 27 named steps. A step that fails is recorded and the rest keep
  * going; a step whose input came from a failed step is recorded as BLOCKED.
  * The test fails at the end if any step did not pass, and the step table is
  * written to artifacts/mcp-e2e/steps.json. Screenshots go to the same folder.
@@ -77,7 +77,7 @@ test.describe('MCP connector — sealed QA lane (§9.4)', () => {
 
   const seed = {
     userId: '', igId: '', tiktokId: '', trackingId: '', archivedIgId: '', dealId: '', archivedDealId: '',
-    videoId: '', goneVideoId: '', storagePath: `videos/mcp-e2e/${RUN}.mp4`, priorMode: 'OFF', postIds: [] as string[],
+    videoId: '', goneVideoId: '', storagePath: `videos/mcp-e2e/${RUN}.mp4`, priorMode: 'OFF', postIds: [] as string[], uploadVideoIds: [] as string[],
   };
   let redis: IORedis;
 
@@ -138,7 +138,7 @@ test.describe('MCP connector — sealed QA lane (§9.4)', () => {
       await prisma.batchOperation.deleteMany({ where: { userId: seed.userId, batchRunId: { startsWith: 'mcp_' } } }).catch(e => console.warn('[mcp-e2e cleanup] batchOperation', e));
       await prisma.scheduledPost.deleteMany({ where: { id: { in: ids } } }).catch(e => console.warn('[mcp-e2e cleanup] posts', e));
       await prisma.mcpGrant.deleteMany({ where: { userId: seed.userId } });
-      await prisma.video.deleteMany({ where: { id: { in: [seed.videoId, seed.goneVideoId].filter(Boolean) } } }).catch(e => console.warn('[mcp-e2e cleanup] videos', e));
+      await prisma.video.deleteMany({ where: { id: { in: [seed.videoId, seed.goneVideoId, ...seed.uploadVideoIds].filter(Boolean) } } }).catch(e => console.warn('[mcp-e2e cleanup] videos', e));
       await prisma.connectedAccount.deleteMany({ where: { platformUserId: { in: [`${MARK}-tt`, `${MARK}-track`, `${MARK}-arch`] } } });
       await prisma.campaign.deleteMany({ where: { id: { in: [seed.dealId, seed.archivedDealId].filter(Boolean) } } }).catch(e => console.warn('[mcp-e2e cleanup] campaigns', e));
       await prisma.siteSettings.update({ where: { id: 'default' }, data: { mcpConnectorMode: seed.priorMode } }).catch(() => undefined);
@@ -534,6 +534,27 @@ test.describe('MCP connector — sealed QA lane (§9.4)', () => {
       const again = await tool(A!.access_token, 'cancel_post', { postId });
       expect(again.isError, again.text).toBe(false);
       expect(again.data).toMatchObject({ alreadyCancelled: true });
+    });
+
+    await step('19b. create_upload twice for the same file with no PUT → same videoId, no second Video row, upload count unchanged', [A], async () => {
+      const file = { filename: `${MARK}-upload.mp4`, contentType: 'video/mp4', sizeBytes: 24 };
+      const counts = () => withPrisma(async p => ({
+        rows: await p.video.count({ where: { userId: seed.userId, filename: file.filename } }),
+        uploads: (await p.user.findUniqueOrThrow({ where: { id: seed.userId }, select: { dailyUploadCount: true } })).dailyUploadCount,
+      }));
+      const first = await tool(A!.access_token, 'create_upload', file);
+      expect(first.isError, first.text).toBe(false);
+      const videoId = first.data.videoId as string;
+      expect(videoId).toBeTruthy();
+      seed.uploadVideoIds.push(videoId);
+      expect(first.data).toMatchObject({ method: 'PUT', headers: { 'Content-Type': 'video/mp4' } });
+      const afterFirst = await counts();
+      expect(afterFirst.rows).toBe(1);
+      const second = await tool(A!.access_token, 'create_upload', file);
+      expect(second.isError, second.text).toBe(false);
+      expect(second.data.videoId).toBe(videoId);
+      expect(second.data.uploadUrl).toBeTruthy();
+      expect(await counts()).toEqual(afterFirst);
     });
 
     // ─── 20–26: scopes, refresh, Settings, impersonation, bubble, kill switch ──
