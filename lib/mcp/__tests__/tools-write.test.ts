@@ -756,15 +756,17 @@ describe("create_upload and the upload check", () => {
     expect((await run("create_upload", { ...args, ...bad })).isError).toBe(true);
     expect(writeMocks.presign).not.toHaveBeenCalled();
   });
-  it("is a write tool that says it counts against the upload limit and is for agents with file access", () => {
+  it("is a write tool that says uploads do not use the daily post limit and is for agents with file access", () => {
     const def = writeTools.find(t => t.name === "create_upload")!;
     expect(def.scope).toBe("ripple:write");
     expect(def.idempotentHint).toBe(false);
-    expect(def.description).toMatch(/upload limit/);
+    expect(def.description).toContain("does not use the daily post limit");
+    expect(def.description).toContain("already at the daily post limit cannot start an upload");
+    expect(def.description).not.toMatch(/counts against/);
     expect(def.description).toContain("import_video");
     expect(def.description).toMatch(/retry the PUT/i);
   });
-  it("create_upload has its own small per-user limit, so a retry loop cannot burn the daily upload cap", async () => {
+  it("create_upload has its own small per-user limit, so a retry loop cannot pile up empty Video rows", async () => {
     await run("create_upload", args);
     expect(mocks.rate).toHaveBeenCalledWith("mcp:t:create_upload:user-1", expect.objectContaining({ maxRequests: 5, windowSec: 60, failClosed: true }));
     mocks.rate.mockImplementation(async (key: string) => ({ allowed: !key.startsWith("mcp:t:"), remaining: 0, retryAfterSec: 30 }));

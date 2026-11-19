@@ -438,7 +438,7 @@ const reschedulePost = write({
 const updatePost = write({
   // openWorldHint: attaching a video to a SCHEDULED post means it can publish.
   name: "update_post", title: "Update a post", openWorldHint: true,
-  description: "Edit the caption, hashtags or script of one post, attach a video (videoId from get_video_import, list_videos or create_upload), or change its accounts (accountIds is the full new list) and their settings. Adding a TikTok account or changing TikTok settings needs a tiktok entry with the user's own choices (get_tiktok_posting_options). When the post has TikTok targets and Ripple knows the video's length, attaching a video needs TikTok to answer for each, to check that length; if TikTok does not answer, tell the user why it failed. When Ripple has not read the length yet, the video is attached with a warning. The first comment is set only when the post is scheduled.",
+  description: "Edit the caption, hashtags or script of one post, attach a video (videoId from get_video_import, list_videos or create_upload), or change its accounts (accountIds is the full new list) and their settings. Adding a TikTok account or changing TikTok settings needs a tiktok entry with the user's own choices (get_tiktok_posting_options). When the post has TikTok targets and Ripple knows the video's length, attaching a video needs TikTok to answer for each, to check that length; if TikTok does not answer, tell the user why it failed. When Ripple has not read the length yet, the video is attached with a warning, for every TikTok target, also one with no length limit (schedule_post and reschedule_post warn only for an account that has a limit). The first comment is set only when the post is scheduled.",
   inputSchema: { postId: id, caption: caption.optional(), hashtags: caption.nullable().optional(), script: z.string().max(5000).nullable().optional(), videoId: videoRef.optional(), accountIds: accounts.optional(), youtube, instagram, tiktok },
   async handler(args, actor) {
     const fields = ["caption", "hashtags", "script", "videoId", "accountIds", "youtube", "instagram", "tiktok"];
@@ -605,24 +605,24 @@ const importVideo = write({
 const PRESIGN_RATE_LIMITED = "Too many upload requests. Please slow down.";
 const createUpload = write({
   name: "create_upload", title: "Upload a video file", openWorldHint: true, idempotentHint: false,
-  // Each call spends an upload the moment it is presigned: keep a retry loop slow.
+  // Each new call makes a Video row before any byte arrives: keep a retry loop slow.
   limit: { maxRequests: 5, windowSec: 60 },
-  description: `For agents that can read a local file and make an HTTP PUT (Claude Code, Codex, Cursor). Returns a signed uploadUrl and a videoId. PUT the exact file bytes with the given Content-Type within 15 minutes, then pass the videoId to schedule_post or update_post. Each call counts against the user's daily upload limit, like an upload in the app: call it once per file. If the PUT fails, retry the PUT to the same uploadUrl. Calling again for the same file within 60 minutes, before its PUT finished, returns the same videoId with a new uploadUrl and does not count again; the plan limit still applies, so a user at the daily cap gets the plan message instead. Chat apps that cannot PUT a file should use import_video with a public link, or get_upload_link. Up to ${MAX_VIDEO_SIZE_LABEL}.`,
+  description: `For agents that can read a local file and make an HTTP PUT (Claude Code, Codex, Cursor). Returns a signed uploadUrl and a videoId. PUT the exact file bytes with the given Content-Type within 15 minutes, then pass the videoId to schedule_post or update_post. Uploading does not use the daily post limit, but a user already at the daily post limit cannot start an upload: they get the plan message. Call it once per file. If the PUT fails, retry the PUT to the same uploadUrl. Calling again for the same file within 60 minutes, before its PUT finished, returns the same videoId with a new uploadUrl, so a retry does not leave an empty extra video. Chat apps that cannot PUT a file should use import_video with a public link, or get_upload_link. Up to ${MAX_VIDEO_SIZE_LABEL}.`,
   inputSchema: { filename: z.string().trim().min(1).max(255), contentType: z.enum(ALLOWED_VIDEO_MIME), sizeBytes: z.number().int().positive().max(MAX_VIDEO_SIZE_BYTES) },
   async handler(args) {
     const response = await callRoute(presignUpload, { method: "POST", path: "/api/videos/presign", body: { filename: args.filename, contentType: args.contentType, sizeBytes: args.sizeBytes, reuseUnfinished: true } });
-    // presign answers 429 for its own burst limit AND for the daily cap; the
+    // presign answers 429 for its own burst limit AND for the daily post cap; the
     // shared map would call both a rate limit. Send the cap as the plan message.
     const json = row(response.json);
     if (response.status === 429 && str(json.error) !== PRESIGN_RATE_LIMITED) {
-      return { status: 403, json: { error: str(json.error) ?? "Daily upload limit reached.", upgradeRequired: true }, project: () => ({}) };
+      return { status: 403, json: { error: str(json.error) ?? "Daily post limit reached.", upgradeRequired: true }, project: () => ({}) };
     }
     const contentType = String(args.contentType);
     return { ...response, project: body => ({
       videoId: str(row(body).videoId), uploadUrl: str(row(body).uploadUrl), method: "PUT", headers: { "Content-Type": contentType },
       // createSignedUploadUrl signs for 900 s (lib/storage.ts).
       expiresInSeconds: 900,
-      next: `PUT the exact bytes to uploadUrl (e.g. curl -T <file> -H 'Content-Type: ${contentType}' '<uploadUrl>'), then pass videoId to schedule_post or update_post. If the PUT fails, retry the PUT; a new create_upload uses another upload.`,
+      next: `PUT the exact bytes to uploadUrl (e.g. curl -T <file> -H 'Content-Type: ${contentType}' '<uploadUrl>'), then pass videoId to schedule_post or update_post. If the PUT fails, retry the PUT to the same uploadUrl.`,
     }) };
   },
 });
