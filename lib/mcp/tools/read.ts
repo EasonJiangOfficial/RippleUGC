@@ -541,17 +541,24 @@ export const TIKTOK_DISCLOSURE_TEXT = {
   isBrandedContent: "Your photo/video will be labeled as 'Paid partnership'",
 };
 const TIKTOK_UPSTREAM = "TikTok did not answer for this account. Try again in a few minutes.";
+// TikTok's codes for a dead or under-scoped login (an expired or revoked token
+// is access_token_invalid). Only the user can fix these, by reconnecting.
+const TIKTOK_RECONNECT_CODES = new Set(["access_token_invalid", "scope_not_authorized", "scope_permission_missed"]);
 export interface TikTokPostingOptions {
   accountId: string; username: string | null; nickname: string | null; privacyLevelOptions: string[];
   commentDisabled: boolean; duetDisabled: boolean; stitchDisabled: boolean; maxVideoDurationSec: number | null;
 }
 /** TikTok creator_info (CSG point 1) for one of the actor's accounts. Shared with the write checks. */
-export async function tiktokPostingOptions(accountId: string): Promise<{ error: RouteToolResult } | { options: TikTokPostingOptions }> {
+/** `handle` (e.g. "@maya") names the account in the reconnect message; callers that know it pass it. */
+export async function tiktokPostingOptions(accountId: string, handle = "this TikTok account"): Promise<{ error: RouteToolResult } | { options: TikTokPostingOptions }> {
   const route = await callRoute(creatorInfoGet, { method: "GET", path: `/api/accounts/${accountId}/tiktok-creator-info`, params: { id: accountId } });
-  // A 5xx carries TikTok's or axios's own text: never pass third-party text to the model.
+  // A 5xx carries TikTok's or axios's own text: never pass third-party text to
+  // the model. Only TikTok's error code is read, to say "reconnect" when that is the fix.
   if (route.status >= 500) {
-    console.warn(redactMcpSecrets({ evt: "mcp.tiktok_creator_info_failed", status: route.status }));
-    return { error: { status: 502, json: { error: TIKTOK_UPSTREAM }, project: () => ({}) } };
+    const code = text(object(route.json).tiktokErrorCode);
+    console.warn(redactMcpSecrets({ evt: "mcp.tiktok_creator_info_failed", status: route.status, code }));
+    const message = code && TIKTOK_RECONNECT_CODES.has(code) ? `Reconnect ${handle} in Settings: ${appUrl("/settings")}` : TIKTOK_UPSTREAM;
+    return { error: { status: 502, json: { error: message }, project: () => ({}) } };
   }
   // The route answers 401 for "reconnect this account"; the shared map reads 401 as wiring.
   const error = routeError(route.status === 401 ? { ...route, status: 400 } : route);

@@ -108,7 +108,7 @@ function heldBy(post: Row) {
   if (campaign.brandId && campaign.requireApproval === true && campaign.approvalMode !== "NONE") return "brand";
   return post.creatorRequireApproval === true ? "you" : "brand";
 }
-function scheduleProjection(value: unknown, timezone: string, fallback: Row = {}, accountRows: Row[] = [], replay = false) {
+function scheduleProjection(value: unknown, timezone: string, fallback: Row = {}, accountRows: Row[] = [], replay = false, extraWarnings: string[] = []) {
   const post = row(value);
   const postId = str(post.id) ?? str(fallback.id)!;
   const scheduledAt = str(post.scheduledAt) ?? str(fallback.scheduledAt);
@@ -119,6 +119,7 @@ function scheduleProjection(value: unknown, timezone: string, fallback: Row = {}
   });
   const warnings = accountRows.filter(a => a.tokenExpired === true || a.needsReauthAt).map(a => `@${str(a.username) ?? "account"} needs reconnecting before ${scheduledAt ? localTime(new Date(scheduledAt), timezone).local : "posting"}. ${appUrl("/settings")}`);
   if (typeof post.scheduleWarning === "string") warnings.push(clip(post.scheduleWarning));
+  warnings.push(...extraWarnings);
   return {
     postId, status: str(post.status) ?? str(fallback.status), heldBy: heldBy(post), scheduledAt,
     scheduledAtLocal: scheduledAt ? localTime(new Date(scheduledAt), timezone).local : null,
@@ -214,12 +215,24 @@ async function postAccounts(args: Row) {
   return { accounts: postable };
 }
 type CheckResult = RouteToolResult | ReturnType<typeof fail> | undefined;
-const tooLong = (who: string, durationSec: number | null, max: number | null) => durationSec !== null && max !== null && durationSec > max
-  ? fail(`${who}: this video is ${durationSec} s and this account allows at most ${max} s. Use a shorter video.`) : undefined;
+/**
+ * A video over the account's limit fails. An unread length is not refused:
+ * Video.durationSec is written only after upload (worker/filmstrip.ts), and
+ * old videos may never get one, so the user is warned instead.
+ */
+function tooLong(account: Row, durationSec: number | null, max: number | null, warnings: string[]) {
+  if (max === null) return;
+  if (durationSec === null) {
+    warnings.push(`Ripple has not read this video's length yet, so TikTok's limit of ${max} s for ${handle(account)} was not checked. If it is longer, the TikTok post will fail.`);
+    return;
+  }
+  if (durationSec > max) return fail(`TikTok ${handle(account)}: this video is ${durationSec} s and this account allows at most ${max} s. Use a shorter video.`);
+}
 /** TikTok CSG checks against creator_info, before any write. The model never picks these values. */
-async function checkTikTok(entries: Row[], selected: Row[], durationSec: number | null): Promise<CheckResult> {
+async function checkTikTok(entries: Row[], selected: Row[], durationSec: number | null, warnings: string[]): Promise<CheckResult> {
   for (const s of entries) {
-    const who = `TikTok ${handle(selected.find(a => a.id === s.accountId) ?? {})}`;
+    const account = selected.find(a => a.id === s.accountId) ?? {};
+    const who = `TikTok ${handle(account)}`;
     if (s.disclosureEnabled !== (s.isBrandOrganic === true || s.isBrandedContent === true)) {
       return fail(`${who}: disclosureEnabled is true only when isBrandOrganic or isBrandedContent is true. Ask the user whether it promotes their own brand, branded content, or neither.`);
     }
@@ -227,7 +240,7 @@ async function checkTikTok(entries: Row[], selected: Row[], durationSec: number 
     // The composer forces all three off for Only me; TikTok rejects any interaction on it.
     const on = (["allowComment", "allowDuet", "allowStitch"] as const).filter(field => s[field] === true);
     if (s.privacyLevel === "SELF_ONLY" && on.length) return fail(`${who}: SELF_ONLY (Only me) posts allow no comments, duets or stitches. Send ${on.join(", ")}: false.`);
-    const result = await tiktokPostingOptions(String(s.accountId));
+    const result = await tiktokPostingOptions(String(s.accountId), handle(account));
     if ("error" in result) return result.error;
     const o = result.options;
     // The composer blocks submit when creator_info lists no privacy level.
@@ -236,17 +249,16 @@ async function checkTikTok(entries: Row[], selected: Row[], durationSec: number 
     for (const [field, off, noun] of [["allowComment", o.commentDisabled, "comments"], ["allowDuet", o.duetDisabled, "duets"], ["allowStitch", o.stitchDisabled, "stitches"]] as const) {
       if (off && s[field] === true) return fail(`${who}: this account has ${noun} turned off in TikTok. Send ${field}: false.`);
     }
-    const long = tooLong(who, durationSec, o.maxVideoDurationSec);
+    const long = tooLong(account, durationSec, o.maxVideoDurationSec, warnings);
     if (long) return long;
   }
 }
 /** A new video on a post: its saved TikTok targets must still allow its length (CSG point 1). */
-async function checkTikTokDuration(accounts: Row[], durationSec: number | null): Promise<CheckResult> {
-  if (durationSec === null) return;
+async function checkTikTokDuration(accounts: Row[], durationSec: number | null, warnings: string[]): Promise<CheckResult> {
   for (const account of accounts) {
-    const result = await tiktokPostingOptions(String(account.id));
+    const result = await tiktokPostingOptions(String(account.id), handle(account));
     if ("error" in result) return result.error;
-    const long = tooLong(`TikTok ${handle(account)}`, durationSec, result.options.maxVideoDurationSec);
+    const long = tooLong(account, durationSec, result.options.maxVideoDurationSec, warnings);
     if (long) return long;
   }
 }
@@ -268,7 +280,8 @@ async function platformSettings(args: Row, selected: Row[], existingIds: string[
       return { error: fail(`TikTok ${handle(account)} (accountId ${String(account.id)}) needs a tiktok entry with ${TIKTOK_FIELDS.join(", ")} and userConfirmed. Call get_tiktok_posting_options for this account and ask the user to choose each value. Never choose them yourself.`) };
     }
   }
-  const tiktokError = await checkTikTok(tt, selected, durationSec);
+  const warnings: string[] = [];
+  const tiktokError = await checkTikTok(tt, selected, durationSec, warnings);
   if (tiktokError) return { error: tiktokError };
   const body: Row = {};
   if (args.tiktok !== undefined) body.tiktokSettings = Object.fromEntries(tt.map(s => [String(s.accountId), Object.fromEntries(TIKTOK_FIELDS.map(field => [field, s[field]]))]));
@@ -277,7 +290,7 @@ async function platformSettings(args: Row, selected: Row[], existingIds: string[
   // Manual graduation is the conservative default for the optional tool field.
   if (args.instagram !== undefined) body.instagramSettings = Object.fromEntries(ig.map(s => [String(s.accountId), { trialReel: s.trialReel, trialReelType: s.trialReelType ?? "manual" }]));
   if (args.requireMyApproval === true) body.creatorRequireApproval = true;
-  return { body };
+  return { body, warnings };
 }
 
 // Validate direct executor calls as well as SDK calls. Keep the raw shape for
@@ -324,7 +337,7 @@ const schedulePost = write({
     body.batchItemRef = hash(`${canonical(body)}|${args.idempotencyKey ?? ""}`);
     body.batchRunId = `mcp_${actor.grantId}`;
     const create = () => callRoute(createPost, { method: "POST", path: "/api/posts", body });
-    const project = (json: unknown) => scheduleProjection(json, timezone, { scheduledAt }, selected.accounts);
+    const project = (json: unknown) => scheduleProjection(json, timezone, { scheduledAt }, selected.accounts, false, settings.warnings);
     const response = await create();
     if (successful(response) && row(response.json).idempotentReplay !== true) {
       await audit(actor, String(row(response.json).id), "schedule_post", "Scheduled", scheduledAt);
@@ -337,7 +350,7 @@ const schedulePost = write({
           const cancelled = str(row(found.json).updatedAt);
           return fail(`An identical post was created and cancelled at ${cancelled ? localTime(new Date(cancelled), timezone).local : "an unknown time"}. Change the time or pass a new idempotencyKey.`);
         }
-        return mapHandlerResult(found, json => scheduleProjection(json, timezone, {}, selected.accounts, true), { userId: actor.userId, tool: "schedule_post" });
+        return mapHandlerResult(found, json => scheduleProjection(json, timezone, {}, selected.accounts, true, settings.warnings), { userId: actor.userId, tool: "schedule_post" });
       },
       async postingPaused(paused) {
         if (row(paused.json).code !== "POSTING_PAUSED" && row(paused.json).error !== POSTING_PAUSED_MESSAGE) return fail(str(row(paused.json).error) ?? "Request failed");
@@ -369,7 +382,7 @@ async function retarget(args: Row, post: Row, durationSec: number | null) {
   if (settings.error) return { error: settings.error };
   const body: Row = { ...settings.body };
   if (args.accountIds !== undefined) body.postToAccountIds = args.accountIds;
-  return { body, selected };
+  return { body, selected, warnings: settings.warnings! };
 }
 /** A PATCH 400 about TikTok: say how to fix it from chat, and keep the app link. */
 function tiktokPatchError(response: RouteResult): RouteToolResult | undefined {
@@ -406,20 +419,21 @@ const reschedulePost = write({
     if (!successful(response)) return { ...routeError(response), postingPaused: patchPaused };
     await audit(actor, postId, "reschedule_post", "Rescheduled", scheduledAt);
     const refreshed = await readPost(postId);
-    return { ...refreshed, project: json => scheduleProjection(json, timezone) };
+    return { ...refreshed, project: json => scheduleProjection(json, timezone, {}, [], false, targets.warnings) };
   },
 });
 
 const updatePost = write({
   // openWorldHint: attaching a video to a SCHEDULED post means it can publish.
   name: "update_post", title: "Update a post", openWorldHint: true,
-  description: "Edit the caption, hashtags or script of one post, attach a video (videoId from get_video_import, list_videos or create_upload), or change its accounts (accountIds is the full new list) and their settings. Adding a TikTok account or changing TikTok settings needs a tiktok entry with the user's own choices (get_tiktok_posting_options). The first comment is set only when the post is scheduled.",
+  description: "Edit the caption, hashtags or script of one post, attach a video (videoId from get_video_import, list_videos or create_upload), or change its accounts (accountIds is the full new list) and their settings. Adding a TikTok account or changing TikTok settings needs a tiktok entry with the user's own choices (get_tiktok_posting_options). When the post has TikTok targets, attaching a video needs TikTok to answer for each, to check the video's length; if TikTok does not answer, tell the user why it failed. The first comment is set only when the post is scheduled.",
   inputSchema: { postId: id, caption: caption.optional(), hashtags: caption.nullable().optional(), script: z.string().max(5000).nullable().optional(), videoId: videoRef.optional(), accountIds: accounts.optional(), youtube, instagram, tiktok },
   async handler(args, actor) {
     const fields = ["caption", "hashtags", "script", "videoId", "accountIds", "youtube", "instagram", "tiktok"];
     if (!fields.some(k => args[k] !== undefined)) return fail("Send at least one of caption, hashtags, script, videoId, accountIds, youtube, instagram or tiktok.");
     const postId = String(args.postId);
     const body: Row = {};
+    const warnings: string[] = [];
     let durationSec: number | null = null;
     if (args.videoId !== undefined) {
       // The same pre-check as schedule_post: never attach footage whose clips are gone.
@@ -441,12 +455,13 @@ const updatePost = write({
         if (targets.error) return targets.error;
         Object.assign(body, targets.body);
         selected = targets.selected!;
+        warnings.push(...targets.warnings!);
       }
       // TikTok targets with a new entry were checked in retarget; the rest keep
       // their saved settings and need only the new video's length checked.
       if (args.videoId !== undefined) {
         const checked = rows(args.tiktok).map(s => s.accountId);
-        const duration = await checkTikTokDuration(selected.filter(a => a.platform === "TIKTOK" && !checked.includes(a.id)), durationSec);
+        const duration = await checkTikTokDuration(selected.filter(a => a.platform === "TIKTOK" && !checked.includes(a.id)), durationSec, warnings);
         if (duration) return duration;
       }
     }
@@ -459,7 +474,7 @@ const updatePost = write({
     if (successful(response)) await audit(actor, postId, "update_post", "Updated", String(row(response.json).status));
     return { ...response, postingPaused: patchPaused, project: json => {
       const post = row(json);
-      return { postId, status: str(post.status), phase: str(post.creativePhase), caption: str(post.description) ?? "", videoId: str(post.videoId), appUrl: postUrl(postId) };
+      return { postId, status: str(post.status), phase: str(post.creativePhase), caption: str(post.description) ?? "", videoId: str(post.videoId), warnings, appUrl: postUrl(postId) };
     } };
   },
 });
@@ -580,10 +595,10 @@ const createUpload = write({
   name: "create_upload", title: "Upload a video file", openWorldHint: true, idempotentHint: false,
   // Each call spends an upload the moment it is presigned: keep a retry loop slow.
   limit: { maxRequests: 5, windowSec: 60 },
-  description: `For agents that can read a local file and make an HTTP PUT (Claude Code, Codex, Cursor). Returns a signed uploadUrl and a videoId. PUT the exact file bytes with the given Content-Type within 15 minutes, then pass the videoId to schedule_post or update_post. Each call counts against the user's daily upload limit, like an upload in the app: call it once per file. If the PUT fails, retry the PUT to the same uploadUrl; do not call create_upload again. Chat apps that cannot PUT a file should use import_video with a public link, or get_upload_link. Up to ${MAX_VIDEO_SIZE_LABEL}.`,
+  description: `For agents that can read a local file and make an HTTP PUT (Claude Code, Codex, Cursor). Returns a signed uploadUrl and a videoId. PUT the exact file bytes with the given Content-Type within 15 minutes, then pass the videoId to schedule_post or update_post. Each call counts against the user's daily upload limit, like an upload in the app: call it once per file. If the PUT fails, retry the PUT to the same uploadUrl. Calling again for the same file within 60 minutes, before its PUT finished, returns the same videoId with a new uploadUrl and does not count again. Chat apps that cannot PUT a file should use import_video with a public link, or get_upload_link. Up to ${MAX_VIDEO_SIZE_LABEL}.`,
   inputSchema: { filename: z.string().trim().min(1).max(255), contentType: z.enum(ALLOWED_VIDEO_MIME), sizeBytes: z.number().int().positive().max(MAX_VIDEO_SIZE_BYTES) },
   async handler(args) {
-    const response = await callRoute(presignUpload, { method: "POST", path: "/api/videos/presign", body: { filename: args.filename, contentType: args.contentType, sizeBytes: args.sizeBytes } });
+    const response = await callRoute(presignUpload, { method: "POST", path: "/api/videos/presign", body: { filename: args.filename, contentType: args.contentType, sizeBytes: args.sizeBytes, reuseUnfinished: true } });
     // presign answers 429 for its own burst limit AND for the daily cap; the
     // shared map would call both a rate limit. Send the cap as the plan message.
     const json = row(response.json);
