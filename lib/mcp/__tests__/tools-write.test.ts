@@ -701,8 +701,7 @@ describe("TikTok from chat (spec Q1 option b)", () => {
     expect(updated.structuredContent!.warnings).toEqual([]);
     writeMocks.get.mockImplementation(() => response(post({ videoId: VIDEO_ID, video: { id: VIDEO_ID, durationSec: null }, targets: [] })));
     const unread = await run("update_post", { postId: POST_ID, accountIds: [ACCOUNT_ID], tiktok: [entry] });
-    expect(unread.structuredContent!.warnings).toHaveLength(1);
-    expect(unread.structuredContent!.warnings[0]).toContain("has not read this video's length");
+    expect(unread.structuredContent!.warnings).toEqual([expect.stringContaining("has not read this video's length")]);
   });
   it("does not warn about length when it is known, or when the account sets no limit", async () => {
     const scheduled = await run("schedule_post", { ...scheduleArgs, tiktok: [entry] });
