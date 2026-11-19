@@ -83,7 +83,8 @@ test.describe('MCP connector — sealed QA lane (§9.4)', () => {
 
   test.beforeAll(async ({ playwright }) => {
     // The consent-page wait below can take up to 90 s, plus a first dev compile.
-    test.setTimeout(5 * 60_000);
+    // Keep the describe's 15-minute budget for this hook; do not lower it.
+    test.setTimeout(15 * 60_000);
     expect(ORIGIN, 'QA_ORIGIN comes from scripts/qa/infra/env.sh').toMatch(/^http:\/\/localhost:\d+$/);
     fs.mkdirSync(ART, { recursive: true });
     redis = new IORedis(process.env.REDIS_URL!, { lazyConnect: true, maxRetriesPerRequest: 1 });
@@ -161,7 +162,7 @@ test.describe('MCP connector — sealed QA lane (§9.4)', () => {
             const loc = new URL(az.headers()['location'], ORIGIN);
             consent = `${loc.pathname}${loc.search}`;
           }
-          const res = await probe.get(consent, { failOnStatusCode: false, timeout: 180_000 });
+          const res = await probe.get(consent, { failOnStatusCode: false, timeout: 90_000 });
           const html = await res.text();
           last = `consent page HTTP ${res.status()}, data-refusal=${html.match(/data-refusal="([^"]*)"/)?.[1] ?? 'none'}`;
           return html.includes('consent-write-toggle');
@@ -181,6 +182,8 @@ test.describe('MCP connector — sealed QA lane (§9.4)', () => {
       await prisma.scheduledPost.deleteMany({ where: { id: { in: ids } } }).catch(e => console.warn('[mcp-e2e cleanup] posts', e));
       await prisma.mcpGrant.deleteMany({ where: { userId: seed.userId } });
       await prisma.video.deleteMany({ where: { id: { in: [seed.videoId, seed.goneVideoId, ...seed.uploadVideoIds].filter(Boolean) } } }).catch(e => console.warn('[mcp-e2e cleanup] videos', e));
+      // A create_upload that made a row and then errored returns no id; catch it by name.
+      if (seed.userId) await prisma.video.deleteMany({ where: { userId: seed.userId, filename: { startsWith: MARK } } }).catch(e => console.warn('[mcp-e2e cleanup] videos by name', e));
       await prisma.connectedAccount.deleteMany({ where: { platformUserId: { in: [`${MARK}-tt`, `${MARK}-track`, `${MARK}-arch`] } } });
       await prisma.campaign.deleteMany({ where: { id: { in: [seed.dealId, seed.archivedDealId].filter(Boolean) } } }).catch(e => console.warn('[mcp-e2e cleanup] campaigns', e));
       await prisma.siteSettings.update({ where: { id: 'default' }, data: { mcpConnectorMode: seed.priorMode } }).catch(() => undefined);

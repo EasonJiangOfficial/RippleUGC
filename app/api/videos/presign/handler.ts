@@ -60,7 +60,10 @@ const REUSE_WINDOW_MS = 60 * 60 * 1000;
  *   (same columns, same key scheme; its `uploadId` is never stored), so there is
  *   no reliable way to exclude it. While an app multipart upload of the same
  *   file is still in flight, this may hand out a single PUT for that key: the
- *   last of the PUT and `CompleteMultipartUpload` to land is the object.
+ *   last of the PUT and `CompleteMultipartUpload` to land is the object. When
+ *   AbortMultipartUpload answers NoSuchUpload, abort first deletes whatever
+ *   object is at the key (multipart/abort/handler.ts, the NoSuchUpload catch),
+ *   which can be a completed reused PUT.
  *   `multipart/abort` deletes the row only when storage is proven clear (HEAD
  *   404 and no parts left) and no post or UnifiedVideo references it
  *   (multipart/abort/handler.ts, the `storageCleared` block); then that
