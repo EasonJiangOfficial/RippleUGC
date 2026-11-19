@@ -54,6 +54,16 @@ const REUSE_WINDOW_MS = 60 * 60 * 1000;
  * The same user's row for this same file from the last 60 minutes whose PUT
  * never landed (no object in storage). A storage error is not proof the
  * object is missing, so it reuses nothing.
+ *
+ * Residual cases, accepted (no schema change):
+ * - A row that `multipart/create` pre-created looks the same as a presign row
+ *   (same columns, same key scheme; its `uploadId` is never stored), so there is
+ *   no reliable way to exclude it. While an app multipart upload of the same
+ *   file is still in flight, this may hand out a single PUT for that key: the
+ *   last of the PUT and `CompleteMultipartUpload` to land is the object, and
+ *   `multipart/abort` deletes the row, so that videoId then reads not found.
+ * - Two concurrent PUTs to a reused key carry the same file (size and type are
+ *   signed in), so the last write wins.
  */
 async function unfinishedRow(userId: string, filename: string, sizeBytes: number, contentType: string) {
   const row = await prisma.video.findFirst({
