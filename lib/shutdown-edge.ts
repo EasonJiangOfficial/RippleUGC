@@ -82,18 +82,19 @@ const fetchShutdownStatus: ShutdownStatusFetcher = async (req) => {
   return body.shutDown === true;
 };
 
-let cached: { value: boolean; expiresAt: number } | null = null;
+/** `null` = never read successfully in this isolate (cold start + failed read). */
+let cached: { value: boolean | null; expiresAt: number } | null = null;
 
 async function edgeIsShutDown(
   req: NextRequest,
   fetcher: ShutdownStatusFetcher,
   now: number,
-): Promise<boolean> {
+): Promise<boolean | null> {
   if (cached && now < cached.expiresAt) return cached.value;
   try {
     cached = { value: await fetcher(req), expiresAt: now + EDGE_CACHE_MS };
   } catch {
-    cached = { value: cached?.value ?? false, expiresAt: now + EDGE_ERROR_RETRY_MS };
+    cached = { value: cached?.value ?? null, expiresAt: now + EDGE_ERROR_RETRY_MS };
   }
   return cached.value;
 }
@@ -115,7 +116,14 @@ export async function shutdownGate(
   const { pathname } = req.nextUrl;
   if (isExempt(pathname)) return null;
   // The flag first: while Ripple runs normally this costs no JWT decrypt.
-  if (!(await edgeIsShutDown(req, fetcher, now))) return null;
+  const state = await edgeIsShutDown(req, fetcher, now);
+  if (state === false) return null;
+  // state === null: a cold isolate whose status read failed. Fail CLOSED for
+  // the requests this layer alone guards (non-admin cookies, mutations,
+  // ANONYMOUS_BLOCKED); anonymous public reads and admins still pass.
+  // ponytail: while Ripple runs, a failed cold read refuses non-admins for up
+  // to EDGE_ERROR_RETRY_MS; move the flag to Edge Config if that ever bites.
+  const known = state === true;
 
   const token = await getToken({ req, secret: process.env.NEXTAUTH_SECRET });
   // A hint, refreshed from the row every ~5 min (lib/auth.ts). The server-side
@@ -130,7 +138,9 @@ export async function shutdownGate(
     pathname.startsWith("/api/") || mutating
       ? NextResponse.json({ error: SHUTDOWN_MESSAGE }, { status: 503 })
       : NextResponse.redirect(new URL(SHUTDOWN_PAGE_PATH, req.url), 302);
-  if (token) {
+  // Only clear the cookie on a confirmed shutdown: an unknown state must never
+  // sign a user out of a running Ripple.
+  if (token && known) {
     for (const { name } of req.cookies.getAll()) {
       if (!SESSION_COOKIE.test(name)) continue;
       res.cookies.set(name, "", {

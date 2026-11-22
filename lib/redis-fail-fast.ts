@@ -25,6 +25,13 @@ export const FAIL_FAST_REDIS_OPTIONS = {
 export const QUEUE_READY_TIMEOUT_MS = 3_000;
 
 /**
+ * After a queue's wait times out, later operations on it reject at once for
+ * this long instead of each waiting QUEUE_READY_TIMEOUT_MS again (an admin
+ * route that runs queue ops one after another would otherwise pay 3 s a step).
+ */
+export const QUEUE_FAILURE_MEMORY_MS = 30_000;
+
+/**
  * Bound a BullMQ Queue's wait for Redis. A Queue built while Redis is
  * unreachable never becomes ready (BullMQ reconnects forever and only rejects
  * on "end"), so `add`, `getJob`, `getJobCounts`… would hang. Every one of them
@@ -57,14 +64,28 @@ export function failFastQueue<Q extends object>(queue: Q): Q {
     },
   );
 
+  const notReady = `[queue] ${name}: Redis not ready after ${QUEUE_READY_TIMEOUT_MS}ms`;
+  let ready = false;
+  let failedAt = 0;
   Object.defineProperty(queue, "client", {
     configurable: true,
     get() {
-      return withTimeout(
-        readClient.call(queue) as Promise<unknown>,
-        QUEUE_READY_TIMEOUT_MS,
-        `[queue] ${name}: Redis not ready after ${QUEUE_READY_TIMEOUT_MS}ms`,
+      const client = readClient.call(queue) as Promise<unknown>;
+      if (ready) return client;
+      // Keep watching, so a Redis that comes back is picked up at once.
+      client.then(
+        () => {
+          ready = true;
+        },
+        () => {},
       );
+      if (failedAt && Date.now() - failedAt < QUEUE_FAILURE_MEMORY_MS) {
+        return Promise.reject(new Error(`${notReady} (recent failure)`));
+      }
+      return withTimeout(client, QUEUE_READY_TIMEOUT_MS, notReady).catch((err) => {
+        failedAt = Date.now();
+        throw err;
+      });
     },
   });
   // BullMQ's Scripts (add, getJobCounts, …) copied `queue.client` — the

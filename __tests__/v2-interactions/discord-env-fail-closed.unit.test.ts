@@ -16,6 +16,8 @@ vi.mock("@/lib/messaging", () => ({
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     scheduledPost: { findUnique: vi.fn() },
+    // Only the shutdown-mode case below gets past signature verification.
+    siteSettings: { findUnique: vi.fn(async () => ({ maintenanceMode: true })) },
   },
 }));
 
@@ -39,7 +41,9 @@ const VALID_KEY = "a".repeat(64);
 /** NODE_ENV is typed read-only on ProcessEnv; tests still have to flip it. */
 const env = process.env as Record<string, string | undefined>;
 
-const { privateKey } = generateKeyPairSync("ed25519");
+const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+/** Raw 32-byte Ed25519 key as hex (the DER SPKI ends with it). */
+const PUBLIC_KEY_HEX = publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("hex");
 
 let saved: Record<string, string | undefined>;
 
@@ -161,5 +165,27 @@ describe("bad webhook", () => {
   it("a usable 64-char hex key is the only ok lookup", () => {
     env.DISCORD_PUBLIC_KEY = `  ${VALID_KEY}  `;
     expect(getDiscordWebhookPublicKey()).toEqual({ ok: true, key: VALID_KEY });
+  });
+});
+
+describe("shutdown mode", () => {
+  function signed(body: object): NextRequest {
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const raw = JSON.stringify(body);
+    const sig = sign(null, Buffer.concat([Buffer.from(timestamp), Buffer.from(raw)]), privateKey).toString("hex");
+    return new NextRequest("https://app/api/webhooks/discord", {
+      method: "POST",
+      headers: { "x-signature-ed25519": sig, "x-signature-timestamp": timestamp },
+      body: raw,
+    });
+  }
+
+  it("answers every command with the shutdown message, and still PONGs", async () => {
+    env.DISCORD_PUBLIC_KEY = PUBLIC_KEY_HEX;
+    const pong = await POST(signed({ type: 1 }));
+    expect(await pong.json()).toEqual({ type: 1 });
+    const res = await POST(signed({ type: 2, id: "i1", data: { name: "goal" }, member: { user: { id: "d1" } } }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ data: { content: "Ripple has shut down." } });
   });
 });

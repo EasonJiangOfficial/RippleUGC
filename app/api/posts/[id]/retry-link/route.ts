@@ -21,6 +21,7 @@ import { verifyRetryToken } from "@/lib/posts/retry-token";
 import { prisma } from "@/lib/prisma";
 import { enqueueRetryTarget } from "@/lib/queue";
 import { isPostingPaused } from "@/lib/posting/maintenance";
+import { isShutDown } from "@/lib/shutdown";
 import {
   type RetryResultStatus,
   retryResultUrl,
@@ -54,6 +55,10 @@ export async function GET(
   if (verified.postId !== postIdFromUrl) {
     return resultRedirect(req, "invalid");
   }
+
+  // Shutdown mode (lib/shutdown.ts): the emailed link acts on an account, so
+  // it stops working, before any read of the post.
+  if (await isShutDown()) return resultRedirect(req, "failed");
 
   // Light status check for a friendly result page (the worker re-validates
   // everything authoritatively). Replaying the link after a prior success — or

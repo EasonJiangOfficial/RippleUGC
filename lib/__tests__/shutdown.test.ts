@@ -5,10 +5,14 @@ const mocks = vi.hoisted(() => ({
   getServerSession: vi.fn(),
   verifyAccessToken: vi.fn(),
   buildActorSession: vi.fn(),
+  magicLink: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({
-  prisma: { siteSettings: { findUnique: mocks.settings } },
+  prisma: {
+    siteSettings: { findUnique: mocks.settings },
+    portfolioMagicLink: { findUnique: mocks.magicLink, update: vi.fn(async () => ({})) },
+  },
 }));
 vi.mock("next-auth", () => ({ getServerSession: mocks.getServerSession }));
 vi.mock("@/lib/auth", () => ({ authOptions: {} }));
@@ -35,6 +39,7 @@ import {
 } from "@/lib/shutdown";
 import { requireSession } from "@/lib/session";
 import { authenticateMcpRequest } from "@/lib/mcp/auth";
+import { generateRawToken, hashToken, verifyMagicLink } from "@/lib/portfolio/magic-link";
 
 const T0 = 1_800_000_000_000;
 
@@ -132,5 +137,26 @@ describe("MCP bearer tokens while shut down", () => {
   it("lets a full admin's token through", async () => {
     mocks.verifyAccessToken.mockResolvedValue(verified("ADMIN"));
     expect(await authenticateMcpRequest(req())).toHaveProperty("userId", "u1");
+  });
+});
+
+describe("Portfolio Maker magic link", () => {
+  it("is refused while shut down, without a lookup; works while Ripple runs", async () => {
+    const raw = generateRawToken();
+    mocks.magicLink.mockResolvedValue({
+      id: "l1",
+      portfolioId: "p1",
+      email: "c@example.com",
+      purpose: "MANAGE",
+      expiresAt: new Date(Date.now() + 60_000),
+      tokenHash: hashToken(raw),
+    });
+    mocks.settings.mockResolvedValue({ maintenanceMode: true });
+    expect(await verifyMagicLink(raw)).toBeNull();
+    expect(mocks.magicLink).not.toHaveBeenCalled();
+
+    resetShutdownCache();
+    mocks.settings.mockResolvedValue({ maintenanceMode: false });
+    expect(await verifyMagicLink(raw)).toMatchObject({ portfolioId: "p1", purpose: "MANAGE" });
   });
 });

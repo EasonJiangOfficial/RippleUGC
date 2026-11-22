@@ -148,6 +148,32 @@ describe("existing sessions while shut down", () => {
     });
   });
 
+  it("the role-refresh read (roleDue) applies the same rule", async () => {
+    const stale = { ...liveToken("ADMIN"), roleCheckedAt: 0 };
+    const row = (adminRole: string) => ({
+      sessionsValidFrom: null,
+      role: "CREATOR",
+      adminRole,
+      adminCapabilities: [],
+      orgType: "BRAND",
+      brandName: null,
+      isCoachingAccount: false,
+      showNotificationBell: true,
+      isCreatorEnabled: true,
+    });
+    mocks.prisma.user.findUnique.mockResolvedValue(row("ADMIN"));
+    expect((await jwt({ token: { ...stale } })).shutDown).toBeUndefined();
+    mocks.prisma.user.findUnique.mockResolvedValue(row("USER"));
+    expect((await jwt({ token: { ...stale } })).shutDown).toBe(true);
+  });
+
+  it("an unreadable row falls back to the token's role, not open", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.prisma.user.findUnique.mockRejectedValue(new Error("db down"));
+    expect((await jwt({ token: liveToken("USER") })).shutDown).toBe(true);
+    expect((await jwt({ token: liveToken("ADMIN") })).shutDown).toBeUndefined();
+  });
+
   it("a deleted user's cookie is shut out too", async () => {
     mocks.prisma.user.findUnique.mockResolvedValue(null);
     expect((await jwt({ token: liveToken("ADMIN") })).shutDown).toBe(true);

@@ -269,6 +269,12 @@ async function dbStoreCode(email: string, deviceId: string, code: string): Promi
   const aKey = attemptsKey(email, deviceId);
   await prisma.$transaction([
     prisma.verificationToken.deleteMany({ where: { identifier: { in: [cKey, aKey] } } }),
+    // Sweep every expired 2FA row (codes never verified, old attempt and
+    // passed-flag rows) so the table cannot grow without bound. Reads filter
+    // on `expires`, so this is housekeeping only.
+    prisma.verificationToken.deleteMany({
+      where: { identifier: { startsWith: "2fa:" }, expires: { lt: new Date() } },
+    }),
     prisma.verificationToken.create({
       data: {
         identifier: cKey,

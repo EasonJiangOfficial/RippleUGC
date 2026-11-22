@@ -11,6 +11,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "crypto";
 import type { PortfolioMagicLinkPurpose } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { isShutDown } from "@/lib/shutdown";
 
 /** 30 days, in milliseconds. */
 export const MAGIC_LINK_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -92,6 +93,9 @@ export async function verifyMagicLink(
   // Reject anything that is not the exact generated token shape before doing
   // any hashing or DB work — cheap guard against CPU-exhaustion via huge input.
   if (!isWellFormedToken(rawToken)) return null;
+  // Shutdown mode (lib/shutdown.ts): a magic link is a sessionless login, so
+  // every /api/portfolio token route reads it as an invalid link.
+  if (await isShutDown()) return null;
 
   const tokenHash = hashToken(rawToken);
   const link = await prisma.portfolioMagicLink.findUnique({

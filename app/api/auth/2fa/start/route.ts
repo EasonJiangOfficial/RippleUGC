@@ -45,7 +45,8 @@ import {
   sendTwoFactorCodeEmail,
 } from "@/lib/email/two-factor";
 import { enqueueEmail } from "@/lib/email/outbox";
-import { isShutOut, shutdownResponse } from "@/lib/shutdown";
+import { isFullAdmin, isShutDown, isShutOut, shutdownResponse } from "@/lib/shutdown";
+import { prisma } from "@/lib/prisma";
 
 const bodySchema = z.object({
   email: z.string().trim().toLowerCase().email(),
@@ -82,6 +83,20 @@ export async function POST(req: NextRequest) {
   }
 
   const { email, password } = parsed.data;
+
+  // Shutdown mode (lib/shutdown.ts): only full admins may sign in. Answer
+  // every other email BEFORE the password check, so a non-admin, an unknown
+  // email and a wrong password all read the same: this route is no
+  // password-validity oracle while sign-in is refused anyway. This is the
+  // message the login form shows.
+  if (await isShutDown()) {
+    const row = await prisma.user.findUnique({
+      where: { email: normaliseEmail(email) },
+      select: { adminRole: true },
+    });
+    if (!isFullAdmin(row?.adminRole)) return shutdownResponse();
+  }
+
   const result = await verifyCredentials(email, password);
 
   if (!result.ok) {
@@ -104,9 +119,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // Shutdown mode (lib/shutdown.ts): only full admins may sign in. This is
-  // the message the login form shows. It runs after the password check, so a
-  // wrong password still reads as a wrong password.
+  // The verified row decides (a role change between the two reads).
   if (await isShutOut(result.user.adminRole)) return shutdownResponse();
 
   // 2FA master kill-switch OFF → the password was valid, so let the client go
@@ -167,6 +180,16 @@ export async function POST(req: NextRequest) {
       "[2fa/start] direct code send failed, falling back to the outbox:",
       err instanceof Error ? err.message : err,
     );
+    // Shutdown mode: the outbox drainer is a Railway worker that no longer
+    // runs, so a queued code would never arrive. Ask the admin to retry.
+    if (await isShutDown()) {
+      return attachDeviceCookie(
+        NextResponse.json(
+          { error: "Could not send your code. Please try again." },
+          { status: 502 },
+        ),
+      );
+    }
     try {
       const { subject, html } = buildTwoFactorCodeEmail(code);
       await enqueueEmail({

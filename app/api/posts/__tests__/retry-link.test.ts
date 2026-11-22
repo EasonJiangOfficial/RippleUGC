@@ -26,6 +26,12 @@ vi.mock("@/lib/queue", () => ({
   enqueueRetryTarget: (...a: unknown[]) => mockEnqueueRetryTarget(...a),
 }));
 
+const shutdownMock = vi.hoisted(() => ({ isShutDown: vi.fn(async () => false) }));
+vi.mock("@/lib/shutdown", async (orig) => ({
+  ...(await orig<typeof import("@/lib/shutdown")>()),
+  isShutDown: () => shutdownMock.isShutDown(),
+}));
+
 import { GET } from "../[id]/retry-link/route";
 import { signRetryToken } from "@/lib/posts/retry-token";
 
@@ -130,5 +136,15 @@ describe("retry-link — outcome mapping (valid token)", () => {
     store.target = { status: "FAILED" };
     mockEnqueueRetryTarget.mockRejectedValueOnce(new Error("redis down"));
     expect(redirectStatus(await validReq()).status).toBe("failed");
+  });
+});
+
+describe("retry-link — shutdown mode", () => {
+  it("a valid link does nothing while Ripple is shut down", async () => {
+    shutdownMock.isShutDown.mockResolvedValueOnce(true);
+    const token = signRetryToken({ postId: "sp_1", targetId: "pt_1" });
+    const res = await GET(req("sp_1", token), { params: Promise.resolve({ id: "sp_1" }) });
+    expect(redirectStatus(res).status).toBe("failed");
+    expect(mockEnqueueRetryTarget).not.toHaveBeenCalled();
   });
 });

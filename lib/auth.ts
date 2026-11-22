@@ -396,12 +396,13 @@ export const authOptions: NextAuthOptions = {
       let fresh: RoleSnapshot | null = null;
       let userRowRead = false;
       if (!user && token.id) {
+        // Shutdown mode (lib/shutdown.ts): the same per-request read also
+        // carries adminRole, so an existing non-admin cookie stops yielding a
+        // session at once. Cached flag; no extra query while Ripple runs.
+        // Never throws, so it sits outside the try for the catch to use.
+        const shutDown = await isShutDown();
         try {
           const where = { id: token.id as string };
-          // Shutdown mode (lib/shutdown.ts): the same per-request read also
-          // carries adminRole, so an existing non-admin cookie stops yielding a
-          // session at once. Cached flag; no extra query while Ripple runs.
-          const shutDown = await isShutDown();
           let validFrom: Date | null | undefined;
           let adminRole: string | null | undefined;
           if (roleDue) {
@@ -460,6 +461,12 @@ export const authOptions: NextAuthOptions = {
                 narrowErr,
               );
             }
+          }
+          // Shutdown mode with the row unreadable: fall back to the token's
+          // role hint instead of failing open for a non-admin.
+          if (shutDown && !isFullAdmin(token.adminRole)) {
+            token.shutDown = true;
+            return token;
           }
         }
       }
