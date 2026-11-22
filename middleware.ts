@@ -26,6 +26,7 @@ import {
   type AccountHomeUser,
 } from "@/lib/account-home";
 import { relativizeInternalCallback } from "@/lib/safe-redirect";
+import { shutdownGate } from "@/lib/shutdown-edge";
 import {
   PREVIEW_ROLE_COOKIE,
   verifyPreviewRoleToken,
@@ -75,6 +76,14 @@ function getIp(req: NextRequest): string {
 }
 
 export async function middleware(req: NextRequest) {
+  // ── Shutdown mode (lib/shutdown.ts): only full admins past this point ──────
+  // Runs before every other gate, the subdomain rewrite included, so a
+  // non-admin cookie can never reach the "already signed in" /login bounce
+  // below and loop. Exempts NextAuth, 2FA, webhooks and crons
+  // (lib/shutdown-edge.ts).
+  const shutdown = await shutdownGate(req);
+  if (shutdown) return shutdown;
+
   // ── Subdomain detection (feature-flagged) ──────────────────────────────────
   if (process.env.ENABLE_SUBDOMAINS === "true") {
     const host = req.headers.get("host") ?? "";

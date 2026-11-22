@@ -771,7 +771,7 @@ export default function AdminSettingsTab({
               iconBg="bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)]"
               iconColor="text-[var(--color-danger)]"
               title="System mode"
-              hint="Disable bot sessions site-wide when on"
+              hint="Only admins can sign in while Ripple is shut down"
               className="lg:col-span-2"
             >
               <AdminToggle
@@ -782,11 +782,11 @@ export default function AdminSettingsTab({
                     maintenanceMode: next,
                   })
                 }
-                label="Maintenance mode"
+                label="Shut down Ripple (only admins can sign in)"
                 description={
                   settingsForm.maintenanceMode
-                    ? "Bot sessions are disabled."
-                    : "Bot sessions run normally."
+                    ? "Ripple is shut down. Only full admins can sign in."
+                    : "Ripple runs normally."
                 }
                 tone="danger"
               />

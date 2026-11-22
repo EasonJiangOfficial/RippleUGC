@@ -25,9 +25,24 @@ export async function GET(_req: NextRequest) {
   const { error } = await requireAdmin("page:stats");
   if (error) return error;
 
-  const heartbeats = await readAllHeartbeats();
+  // Railway (its Redis and the workers) may be switched off (2026-11-22). A
+  // failed read is "no heartbeats", which the liveness summary already reports
+  // as down; the admin page stays usable instead of erroring.
+  let heartbeats: Awaited<ReturnType<typeof readAllHeartbeats>>;
+  let redisUnavailable = false;
+  try {
+    heartbeats = await readAllHeartbeats();
+  } catch (err) {
+    console.error(
+      "[admin/worker-status] heartbeat read failed:",
+      err instanceof Error ? err.message : "unknown error",
+    );
+    heartbeats = { services: {}, workerStartedAt: null };
+    redisUnavailable = true;
+  }
   return NextResponse.json({
     ...heartbeats,
+    redisUnavailable,
     liveness: summarizeWorkerLiveness(heartbeats, Date.now()),
     known: Object.keys(STALE_THRESHOLDS),
   });

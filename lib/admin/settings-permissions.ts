@@ -90,9 +90,10 @@ export const SETTINGS_FIELD_GRANT: Record<string, AdminGrant | null> = {
   creatorRoadmapOverridesBaseline: "page:creator-roadmap",
 
   // ── FULL ADMIN ONLY — dead or misleading, so nobody is delegated them. ───
-  // `maintenanceMode` reads as a posting kill switch and is not one (nothing
-  // consumes it; the real pause is the POSTING_PAUSED env var). A scoped admin
-  // must never be able to flip it and believe posting stopped.
+  // `maintenanceMode` is the SHUTDOWN switch (lib/shutdown.ts, 2026-11-22):
+  // on, it signs out and refuses everyone but full admins. A scoped admin is
+  // shut out by it, so a scoped admin must never be able to flip it. It does
+  // not pause posting (that is the POSTING_PAUSED env var).
   maintenanceMode: null,
   prePostScrollMin: null, // dead column, zero readers
   postPostScrollMin: null, // dead column, zero readers

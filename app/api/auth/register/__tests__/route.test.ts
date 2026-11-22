@@ -54,6 +54,12 @@ vi.mock("@/lib/credits/trial-grant", () => ({
   grantTrialCredits: vi.fn().mockResolvedValue({ skipped: false, duplicate: false }),
 }));
 
+const shutdownMock = vi.hoisted(() => ({ isShutDown: vi.fn(async () => false) }));
+vi.mock("@/lib/shutdown", async (orig) => ({
+  ...(await orig<typeof import("@/lib/shutdown")>()),
+  isShutDown: () => shutdownMock.isShutDown(),
+}));
+
 import { POST } from "@/app/api/auth/register/route";
 
 function req(body: Record<string, unknown>, ip = "9.9.9.9") {
@@ -204,5 +210,16 @@ describe("register — name input bounds (public-profile abuse surface)", () => 
     const res = await POST(req(noName));
     expect(res.status).toBe(200);
     expect(mockPrisma.user.create).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("register — shutdown mode", () => {
+  it("503s with the shutdown message and creates nothing", async () => {
+    shutdownMock.isShutDown.mockResolvedValueOnce(true);
+    const res = await POST(req(NEW_SIGNUP));
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ error: "Ripple has shut down." });
+    expect(mockPrisma.user.create).not.toHaveBeenCalled();
+    expect(mockSendVerificationEmail).not.toHaveBeenCalled();
   });
 });

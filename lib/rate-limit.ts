@@ -4,6 +4,7 @@
  * Uses a sliding window approach with sorted sets.
  * Works with any Redis provider (Railway, Upstash, local, etc.).
  */
+import { FAIL_FAST_REDIS_OPTIONS } from "@/lib/redis-fail-fast";
 import IORedis from "ioredis";
 import { getKeyPrefix } from "@/lib/redis-namespace";
 
@@ -14,6 +15,7 @@ function getRedis(): IORedis {
     const url = process.env.REDIS_URL ?? "redis://localhost:6379";
     redis = new IORedis(url, {
       maxRetriesPerRequest: 1,
+      ...FAIL_FAST_REDIS_OPTIONS,
       lazyConnect: true,
       keyPrefix: getKeyPrefix(),
     });
@@ -48,6 +50,45 @@ interface RateLimitOptions {
   windowSec: number;
   /** If true, deny requests when Redis is unavailable (use for auth-critical endpoints) */
   failClosed?: boolean;
+  /**
+   * On a Redis error, enforce the same window in THIS process's memory instead
+   * of the fail-open/fail-closed default. For the sign-in limiters only
+   * (2026-11-22): Railway's Redis is going away and an admin must still be able
+   * to sign in, but a sign-in must never run unmetered. Per-instance, so the
+   * effective ceiling across N warm instances is N × maxRequests; still a hard
+   * cap per instance, which "fail open" is not. Never use it for a spend
+   * ceiling: those must keep failing closed.
+   */
+  memoryFallback?: boolean;
+}
+
+// ponytail: per-process Map, unbounded keys between prunes; a sign-in-only
+// fallback, so the key space is small. Swap for a DB counter if it ever is not.
+const memoryWindows = new Map<string, number[]>();
+
+function memoryRateLimit(
+  key: string,
+  maxRequests: number,
+  windowSec: number,
+  consume: boolean,
+  now: number = Date.now(),
+): RateLimitResult {
+  const windowStart = now - windowSec * 1000;
+  const hits = (memoryWindows.get(key) ?? []).filter((t) => t > windowStart);
+  if (hits.length >= maxRequests) {
+    memoryWindows.set(key, hits);
+    const retryAfterSec = Math.ceil((hits[0] + windowSec * 1000 - now) / 1000);
+    return { allowed: false, remaining: 0, retryAfterSec: Math.max(1, retryAfterSec) };
+  }
+  if (consume) hits.push(now);
+  if (hits.length) memoryWindows.set(key, hits);
+  else memoryWindows.delete(key);
+  return { allowed: true, remaining: Math.max(0, maxRequests - hits.length), retryAfterSec: 0 };
+}
+
+/** Test seam. */
+export function __resetMemoryRateLimitForTests(): void {
+  memoryWindows.clear();
 }
 
 export interface RateLimitResult {
@@ -90,7 +131,7 @@ return {1, count + 1, tostring(now)}
  */
 export async function checkRateLimit(
   key: string,
-  { maxRequests, windowSec, failClosed }: RateLimitOptions,
+  { maxRequests, windowSec, failClosed, memoryFallback }: RateLimitOptions,
 ): Promise<RateLimitResult> {
   try {
     const client = getRedis();
@@ -126,6 +167,10 @@ export async function checkRateLimit(
       retryAfterSec: 0,
     };
   } catch (err) {
+    if (memoryFallback) {
+      console.error("[rate-limit] Redis error, using the in-memory window:", errMessage(err));
+      return memoryRateLimit(key, maxRequests, windowSec, true);
+    }
     if (failClosed) {
       console.error("[rate-limit] Redis error, failing CLOSED for security-critical endpoint:", err);
       return { allowed: false, remaining: 0, retryAfterSec: 60 };
@@ -151,7 +196,7 @@ export async function checkRateLimit(
  */
 export async function peekRateLimit(
   key: string,
-  { maxRequests, windowSec, failClosed }: RateLimitOptions,
+  { maxRequests, windowSec, failClosed, memoryFallback }: RateLimitOptions,
 ): Promise<RateLimitResult> {
   try {
     const client = getRedis();
@@ -181,6 +226,10 @@ export async function peekRateLimit(
       retryAfterSec: 0,
     };
   } catch (err) {
+    if (memoryFallback) {
+      console.error("[rate-limit] Redis error on peek, using the in-memory window:", errMessage(err));
+      return memoryRateLimit(key, maxRequests, windowSec, false);
+    }
     if (failClosed) {
       console.error(
         "[rate-limit] Redis error on peek, failing CLOSED for security-critical endpoint:",
@@ -191,6 +240,10 @@ export async function peekRateLimit(
     console.error("[rate-limit] Redis error on peek, failing open:", err);
     return { allowed: true, remaining: maxRequests, retryAfterSec: 0 };
   }
+}
+
+function errMessage(err: unknown): string {
+  return err instanceof Error ? err.message : "unknown error";
 }
 
 /**

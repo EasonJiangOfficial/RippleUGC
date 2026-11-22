@@ -603,6 +603,7 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/portfolio/status/route.ts": "exempt: portfolio surface (session or public-token; not view-as lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/portfolio/submit/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/portfolio/upload-url/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/public/shutdown/route.ts": "exempt: public shutdown flag (one boolean; no session or account data)",
   "app/api/public/review/[token]/approve/route.ts": "mutation-only (middleware-blocked)", // no GET handler; anonymous public-link approve, authorized solely by the capability token — never calls resolveActingUserId
   "app/api/public/review/[token]/deny/route.ts": "mutation-only (middleware-blocked)", // no GET handler; anonymous public-link deny (reasonless reject), authorized solely by the capability token — never calls resolveActingUserId
   "app/api/public/review/[token]/feedback/route.ts": "mutation-only (middleware-blocked)", // no GET handler; anonymous public-link feedback, authorized solely by the capability token — never calls resolveActingUserId

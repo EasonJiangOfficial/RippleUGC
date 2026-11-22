@@ -20,6 +20,7 @@
  * endpoint cannot be asked "does post X exist?" at all.
  */
 import { prisma } from "@/lib/prisma";
+import { isShutDown } from "@/lib/shutdown";
 import { publicReviewLinkAllowed, rawFootageOnly } from "./gate";
 import { PUBLIC_REVIEW_SELECT, type PublicReviewRow } from "./public-view";
 import {
@@ -68,6 +69,9 @@ export async function resolveReviewLink(
   // database round-trip. Also bounds the input — an arbitrary-length string
   // never reaches Prisma.
   if (!REVIEW_TOKEN_RE.test(token)) return { kind: "NOT_FOUND" };
+  // Shutdown mode (lib/shutdown.ts): a review link acts on an account, so it
+  // stops working like a turned-off link.
+  if (await isShutDown()) return { kind: "UNAVAILABLE", state: REVIEW_LINK_STATE.NOT_ENABLED };
 
   const row = await prisma.scheduledPost.findUnique({
     where: { reviewPublicId: token },

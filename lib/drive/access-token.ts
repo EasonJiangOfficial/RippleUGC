@@ -15,6 +15,7 @@
  * refreshing inline. The persist is also guarded so a refresh that started
  * before a Drive reconnect can never clobber the newer credentials.
  */
+import { FAIL_FAST_REDIS_OPTIONS } from "@/lib/redis-fail-fast";
 import { randomUUID } from "crypto";
 import IORedis from "ioredis";
 import { prisma } from "@/lib/prisma";
@@ -52,6 +53,7 @@ function getRedis(): IORedis | null {
     const url = process.env.REDIS_URL ?? "redis://localhost:6379";
     redis = new IORedis(url, {
       maxRetriesPerRequest: 2,
+      ...FAIL_FAST_REDIS_OPTIONS,
       lazyConnect: true,
       keyPrefix: getKeyPrefix(),
     });

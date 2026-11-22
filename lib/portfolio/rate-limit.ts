@@ -9,6 +9,7 @@
  * `failClosed: true`: if Redis is unavailable the request is denied rather
  * than allowed unthrottled. The cheap, idempotent read paths fail open.
  */
+import { FAIL_FAST_REDIS_OPTIONS } from "@/lib/redis-fail-fast";
 import IORedis from "ioredis";
 import { checkRateLimit, type RateLimitResult } from "@/lib/rate-limit";
 import { getKeyPrefix } from "@/lib/redis-namespace";
@@ -121,6 +122,7 @@ function getCapRedis(): IORedis {
     const url = process.env.REDIS_URL ?? "redis://localhost:6379";
     capRedis = new IORedis(url, {
       maxRetriesPerRequest: 1,
+      ...FAIL_FAST_REDIS_OPTIONS,
       lazyConnect: true,
       keyPrefix: getKeyPrefix(),
     });

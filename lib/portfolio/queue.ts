@@ -8,10 +8,12 @@
  */
 import { Queue } from "bullmq";
 import { getRedisConnection, getQueuePrefix } from "@/lib/redis-connection";
+import { failFastQueue } from "@/lib/redis-fail-fast";
 
 export const PORTFOLIO_QUEUE_NAME = "generate-portfolio";
 
-export const portfolioQueue = new Queue(PORTFOLIO_QUEUE_NAME, {
+// failFastQueue: see lib/redis-fail-fast.ts.
+export const portfolioQueue = failFastQueue(new Queue(PORTFOLIO_QUEUE_NAME, {
   connection: getRedisConnection(),
   prefix: getQueuePrefix(),
   defaultJobOptions: {
@@ -20,7 +22,7 @@ export const portfolioQueue = new Queue(PORTFOLIO_QUEUE_NAME, {
     removeOnComplete: { count: 100 },
     removeOnFail: { count: 200 },
   },
-});
+}));
 
 export interface PortfolioJobData {
   portfolioId: string;

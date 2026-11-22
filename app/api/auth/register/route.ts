@@ -9,6 +9,7 @@ import { randomInt } from "crypto";
 import { attributeSignup } from "@/lib/referral/attribution";
 import { hashIp, readReferralCodeFromRequest } from "@/lib/referral/cookie";
 import { SOLD_TIERS } from "@/lib/pricing-display";
+import { isShutDown, shutdownResponse } from "@/lib/shutdown";
 
 
 // Control chars U+0000..U+001F plus DEL (U+007F). Built via RegExp so only ASCII
@@ -63,6 +64,9 @@ const registerSchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
+  // Shutdown mode (lib/shutdown.ts): no new accounts.
+  if (await isShutDown()) return shutdownResponse();
+
   const rl = await checkRateLimit(`register:${getClientIp(req)}`, { maxRequests: 5, windowSec: 60, failClosed: true });
   if (!rl.allowed) {
     return NextResponse.json(
