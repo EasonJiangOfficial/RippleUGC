@@ -18,7 +18,6 @@ import dynamic from "next/dynamic";
 // cannot drift apart — see the long note at that mount.
 import CheckerFlip from "@/components/landing/CheckerFlip";
 import FeatureCards from "@/components/landing/FeatureCards";
-import HallOfFame from "@/components/landing/HallOfFame";
 import { useNearViewport, whenIdle } from "@/components/landing/warm-ahead";
 import UnderwaterGrid from "@/components/landing/UnderwaterGrid";
 import Testimonials from "@/components/landing/Testimonials";
@@ -749,10 +748,7 @@ function LandingPageBody() {
           to move up here. */}
       <UnderwaterGrid>
         <FeatureCards />
-        {/* The Hall of Fame: white, the creators as a particle field on the
-            start side, "Made for UGC creators by a UGC creator" on the end
-            side (owner, 2026-09-03). Normal flow after the cards. */}
-        <HallOfFame />
+        {/* The Hall of Fame section was removed (owner, 2026-11-22). */}
       </UnderwaterGrid>
       {/* Deeper, darker water: the creators' own words on cards in five blues,
           two rows running opposite ways as a pure map of scroll, between

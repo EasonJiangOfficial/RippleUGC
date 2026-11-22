@@ -12,7 +12,6 @@ describe("landing viewport compatibility", () => {
     const files = [
       "components/landing/BrandRibbon.tsx",
       "components/landing/CheckerFlip.tsx",
-      "components/landing/HallOfFame.tsx",
       "components/landing/HeroRivers.tsx",
       "components/landing/StatementWaves.tsx",
       "components/landing/Testimonials.tsx",
@@ -50,16 +49,6 @@ describe("landing viewport compatibility", () => {
       prop: "height",
       value: "calc(100svh - var(--nav-height))",
       atRules: ["supports (height:1svh)"],
-    });
-    expect(declarations).toContainEqual({
-      prop: "height",
-      value: "auto",
-      atRules: ["supports (height:1svh)", "media (min-width: 768px)"],
-    });
-    expect(declarations).toContainEqual({
-      prop: "padding-bottom",
-      value: "6svh",
-      atRules: ["supports (height:1svh)", "media (min-width: 768px)"],
     });
   });
 
@@ -104,7 +93,6 @@ describe("landing viewport compatibility", () => {
       "components/landing/BrandRibbon.tsx",
       "components/landing/CheckerFlip.tsx",
       "components/landing/FeatureCards.tsx",
-      "components/landing/HallOfFame.tsx",
       "components/landing/HeroRivers.tsx",
       "components/landing/StatementWaves.tsx",
       "components/landing/Testimonials.tsx",
