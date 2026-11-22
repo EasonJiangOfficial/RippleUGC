@@ -1,5 +1,5 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { resolve, relative } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { dirname, resolve, relative } from "node:path";
 import ts from "typescript";
 import { expect, it } from "vitest";
 
@@ -27,6 +27,10 @@ const allowed: Record<string, string[]> = {
   // import_video / get_video_import: enqueue and read a background import.
   // The download runs in the worker; app/api/videos/route.ts stays off (C36).
   "videos/import/route": ["POST"], "videos/import/[id]/route": ["GET"],
+  // get_tiktok_posting_options and the TikTok checks in the post writes (spec Q1 (b)).
+  "accounts/[id]/tiktok-creator-info/route": ["GET"],
+  // create_upload: the app's own presign (caps, plan gate, signed size). Never the storage path.
+  "videos/presign/route": ["POST"],
 };
 
 function scan(source: string, filename: string): string[] {
@@ -173,9 +177,28 @@ it("redacts errors and warnings across all current and future MCP source files",
   const violations = sourceFiles().flatMap(file => scanRedaction(readFileSync(file, "utf8")).map(error => `${relative(root, file)}: ${error}`));
   expect(violations).toEqual([]);
 });
-it("keeps every allowlisted handler isolated from the outer request", () => {
-  const violations = Object.keys(allowed).flatMap(route => scanOuterRequest(readFileSync(resolve("app/api", `${route}.ts`), "utf8")).map(error => `${route}: ${error}`));
+/** A route file plus the local modules it imports (./handler), so logic split out of route.ts is scanned too. */
+function routeSources(file: string, seen = new Set<string>()): string[] {
+  if (seen.has(file)) return [];
+  seen.add(file);
+  const local = [...readFileSync(file, "utf8").matchAll(/from\s+["'](\.{1,2}\/[^"']+)["']/g)]
+    .map(match => resolve(dirname(file), match[1]))
+    .map(base => [`${base}.ts`, `${base}.tsx`, `${base}/index.ts`].find(existsSync))
+    .filter((found): found is string => !!found);
+  return [file, ...local.flatMap(found => routeSources(found, seen))];
+}
+it("keeps every allowlisted handler isolated from the outer request, including its local modules", () => {
+  expect(routeSources(resolve("app/api/videos/presign/route.ts"))).toContain(resolve("app/api/videos/presign/handler.ts"));
+  const violations = Object.keys(allowed).flatMap(route => routeSources(resolve("app/api", `${route}.ts`))
+    .flatMap(file => scanOuterRequest(readFileSync(file, "utf8")).map(error => `${relative(resolve("app/api"), file)}: ${error}`)));
   expect(violations).toEqual([]);
+});
+// lib/videos/upload-state.ts reads storagePath outside lib/mcp, so the walk
+// above cannot see it. The MCP may use it only while it answers a bare boolean.
+it("keeps the upload pre-check outside lib/mcp boolean-only", () => {
+  const ast = ts.createSourceFile("upload-state.ts", readFileSync(resolve("lib/videos/upload-state.ts"), "utf8"), ts.ScriptTarget.Latest, true);
+  const exported = ast.statements.filter(node => ts.canHaveModifiers(node) && ts.getModifiers(node)?.some(m => m.kind === ts.SyntaxKind.ExportKeyword));
+  expect(exported.map(node => ts.isFunctionDeclaration(node) ? `${node.name?.text}: ${node.type?.getText(ast)}` : ts.SyntaxKind[node.kind])).toEqual(["uploadNotFinished: Promise<boolean>"]);
 });
 it("detects domain writes through every receiver and bracket access", () => {
   for (const receiver of ["prisma", "tx", "db"]) {

@@ -8,7 +8,7 @@ const RIPPLE_COOKIE = /^(?:(?:__Secure-)?next-auth\.session-token(?:\.\d+)?|admi
 // produce an OAuth scope challenge before the SDK's unknown-tool response.
 export const WRITE_TOOL_NAMES = new Set([
   "schedule_post", "reschedule_post", "update_post", "set_post_phase",
-  "cancel_post", "approve_own_post", "add_planner_rows", "import_video",
+  "cancel_post", "approve_own_post", "add_planner_rows", "import_video", "create_upload",
 ]);
 
 export function noStore(response: Response): Response {

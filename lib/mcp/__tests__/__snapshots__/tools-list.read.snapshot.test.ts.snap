@@ -658,6 +658,45 @@ exports[`snapshots creator read tools through the real SDK, including hints, sec
     "name": "get_upload_link",
     "title": "Link to add a video",
   },
+  {
+    "_meta": {
+      "securitySchemes": [
+        {
+          "scopes": [
+            "ripple:read",
+          ],
+          "type": "oauth2",
+        },
+      ],
+    },
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+    },
+    "description": "Read what one of your TikTok accounts allows before a TikTok post. Show the user the nickname, ask them to choose every field in mustAskUser, and show consentText. When they turn on disclosure, show disclosureText.explanation and the label line for their choice. A disabled comment, duet or stitch must be sent false; so must all three for SELF_ONLY. Never choose these values for the user.",
+    "execution": {
+      "taskSupport": "forbidden",
+    },
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "accountId": {
+          "maxLength": 40,
+          "pattern": "^[cC][^\\s-]{8,}$",
+          "type": "string",
+        },
+      },
+      "required": [
+        "accountId",
+      ],
+      "type": "object",
+    },
+    "name": "get_tiktok_posting_options",
+    "title": "TikTok posting options",
+  },
 ]
 `;
 

@@ -27,7 +27,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { createId } from "@paralleldrive/cuid2";
 import { requireSession } from "@/lib/session";
-import { createSignedUploadUrl } from "@/lib/storage";
+import { createSignedUploadUrl, headObject } from "@/lib/storage";
 import { prisma } from "@/lib/prisma";
 import { canUploadVideo, incrementUploadCount } from "@/lib/plan";
 import { checkRateLimit } from "@/lib/rate-limit";
@@ -44,7 +44,48 @@ const schema = z.object({
   filename: z.string().min(1),
   contentType: z.string(),
   sizeBytes: z.number().int().positive(),
+  // Opt-in, sent only by the MCP create_upload tool. Default off: the app is unchanged.
+  reuseUnfinished: z.boolean().optional(),
 });
+
+const REUSE_WINDOW_MS = 60 * 60 * 1000;
+
+/**
+ * The same user's row for this same file from the last 60 minutes whose PUT
+ * never landed (no object in storage). A storage error is not proof the
+ * object is missing, so it reuses nothing.
+ *
+ * Residual cases, accepted (no schema change):
+ * - A row that `multipart/create` pre-created looks the same as a presign row
+ *   (same columns, same key scheme; its `uploadId` is never stored), so there is
+ *   no reliable way to exclude it. While an app multipart upload of the same
+ *   file is still in flight, this may hand out a single PUT for that key: the
+ *   last of the PUT and `CompleteMultipartUpload` to land is the object. When
+ *   AbortMultipartUpload answers NoSuchUpload, abort first deletes whatever
+ *   object is at the key (multipart/abort/handler.ts, the NoSuchUpload catch),
+ *   which can be a completed reused PUT.
+ *   `multipart/abort` deletes the row only when storage is proven clear (HEAD
+ *   404 and no parts left) and no post or UnifiedVideo references it
+ *   (multipart/abort/handler.ts, the `storageCleared` block); then that
+ *   videoId reads not found. If the reused PUT lands AFTER abort deleted the
+ *   row, the object is untracked: an orphan no sweep finds, which costs
+ *   storage until someone lists the bucket.
+ * - Two concurrent PUTs to a reused key carry the same file (size and type are
+ *   signed in), so the last write wins.
+ */
+async function unfinishedRow(userId: string, filename: string, sizeBytes: number, contentType: string) {
+  const row = await prisma.video.findFirst({
+    where: { userId, filename, sizeBytes: BigInt(sizeBytes), mimeType: contentType, clipsDeletedAt: null, createdAt: { gte: new Date(Date.now() - REUSE_WINDOW_MS) } },
+    select: { id: true, storagePath: true },
+    orderBy: { createdAt: "desc" },
+  });
+  if (!row) return null;
+  try {
+    return (await headObject(row.storagePath)) === null ? row : null;
+  } catch {
+    return null;
+  }
+}
 
 export async function presignVideoHandler(req: NextRequest) {
   const { userId, error } = await requireSession();
@@ -61,7 +102,7 @@ export async function presignVideoHandler(req: NextRequest) {
     return NextResponse.json({ error: parsed.error.flatten().fieldErrors }, { status: 400 });
   }
 
-  const { filename, contentType, sizeBytes } = parsed.data;
+  const { filename, contentType, sizeBytes, reuseUnfinished } = parsed.data;
 
   if (!isAllowedVideoMime(contentType)) {
     return NextResponse.json({ error: "Unsupported video format" }, { status: 415 });
@@ -78,6 +119,16 @@ export async function presignVideoHandler(req: NextRequest) {
   const uploadCheck = await canUploadVideo(userId!);
   if (!uploadCheck.allowed) {
     return NextResponse.json({ error: uploadCheck.reason }, { status: 429 });
+  }
+
+  // A retried agent upload of the same file: a new signed PUT for the same row,
+  // with no new row and no upload counted. Every check above still ran.
+  if (reuseUnfinished === true) {
+    const unfinished = await unfinishedRow(userId!, filename, sizeBytes, contentType);
+    if (unfinished) {
+      const uploadUrl = await createSignedUploadUrl(unfinished.storagePath, contentType, sizeBytes);
+      return NextResponse.json({ videoId: unfinished.id, uploadUrl });
+    }
   }
 
   const videoId = createId();

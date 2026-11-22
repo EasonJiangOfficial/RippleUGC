@@ -42,6 +42,7 @@ vi.mock("next/server", async () => ({
 }));
 
 import { sharedRedis } from "@/lib/rate-limit";
+import { uploadBuffer } from "@/lib/storage";
 import { invalidateSettingsCache } from "@/lib/site-settings";
 import { GET as authorizeGET } from "@/app/api/mcp-oauth/authorize/route";
 import { POST as decisionPOST } from "@/app/api/mcp-oauth/decision/route";
@@ -72,8 +73,12 @@ async function creator(): Promise<Creator> {
     userId: user.id, platform: "INSTAGRAM", provider: "META_DIRECT", platformUserId: `u8-${uniq()}`,
     username: "u8_ig", accessToken: "u8-fixture-not-a-real-token", campaignId: campaign.id,
   } });
+  const storagePath = `videos/u8/${uniq()}.mp4`;
+  // schedule_post HEADs the object (lib/videos/upload-state.ts). With no lane
+  // storage the HEAD errors and the check does not refuse, so a failed put is fine.
+  await uploadBuffer(storagePath, Buffer.alloc(1024), "video/mp4").catch(error => console.warn("[mcp-integration] fixture upload failed; schedule_post may answer \"upload not finished\"", error));
   const video = await db.video.create({ data: {
-    userId: user.id, filename: "u8.mp4", storagePath: `videos/u8/${uniq()}.mp4`, sizeBytes: BigInt(1024), mimeType: "video/mp4", durationSec: 3,
+    userId: user.id, filename: "u8.mp4", storagePath, sizeBytes: BigInt(1024), mimeType: "video/mp4", durationSec: 3,
   } });
   return { userId: user.id, email, accountId: account.id, videoId: video.id, campaignId: campaign.id };
 }
@@ -204,7 +209,7 @@ describe("MCP connector U8 — sealed QA lane, real Postgres + Redis", () => {
     for (const n of ["get_me", "list_posts", "schedule_post", "cancel_post"]) expect(names).toContain(n);
 
     const scheduledAt = offsetTime(2);
-    const scheduled = await tool(pair.access_token, "schedule_post", { videoId: c.videoId, accountIds: [c.accountId], scheduledAt, caption: "U8 flow", idempotencyKey: "u8-flow" });
+    const scheduled = await tool(pair.access_token, "schedule_post", { videoId: c.videoId, accountIds: [c.accountId], dealId: c.campaignId, scheduledAt, caption: "U8 flow", idempotencyKey: "u8-flow" });
     expect(scheduled.isError, scheduled.text).toBe(false);
     expect(scheduled.data).toMatchObject({ status: "SCHEDULED", replay: false });
     const postId = String(scheduled.data.postId);
@@ -304,7 +309,7 @@ describe("MCP connector U8 — sealed QA lane, real Postgres + Redis", () => {
   it("two parallel identical schedule_post calls create one ScheduledPost and one BatchOperation", async () => {
     const c = await creator();
     const pair = await connect(c);
-    const args = { videoId: c.videoId, accountIds: [c.accountId], scheduledAt: offsetTime(3), caption: "U8 twin", idempotencyKey: "u8-twin" };
+    const args = { videoId: c.videoId, accountIds: [c.accountId], dealId: c.campaignId, scheduledAt: offsetTime(3), caption: "U8 twin", idempotencyKey: "u8-twin" };
     const [a, b] = await Promise.all([tool(pair.access_token, "schedule_post", args), tool(pair.access_token, "schedule_post", args)]);
     console.info(`[U8] parallel creates: ${JSON.stringify([a.isError ? a.text : a.data.replay, b.isError ? b.text : b.data.replay])}`);
     expect(await db.scheduledPost.count({ where: { userId: c.userId, videoId: c.videoId } })).toBe(1);

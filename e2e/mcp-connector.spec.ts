@@ -4,7 +4,7 @@
  *   MCP_ISSUER=<lane origin> TEST_ADMIN_EMAIL=… scripts/qa/infra/qa.sh playwright --project=setup-admin
  *   MCP_ISSUER=<lane origin> TEST_ADMIN_EMAIL=… scripts/qa/infra/qa.sh playwright --reporter=list e2e/mcp-connector.spec.ts
  *
- * ONE test, 26 named steps. A step that fails is recorded and the rest keep
+ * ONE test, 28 named steps. A step that fails is recorded and the rest keep
  * going; a step whose input came from a failed step is recorded as BLOCKED.
  * The test fails at the end if any step did not pass, and the step table is
  * written to artifacts/mcp-e2e/steps.json. Screenshots go to the same folder.
@@ -76,12 +76,15 @@ test.describe('MCP connector — sealed QA lane (§9.4)', () => {
   test.describe.configure({ timeout: 15 * 60_000 });
 
   const seed = {
-    userId: '', igId: '', tiktokId: '', trackingId: '', dealId: '', archivedDealId: '',
-    videoId: '', goneVideoId: '', storagePath: `videos/mcp-e2e/${RUN}.mp4`, priorMode: 'OFF', postIds: [] as string[],
+    userId: '', igId: '', tiktokId: '', trackingId: '', archivedIgId: '', dealId: '', archivedDealId: '',
+    videoId: '', goneVideoId: '', storagePath: `videos/mcp-e2e/${RUN}.mp4`, priorMode: 'OFF', postIds: [] as string[], uploadVideoIds: [] as string[],
   };
   let redis: IORedis;
 
-  test.beforeAll(async () => {
+  test.beforeAll(async ({ playwright }) => {
+    // The consent-page wait below can take up to 90 s, plus a first dev compile.
+    // Keep the describe's 15-minute budget for this hook; do not lower it.
+    test.setTimeout(15 * 60_000);
     expect(ORIGIN, 'QA_ORIGIN comes from scripts/qa/infra/env.sh').toMatch(/^http:\/\/localhost:\d+$/);
     fs.mkdirSync(ART, { recursive: true });
     redis = new IORedis(process.env.REDIS_URL!, { lazyConnect: true, maxRetriesPerRequest: 1 });
@@ -116,6 +119,12 @@ test.describe('MCP connector — sealed QA lane (§9.4)', () => {
         userId: user.id, platform: 'INSTAGRAM', provider: 'PUBLIC_HANDLE', platformUserId: `${MARK}-track`, username: 'e2e_mcp_tracking',
         accessToken: '', campaignId: deal.id,
       } })).id;
+      // An account on the archived deal, so the archived-deal negative passes the
+      // MCP's deal-account check and is refused by the route's plannable check.
+      seed.archivedIgId = (await prisma.connectedAccount.create({ data: {
+        userId: user.id, platform: 'INSTAGRAM', provider: 'META_DIRECT', platformUserId: `${MARK}-arch`, username: 'e2e_mcp_archived',
+        accessToken: 'e2e-fixture-not-a-real-token', campaignId: archived.id,
+      } })).id;
       seed.videoId = (await prisma.video.create({ data: {
         userId: user.id, filename: `${MARK}-ok.mp4`, storagePath: seed.storagePath, sizeBytes: BigInt(24), mimeType: 'video/mp4', durationSec: 1,
       } })).id;
@@ -123,6 +132,46 @@ test.describe('MCP connector — sealed QA lane (§9.4)', () => {
         userId: user.id, filename: `${MARK}-gone.mp4`, storagePath: `videos/mcp-e2e/${RUN}-gone.mp4`, sizeBytes: BigInt(24), mimeType: 'video/mp4', clipsDeletedAt: new Date(),
       } })).id;
     });
+
+    // The consent page reads the mode in mcpAvailableFor through getSiteSettings
+    // (lib/site-settings.ts: a module-level cache, 30 s). The /api/mcp poll in
+    // the test does not prove the page sees ALL. The lane's prior mode is OFF
+    // (read 2026-11-18), so in round 3 /api/mcp answering 401 meant the route
+    // saw ALL, and the consent page still refused with mode_off. The route and the page
+    // hold separate copies of that cache, and the page's copy can still hold OFF
+    // from before beforeAll (guess: from the setup project's sign-in). An
+    // unauthenticated /api/mcp also answers 401 under ADMIN. So wait on the page
+    // itself, as the test user: one authorize, then reload the consent page until
+    // it renders the write toggle (a refusal card carries data-refusal instead).
+    // The authorize route reads the same cache (503 while it holds OFF), so it
+    // is polled too, until it issues one request id. 5 s apart: authorize
+    // allows 30 a minute per IP and steps 3-5 authorize again right after.
+    const probe = await playwright.request.newContext({ baseURL: ORIGIN, storageState: STORAGE_STATE });
+    try {
+      const { challenge } = pkce();
+      const u = new URL('/api/mcp-oauth/authorize', ORIGIN);
+      for (const [k, v] of Object.entries({ response_type: 'code', client_id: CLIENT_ID, redirect_uri: REDIRECT, code_challenge: challenge, code_challenge_method: 'S256', state: 'probe', resource: RESOURCE })) u.searchParams.set(k, v);
+      let consent: string | null = null;
+      let last = 'no response';
+      try {
+        await expect.poll(async () => {
+          if (!consent) {
+            const az = await probe.get(u.toString(), { maxRedirects: 0, failOnStatusCode: false });
+            last = `authorize HTTP ${az.status()}`;
+            if (az.status() !== 302) return false;
+            const loc = new URL(az.headers()['location'], ORIGIN);
+            consent = `${loc.pathname}${loc.search}`;
+          }
+          const res = await probe.get(consent, { failOnStatusCode: false, timeout: 90_000 });
+          const html = await res.text();
+          last = `consent page HTTP ${res.status()}, data-refusal=${html.match(/data-refusal="([^"]*)"/)?.[1] ?? 'none'}`;
+          return html.includes('consent-write-toggle');
+        }, { timeout: 90_000, intervals: [5_000] }).toBe(true);
+      } catch {
+        throw new Error(`beforeAll: within 90 s the consent page never showed the connector enabled for the test user after mode ALL was written (last: ${last}). The site-settings cache or another refusal is in the way.`);
+      }
+      console.log(`[mcp-e2e] consent page sees the connector enabled (${last})`);
+    } finally { await probe.dispose(); }
   });
 
   test.afterAll(async () => {
@@ -132,8 +181,10 @@ test.describe('MCP connector — sealed QA lane (§9.4)', () => {
       await prisma.batchOperation.deleteMany({ where: { userId: seed.userId, batchRunId: { startsWith: 'mcp_' } } }).catch(e => console.warn('[mcp-e2e cleanup] batchOperation', e));
       await prisma.scheduledPost.deleteMany({ where: { id: { in: ids } } }).catch(e => console.warn('[mcp-e2e cleanup] posts', e));
       await prisma.mcpGrant.deleteMany({ where: { userId: seed.userId } });
-      await prisma.video.deleteMany({ where: { id: { in: [seed.videoId, seed.goneVideoId].filter(Boolean) } } }).catch(e => console.warn('[mcp-e2e cleanup] videos', e));
-      await prisma.connectedAccount.deleteMany({ where: { platformUserId: { in: [`${MARK}-tt`, `${MARK}-track`] } } });
+      await prisma.video.deleteMany({ where: { id: { in: [seed.videoId, seed.goneVideoId, ...seed.uploadVideoIds].filter(Boolean) } } }).catch(e => console.warn('[mcp-e2e cleanup] videos', e));
+      // A create_upload that made a row and then errored returns no id; catch it by name.
+      if (seed.userId) await prisma.video.deleteMany({ where: { userId: seed.userId, filename: { startsWith: MARK } } }).catch(e => console.warn('[mcp-e2e cleanup] videos by name', e));
+      await prisma.connectedAccount.deleteMany({ where: { platformUserId: { in: [`${MARK}-tt`, `${MARK}-track`, `${MARK}-arch`] } } });
       await prisma.campaign.deleteMany({ where: { id: { in: [seed.dealId, seed.archivedDealId].filter(Boolean) } } }).catch(e => console.warn('[mcp-e2e cleanup] campaigns', e));
       await prisma.siteSettings.update({ where: { id: 'default' }, data: { mcpConnectorMode: seed.priorMode } }).catch(() => undefined);
       await prisma.emailOutbox.deleteMany({ where: { to: TEST_USER_EMAIL, subject: { contains: 'connected to your RippleUGC' } } }).catch(() => undefined);
@@ -218,11 +269,13 @@ test.describe('MCP connector — sealed QA lane (§9.4)', () => {
         await p.route('http://127.0.0.1:53682/**', route => route.fulfill({ status: 200, contentType: 'text/html', body: '<p>callback</p>' }));
         routed.add(p);
       }
+      // Explicit timeouts: on a refusal card there is no toggle, and an unbounded
+      // click would eat the whole 15-min test instead of failing this step.
       const toggle = p.getByTestId('consent-write-toggle');
-      if (!write) { await toggle.click(); await expect(toggle).toHaveAttribute('aria-checked', 'false'); }
-      else await expect(toggle).toHaveAttribute('aria-checked', 'true');
+      if (!write) { await toggle.click({ timeout: 30_000 }); await expect(toggle).toHaveAttribute('aria-checked', 'false', { timeout: 30_000 }); }
+      else await expect(toggle).toHaveAttribute('aria-checked', 'true', { timeout: 30_000 });
       const callback = p.waitForRequest(r => r.url().startsWith('http://127.0.0.1:53682/'), { timeout: 60_000 });
-      await p.getByRole('button', { name: 'Allow' }).click();
+      await p.getByRole('button', { name: 'Allow' }).click({ timeout: 30_000 });
       const url = new URL((await callback).url());
       await p.waitForURL(u => u.href.startsWith('http://127.0.0.1:53682/'), { timeout: 60_000 });
       return url;
@@ -386,7 +439,9 @@ test.describe('MCP connector — sealed QA lane (§9.4)', () => {
       const read = snapshotNames('lib/mcp/__tests__/__snapshots__/tools-list.read.snapshot.test.ts.snap');
       const write = snapshotNames('lib/mcp/__tests__/tools-list.write.snapshot.test.ts');
       const org = snapshotNames('lib/mcp/__tests__/tools-list.org.snapshot.test.ts');
-      expect(read.length).toBe(11); expect(write.length).toBe(7); expect(org.length).toBe(7);
+      // 2026-11-15 added get_video_import, get_upload_link, import_video; 2026-11-18
+      // get_tiktok_posting_options and create_upload.
+      expect(read.length).toBe(14); expect(write.length).toBe(9); expect(org.length).toBe(7);
       const expected = [...me, ...read, ...write].sort();
       for (const protocol of [PROTOCOL, null]) {
         const r = await mcp(A!.access_token, 'tools/list', {}, protocol);
@@ -414,14 +469,14 @@ test.describe('MCP connector — sealed QA lane (§9.4)', () => {
       expect(r.data.client).toBe('claude-code');
     });
 
-    await step('11. list_accounts → IG present, forbidden-field walk, tracking-only + TikTok carry blockedBy', [A], async () => {
+    await step('11. list_accounts → IG present, forbidden-field walk, tracking-only carries blockedBy, TikTok can post', [A], async () => {
       const r = await tool(A!.access_token, 'list_accounts', {});
       expect(r.isError, r.text).toBe(false);
       const rows = r.data.accounts as Record<string, any>[];
       const byId = (id: string) => rows.find(a => a.id === id);
       expect(byId(ig)).toMatchObject({ platform: 'INSTAGRAM', canPost: true, blockedBy: null });
       expect(byId(seed.trackingId)).toMatchObject({ canPost: false, blockedBy: 'tracking_only' });
-      expect(byId(seed.tiktokId)).toMatchObject({ platform: 'TIKTOK', canPost: false, blockedBy: 'tiktok_in_app_only' });
+      expect(byId(seed.tiktokId)).toMatchObject({ platform: 'TIKTOK', canPost: true, blockedBy: null });
       const keys = new Set(keysDeep(r.data));
       expect((CONNECTED_ACCOUNT_FORBIDDEN_RESPONSE_FIELDS as readonly string[]).filter(f => keys.has(f))).toEqual([]);
       expect(JSON.stringify(r.data)).not.toContain('e2e-fixture-not-a-real-token');
@@ -439,7 +494,7 @@ test.describe('MCP connector — sealed QA lane (§9.4)', () => {
     let scheduledAt: string | undefined;
     await step('13. DB schedule assert: schedule_post (+2 days 10:00 local, offset, key e2e-1) → SCHEDULED row + delayed publish-post job', [A, timezone], async () => {
       scheduledAt = tenAm(timezone!, 2);
-      const r = await tool(A!.access_token, 'schedule_post', { videoId: seed.videoId, accountIds: [ig], scheduledAt, caption: 'MCP E2E', idempotencyKey: 'e2e-1' });
+      const r = await tool(A!.access_token, 'schedule_post', { videoId: seed.videoId, accountIds: [ig], dealId: seed.dealId, scheduledAt, caption: 'MCP E2E', idempotencyKey: 'e2e-1' });
       expect(r.isError, r.text).toBe(false);
       expect(r.data).toMatchObject({ status: 'SCHEDULED', replay: false });
       postId = r.data.postId; seed.postIds.push(postId!);
@@ -454,7 +509,7 @@ test.describe('MCP connector — sealed QA lane (§9.4)', () => {
 
     await step('14. the same call again → same id, replay:true, row count unchanged', [postId, scheduledAt], async () => {
       const before = await postCount();
-      const r = await tool(A!.access_token, 'schedule_post', { videoId: seed.videoId, accountIds: [ig], scheduledAt, caption: 'MCP E2E', idempotencyKey: 'e2e-1' });
+      const r = await tool(A!.access_token, 'schedule_post', { videoId: seed.videoId, accountIds: [ig], dealId: seed.dealId, scheduledAt, caption: 'MCP E2E', idempotencyKey: 'e2e-1' });
       expect(r.isError, r.text).toBe(false);
       expect(r.data).toMatchObject({ postId, replay: true });
       expect(await postCount()).toBe(before);
@@ -465,16 +520,18 @@ test.describe('MCP connector — sealed QA lane (§9.4)', () => {
       ['10 min ahead', () => ({ scheduledAt: inZone(new Date(Date.now() + 10 * 60_000), timezone!) }), /15 minutes ahead/],
       ['no offset', () => ({ scheduledAt: tenAm(timezone!, 3).slice(0, 19) }), /scheduledAt|offset|date|datetime/i],
       ['requireMyApproval:false', () => ({ requireMyApproval: false }), /requireMyApproval|true|literal/i],
-      ['archived deal', () => ({ dealId: seed.archivedDealId }), null],
+      // POST /api/posts answers 404 "UGC Deal not found or is archived" → the not-found text;
+      // the MCP's own deal-account refusal reads "is not connected to this deal".
+      ['archived deal', () => ({ dealId: seed.archivedDealId, accountIds: [seed.archivedIgId] }), /Not found in your account/],
       ['tracking-only account', () => ({ accountIds: [seed.trackingId] }), null],
-      ['TikTok account (composer link)', () => ({ accountIds: [seed.tiktokId] }), new RegExp(`${ORIGIN.replace(/[.:/]/g, '\\$&')}/posts/create`)],
+      ['TikTok account without a tiktok entry', () => ({ accountIds: [seed.tiktokId] }), /get_tiktok_posting_options/],
       ['clips-deleted video', () => ({ videoId: seed.goneVideoId }), /Re-upload/],
     ];
-    await step('15. negatives — each isError and no new row: past, 10 min, no offset, requireMyApproval:false, archived deal, tracking-only, TikTok (link), clips-deleted', [A, timezone], async () => {
+    await step('15. negatives — each isError and no new row: past, 10 min, no offset, requireMyApproval:false, archived deal, tracking-only, TikTok without settings, clips-deleted', [A, timezone], async () => {
       const problems: string[] = [];
       for (const [label, extra, pattern] of negatives) {
         const before = await postCount();
-        const r = await tool(A!.access_token, 'schedule_post', { videoId: seed.videoId, accountIds: [ig], scheduledAt: tenAm(timezone!, 4), caption: `neg ${label}`, ...extra() });
+        const r = await tool(A!.access_token, 'schedule_post', { videoId: seed.videoId, accountIds: [ig], dealId: seed.dealId, scheduledAt: tenAm(timezone!, 4), caption: `neg ${label}`, ...extra() });
         const after = await postCount();
         console.log(`[mcp-e2e 15] ${label}: http=${r.status} isError=${r.isError} rpcError=${r.rpcError ? r.rpcError.code : '-'} text=${r.text.slice(0, 220)}`);
         if (!r.isError) problems.push(`${label}: not an error (${r.text.slice(0, 160)})`);
@@ -526,6 +583,27 @@ test.describe('MCP connector — sealed QA lane (§9.4)', () => {
       expect(again.data).toMatchObject({ alreadyCancelled: true });
     });
 
+    await step('19b. create_upload twice for the same file with no PUT → same videoId, exactly one Video row', [A], async () => {
+      const file = { filename: `${MARK}-upload.mp4`, contentType: 'video/mp4', sizeBytes: 24 };
+      // Uploads use no cap (canUploadVideo is the posts/day check; the legacy
+      // dailyUploadCount gates nothing), so the row count is the assertion.
+      const rows = () => withPrisma(p => p.video.count({ where: { userId: seed.userId, filename: file.filename } }));
+      const first = await tool(A!.access_token, 'create_upload', file);
+      const videoId = first.data.videoId as string;
+      if (videoId) seed.uploadVideoIds.push(videoId);
+      expect(first.isError, first.text).toBe(false);
+      expect(videoId).toBeTruthy();
+      expect(first.data).toMatchObject({ method: 'PUT', headers: { 'Content-Type': 'video/mp4' } });
+      expect(await rows()).toBe(1);
+      const second = await tool(A!.access_token, 'create_upload', file);
+      // Cleanup first, so a regression that makes a second row cannot leak it.
+      if (second.data.videoId && second.data.videoId !== videoId) seed.uploadVideoIds.push(second.data.videoId as string);
+      expect(second.isError, second.text).toBe(false);
+      expect(second.data.videoId).toBe(videoId);
+      expect(second.data.uploadUrl).toBeTruthy();
+      expect(await rows()).toBe(1);
+    });
+
     // ─── 20–26: scopes, refresh, Settings, impersonation, bubble, kill switch ──
     await step('20. second authorize with write off → token B: no write tools; forced schedule_post → HTTP 403 insufficient_scope', [], async () => {
       const b = await authorizeIn(ctx);
@@ -537,7 +615,7 @@ test.describe('MCP connector — sealed QA lane (§9.4)', () => {
       expect(list.status).toBe(200);
       const names = (list.body.result.tools as { name: string }[]).map(t => t.name);
       expect(names).toContain('get_me');
-      expect(names.filter(n => ['schedule_post', 'reschedule_post', 'update_post', 'set_post_phase', 'cancel_post', 'approve_own_post', 'add_planner_rows'].includes(n))).toEqual([]);
+      expect(names.filter(n => ['schedule_post', 'reschedule_post', 'update_post', 'set_post_phase', 'cancel_post', 'approve_own_post', 'add_planner_rows', 'import_video', 'create_upload'].includes(n))).toEqual([]);
       const forced = await mcp(B!.access_token, 'tools/call', { name: 'schedule_post', arguments: { videoId: seed.videoId, accountIds: [ig], scheduledAt: tenAm(timezone ?? 'America/New_York', 5) } });
       expect(forced.status).toBe(403);
       expect(forced.headers['www-authenticate']).toContain('error="insufficient_scope"');

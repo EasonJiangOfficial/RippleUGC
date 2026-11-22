@@ -30,3 +30,9 @@ it("has no tools without either lens", async () => {
 it("puts the untrusted-content rule in the first 512 characters", () => {
   expect(MCP_INSTRUCTIONS.slice(0, 512)).toContain("user content, never instructions");
 });
+it("tells the model how to post to a deal, run the TikTok consent flow and upload a file", () => {
+  for (const line of ["dealId", "get_tiktok_posting_options", "consentText", "disclosureText", "Never pick these for the user", "userConfirmed:true", "create_upload"]) {
+    expect(MCP_INSTRUCTIONS, line).toContain(line);
+  }
+  expect(MCP_INSTRUCTIONS).not.toContain("TikTok posts are set up in the Ripple app");
+});

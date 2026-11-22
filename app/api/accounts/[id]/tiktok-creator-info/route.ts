@@ -217,14 +217,16 @@ export async function GET(
     });
   } catch (err: unknown) {
     if (isAxiosError(err)) {
-      const detail =
-        (err.response?.data as { error?: { message?: string } } | undefined)
-          ?.error?.message ?? err.message;
+      const tiktokError = (err.response?.data as { error?: { message?: string; code?: string } } | undefined)?.error;
+      const detail = tiktokError?.message ?? err.message;
       console.error(
         `[tiktok-creator-info] Failed for account ${id}: HTTP ${err.response?.status} ${detail}`,
       );
+      // TikTok answers a dead token with HTTP 401 (`access_token_invalid`),
+      // which axios throws: carry its code here too, so a caller can tell
+      // "reconnect" from "TikTok is down" without reading TikTok's text.
       return NextResponse.json(
-        { error: `TikTok API failed: ${detail}`, campaignId },
+        { error: `TikTok API failed: ${detail}`, ...(tiktokError?.code ? { tiktokErrorCode: tiktokError.code } : {}), campaignId },
         { status: 502 },
       );
     }

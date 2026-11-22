@@ -15,10 +15,13 @@ import { GET as bandsGet } from "@/app/api/dashboard/analytics-bands/route";
 import { GET as topGet } from "@/app/api/dashboard/top-videos/route";
 import { GET as financesGet } from "@/app/api/finances/route";
 import { GET as importGet } from "@/app/api/videos/import/[id]/route";
+import { GET as creatorInfoGet } from "@/app/api/accounts/[id]/tiktok-creator-info/route";
+import { postingBlock } from "@/lib/connected-account/deal-posting";
 import type { McpActor } from "../actor";
 import { callRoute, type RouteResult } from "../call-route";
 import { defineTool, type RouteToolResult, type ToolDef } from "../define-tool";
 import { appUrl, clip, fail, localTime, NOT_FOUND, ok, pageOf, resolveTimezone } from "../result";
+import { redactMcpSecrets } from "../redact";
 
 type Row = Record<string, unknown>;
 const object = (value: unknown): Row => value !== null && typeof value === "object" && !Array.isArray(value) ? value as Row : {};
@@ -139,7 +142,10 @@ function dealRow(d: Row): Row {
     brandName: text(brand.brandName) ?? text(brand.name), archived: !!d.archivedAt,
     requiredPlatforms: strings(d.requiredPlatforms), dailyVideoTarget: number(d.dailyVideos),
     approval: { required: d.requireApproval === true, mode: text(d.approvalMode) },
-    accountCount: rows(d.connectedAccounts).length, appUrl: appUrl(`/campaigns/${encodeURIComponent(text(d.id) ?? "")}`),
+    accountCount: rows(d.connectedAccounts).length,
+    // From the same payload the composer reads; no extra query.
+    postableAccounts: Object.fromEntries(["INSTAGRAM", "TIKTOK", "YOUTUBE", "FACEBOOK"].map(p => [p, rows(d.connectedAccounts).filter(a => a.platform === p && !postingBlock(a)).length])),
+    appUrl: appUrl(`/campaigns/${encodeURIComponent(text(d.id) ?? "")}`),
   };
 }
 function approval(p: Row) {
@@ -329,9 +335,8 @@ const listAccounts = readTool({
     const error = routeError(response);
     if (error) return error;
     return ok({ accounts: rows(response.json).filter(a => (!args.platform || a.platform === args.platform) && !a.disconnectedAt).map(a => {
-      const supported = ["INSTAGRAM", "TIKTOK", "YOUTUBE", "FACEBOOK"].includes(a.platform as string);
-      const blockedBy = a.disconnectedAt ? "disconnected" : a.platform === "TIKTOK" ? "tiktok_in_app_only"
-        : a.trackingOnly || !supported ? "tracking_only" : a.tokenExpired ? "needs_reconnect" : null;
+      // The composer's rule (lib/connected-account/deal-posting.ts), not a second notion.
+      const blockedBy = postingBlock(a);
       return {
         id: text(a.id), platform: text(a.platform), username: text(a.username), displayName: text(a.displayName), followers: number(a.followersCount),
         deal: dealRef(a.campaign), canPost: blockedBy === null, blockedBy,
@@ -367,7 +372,7 @@ const getDeal = readTool({
     const summary = dealRow(d);
     const sum = (key: string) => rows(s.timeseries).reduce((total, day) => total + (number(day[key]) ?? 0), 0);
     return ok({
-      ...summary, accounts: rows(d.connectedAccounts).map(a => ({ id: text(a.id), platform: text(a.platform), username: text(a.username) })),
+      ...summary, accounts: rows(d.connectedAccounts).map(a => ({ id: text(a.id), platform: text(a.platform), username: text(a.username), canPost: !postingBlock(a), blockedBy: postingBlock(a) })),
       stats: { videos: number(s.postCount), views: sum("views"), likes: sum("likes"), comments: sum("comments") },
       payTerms: summary.kind === "community" ? null : {
         paymentPerVideo: number(d.paymentPerVideo), basePayMinViews: number(d.basePayMinViews), cpmRate: number(d.cpmRate),
@@ -521,4 +526,63 @@ const getUploadLink = readTool({
   },
 });
 
-export const readTools: ToolDef[] = [listPosts, getPost, listPublished, listVideos, listAccounts, listDeals, getDeal, analytics, viewsOverTime, topVideos, earnings, getVideoImport, getUploadLink];
+// TikTok Content Sharing Guidelines point 4, word for word the composer's
+// TikTokDisclaimer (components/posts/TikTokPostSettings.tsx), links added.
+const MUSIC_USAGE = "Music Usage Confirmation (https://www.tiktok.com/legal/page/global/music-usage-confirmation/en)";
+export const TIKTOK_CONSENT_TEXT = {
+  standard: `By posting, you agree to TikTok's ${MUSIC_USAGE}.`,
+  withBrandedContent: `By posting, you agree to TikTok's Branded Content Policy (https://www.tiktok.com/legal/page/global/bc-policy/en) and ${MUSIC_USAGE}.`,
+};
+// CSG points 3 and 4: the composer's disclosure explanation and label previews,
+// verbatim. Branded content wins when both boxes are on, as in the composer.
+export const TIKTOK_DISCLOSURE_TEXT = {
+  explanation: "Turn on to disclose that this video promotes goods or services in exchange for something of value, or that it promotes your own business.",
+  isBrandOrganic: "Your photo/video will be labeled as 'Promotional content'",
+  isBrandedContent: "Your photo/video will be labeled as 'Paid partnership'",
+};
+const TIKTOK_UPSTREAM = "TikTok did not answer for this account. Try again in a few minutes.";
+// TikTok's codes for a dead or under-scoped login (an expired or revoked token
+// is access_token_invalid). Only the user can fix these, by reconnecting.
+const TIKTOK_RECONNECT_CODES = new Set(["access_token_invalid", "scope_not_authorized", "scope_permission_missed"]);
+export interface TikTokPostingOptions {
+  accountId: string; username: string | null; nickname: string | null; privacyLevelOptions: string[];
+  commentDisabled: boolean; duetDisabled: boolean; stitchDisabled: boolean; maxVideoDurationSec: number | null;
+}
+/** TikTok creator_info (CSG point 1) for one of the actor's accounts. Shared with the write checks. */
+/** `handle` (e.g. "@maya") names the account in the reconnect message; callers that know it pass it. */
+export async function tiktokPostingOptions(accountId: string, handle = "this TikTok account"): Promise<{ error: RouteToolResult } | { options: TikTokPostingOptions }> {
+  const route = await callRoute(creatorInfoGet, { method: "GET", path: `/api/accounts/${accountId}/tiktok-creator-info`, params: { id: accountId } });
+  // A 5xx carries TikTok's or axios's own text: never pass third-party text to
+  // the model. Only TikTok's error code is read, to say "reconnect" when that is the fix.
+  if (route.status >= 500) {
+    const code = text(object(route.json).tiktokErrorCode);
+    console.warn(redactMcpSecrets({ evt: "mcp.tiktok_creator_info_failed", status: route.status, code }));
+    const message = code && TIKTOK_RECONNECT_CODES.has(code) ? `Reconnect ${handle} in Settings: ${appUrl("/settings")}` : TIKTOK_UPSTREAM;
+    return { error: { status: 502, json: { error: message }, project: () => ({}) } };
+  }
+  // The route answers 401 for "reconnect this account"; the shared map reads 401 as wiring.
+  const error = routeError(route.status === 401 ? { ...route, status: 400 } : route);
+  if (error) return { error };
+  const b = object(route.json);
+  return { options: {
+    accountId, username: text(b.creatorUsername), nickname: text(b.creatorNickname), privacyLevelOptions: strings(b.privacyLevelOptions),
+    commentDisabled: b.commentDisabled === true, duetDisabled: b.duetDisabled === true, stitchDisabled: b.stitchDisabled === true,
+    maxVideoDurationSec: number(b.maxVideoPostDurationSec),
+  } };
+}
+const getTikTokPostingOptions = readTool({
+  name: "get_tiktok_posting_options", title: "TikTok posting options",
+  description: "Read what one of your TikTok accounts allows before a TikTok post. Show the user the nickname, ask them to choose every field in mustAskUser, and show consentText. When they turn on disclosure, show disclosureText.explanation and the label line for their choice. A disabled comment, duet or stitch must be sent false; so must all three for SELF_ONLY. Never choose these values for the user.",
+  // creator_info can refresh the token and counts against TikTok's per-token limit.
+  limit: { maxRequests: 10, windowSec: 60 },
+  inputSchema: { accountId: id },
+  async handler(args) {
+    const result = await tiktokPostingOptions(String(args.accountId));
+    if ("error" in result) return result.error;
+    const o = result.options;
+    const interactions = ([["allowComment", o.commentDisabled], ["allowDuet", o.duetDisabled], ["allowStitch", o.stitchDisabled]] as const).filter(([, off]) => !off).map(([field]) => field);
+    return ok({ ...o, mustAskUser: ["privacyLevel", ...interactions, "disclosureEnabled", "isBrandOrganic", "isBrandedContent"], consentText: TIKTOK_CONSENT_TEXT, disclosureText: TIKTOK_DISCLOSURE_TEXT });
+  },
+});
+
+export const readTools: ToolDef[] = [listPosts, getPost, listPublished, listVideos, listAccounts, listDeals, getDeal, analytics, viewsOverTime, topVideos, earnings, getVideoImport, getUploadLink, getTikTokPostingOptions];
