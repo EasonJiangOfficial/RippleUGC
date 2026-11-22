@@ -6,6 +6,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getSiteSettings, invalidateSettingsCache } from "@/lib/site-settings";
 import { prisma } from "@/lib/prisma";
+import { resetShutdownCache } from "@/lib/shutdown";
 import { Prisma } from "@prisma/client";
 import { callerAdminGrants, requireAdminAny } from "@/lib/admin-auth";
 import type { AdminGrant } from "@/lib/admin/surfaces";
@@ -449,6 +450,9 @@ async function patchHandler(req: NextRequest) {
   });
 
   invalidateSettingsCache();
+  // The shutdown switch (maintenanceMode) flips at once on this instance;
+  // other instances follow within lib/shutdown.ts SHUTDOWN_CACHE_MS.
+  resetShutdownCache();
 
   /**
    * brandSeatPriceUsd is a Decimal money column — serialize (audit P1-8).

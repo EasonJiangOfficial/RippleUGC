@@ -67,6 +67,12 @@ vi.mock("@/lib/prisma", () => ({
   },
 }));
 
+const shutdownMock = vi.hoisted(() => ({ isShutDown: vi.fn(async () => false) }));
+vi.mock("@/lib/shutdown", async (orig) => ({
+  ...(await orig<typeof import("@/lib/shutdown")>()),
+  isShutDown: () => shutdownMock.isShutDown(),
+}));
+
 import { POST } from "@/app/api/team-invite/[token]/accept/route";
 import { NextRequest } from "next/server";
 
@@ -646,5 +652,15 @@ describe("unexpected failure", () => {
     const body = await res.json();
     expect(body.error).toMatch(/something went wrong/i);
     expect(JSON.stringify(body)).not.toContain("db down");
+  });
+});
+
+describe("shutdown mode", () => {
+  it("503s before reading the invite", async () => {
+    shutdownMock.isShutDown.mockResolvedValueOnce(true);
+    stubInvite();
+    const res = await POST(req({ email: "new@example.com", password: "password123" }), params());
+    expect(res.status).toBe(503);
+    expect(mocks.tx.teamInvite.findUnique).not.toHaveBeenCalled();
   });
 });

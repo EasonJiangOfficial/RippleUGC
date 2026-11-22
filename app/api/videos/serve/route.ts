@@ -36,7 +36,9 @@ export const runtime = "edge";
 export async function GET(req: NextRequest) {
   // Authenticate: verify JWT token (Edge-compatible)
   const token = await getToken({ req, secret: process.env.NEXTAUTH_SECRET });
-  if (!token?.sub) {
+  // `shutDown` is stamped by the jwt callback (lib/auth.ts) on a non-admin
+  // cookie while Ripple is shut down; getToken alone skips that callback.
+  if (!token?.sub || token.shutDown) {
     return new Response("Unauthorized", { status: 401 });
   }
   const userId = token.sub;

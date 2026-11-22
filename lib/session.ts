@@ -3,6 +3,7 @@ import { authOptions } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { resolveEffectiveSession } from "@/lib/admin/effective-user";
 import { currentMcpActor } from "@/lib/mcp/actor";
+import { isShutDown, shutdownResponse } from "@/lib/shutdown";
 
 export async function requireSession() {
   const actor = currentMcpActor();
@@ -19,7 +20,11 @@ export async function requireSession() {
       session: null,
       userId: null,
       actingAsTarget: false,
-      error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
+      // Shutdown mode drops every non-admin session (lib/auth.ts), so a
+      // missing session then answers 503 "Ripple has shut down", not 401.
+      error: (await isShutDown())
+        ? shutdownResponse()
+        : NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
     };
   }
   // Admin "Log in as": when a fully validated act-as claim is live, serve the

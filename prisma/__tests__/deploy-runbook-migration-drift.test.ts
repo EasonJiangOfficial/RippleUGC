@@ -572,11 +572,15 @@ const RUNBOOK_PATH = fileURLToPath(
 // CREATE INDEX IF NOT EXISTS from the data-architecture audit). The 18:58Z read-only
 // ledger read found all 216 prior names applied (user_auto_daily_rows at
 // 2026-11-14T11:05:04Z), 424 distinct successful names, zero unresolved.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 217;
+// 217 -> 218 on 2026-11-22: 20261122120000_shutdown_mode_on (data only: one
+// SiteSettings upsert, maintenanceMode = true; shutdown mode). The production
+// ledger was NOT re-read for it; the 11-16 read stands for the 217 before it.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 218;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING: string[] = [
   "20261116120000_data_architecture_indexes",
+  "20261122120000_shutdown_mode_on",
 ];
 
 function migrationDirs(): string[] {

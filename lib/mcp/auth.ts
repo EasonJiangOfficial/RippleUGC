@@ -1,6 +1,7 @@
 import { buildActorSession, type McpActor, type McpClientKind, type McpScope } from "./actor";
 import { mcpAvailableFor, mcpIssuer, mcpMode } from "./config";
 import { verifyAccessToken } from "./tokens";
+import { isShutOut } from "@/lib/shutdown";
 
 const RIPPLE_COOKIE = /^(?:(?:__Secure-)?next-auth\.session-token(?:\.\d+)?|admin_impersonation|rc_impersonate|rc_preview_role|rc_student_view)$/;
 // Keep this catalog independent of registration: hidden write tools must still
@@ -54,6 +55,8 @@ export async function authenticateMcpRequest(req: Request): Promise<Response | M
   if (!bearer) return unauthorized();
   const verified = await verifyAccessToken(bearer[1]);
   if (!verified) return unauthorized();
+  // Shutdown mode (lib/shutdown.ts): a bearer token is a login too.
+  if (await isShutOut(verified.user.adminRole)) return reject(503, "temporarily_unavailable");
   const session = await buildActorSession(verified.user.id);
   if (!session) return unauthorized();
   if (mode === "ADMIN" && !await mcpAvailableFor(verified.user.id)) return reject(503, "temporarily_unavailable");

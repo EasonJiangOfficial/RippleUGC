@@ -10,6 +10,7 @@ import {
 import type { AskRetrievalContext } from "@/lib/inspiration/ask";
 import type { ReferenceVideoType } from "@prisma/client";
 import { getRedisConnection, getQueuePrefix } from "@/lib/redis-connection";
+import { failFastQueue } from "@/lib/redis-fail-fast";
 
 export const postQueue = new Queue("publish-post", {
   connection: getRedisConnection(),
@@ -1821,4 +1822,38 @@ export async function enqueueVideoImport(data: VideoImportJobData): Promise<stri
   const jobId = createId();
   await videoImportQueue.add(VIDEO_IMPORT_QUEUE, { userId: data.userId, source: data.source } satisfies VideoImportJobData, { jobId });
   return jobId;
+}
+
+// Every queue above: an operation waits at most QUEUE_READY_TIMEOUT_MS for
+// Redis, so a request never hangs on an unreachable Redis (lib/redis-fail-fast.ts).
+// A queue added to this file must be added here too.
+for (const queue of [
+  postQueue,
+  matchQueue,
+  postReminderQueue,
+  stripeConnectPayoutQueue,
+  wiseBatchPayoutQueue,
+  scrapeQueue,
+  transcribeQueue,
+  exampleVideoQueue,
+  trendIngestQueue,
+  trendEnrichQueue,
+  popularCreatorEnrichQueue,
+  popularCreatorDailySyncQueue,
+  popularCreatorMetricRefreshQueue,
+  formatDiscoveryQueue,
+  inspirationAskQueue,
+  mediaUrlBackfillQueue,
+  videoMirrorQueue,
+  videoMirrorWarmQueue,
+  emailOutboxQueue,
+  lessonTranscodeQueue,
+  driveWatchQueue,
+  discordTrendDropQueue,
+  filmstripQueue,
+  coverStillQueue,
+  publicHandleFirstScrapeQueue,
+  videoImportQueue,
+]) {
+  failFastQueue(queue);
 }

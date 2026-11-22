@@ -16,6 +16,7 @@ import { normaliseEmail } from "@/lib/email/outbox";
 // The token is a HINT for edge middleware, never the authority — every route
 // re-reads the row.
 import { sanitizeGrants } from "@/lib/admin/surfaces";
+import { isFullAdmin, isShutDown, isShutOut, SHUTDOWN_PAGE_PATH } from "@/lib/shutdown";
 
 /**
  * Redirect target returned from the `signIn` callback when the Google-linking
@@ -153,6 +154,10 @@ export async function authorizeCredentials(
   );
   if (!result.ok) return null;
 
+  // Shutdown mode (lib/shutdown.ts): only full admins may sign in. Before the
+  // 2FA gate, so a refused account never touches the device/Redis state.
+  if (await isShutOut(result.user.adminRole)) return null;
+
   const passed = await passesTwoFactorGate(result.user.id, req?.headers);
   if (!passed) return null;
 
@@ -221,6 +226,11 @@ export const authOptions: NextAuthOptions = {
           where: { email: googleEmail },
           include: { accounts: true },
         });
+
+        // Shutdown mode: refuse before any link/create write. The string is a
+        // redirect target, so the visitor lands on the shutdown page instead of
+        // NextAuth's generic AccessDenied.
+        if (await isShutOut(existingUser?.adminRole)) return SHUTDOWN_PAGE_PATH;
 
         if (existingUser) {
           // Check if Google account is already linked
@@ -321,6 +331,10 @@ export const authOptions: NextAuthOptions = {
       }
       }
 
+      // Every other provider (credentials today). `authorizeCredentials`
+      // already refused a non-admin; this keeps a future provider covered.
+      if (await isShutOut((user as { adminRole?: string }).adminRole)) return false;
+
       return true;
     },
     async jwt({ token, user, account, trigger, session: updateData }) {
@@ -347,6 +361,7 @@ export const authOptions: NextAuthOptions = {
         // A fresh sign-in is by definition post-revocation; clear any flag a
         // recycled token object might carry.
         token.revoked = undefined;
+        token.shutDown = undefined;
       }
       if (account && user) token.id = user.id;
 
@@ -381,28 +396,43 @@ export const authOptions: NextAuthOptions = {
       let fresh: RoleSnapshot | null = null;
       let userRowRead = false;
       if (!user && token.id) {
+        // Shutdown mode (lib/shutdown.ts): the same per-request read also
+        // carries adminRole, so an existing non-admin cookie stops yielding a
+        // session at once. Cached flag; no extra query while Ripple runs.
+        // Never throws, so it sits outside the try for the catch to use.
+        const shutDown = await isShutDown();
         try {
           const where = { id: token.id as string };
           let validFrom: Date | null | undefined;
+          let adminRole: string | null | undefined;
           if (roleDue) {
             const row = await prisma.user.findUnique({
               where,
               select: { sessionsValidFrom: true, ...ROLE_SNAPSHOT_SELECT },
             });
             validFrom = row?.sessionsValidFrom;
+            adminRole = row?.adminRole;
             fresh = row;
           } else {
             const row = await prisma.user.findUnique({
               where,
-              select: { sessionsValidFrom: true },
+              select: shutDown
+                ? { sessionsValidFrom: true, adminRole: true }
+                : { sessionsValidFrom: true },
             });
             validFrom = row?.sessionsValidFrom;
+            adminRole = (row as { adminRole?: string | null } | null)?.adminRole;
           }
           if (isTokenRevoked(token.authAt, validFrom)) {
             token.revoked = true;
             return token;
           }
           token.revoked = undefined;
+          if (shutDown && !isFullAdmin(adminRole)) {
+            token.shutDown = true;
+            return token;
+          }
+          token.shutDown = undefined;
           userRowRead = true;
         } catch (err) {
           console.error("[auth] session revocation check failed:", err);
@@ -431,6 +461,12 @@ export const authOptions: NextAuthOptions = {
                 narrowErr,
               );
             }
+          }
+          // Shutdown mode with the row unreadable: fall back to the token's
+          // role hint instead of failing open for a non-admin.
+          if (shutDown && !isFullAdmin(token.adminRole)) {
+            token.shutDown = true;
+            return token;
           }
         }
       }
@@ -604,7 +640,8 @@ export const authOptions: NextAuthOptions = {
       // 401s and `useSession` sees an unauthenticated client. The cast is
       // required only because NextAuth v4 types the callback as returning a
       // Session; null is what the runtime actually understands as "no session".
-      if (token?.revoked) {
+      // Shut out by shutdown mode (lib/shutdown.ts): same null session.
+      if (token?.revoked || token?.shutDown) {
         return null as unknown as typeof session;
       }
       if (token && session.user) {

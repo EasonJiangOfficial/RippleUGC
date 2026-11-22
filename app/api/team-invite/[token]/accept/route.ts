@@ -43,6 +43,7 @@ import { z } from "zod";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { isShutDown, shutdownResponse } from "@/lib/shutdown";
 import { sendVerificationEmail } from "@/lib/notifications";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { teamInviteState } from "@/lib/team/invite-link";
@@ -87,6 +88,9 @@ export async function POST(
   req: NextRequest,
   ctx: { params: Promise<{ token: string }> },
 ) {
+  // Shutdown mode (lib/shutdown.ts): accepting an invite creates or joins an
+  // account, so it is refused like signup.
+  if (await isShutDown()) return shutdownResponse();
   const { token } = await ctx.params;
   if (!token || token.length < 8) {
     return NextResponse.json({ error: "Invite not found" }, { status: 404 });

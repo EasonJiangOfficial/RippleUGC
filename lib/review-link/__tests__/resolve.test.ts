@@ -13,6 +13,12 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 
+const shutdownMock = vi.hoisted(() => ({ isShutDown: vi.fn(async () => false) }));
+vi.mock("@/lib/shutdown", async (orig) => ({
+  ...(await orig<typeof import("@/lib/shutdown")>()),
+  isShutDown: () => shutdownMock.isShutDown(),
+}));
+
 import { resolveReviewLink } from "@/lib/review-link/resolve";
 
 const VALID = "a".repeat(32);
@@ -205,5 +211,14 @@ describe("resolveReviewLink — the OK path stays usable after a decision", () =
     );
     const result = await resolveReviewLink(VALID, NOW);
     expect(result.kind).toBe("OK");
+  });
+});
+
+describe("shutdown mode", () => {
+  it("a valid token reads as a turned-off link, with no lookup", async () => {
+    shutdownMock.isShutDown.mockResolvedValueOnce(true);
+    mocks.prisma.scheduledPost.findUnique.mockResolvedValue(dbRow());
+    expect(await resolveReviewLink(VALID, NOW)).toMatchObject({ kind: "UNAVAILABLE" });
+    expect(mocks.prisma.scheduledPost.findUnique).not.toHaveBeenCalled();
   });
 });

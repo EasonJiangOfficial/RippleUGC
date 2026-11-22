@@ -47,6 +47,9 @@ export async function POST(req: NextRequest) {
     maxRequests: 20,
     windowSec: 300,
     failClosed: true,
+    // Redis down (Railway off): keep metering in memory so an admin can still
+    // sign in (lib/rate-limit.ts memoryFallback).
+    memoryFallback: true,
   });
   if (!rl.allowed) {
     return NextResponse.json(

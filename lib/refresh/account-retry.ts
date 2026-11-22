@@ -1,3 +1,4 @@
+import { failFastQueue } from "@/lib/redis-fail-fast";
 import { createHash } from "node:crypto";
 import { Queue } from "bullmq";
 import type { ConnectedAccount } from "@prisma/client";
@@ -17,10 +18,10 @@ export interface AccountRetryData {
 }
 let queue: Queue<AccountRetryData> | undefined;
 export function accountRetryQueue() {
-  return queue ??= new Queue<AccountRetryData>(ACCOUNT_RETRY_QUEUE, {
+  return queue ??= failFastQueue(new Queue<AccountRetryData>(ACCOUNT_RETRY_QUEUE, {
     connection: getRedisConnection(), prefix: getQueuePrefix(),
     defaultJobOptions: { attempts: 1, removeOnComplete: { age: 7 * 86400 }, removeOnFail: { age: 7 * 86400 } },
-  });
+  }));
 }
 export async function enqueueAccountRetry(data: AccountRetryData): Promise<void> {
   if (!Number.isInteger(data.attempt) || data.attempt < 1 || data.attempt > MAX_ACCOUNT_RETRIES || !Number.isFinite(data.notBefore)) {

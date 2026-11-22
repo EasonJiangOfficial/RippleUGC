@@ -16,9 +16,17 @@
  *
  * All keys are namespaced under `2fa:` so they never collide with the rate
  * limiter's `rl:` keys.
+ *
+ * POSTGRES FALLBACK (2026-11-22). Railway's Redis is being turned off while an
+ * admin must still sign in with 2FA on. When a Redis call fails, each function
+ * runs the same logic against the unused NextAuth `VerificationToken` table
+ * (identifier = the Redis key, `expires` = the TTL). Same hashing, same
+ * single-use, same attempt cap; the second factor is never skipped.
  */
+import { FAIL_FAST_REDIS_OPTIONS } from "@/lib/redis-fail-fast";
 import IORedis from "ioredis";
-import { createHmac, timingSafeEqual } from "crypto";
+import { createHmac, randomUUID, timingSafeEqual } from "crypto";
+import { prisma } from "@/lib/prisma";
 import { getKeyPrefix } from "@/lib/redis-namespace";
 
 // ─── Tunables ────────────────────────────────────────────────────────────────
@@ -45,6 +53,7 @@ function getRedis(): IORedis {
     const url = process.env.REDIS_URL ?? "redis://localhost:6379";
     redis = new IORedis(url, {
       maxRetriesPerRequest: 1,
+      ...FAIL_FAST_REDIS_OPTIONS,
       lazyConnect: true,
       keyPrefix: getKeyPrefix(),
     });
@@ -102,6 +111,18 @@ export async function storeCode(
   deviceId: string,
   code: string,
 ): Promise<void> {
+  return withDbFallback(
+    "storeCode",
+    () => redisStoreCode(email, deviceId, code),
+    () => dbStoreCode(email, deviceId, code),
+  );
+}
+
+async function redisStoreCode(
+  email: string,
+  deviceId: string,
+  code: string,
+): Promise<void> {
   const client = getRedis();
   await client
     .multi()
@@ -127,6 +148,18 @@ export type VerifyCodeResult =
  * Never logs or returns the code/hash.
  */
 export async function verifyCode(
+  email: string,
+  deviceId: string,
+  submitted: string,
+): Promise<VerifyCodeResult> {
+  return withDbFallback(
+    "verifyCode",
+    () => redisVerifyCode(email, deviceId, submitted),
+    () => dbVerifyCode(email, deviceId, submitted),
+  );
+}
+
+async function redisVerifyCode(
   email: string,
   deviceId: string,
   submitted: string,
@@ -178,8 +211,13 @@ export async function setPassedFlag(
   userId: string,
   deviceId: string,
 ): Promise<void> {
-  const client = getRedis();
-  await client.set(passedKey(userId, deviceId), "1", "EX", PASSED_FLAG_TTL_SEC);
+  return withDbFallback(
+    "setPassedFlag",
+    async () => {
+      await getRedis().set(passedKey(userId, deviceId), "1", "EX", PASSED_FLAG_TTL_SEC);
+    },
+    () => dbSetPassedFlag(userId, deviceId),
+  );
 }
 
 /**
@@ -192,7 +230,114 @@ export async function hasPassedFlag(
   userId: string,
   deviceId: string,
 ): Promise<boolean> {
-  const client = getRedis();
-  const v = await client.get(passedKey(userId, deviceId));
-  return v === "1";
+  return withDbFallback(
+    "hasPassedFlag",
+    async () => (await getRedis().get(passedKey(userId, deviceId))) === "1",
+    () => dbHasPassedFlag(userId, deviceId),
+  );
+}
+
+// ─── Postgres fallback (VerificationToken) ───────────────────────────────────
+
+async function withDbFallback<T>(
+  label: string,
+  redisOp: () => Promise<T>,
+  dbOp: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await redisOp();
+  } catch (err) {
+    console.error(
+      `[2fa-store] Redis ${label} failed, using Postgres:`,
+      err instanceof Error ? err.message : "unknown error",
+    );
+    return dbOp();
+  }
+}
+
+/** `token` is globally unique, so it carries the key plus a per-row suffix. */
+function rowToken(identifier: string, suffix: string): string {
+  return `${identifier}#${suffix}`;
+}
+
+function expiresIn(sec: number): Date {
+  return new Date(Date.now() + sec * 1000);
+}
+
+async function dbStoreCode(email: string, deviceId: string, code: string): Promise<void> {
+  const cKey = codeKey(email, deviceId);
+  const aKey = attemptsKey(email, deviceId);
+  await prisma.$transaction([
+    prisma.verificationToken.deleteMany({ where: { identifier: { in: [cKey, aKey] } } }),
+    // Sweep every expired 2FA row (codes never verified, old attempt and
+    // passed-flag rows) so the table cannot grow without bound. Reads filter
+    // on `expires`, so this is housekeeping only.
+    prisma.verificationToken.deleteMany({
+      where: { identifier: { startsWith: "2fa:" }, expires: { lt: new Date() } },
+    }),
+    prisma.verificationToken.create({
+      data: {
+        identifier: cKey,
+        token: rowToken(cKey, hashCode(code)),
+        expires: expiresIn(CODE_TTL_SEC),
+      },
+    }),
+  ]);
+}
+
+async function dbVerifyCode(
+  email: string,
+  deviceId: string,
+  submitted: string,
+): Promise<VerifyCodeResult> {
+  const cKey = codeKey(email, deviceId);
+  const aKey = attemptsKey(email, deviceId);
+  const now = new Date();
+  const burn = () => prisma.verificationToken.deleteMany({ where: { identifier: cKey } });
+
+  const attempts = await prisma.verificationToken.count({
+    where: { identifier: aKey, expires: { gt: now } },
+  });
+  if (attempts >= MAX_ATTEMPTS) {
+    await burn();
+    return { status: "too_many_attempts" };
+  }
+
+  const row = await prisma.verificationToken.findFirst({
+    where: { identifier: cKey, expires: { gt: now } },
+  });
+  if (!row) return { status: "expired" };
+
+  const storedHash = row.token.slice(cKey.length + 1);
+  if (hashesEqual(storedHash, hashCode(submitted))) {
+    await prisma.verificationToken.deleteMany({ where: { identifier: { in: [cKey, aKey] } } });
+    return { status: "ok" };
+  }
+
+  // One row per wrong guess; the count is the attempt counter.
+  await prisma.verificationToken.create({
+    data: { identifier: aKey, token: rowToken(aKey, randomUUID()), expires: expiresIn(CODE_TTL_SEC) },
+  });
+  const newAttempts = attempts + 1;
+  if (newAttempts >= MAX_ATTEMPTS) {
+    await burn();
+    return { status: "too_many_attempts" };
+  }
+  return { status: "invalid", attemptsRemaining: MAX_ATTEMPTS - newAttempts };
+}
+
+async function dbSetPassedFlag(userId: string, deviceId: string): Promise<void> {
+  const key = passedKey(userId, deviceId);
+  const expires = expiresIn(PASSED_FLAG_TTL_SEC);
+  await prisma.verificationToken.upsert({
+    where: { token: rowToken(key, "1") },
+    create: { identifier: key, token: rowToken(key, "1"), expires },
+    update: { expires },
+  });
+}
+
+async function dbHasPassedFlag(userId: string, deviceId: string): Promise<boolean> {
+  const key = passedKey(userId, deviceId);
+  const row = await prisma.verificationToken.findUnique({ where: { token: rowToken(key, "1") } });
+  return !!row && row.expires > new Date();
 }

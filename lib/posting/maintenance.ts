@@ -25,12 +25,9 @@
  * The same value must be read identically by the Next.js app (Vercel) and by
  * the worker (Railway), which are separate processes that share no in-memory
  * cache. An env read is synchronous, cannot fail, and cannot be wrong because
- * a Postgres read timed out. `SiteSettings.maintenanceMode` exists in the
- * schema and is toggled by the admin settings tab, but NOTHING reads it today
- * (verified: the only references are the admin form, the zod schema, and test
- * fixtures) — wiring a money/publish gate to a column with a 30 s cross-process
- * cache during an active incident is a bigger risk than an env var. Promoting
- * this switch onto that column is a good follow-up, not today's change.
+ * a Postgres read timed out. `SiteSettings.maintenanceMode` is a DIFFERENT
+ * switch since 2026-11-22: shutdown mode (lib/shutdown.ts), which refuses every
+ * sign-in but a full admin's. It does not pause publishing; this env var does.
  *
  * ⚠️ HOW TO TURN POSTING BACK ON
  * ──────────────────────────────
