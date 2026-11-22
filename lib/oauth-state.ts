@@ -14,6 +14,7 @@
  * previously the single per-user slot meant the first callback failed the CSRF
  * check and that connection was rejected.
  */
+import { FAIL_FAST_REDIS_OPTIONS } from "@/lib/redis-fail-fast";
 import IORedis from "ioredis";
 import { getKeyPrefix } from "@/lib/redis-namespace";
 
@@ -26,6 +27,7 @@ function getRedis(): IORedis {
     const url = process.env.REDIS_URL ?? "redis://localhost:6379";
     redis = new IORedis(url, {
       maxRetriesPerRequest: 1,
+      ...FAIL_FAST_REDIS_OPTIONS,
       lazyConnect: true,
       keyPrefix: getKeyPrefix(),
     });

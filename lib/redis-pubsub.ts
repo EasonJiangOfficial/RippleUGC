@@ -4,6 +4,7 @@
  * Separate connections are required because a Redis client in subscribe mode
  * cannot execute other commands.
  */
+import { FAIL_FAST_REDIS_OPTIONS } from "@/lib/redis-fail-fast";
 import IORedis from "ioredis";
 import {
   getKeyPrefix,
@@ -37,6 +38,7 @@ export function getPublisher(): IORedis {
     pubClient = new IORedis({
       ...parseRedisOpts(),
       maxRetriesPerRequest: null,
+      ...FAIL_FAST_REDIS_OPTIONS,
       lazyConnect: true,
       // Namespaced per environment (lib/redis-namespace.ts): a laptop must
       // never read or write PRODUCTION's keys. Production keeps `""` — the key
@@ -82,6 +84,7 @@ export function createSubscriber(): IORedis {
   const sub = new IORedis({
     ...parseRedisOpts(),
     maxRetriesPerRequest: null,
+    ...FAIL_FAST_REDIS_OPTIONS,
     lazyConnect: true,
     keyPrefix: getKeyPrefix(),
   });

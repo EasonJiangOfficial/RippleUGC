@@ -145,9 +145,11 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **The current local candidate carries 217 migration
-   directories and 1 pending** against the 2026-11-16 18:58 UTC read-only
-   production ledger check: `20261116120000_data_architecture_indexes`.
+   both move. **The current local candidate carries 218 migration
+   directories and 2 pending** against the 2026-11-16 18:58 UTC read-only
+   production ledger check: `20261116120000_data_architecture_indexes`, plus
+   `20261122120000_shutdown_mode_on` (added 2026-11-22; the ledger was NOT
+   re-read for it).
    §1 and the constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING`
    in `prisma/__tests__/deploy-runbook-migration-drift.test.ts` pin these figures.
    ⚠️ **These numbers move again before deploy day.** Migration
@@ -456,13 +458,21 @@ After (still not cutover):
 
 ### Current production snapshot — 2026-11-16 18:58 UTC read-only refresh
 
-`prisma/migrations/` has **217** migration directories in this branch. The
+`prisma/migrations/` has **218** migration directories in this branch. The
 production ledger has 424 distinct successful migrations and zero unresolved.
-All 216 prior local names are applied. **1 is pending** in the local candidate:
+All 216 prior local names were applied at that read. **2 are pending** in the
+local candidate (the second was added 2026-11-22, after that read; re-run §6):
 
 ```text
 20261116120000_data_architecture_indexes
+20261122120000_shutdown_mode_on
 ```
+
+`20261122120000_shutdown_mode_on` is DATA ONLY: one upsert of the `SiteSettings`
+singleton that sets `maintenanceMode = true`. That column now means "Ripple is
+shut down; only full admins can sign in" (`lib/shutdown.ts`). Applying it signs
+out every non-admin within ~30 s of the new code being live. Undo it from
+admin -> Settings -> "Shut down Ripple", not by rolling the migration back.
 
 `20261116120000_data_architecture_indexes` is ADDITIVE ONLY: seven `CREATE INDEX IF NOT EXISTS`
 statements from the 2026-11-16 data-architecture audit

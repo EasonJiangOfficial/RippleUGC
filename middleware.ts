@@ -26,6 +26,7 @@ import {
   type AccountHomeUser,
 } from "@/lib/account-home";
 import { relativizeInternalCallback } from "@/lib/safe-redirect";
+import { shutdownGate } from "@/lib/shutdown-edge";
 import {
   PREVIEW_ROLE_COOKIE,
   verifyPreviewRoleToken,
@@ -95,6 +96,13 @@ export async function middleware(req: NextRequest) {
   }
 
   const { pathname } = req.nextUrl;
+
+  // ── Shutdown mode (lib/shutdown.ts): only full admins past this point ──────
+  // Runs before every other gate so a non-admin cookie can never reach the
+  // "already signed in" /login bounce below and loop. Exempts NextAuth, 2FA,
+  // webhooks and crons (lib/shutdown-edge.ts).
+  const shutdown = await shutdownGate(req);
+  if (shutdown) return shutdown;
 
   // Independent scheduled observer has its own fail-closed bearer secret.
   // Exact GET only: no user session, role redirect or broad /api/cron exemption.

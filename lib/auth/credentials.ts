@@ -102,11 +102,13 @@ export async function verifyCredentials(
         maxRequests: loginRateLimitMax(),
         windowSec: 900,
         failClosed: true,
+        memoryFallback: true,
       })
     : await peekRateLimit(`login:${normEmail}`, {
         maxRequests: loginRateLimitMax(),
         windowSec: 900,
         failClosed: true,
+        memoryFallback: true,
       });
   if (!rl.allowed) return { ok: false, reason: "rate_limited" };
 

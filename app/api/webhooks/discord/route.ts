@@ -56,6 +56,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { isShutDown, SHUTDOWN_MESSAGE } from "@/lib/shutdown";
 import { getDiscordWebhookPublicKey } from "@/lib/discord/env";
 import {
   verifyInteraction,
@@ -67,6 +68,7 @@ import {
   DISCORD_INTERACTION_AUTOCOMPLETE,
   DISCORD_INTERACTION_MODAL_SUBMIT,
   DISCORD_RESPONSE_PONG,
+  DISCORD_RESPONSE_AUTOCOMPLETE_RESULT,
   DISCORD_RESPONSE_MESSAGE,
   DISCORD_RESPONSE_UPDATE_MESSAGE,
   DISCORD_RESPONSE_MODAL,
@@ -215,6 +217,16 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   // 1) PING → PONG (endpoint verification).
   if (interaction.type === DISCORD_INTERACTION_PING) {
     return NextResponse.json({ type: DISCORD_RESPONSE_PONG });
+  }
+
+  // Shutdown mode (lib/shutdown.ts): commands, buttons and modals act on
+  // Ripple accounts, so every one is refused. PING above still answers, or
+  // Discord would drop the endpoint.
+  if (await isShutDown()) {
+    if (interaction.type === DISCORD_INTERACTION_AUTOCOMPLETE) {
+      return NextResponse.json({ type: DISCORD_RESPONSE_AUTOCOMPLETE_RESULT, data: { choices: [] } });
+    }
+    return ephemeral(SHUTDOWN_MESSAGE);
   }
 
   // 2) Slash command (APPLICATION_COMMAND, type 2) — /remind, /note.

@@ -45,6 +45,7 @@ import {
   sendTwoFactorCodeEmail,
 } from "@/lib/email/two-factor";
 import { enqueueEmail } from "@/lib/email/outbox";
+import { isShutOut, shutdownResponse } from "@/lib/shutdown";
 
 const bodySchema = z.object({
   email: z.string().trim().toLowerCase().email(),
@@ -59,6 +60,9 @@ export async function POST(req: NextRequest) {
     maxRequests: 20,
     windowSec: 300,
     failClosed: true,
+    // Redis down (Railway off): keep metering in memory so an admin can still
+    // sign in (lib/rate-limit.ts memoryFallback).
+    memoryFallback: true,
   });
   if (!rl.allowed) {
     return NextResponse.json(
@@ -99,6 +103,11 @@ export async function POST(req: NextRequest) {
       { status: 401 },
     );
   }
+
+  // Shutdown mode (lib/shutdown.ts): only full admins may sign in. This is
+  // the message the login form shows. It runs after the password check, so a
+  // wrong password still reads as a wrong password.
+  if (await isShutOut(result.user.adminRole)) return shutdownResponse();
 
   // 2FA master kill-switch OFF → the password was valid, so let the client go
   // straight to signIn with NO emailed code (the authorize gate also passes

@@ -30,6 +30,7 @@
  * Every op FAILS OPEN and never throws. A Redis outage that blocked an OAuth
  * start would be strictly worse than the bug this observes.
  */
+import { FAIL_FAST_REDIS_OPTIONS } from "@/lib/redis-fail-fast";
 import IORedis from "ioredis";
 import type { Platform } from "@prisma/client";
 import { logOAuthFailure } from "@/lib/oauth-telemetry";
@@ -43,6 +44,7 @@ function getRedis(): IORedis {
     const url = process.env.REDIS_URL ?? "redis://localhost:6379";
     redis = new IORedis(url, {
       maxRetriesPerRequest: 1,
+      ...FAIL_FAST_REDIS_OPTIONS,
       lazyConnect: true,
       keyPrefix: getKeyPrefix(),
     });

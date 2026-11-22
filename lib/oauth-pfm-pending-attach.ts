@@ -23,6 +23,7 @@
  * collect. Every op FAILS OPEN: if Redis is down we simply fall back to the
  * existing client-poll attach, never blocking a connect.
  */
+import { FAIL_FAST_REDIS_OPTIONS } from "@/lib/redis-fail-fast";
 import IORedis from "ioredis";
 import type { Platform } from "@prisma/client";
 import { getKeyPrefix } from "@/lib/redis-namespace";
@@ -34,6 +35,7 @@ function getRedis(): IORedis {
     const url = process.env.REDIS_URL ?? "redis://localhost:6379";
     redis = new IORedis(url, {
       maxRetriesPerRequest: 1,
+      ...FAIL_FAST_REDIS_OPTIONS,
       lazyConnect: true,
       keyPrefix: getKeyPrefix(),
     });
