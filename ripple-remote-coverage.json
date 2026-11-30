@@ -1,0 +1,11 @@
+{
+  "commit_count": 1079,
+  "original_named_tag_refs": {},
+  "purpose": "Recover original commits already present on other GitHub branch or pull refs",
+  "ref_group_counts": {
+    "head": 9,
+    "reflog": 891,
+    "refs": 468,
+    "stash": 13
+  }
+}

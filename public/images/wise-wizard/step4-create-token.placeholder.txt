@@ -1,3 +1,0 @@
-Replace with screenshot: Add new token form with "Full Access" permission selected.
-Recommended dimensions: 16:9 aspect ratio, 1280x720 or larger.
-Save the replacement file as: step4-create-token.png

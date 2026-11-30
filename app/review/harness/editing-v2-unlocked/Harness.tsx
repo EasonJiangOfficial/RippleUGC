@@ -1,5 +1,0 @@
-'use client';
-import {useEffect,useState} from 'react';
-import {EditingQueueView} from '@/components/creator-editing/EditingQueueView';
-/** Dev-only, no writes: renders the real Editing page body for a new MAX trial. */
-export function Harness(){const [ready,setReady]=useState(false);useEffect(()=>{const original=window.fetch;window.fetch=(async(input:RequestInfo|URL)=>{const u=String(input);let body:unknown={};if(u.includes('/editing-queue'))body={visible:true,editorName:null,hasAssignedEditor:false,poolEligible:true,orgs:[],rows:[]};else if(u.includes('/creator/editors'))body={sendClips:{allowed:true,poolEligible:true,hasAssignedEditor:false,autoEditingEnabled:true,editorName:null,editorUserId:null},editors:[]};else if(u.includes('impersonation'))body={impersonating:false};else if(u.includes('/plan-status')||u.includes('/plan'))body={plan:'MAX',trial:{isTrialing:true},credits:30};return new Response(JSON.stringify(body),{headers:{'Content-Type':'application/json'}})}) as typeof fetch;setReady(true);return()=>{window.fetch=original}},[]);return ready?<EditingQueueView/>:null}
