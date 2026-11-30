@@ -94,6 +94,7 @@ const ROSTER_SELECT = {
   boostedFeedSyncState: true,
   // Sync health: the tick's repeated-failure back-off (backingOff).
   syncErrorAt: true,
+  syncErrorKind: true,
   syncFailCount: true,
   campaign: { select: { viewFreezeDays: true } },
 } satisfies Prisma.ConnectedAccountSelect;
@@ -190,13 +191,29 @@ export type PublicHandleOutcome =
   | "platform-stopped"
   | "over-cap";
 
-type ScraperFailure = { stage: "resolve" | "posts"; kind: BoostedFeedScraperError["kind"] };
+type ScraperFailure = {
+  stage: "resolve" | "posts";
+  kind: BoostedFeedScraperError["kind"];
+  /** Short token naming why (`http-503`, `timeout`, `unexpected:TypeError`). */
+  cause?: string;
+};
 
 /** The same scraper, remembering the last error it threw (the engine swallows it). */
 function watchScraper(scraper: BoostedFeedScraper) {
   let failure: ScraperFailure | null = null;
   const note = (stage: ScraperFailure["stage"], err: unknown) => {
-    failure = { stage, kind: err instanceof BoostedFeedScraperError ? err.kind : "transient" };
+    // A non-scraper error (e.g. a TypeError inside a page parser) is a transient
+    // failure whose class name is the cause. A bare `Error` says nothing, so it
+    // gets none.
+    const name = err instanceof Error ? err.name : "";
+    failure =
+      err instanceof BoostedFeedScraperError
+        ? { stage, kind: err.kind, ...(err.cause ? { cause: err.cause } : {}) }
+        : {
+            stage,
+            kind: "transient",
+            ...(name && name !== "Error" ? { cause: `unexpected:${name}` } : {}),
+          };
   };
   const watched: BoostedFeedScraper = {
     platform: scraper.platform,
@@ -233,13 +250,38 @@ function logAccount(
   outcome: PublicHandleOutcome,
   one?: BoostedFeedAccountRefreshResult,
   reason?: string,
+  cause?: string,
 ) {
   const who =
     "platform" in row ? ` platform=${row.platform} handle=@${row.username.replace(/^@/, "")}` : "";
   const counts = one ? ` pages=${one.pages} discovered=${one.discovered} updated=${one.updated}` : "";
   console.info(
-    `[public-handle-feed] source=${source} account=${row.id}${who} outcome=${outcome}${reason ? ` reason=${reason}` : ""}${counts}`,
+    `[public-handle-feed] source=${source} account=${row.id}${who} outcome=${outcome}${reason ? ` reason=${reason}` : ""}${cause ? ` cause=${cause.replace(/[^\w:.-]/g, "").slice(0, 60)}` : ""}${counts}`,
   );
+}
+
+/** Transient (provider) failures back off 15 min x 2^(n-1), capped at 2 h. */
+export const TRANSIENT_BACKOFF_BASE_MS = 15 * 60 * 1000;
+export const TRANSIENT_BACKOFF_CAP_MS = 2 * 60 * 60 * 1000;
+export function transientBackoffMs(failCount: number): number {
+  return Math.min(
+    TRANSIENT_BACKOFF_CAP_MS,
+    TRANSIENT_BACKOFF_BASE_MS * 2 ** (Math.max(failCount, 1) - 1),
+  );
+}
+
+/**
+ * The tick's repeated-failure back-off. A dead or wrong handle (`payload`,
+ * `not-found`, or an unrecorded kind) keeps the 24 h three-strikes rule of
+ * sync-health. An intermittent provider (`provider`, the scraper's transient
+ * kind) does not deserve 24 h: it waits 15 min x 2^(n-1) after the n-th failure,
+ * at most 2 h. (The hourly gate in attemptAccount still floors every retry at 1 h.)
+ */
+function healthBackingOff(row: RosterRow, nowMs: number): boolean {
+  if (row.syncErrorKind !== "provider") return healthBackoffActive(row, nowMs);
+  const fails = row.syncFailCount ?? 0;
+  if (fails < 1 || !row.syncErrorAt) return false;
+  return new Date(row.syncErrorAt).getTime() + transientBackoffMs(fails) > nowMs;
 }
 
 /**
@@ -255,7 +297,7 @@ function logAccount(
  * goes: the hourly gate bounds those.
  */
 function backingOff(row: RosterRow, nowMs: number, health = false): boolean {
-  if (health && healthBackoffActive(row, nowMs)) return true;
+  if (health && healthBackingOff(row, nowMs)) return true;
   try {
     const state = readBoostedFeedSyncState(row.boostedFeedSyncState);
     if (!state || state.campaignId !== row.campaignId || state.handle !== row.username || state.platform !== row.platform)
@@ -344,7 +386,8 @@ async function attemptAccount(
     ...(ctx.force ? { force: true } : {}),
   });
   const outcome = outcomeOf(one, watched.failure());
-  logAccount(ctx.source, row, outcome, one);
+  const failure = watched.failure();
+  logAccount(ctx.source, row, outcome, one, undefined, failure?.cause);
   await recordHealth(row.id, outcome, one, ctx.now());
   let followerRead = false;
   // IG and TikTok only (syncFollowerCount skips YouTube). Its own budget gate.

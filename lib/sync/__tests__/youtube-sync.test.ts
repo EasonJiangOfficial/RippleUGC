@@ -198,6 +198,23 @@ describe("syncYouTubePosts — happy path upsert", () => {
     );
   });
 
+  it("an empty title falls back to the description, and both empty is null (create and update)", async () => {
+    for (const [title, description, expected] of [
+      ["", "from the description", "from the description"],
+      ["", "", null],
+    ] as const) {
+      vi.clearAllMocks();
+      apiGet
+        .mockResolvedValueOnce(mockPlaylistItemsResponse(["vid-cap"]))
+        .mockResolvedValueOnce(mockVideosResponse([{ id: "vid-cap", title, description }]));
+      vi.mocked(prisma.platformPost.upsert).mockResolvedValueOnce({} as never);
+      await syncYouTubePosts(MOCK_ACCOUNT_ID, MOCK_CHANNEL_ID, MOCK_ACCESS_TOKEN, 30);
+      const call = vi.mocked(prisma.platformPost.upsert).mock.calls[0]![0];
+      expect(call.create.caption).toBe(expected);
+      expect((call.update as Record<string, unknown>).caption).toBe(expected);
+    }
+  });
+
   it("returns { synced: 0, errors: 0 } when channel has no videos", async () => {
     apiGet.mockResolvedValueOnce(mockPlaylistItemsResponse([]));
 

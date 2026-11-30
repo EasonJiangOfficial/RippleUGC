@@ -36,6 +36,9 @@ export class BoostedFeedScraperError extends Error {
   constructor(
     readonly kind: "config" | "rate-limit" | "transient" | "payload" | "budget",
     readonly retryAfterMs = 60_000,
+    /** Why a transient failure happened (`http-503`, `timeout`, `network`,
+     * `json`, ...). A short token, never a URL, header or body. */
+    readonly cause?: string,
   ) {
     super(`Boosted feed ${kind}`);
   }
@@ -218,7 +221,10 @@ async function redisBounded<T>(promise: Promise<T>): Promise<T> {
       promise,
       new Promise<never>((_, reject) => {
         timer = setTimeout(
-          () => reject(new BoostedFeedScraperError("transient")),
+          () =>
+            reject(
+              new BoostedFeedScraperError("transient", 60_000, "redis-timeout"),
+            ),
           2000,
         );
       }),
@@ -326,16 +332,33 @@ export function createBoostedFeedScraper(
         /playlistNotFound/.test(text)
       )
         return { items: [] };
-      if (!response.ok)
+      if (!response.ok) {
+        const config = response.status === 401 || response.status === 403;
         throw new BoostedFeedScraperError(
-          response.status === 401 || response.status === 403
-            ? "config"
-            : "transient",
+          config ? "config" : "transient",
+          undefined,
+          `http-${response.status}`,
         );
-      return object(parseJsonPreservingBigIntegers(text));
+      }
+      let json: unknown;
+      try {
+        json = parseJsonPreservingBigIntegers(text);
+      } catch {
+        throw new BoostedFeedScraperError("transient", undefined, "json");
+      }
+      return object(json);
     } catch (error) {
       if (error instanceof BoostedFeedScraperError) throw error;
-      throw new BoostedFeedScraperError("transient");
+      const name = error instanceof Error ? error.name : "";
+      throw new BoostedFeedScraperError(
+        "transient",
+        undefined,
+        name === "TimeoutError"
+          ? "timeout"
+          : name === "AbortError"
+            ? "aborted"
+            : "network",
+      );
     } finally {
       if (platform !== "YOUTUBE")
         await meterUsage({
@@ -449,7 +472,10 @@ export function createBoostedFeedScraper(
           sourceId: m.id,
           url: `https://www.youtube.com/watch?v=${encodeURIComponent(m.id)}`,
           postedAt: date(m.snippet.publishedAt, false),
-          caption: m.snippet.description ?? m.snippet.title ?? null,
+          // Title first: a description is often empty, and the title is what
+          // a creator sees and what grouping matches on.
+          caption:
+            m.snippet.title?.trim() || m.snippet.description?.trim() || null,
           thumbnail: t?.maxres?.url ?? t?.high?.url ?? t?.medium?.url ?? null,
           mediaType: "VIDEO",
           views: count(m.statistics?.viewCount),

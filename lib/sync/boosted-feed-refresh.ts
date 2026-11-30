@@ -212,6 +212,11 @@ export async function persistBoostedFeedPage(args: {
   now: Date;
   siteFreezeDays: number | null;
   autoRefreshHour?: number;
+  /** Write the page's posts but leave the resume cursor where it is (only the
+   * revision moves, so the CAS still holds). Used for the newest-page pass that
+   * runs ahead of a history cursor whose own page keeps failing: the newest
+   * posts land, and the history checkpoint is neither advanced nor replaced. */
+  keepCheckpoint?: boolean;
   /** Optional verified PFM source for a zero-public-call manual bridge. It is
    * locked and revalidated in the same transaction as the target write. */
   trustedSource?: {
@@ -224,12 +229,9 @@ export async function persistBoostedFeedPage(args: {
   };
 }): Promise<{ saved: boolean; discovered: number; updated: number; checkpoint?: BoostedFeedSyncState }> {
   const { account, expected, state, page, now } = args;
-  const next = checkpointBoostedFeedPage(
-    state,
-    page,
-    now,
-    args.autoRefreshHour,
-  );
+  const next = args.keepCheckpoint
+    ? { ...state, revision: state.revision + 1 }
+    : checkpointBoostedFeedPage(state, page, now, args.autoRefreshHour);
   // Asset fetches never hold a database lock. A failed mirror follows the
   // existing durable-thumbnail contract and never stalls cursor progress.
   const thumbnails = await mirrorThumbnails(
@@ -389,6 +391,7 @@ export async function persistBoostedFeedPage(args: {
             id: true,
             connectedAccountId: true,
             platform: true,
+            caption: true,
             viewCount: true,
             likeCount: true,
             commentCount: true,
@@ -406,6 +409,20 @@ export async function persistBoostedFeedPage(args: {
             },
           },
         });
+        // A stored caption is never replaced, but an empty one is filled (YouTube
+        // rows were created with an empty description). Done before the frozen
+        // and excluded skips below: those rows still read as captionless.
+        if (
+          row &&
+          row.connectedAccountId === account.id &&
+          row.platform === account.platform &&
+          (row.caption === null || row.caption === "") &&
+          post.caption?.trim()
+        )
+          await tx.platformPost.update({
+            where: { id: row.id },
+            data: { caption: post.caption },
+          });
         if (
           !row ||
           row.connectedAccountId !== account.id ||
@@ -454,7 +471,7 @@ export async function persistBoostedFeedPage(args: {
         where: { id: account.id },
         data: {
           boostedFeedSyncState: jsonState(next),
-          ...(account.platform === "YOUTUBE" && next.completedAt
+          ...(!args.keepCheckpoint && account.platform === "YOUTUBE" && next.completedAt
             ? { boostedScanCompletedAt: new Date(next.completedAt) }
             : {}),
         },
@@ -586,6 +603,38 @@ export async function refreshBoostedFeedAccount(options: {
           .toISOString()
           .slice(0, 10),
       };
+    // A history cursor whose page keeps failing (retryAfterAt is set, and a
+    // success clears it) must not starve fresh posts: read the newest page from
+    // the top first and store its posts, keeping the history cursor untouched.
+    // Chosen over "switch to refresh after N failures" because that would drop
+    // the unread history; this keeps history as the background cursor and costs
+    // one request per attempt, only while the cursor is failing.
+    if (
+      state.phase === "history" &&
+      state.cursor &&
+      state.retryAfterAt &&
+      result.requests < maxRequests
+    ) {
+      result.requests++;
+      const newest = await scraper.posts(state.pageId, null);
+      const saved = await persistBoostedFeedPage({
+        account,
+        expected,
+        state,
+        page: newest,
+        now: now(),
+        siteFreezeDays: options.siteFreezeDays,
+        autoRefreshHour: options.autoRefreshHour,
+        keepCheckpoint: true,
+      });
+      if (saved.saved) {
+        result.pages++;
+        result.discovered += saved.discovered;
+        result.updated += saved.updated;
+        state = saved.checkpoint!;
+        expected = jsonState(state) as Prisma.JsonValue;
+      }
+    }
     const seen = new Set<string>();
     while (
       result.pages < maxPages &&
@@ -655,6 +704,9 @@ export async function refreshBoostedFeedAccount(options: {
         error instanceof BoostedFeedScraperError
           ? error.kind
           : "persistence",
+      ...(error instanceof BoostedFeedScraperError && error.cause
+        ? { cause: error.cause }
+        : {}),
     });
     if (
       error instanceof BoostedFeedScraperError &&
