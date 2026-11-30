@@ -45,8 +45,8 @@ class ConflictError extends Error {}
  */
 class GroupValidationError extends Error {}
 
-/** A UnifiedVideo group holds at most this many platform posts (IG+TikTok+YT). */
-const MAX_GROUP_SIZE = 3;
+/** A UnifiedVideo group holds at most this many platform posts (IG+TikTok+YT+Facebook). */
+const MAX_GROUP_SIZE = 4;
 
 const schema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("unmatch") }),

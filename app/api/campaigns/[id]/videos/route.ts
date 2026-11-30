@@ -2,9 +2,13 @@
  * GET /api/campaigns/[id]/videos
  *
  * Returns all synced videos for this campaign's connected accounts.
- * Videos matched across platforms (via thumbnail matching) are grouped
- * into a single card with per-platform metrics. Unmatched videos appear
- * as standalone cards.
+ * Posts of one video are grouped into a single card with per-platform
+ * metrics, by `groupSameVideo` (lib/org/video-group.ts): the SAME grouping
+ * the coach Videos card uses. Unmatched videos appear as standalone cards.
+ *
+ * Pay is not touched here. The budget-cap alert at the bottom still reads the
+ * UnifiedVideo-only groups it always read (`budgetVideos`), so a grouping
+ * change on the card can never move a spend figure or fire an alert.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { resolveActingUserId } from "@/lib/community";
@@ -16,6 +20,7 @@ import { checkBudgetCapAlerts } from "@/lib/alerts/budget-cap/check";
 import { resolveViewFreezeDays } from "@/lib/view-freeze";
 import { getSiteSettings } from "@/lib/site-settings";
 import { dropCrossRailCopies } from "@/lib/finances/cross-rail-dedupe";
+import { SAME_VIDEO_SELECT, groupSameVideoRows } from "@/lib/org/same-video-rows";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -104,6 +109,9 @@ export async function GET(_req: NextRequest, { params }: Params) {
     where: { connectedAccountId: { in: accountIds } },
     orderBy: { postedAt: "desc" },
     select: {
+      // Every grouping edge groupSameVideo joins on (clip, post id, UnifiedVideo,
+      // scheduled post); the explicit keys below only add what the card shows.
+      ...SAME_VIDEO_SELECT,
       id: true,
       platform: true,
       connectedAccountId: true,
@@ -121,70 +129,35 @@ export async function GET(_req: NextRequest, { params }: Params) {
       commentCount: true,
       postedAt: true,
       connectedAccount: {
-        select: { username: true, platform: true },
-      },
-      unifiedVideoLink: {
-        select: { unifiedVideoId: true },
+        select: { username: true, platform: true, userId: true, campaignId: true },
       },
     },
   }));
 
-  // Group posts by UnifiedVideo ID
-  const groupedByUnified = new Map<string, typeof allPosts>();
-  const standalonePosts: typeof allPosts = [];
-
-  for (const post of allPosts) {
-    const uvId = post.unifiedVideoLink?.unifiedVideoId;
-    if (uvId) {
-      const group = groupedByUnified.get(uvId) ?? [];
-      group.push(post);
-      groupedByUnified.set(uvId, group);
-    } else {
-      standalonePosts.push(post);
-    }
-  }
-
-  // Build video cards
-  const unsortedVideos = [
-    // Matched groups
-    ...[...groupedByUnified.entries()].map(([uvId, posts]) => {
-      // `postedAt` on the group is the MAX across members — when a creator
-      // posts to TikTok Monday and Instagram Wednesday, the card shows
-      // "Wednesday" because that's the freshest platform appearance. This
-      // mirrors the sort key (MAX) so the badge and the order stay in sync.
-      const maxPostedAt = posts.reduce<Date | null>((acc, p) => {
-        if (!p.postedAt) return acc;
-        if (!acc || p.postedAt > acc) return p.postedAt;
-        return acc;
-      }, null);
-      return {
-        id: uvId,
-        posts: posts.map((p) => ({
-          id: p.id,
-          platform: p.platform,
-          platformPostId: p.platformPostId,
-          caption: p.caption,
-          mediaUrl: p.mediaUrl,
-          viewCount: p.viewCount,
-          likeCount: p.likeCount,
-          commentCount: p.commentCount,
-          postedAt: p.postedAt,
-          username: p.connectedAccount.username,
-        })),
-        // A cross-posted video's figures are its BEST platform copy's, never the sum
-        // (owner 2026-11-03; lib/org/video-group.ts). Field names kept for clients.
-        totalViews: Math.max(0, ...posts.map((p) => p.viewCount)),
-        totalLikes: Math.max(0, ...posts.map((p) => p.likeCount)),
-        totalComments: Math.max(0, ...posts.map((p) => p.commentCount)),
-        caption: posts.find((p) => p.caption)?.caption ?? null,
-        mediaUrl: posts.find((p) => p.mediaUrl)?.mediaUrl ?? null,
-        postedAt: maxPostedAt,
-      };
-    }),
-    // Standalone singles
-    ...standalonePosts.map((p) => ({
-      id: p.id,
-      posts: [{
+  // One card per VIDEO, grouped by groupSameVideo (the coach card's grouper).
+  // A card's figures are its best platform copy's (max, never a sum); `posts`
+  // lists one row per platform copy, in the read order. The id stays what the
+  // [videoId] route resolves: the UnifiedVideo id when a member has one, else
+  // the representative post id.
+  const readOrder = new Map(allPosts.map((p, i) => [p.id, i]));
+  const unifiedIdOf = new Map(
+    allPosts.flatMap((p) => (p.unifiedVideoLink ? [[p.id, p.unifiedVideoLink.unifiedVideoId] as const] : [])),
+  );
+  const unsortedVideos = groupSameVideoRows(allPosts).map((g) => {
+    const members = g.clips
+      .map((c) => c.raw)
+      .sort((a, b) => readOrder.get(a.id)! - readOrder.get(b.id)!);
+    const unifiedIds = g.memberIds.flatMap((id) => unifiedIdOf.get(id) ?? []).sort();
+    // `postedAt` on the card is the MAX across members: a creator who posts to
+    // TikTok Monday and Instagram Wednesday sees "Wednesday", the freshest
+    // platform appearance. It mirrors the sort key (MAX) so badge and order agree.
+    const maxPostedAt = g.memberPostedAt.reduce<Date | null>(
+      (acc, d) => (!acc || d > acc ? d : acc),
+      null,
+    );
+    return {
+      id: unifiedIds[0] ?? g.representative.id,
+      posts: members.map((p) => ({
         id: p.id,
         platform: p.platform,
         platformPostId: p.platformPostId,
@@ -195,15 +168,28 @@ export async function GET(_req: NextRequest, { params }: Params) {
         commentCount: p.commentCount,
         postedAt: p.postedAt,
         username: p.connectedAccount.username,
-      }],
-      totalViews: p.viewCount,
-      totalLikes: p.likeCount,
-      totalComments: p.commentCount,
-      caption: p.caption,
-      mediaUrl: p.mediaUrl,
-      postedAt: p.postedAt,
-    })),
-  ];
+      })),
+      totalViews: g.totals.views,
+      totalLikes: g.totals.likes,
+      totalComments: g.totals.comments,
+      caption: members.find((p) => p.caption)?.caption ?? null,
+      mediaUrl: members.find((p) => p.mediaUrl)?.mediaUrl ?? null,
+      postedAt: maxPostedAt,
+    };
+  });
+
+  // PAY-ADJACENT, UNCHANGED: the groups the budget-cap spend check has always
+  // read (UnifiedVideo only; a lone post is its own group). Do not feed it the
+  // card groups above: that would move spend figures when grouping changes.
+  const budgetGroups = new Map<string, { postedAt: Date | null; posts: { platform: string; viewCount: number }[] }>();
+  for (const p of allPosts) {
+    const key = p.unifiedVideoLink ? `uv:${p.unifiedVideoLink.unifiedVideoId}` : `post:${p.id}`;
+    const g = budgetGroups.get(key) ?? { postedAt: null, posts: [] };
+    if (p.postedAt && (!g.postedAt || p.postedAt > g.postedAt)) g.postedAt = p.postedAt;
+    g.posts.push({ platform: p.platform, viewCount: p.viewCount });
+    budgetGroups.set(key, g);
+  }
+  const budgetVideos = [...budgetGroups.values()];
 
   // Sort by MAX(member.postedAt) so the freshest cross-platform match wins
   // — see lib/matching/sort.ts for the rationale. Done in-memory after the
@@ -234,10 +220,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
       cpmMode: campaign.cpmMode,
       cpmMinViews: campaign.cpmMinViews,
     },
-    videos.map((v) => ({
-      postedAt: v.postedAt,
-      posts: v.posts.map((p) => ({ platform: p.platform, viewCount: p.viewCount })),
-    })),
+    budgetVideos,
   );
 
   return NextResponse.json({ videos, effectiveViewFreezeDays });

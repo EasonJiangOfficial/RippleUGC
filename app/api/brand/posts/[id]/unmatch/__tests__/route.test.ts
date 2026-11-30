@@ -350,7 +350,7 @@ describe("PATCH /api/brand/posts/[id]/unmatch — rematch group validation", () 
     expect(mocks.txClient.unifiedVideoLink.create).not.toHaveBeenCalled();
   });
 
-  it("rejects (400) when joining would push the group past 3 posts", async () => {
+  it("accepts a Facebook post into a group of 3 (a video can sit on four platforms)", async () => {
     rematchPosts({
       "pp-1": ppRow("pp-1", { platform: "FACEBOOK" }),
       "pp-2": ppRow("pp-2", { platform: "INSTAGRAM" }),
@@ -359,7 +359,6 @@ describe("PATCH /api/brand/posts/[id]/unmatch — rematch group validation", () 
       async ({ where }: { where: { platformPostId: string } }) =>
         where.platformPostId === "pp-2" ? { unifiedVideoId: "uv-9" } : null,
     );
-    // Group is already full (3 members on 3 platforms).
     mocks.txClient.unifiedVideoLink.findMany.mockResolvedValue([
       {
         platformPostId: "pp-2",
@@ -387,6 +386,70 @@ describe("PATCH /api/brand/posts/[id]/unmatch — rematch group validation", () 
         platformPostId: "pp-4",
         platformPost: {
           platform: "YOUTUBE",
+          connectedAccount: {
+            userId: CREATOR_ID,
+            campaignId: CAMPAIGN_ID,
+            campaign: { brandId: BRAND_ID },
+          },
+        },
+      },
+    ]);
+
+    const res = await PATCH(
+      patchReq({ action: "rematch", targetPostId: "pp-2" }),
+      params(),
+    );
+    expect(res.status).toBe(200);
+    expect(mocks.txClient.unifiedVideoLink.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects (400) when joining would push the group past 4 posts", async () => {
+    rematchPosts({
+      "pp-1": ppRow("pp-1", { platform: "FACEBOOK" }),
+      "pp-2": ppRow("pp-2", { platform: "INSTAGRAM" }),
+    });
+    mocks.txClient.unifiedVideoLink.findUnique.mockImplementation(
+      async ({ where }: { where: { platformPostId: string } }) =>
+        where.platformPostId === "pp-2" ? { unifiedVideoId: "uv-9" } : null,
+    );
+    mocks.txClient.unifiedVideoLink.findMany.mockResolvedValue([
+      {
+        platformPostId: "pp-2",
+        platformPost: {
+          platform: "INSTAGRAM",
+          connectedAccount: {
+            userId: CREATOR_ID,
+            campaignId: CAMPAIGN_ID,
+            campaign: { brandId: BRAND_ID },
+          },
+        },
+      },
+      {
+        platformPostId: "pp-3",
+        platformPost: {
+          platform: "TIKTOK",
+          connectedAccount: {
+            userId: CREATOR_ID,
+            campaignId: CAMPAIGN_ID,
+            campaign: { brandId: BRAND_ID },
+          },
+        },
+      },
+      {
+        platformPostId: "pp-4",
+        platformPost: {
+          platform: "YOUTUBE",
+          connectedAccount: {
+            userId: CREATOR_ID,
+            campaignId: CAMPAIGN_ID,
+            campaign: { brandId: BRAND_ID },
+          },
+        },
+      },
+      {
+        platformPostId: "pp-5",
+        platformPost: {
+          platform: "FACEBOOK",
           connectedAccount: {
             userId: CREATOR_ID,
             campaignId: CAMPAIGN_ID,

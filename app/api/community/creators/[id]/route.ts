@@ -12,7 +12,7 @@
  *  - MONEY-FREE, WITH ONE OWNER OVERRIDE. This route NEVER computes or
  *    returns earnings/payment/payout data. It is the metrics-only "layer above
  *    brands" view: videos, views, per-platform splits, connected
- *    accounts/platforms, top videos, latest posts, and the brands/campaigns the
+ *    accounts/platforms, latest posts, and the brands/campaigns the
  *    member is in. The ONE exception is the coach's deal terms (owner,
  *    2026-11-03: the coach edits the student's personal UGC deals, pay
  *    included): `dealTerms` and `activeDeals` carry each deal's pay SETTINGS
@@ -44,15 +44,13 @@ import {
   getCommunityMemberIds,
   aggregateMembers,
 } from "../../dashboard/aggregate";
-import { buildPlatformVideos } from "@/lib/community/dashboard/content";
+import { SAME_VIDEO_SELECT, groupSameVideoRows } from "@/lib/org/same-video-rows";
 import { orgVisibleAccountWhere } from "@/lib/brand/member-visibility";
 import { buildProfileUrlMap } from "@/lib/account-profile-url";
 import { getPublicProfileUrls } from "@/lib/marketplace/public-url";
-import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 import { resolveDisplayImage } from "@/lib/resolve-image";
 import { removeCreatorFromOrg } from "@/lib/remove-creator";
 import { RemoveCreatorConflictError } from "@/lib/remove-creator-errors";
-import type { DashboardPlatform } from "@/lib/community/dashboard-types";
 import { routeHandler } from "@/lib/api/json-boundary";
 import { loadCreatorNowFacts } from "@/lib/org/creator-now";
 import { TRACKER_MEMBERSHIP_SELECT } from "@/lib/org/tracker";
@@ -71,17 +69,6 @@ interface ViewsOverTimeEntry {
 interface PostFrequencyEntry {
   date: string; // YYYY-MM-DD (UTC)
   posts: number;
-}
-
-interface TopVideo {
-  postId: string;
-  platformPostId: string;
-  thumbnail: string | null;
-  views: number;
-  platform: string;
-  publishedAt: string;
-  permalinkUrl: string | null;
-  username: string | null;
 }
 
 // Post timestamps (from Prisma) and the cursor loops use the SAME UTC calendar
@@ -187,19 +174,12 @@ export async function GET(
     // never disagree with the platform glyphs. NO money columns.
     prisma.platformPost.findMany({
       where: { connectedAccount: communityAccountWhere },
+      // Every grouping edge (lib/org/same-video-rows.ts): the SAME rows the
+      // coach Videos card groups with groupSameVideo.
       select: {
-        id: true,
-        platformPostId: true,
-        platform: true,
-        viewCount: true,
-        mediaUrl: true,
-        permalinkUrl: true,
-        postedAt: true,
+        ...SAME_VIDEO_SELECT,
         mediaType: true,
-        unifiedVideoLink: { select: { unifiedVideoId: true } },
-        connectedAccount: { select: { username: true } },
         // Per-account "last synced" fallback and the twin check below.
-        connectedAccountId: true,
         viewsSyncedAt: true,
       },
     }),
@@ -256,23 +236,14 @@ export async function GET(
     else if (pp.platform === "FACEBOOK") viewsPerPlatform.facebook += v;
   }
 
-  // Post frequency (last 90 days) — one count per VIDEO (cross-platform groups
-  // de-duped, dated by the group's earliest platform postedAt).
-  const groupFirstPosted = new Map<string, Date>();
-  for (const pp of platformPosts) {
-    if (!pp.postedAt) continue;
-    const groupKey = pp.unifiedVideoLink?.unifiedVideoId
-      ? `u:${pp.unifiedVideoLink.unifiedVideoId}`
-      : `s:${pp.id}`;
-    const prev = groupFirstPosted.get(groupKey);
-    if (!prev || pp.postedAt.getTime() < prev.getTime()) {
-      groupFirstPosted.set(groupKey, pp.postedAt);
-    }
-  }
+  // Post frequency (last 90 days) — one count per VIDEO, grouped by
+  // groupSameVideo (the coach card's grouper), dated by the video's earliest
+  // platform postedAt. `dedupedVideoCount` below is the same groups' count.
+  const videoGroups = groupSameVideoRows(platformPosts);
   const postsByDate = new Map<string, number>();
   const ninetyBound = ninetyDaysAgo.getTime();
-  for (const firstPosted of groupFirstPosted.values()) {
-    if (firstPosted.getTime() < ninetyBound) continue;
+  for (const { firstPostedAt: firstPosted } of videoGroups) {
+    if (!firstPosted || firstPosted.getTime() < ninetyBound) continue;
     const key = toDateKey(firstPosted);
     postsByDate.set(key, (postsByDate.get(key) ?? 0) + 1);
   }
@@ -285,30 +256,9 @@ export async function GET(
     pfCursor.setUTCDate(pfCursor.getUTCDate() + 1);
   }
 
-  // Top 10 videos — ALL-TIME PlatformPosts by views.
-  const topVideos: TopVideo[] = platformPosts
-    .slice()
-    .sort((a, b) => (b.viewCount ?? 0) - (a.viewCount ?? 0))
-    .slice(0, 10)
-    .map((pp) => ({
-      postId: pp.id,
-      platformPostId: pp.platformPostId,
-      thumbnail: selfHealingThumbUrl(pp.id, "PLATFORM_POST", pp.mediaUrl),
-      views: pp.viewCount ?? 0,
-      platform: pp.platform,
-      publishedAt: (pp.postedAt ?? new Date(0)).toISOString(),
-      permalinkUrl: pp.permalinkUrl ?? null,
-      username: pp.connectedAccount?.username ?? null,
-    }));
-
-  // De-duped video count cross-checked against the shared rollup; both use
-  // buildPlatformVideos' dedup so the page's strip and the roster agree.
-  const dedupedVideoCount = buildPlatformVideos(
-    platformPosts.map((p) => ({
-      platform: p.platform as DashboardPlatform,
-      unifiedVideoId: p.unifiedVideoLink?.unifiedVideoId ?? null,
-    })),
-  ).totalVideosDeduped;
+  // De-duped video count: the same groups as postFrequency, cross-checked
+  // against the shared rollup so the page's strip and the roster agree.
+  const dedupedVideoCount = videoGroups.length;
 
   const resolvedImage = await resolveDisplayImage(row.image);
   // Working profile URL per account (YouTube channel id / TikTok permalink
@@ -440,7 +390,6 @@ export async function GET(
     viewsOverTime,
     viewsPerPlatform,
     postFrequency,
-    topVideos,
     campaignOptions,
     dealTerms,
     archivedDeals,
