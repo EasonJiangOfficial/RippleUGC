@@ -27,6 +27,8 @@ interface Props {
   caption: string;
   /** Video thumbnail source (object URL, Supabase URL, etc.) */
   videoThumbnailUrl: string | null;
+  onVideoDuration?: (duration: number) => void;
+  onVideoError?: () => void;
 }
 
 const PRIVACY_LABEL: Record<TikTokPrivacyLevel, string> = {
@@ -96,7 +98,7 @@ function disclosureSummary(s: TikTokSettings): string | null {
   return null;
 }
 
-export function TikTokPreviewCard({ accounts, caption, videoThumbnailUrl }: Props) {
+export function TikTokPreviewCard({ accounts, caption, videoThumbnailUrl, onVideoDuration, onVideoError }: Props) {
   if (accounts.length === 0) return null;
 
   return (
@@ -121,6 +123,11 @@ export function TikTokPreviewCard({ accounts, caption, videoThumbnailUrl }: Prop
               muted
               playsInline
               preload="metadata"
+              onError={onVideoError}
+              onLoadedMetadata={(event) => {
+                const { duration } = event.currentTarget;
+                if (Number.isFinite(duration)) onVideoDuration?.(duration);
+              }}
             />
           ) : (
             <div className="w-full h-full flex items-center justify-center text-[10px] text-themed-dim text-center px-2">

@@ -156,13 +156,18 @@ describe("creator read tools", () => {
   });
   it("identifies account blockers and never invents metrics absent from the handler", async () => {
     mocks.accounts.mockImplementation(async () => response([
-      account(), { ...account(), platform: "TIKTOK" }, { ...account(), trackingOnly: true },
+      account(), { ...account(), platform: "TIKTOK", provider: "TIKTOK_DIRECT", partnerManaged: false }, { ...account(), trackingOnly: true },
       { ...account(), tokenExpired: true }, { ...account(), disconnectedAt: stamped }, { ...account(), platform: "SNAPCHAT" },
+      { ...account(), platform: "TIKTOK", needsTikTokBusinessReconnect: true },
+      { ...account(), platform: "TIKTOK", trackingOnly: true },
+      { ...account(), platform: "TIKTOK", provider: "PARTNER", partnerManaged: true },
+      { ...account(), platform: "TIKTOK", provider: "POST_FOR_ME", partnerManaged: false },
     ]));
     // The handler never returns disconnected rows; a stray one is dropped, not shown.
     const data = await body("list_accounts");
-    expect(data.accounts.map((a: any) => a.blockedBy)).toEqual([null, "tiktok_in_app_only", "tracking_only", "needs_reconnect", "tracking_only"]);
-    expect(data.accounts.map((a: any) => a.canPost)).toEqual([true, false, false, false, false]);
+    expect(data.accounts.map((a: any) => a.blockedBy)).toEqual([null, null, "tracking_only", "needs_reconnect", "tracking_only", "needs_reconnect", "tracking_only", "boosted_retired", null]);
+    expect(data.accounts.map((a: any) => a.canPost)).toEqual([true, true, false, false, false, false, false, false, true]);
+    expect(data.accounts.filter((a: any) => a.requiresReview)).toEqual([data.accounts[1], data.accounts[8]]);
     expect(data.accounts[0]).not.toHaveProperty("syncFailingSince");
     mocks.published.mockImplementation(async () => response({ posts: [{ ...published(), comments: undefined, shares: undefined }], total: 1 }));
     const row = (await body("list_published_posts")).posts[0];

@@ -13,6 +13,8 @@ import { callRoute, type RouteResult } from "../call-route";
 import { defineTool, type ToolDef, type RouteToolResult } from "../define-tool";
 import { appUrl, clip, fail, localTime, NOT_FOUND, ok, mapHandlerResult, resolveTimezone } from "../result";
 import { redactMcpSecrets } from "../redact";
+import { storeMcpPostReview, type McpPostReviewDraft } from "../post-review";
+import { postingBlock } from "../account-availability";
 
 const id = z.string().cuid().max(40);
 // Video ids are minted by cuid2 (presign, multipart, from-drive, import), which
@@ -111,23 +113,19 @@ function scheduleProjection(value: unknown, timezone: string, fallback: Row = {}
   };
 }
 
-async function selectedAccounts(accountIds: string[]) {
-  const response = await callRoute(getAccounts, { method: "GET", path: "/api/accounts" });
+async function selectedAccounts(accountIds: string[], campaignId?: string) {
+  const response = await callRoute(getAccounts, { method: "GET", path: "/api/accounts", query: { campaignId } });
   if (!successful(response)) return { error: routeError(response) };
   const selected = accountIds.map(accountId => rows(response.json).find(a => a.id === accountId));
-  if (selected.some(a => !a)) return { error: fail(NOT_FOUND) };
+  if (selected.some(a => !a)) return { error: fail(NOT_FOUND), missing: true };
   return { accounts: selected as Row[] };
 }
 function platformSettings(args: Row, selected: Row[], existingIds: string[] = []) {
-  if (selected.some(a => a.platform === "TIKTOK" && !existingIds.includes(String(a.id)))) {
-    return { error: fail(`Set up TikTok posts in the app: ${appUrl("/posts/create")}`) };
-  }
   const yt = rows(args.youtube);
   const ig = rows(args.instagram);
   for (const settings of [...yt, ...ig]) {
     const account = selected.find(a => a.id === settings.accountId);
     if (!account) return { error: fail(NOT_FOUND) };
-    if (account.platform === "TIKTOK") return { error: fail(`Set up TikTok posts in the app: ${appUrl("/posts/create")}`) };
     if (account.platform !== (yt.includes(settings) ? "YOUTUBE" : "INSTAGRAM")) return { error: fail("Settings must match the account platform.") };
   }
   if (new Set(yt.map(a => a.accountId)).size !== yt.length || new Set(ig.map(a => a.accountId)).size !== ig.length) return { error: fail("Send settings only once per account.") };
@@ -166,7 +164,7 @@ function write(def: Omit<ToolDef, "scope">) {
 
 const schedulePost = write({
   name: "schedule_post", title: "Schedule a post", openWorldHint: true,
-  description: "Schedule your uploaded video at least 15 minutes ahead. Ask for YouTube madeForKids; TikTok setup must happen in the app.",
+  description: "Schedule an uploaded video on the exact accountIds you select, at least 15 minutes ahead. Use list_accounts with dealId and platform for UGC deal accounts. Ask for YouTube madeForKids. If any target is TikTok, this prepares a review link; the user completes TikTok settings and schedules all selected targets together in Ripple.",
   inputSchema: { videoId: videoRef, accountIds: accounts, scheduledAt: time, dealId: id.optional(), caption: caption.optional(), hashtags: caption.optional(), firstComment: caption.optional(), requireMyApproval: approval, youtube, instagram, idempotencyKey: key },
   async handler(args, actor) {
     const timezone = await zone(actor);
@@ -176,11 +174,58 @@ const schedulePost = write({
     const video = await prisma.video.findFirst({ where: { id: String(args.videoId), userId: actor.userId }, select: { clipsDeletedAt: true } });
     if (!video) return fail(NOT_FOUND);
     if (video.clipsDeletedAt) return fail(`Re-upload this video in the app. uploadUrl: ${appUrl("/posts/create")}`);
-    const selected = await selectedAccounts(args.accountIds as string[]);
+    const accountIds = args.accountIds as string[];
+    const campaignId = args.dealId as string | undefined;
+    let selected = await selectedAccounts(accountIds, campaignId);
+    // Keep the native non-TikTok scheduling behavior if the supplied deal
+    // lacks one of these accounts. The TikTok review checks membership below.
+    if (campaignId && selected.missing) selected = await selectedAccounts(accountIds);
     if (selected.error) return selected.error;
     const settings = platformSettings(args, selected.accounts!);
     if (settings.error) return settings.error;
     if (!actor.grantId) return fail("Reconnect before scheduling a post.");
+    if (selected.accounts!.some(a => a.platform === "TIKTOK")) {
+      if (campaignId && selected.accounts!.some(a => a.campaignId !== campaignId)) {
+        return fail("Choose only accounts linked to this deal. Use list_accounts with dealId and the requested platform.");
+      }
+      if (new Set(accountIds).size !== accountIds.length) return fail("Select each account only once.");
+      for (const account of selected.accounts!) {
+        const block = postingBlock(account);
+        const handle = str(account.username) ? `@${account.username}` : String(account.platform);
+        if (block === "boosted_retired") return fail(`Boosted posting has ended for ${handle}. Choose a connected posting account in Settings: ${appUrl("/settings")}`);
+        if (block === "tracking_only") return fail(`${handle} can't post. Choose a posting account or connect it in Settings: ${appUrl("/settings")}`);
+        if (block) return fail(`Reconnect ${handle} in Settings: ${appUrl("/settings")}`);
+      }
+
+      const draft: McpPostReviewDraft = {
+        videoId: String(args.videoId),
+        campaignId: campaignId ?? null,
+        accountIds: [...accountIds].sort(),
+        scheduledAt,
+        caption: String(args.caption ?? ""),
+        hashtags: String(args.hashtags ?? ""),
+        firstComment: String(args.firstComment ?? ""),
+      };
+      if (args.requireMyApproval === true) draft.requireMyApproval = true;
+      const youtubeSettings = settings.body?.youtubeSettings as McpPostReviewDraft["youtubeSettings"];
+      const instagramSettings = settings.body?.instagramSettings as McpPostReviewDraft["instagramSettings"];
+      if (youtubeSettings && Object.keys(youtubeSettings).length) draft.youtubeSettings = youtubeSettings;
+      if (instagramSettings && Object.keys(instagramSettings).length) draft.instagramSettings = instagramSettings;
+
+      const reviewId = hash(canonical(["mcp-post-review-v1", actor.userId, actor.grantId, draft, args.idempotencyKey ?? ""]));
+      await storeMcpPostReview(reviewId, actor.userId, draft);
+      return ok({
+        requiresReview: true,
+        reviewUrl: appUrl(`/posts/create?review=${reviewId}`),
+        scheduledAt,
+        scheduledAtLocal: localTime(new Date(scheduledAt), timezone).local,
+        targets: draft.accountIds.map(accountId => {
+          const account = selected.accounts!.find(a => a.id === accountId)!;
+          return { accountId, platform: str(account.platform), username: str(account.username) };
+        }),
+      });
+    }
+
     const body: Row = { videoId: args.videoId, accountIds: args.accountIds, scheduledAt, description: args.caption ?? "", ...settings.body };
     if (args.dealId !== undefined) body.campaignId = args.dealId;
     if (args.hashtags !== undefined) body.hashtags = args.hashtags;
@@ -239,6 +284,9 @@ const reschedulePost = write({
       const target = rows(post.targets).find(t => (t.connectedAccountId ?? row(t.connectedAccount).id) === accountId);
       return target ? { ...row(target.connectedAccount), id: accountId } : added.accounts!.find(a => a.id === accountId)!;
     });
+    if (added.accounts!.some(a => a.platform === "TIKTOK")) {
+      return fail(`Add TikTok accounts from this post in Ripple: ${postUrl(postId)}`);
+    }
     const settings = platformSettings(args, selected, existingIds);
     if (settings.error) return settings.error;
     const body: Row = { scheduledAt, ...settings.body };

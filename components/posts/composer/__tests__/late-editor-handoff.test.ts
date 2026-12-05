@@ -61,6 +61,7 @@ function fixture(reply: () => Promise<Response>) {
     swelloSoundByAccount: {},
   };
   const scope: Record<string, any> = {
+    review: undefined, exceedsTikTokDuration: false, needsTikTokPreview: false,
     accountIds: ["account"], settingsGaps: [], scheduledAt: "2099-09-07T18:00:00Z", leadTimeWarning: null, boostedUncovered: false, uncoveredReason: null,
     composerGenerationRef: { current: 0 }, editorAttemptBodyRef: { current: null }, editorContextRef: { current: null },
     submittingRef: { current: false }, editSubmitKeyRef: { current: null }, pendingEditorPostId: null,
